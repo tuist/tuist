@@ -76,6 +76,21 @@ defmodule Tuist.TestImpactAnalysis.Baselines do
     end
   end
 
+  @doc """
+  The repository the project's baselines walk: the one its baseline at
+  `commit_sha` is in, or else its latest baseline's. Nil when it has none.
+  """
+  def repository_id(project_id, commit_sha) do
+    Repo.one(
+      from(b in Baseline,
+        where: b.project_id == ^project_id,
+        order_by: [desc: fragment("? = ?", b.commit_sha, ^commit_sha), desc: b.expires_at],
+        limit: 1,
+        select: b.repository_id
+      )
+    )
+  end
+
   # The repository is the one of the project's baselines that has the
   # checked-out commit, or else most of its parents and ancestors. Ancestors
   # the history lacks carry no coverage, so only the known ones are walked

@@ -1,6 +1,8 @@
 defmodule LuftServer.Workspaces.BehaviorJavaScript do
   @moduledoc "Isolated JavaScript with callbacks marshalled onto the transaction owner."
 
+  alias LuftServer.Workspaces.BehaviorJavaScript.Cache
+
   @runtime __MODULE__.Runtime
 
   def child_spec do
@@ -17,7 +19,11 @@ defmodule LuftServer.Workspaces.BehaviorJavaScript do
       Base.encode16(:crypto.hash(:sha256, provider), case: :lower)
   end
 
-  def compile(source) do
+  @doc "Compiles a method source, reusing this node's cached module for the same source."
+  def compile(source) when is_binary(source), do: Cache.fetch(source, fn -> isolated(source) end)
+  def compile(source), do: isolated(source)
+
+  defp isolated(source) do
     script = """
     const buffer = new Uint8Array(65536);
     let n = 0, count;

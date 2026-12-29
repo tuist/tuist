@@ -6,6 +6,7 @@
 {{- fail "unsafeSharedDisks is only allowed for a single-member performance test" }}
 {{- end }}
 {{- $drives := untilStep 0 (int .Values.drivesPerMember) 1 }}
+{{- $tlsReady := eq (include "rustfs.tlsListenerReady" .) "true" }}
 apiVersion: v1
 kind: Service
 metadata:
@@ -29,8 +30,14 @@ spec:
     app: {{ .Release.Name }}
     component: store
   ports:
+    {{- if ne (include "rustfs.tlsOnly" .) "true" }}
     - name: s3
       port: 9000
+    {{- end }}
+    {{- if .Values.tls.host }}
+    - name: s3-tls
+      port: 19443
+    {{- end }}
 ---
 apiVersion: apps/v1
 kind: StatefulSet
@@ -95,6 +102,12 @@ spec:
               value: "us-east-1"
             - name: RUSTFS_CONSOLE_ENABLE
               value: "false"
+            {{- if $tlsReady }}
+            - name: RUSTFS_TLS_LISTENER_ADDRESS
+              value: "0.0.0.0:19443"
+            - name: RUSTFS_TLS_LISTENER_PATH
+              value: /tls
+            {{- end }}
             {{- with .Values.parity }}
             - name: RUSTFS_STORAGE_CLASS_STANDARD
               value: {{ . | quote }}
@@ -143,6 +156,10 @@ spec:
           ports:
             - name: s3
               containerPort: 9000
+            {{- if $tlsReady }}
+            - name: s3-tls
+              containerPort: 19443
+            {{- end }}
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
@@ -164,6 +181,11 @@ spec:
             {{- if .Values.audit.enabled }}
             - name: audit-queue
               mountPath: /audit-queue
+            {{- end }}
+            {{- if $tlsReady }}
+            - name: tls
+              mountPath: /tls
+              readOnly: true
             {{- end }}
         {{- if .Values.audit.enabled }}
         # A container that is not running makes the pod NotReady, which takes
@@ -188,8 +210,21 @@ spec:
               mountPath: /app
               readOnly: true
         {{- end }}
-      {{- if .Values.audit.enabled }}
+      {{- if or .Values.audit.enabled $tlsReady }}
       volumes:
+      {{- end }}
+      {{- if $tlsReady }}
+        # The file names RustFS reads from a TLS directory. cert-manager
+        # renews the Secret in place and RustFS reloads it.
+        - name: tls
+          secret:
+            secretName: {{ .Release.Name }}-s3-tls
+            defaultMode: 0440
+            items:
+              - {key: tls.crt, path: rustfs_cert.pem}
+              - {key: tls.key, path: rustfs_key.pem}
+      {{- end }}
+      {{- if .Values.audit.enabled }}
         - name: audit-queue
           # Over its limit an emptyDir evicts the pod, so leave ample room
           # above queueLimit records.

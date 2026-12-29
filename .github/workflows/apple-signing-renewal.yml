@@ -1,0 +1,75 @@
+name: Apple Signing Renewal
+
+# Renews the Apple Distribution certificate and its provisioning profiles, and
+# replaces them in 1Password, 30 days before they expire. Runs weekly so that a
+# failure leaves several more attempts; notify-failure.yml reports it. Setup
+# and manual steps: infra/credential-rotation.md, "Apple signing renewal
+# credentials".
+
+on:
+  schedule:
+    - cron: "0 7 * * 1"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Renew now, even if the certificate is not about to expire. Refused within 7 days of the last new certificate
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - ".github/scripts/apple-signing-renew*.py"
+      - ".github/workflows/apple-signing-renewal.yml"
+  push:
+    branches: [main]
+    paths:
+      - ".github/scripts/apple-signing-renew*.py"
+      - ".github/workflows/apple-signing-renewal.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test the renewal script
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+      - run: python3 -I .github/scripts/apple-signing-renew.test.py
+
+  renew:
+    name: Renew if due
+    needs: test
+    if: >-
+      github.repository == 'tuist/tuist' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    # GitHub-hosted on purpose: this job holds an Admin App Store Connect key,
+    # and the hosts of our runner fleet also run customer and fork jobs.
+    runs-on: macos-latest
+    timeout-minutes: 20
+    environment: apple-signing-renewal
+    # Two renewals at once would mix their files in 1Password.
+    concurrency:
+      group: apple-signing-renewal
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
+        with:
+          version: 2.43.0
+      - name: Renew the certificate and profiles
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.RELEASE_OP_SERVICE_ACCOUNT_TOKEN }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          ASC_KEY=$(op read "op://tuist-apple-signing-renewal/App Store Connect Admin Key/AuthKey.p8")
+          ASC_KEY_ID=$(op read "op://tuist-apple-signing-renewal/App Store Connect Admin Key/key-id")
+          ASC_ISSUER_ID=$(op read "op://tuist-apple-signing-renewal/App Store Connect Admin Key/issuer-id")
+          export ASC_KEY ASC_KEY_ID ASC_ISSUER_ID
+          python3 -I .github/scripts/apple-signing-renew.py

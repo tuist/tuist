@@ -23,6 +23,7 @@ defmodule Tuist.OnceEvents.Projector do
   alias Once.Events.V1.TestSuiteStarted
   alias Tuist.BuildEntities
   alias Tuist.OnceEvents
+  alias Tuist.OnceEvents.DependencyInventory
   alias Tuist.OnceEvents.TestReportIngestor
 
   # Column limits of `once_target_instances` and `once_target_executions`.
@@ -119,9 +120,9 @@ defmodule Tuist.OnceEvents.Projector do
   # The client sends `RunHeartbeat` every few seconds while a run is alive.
   # Dropping it left `heartbeat_at` frozen at the last ingested event, so a
   # run doing slow work looked as stale as an abandoned one.
-  def project(%RunEvent{payload: {:run_heartbeat, _}} = ev, project_id, run_id) do
+  def project(%RunEvent{payload: {:run_heartbeat, _}}, project_id, run_id) do
     with %{} = run <- OnceEvents.get_run(project_id, run_id) do
-      OnceEvents.touch_heartbeat(run, from_epoch_ms(ev.epoch_ms) || DateTime.utc_now())
+      OnceEvents.touch_heartbeat(run)
     end
 
     :ok
@@ -185,12 +186,8 @@ defmodule Tuist.OnceEvents.Projector do
     :ok
   end
 
-  def project(%RunEvent{payload: {:system_sampled, %SystemSampled{} = sample}} = ev, project_id, run_id) do
-    with %{} = run <- OnceEvents.get_run(project_id, run_id) do
-      OnceEvents.ingest_system_sample(run, system_sample_attrs(sample, ev))
-    end
-
-    :ok
+  def project(%RunEvent{payload: {:system_sampled, %SystemSampled{}}} = ev, project_id, run_id) do
+    project_samples([ev], project_id, run_id)
   end
 
   def project(_other, _project_id, _run_id), do: :ok
@@ -224,30 +221,103 @@ defmodule Tuist.OnceEvents.Projector do
   def project(event, project_id, run_id, _account_id), do: project(event, project_id, run_id)
 
   @doc """
-  Project a batch's events in order. Consecutive cache events, one per blob
-  a remote build transfers and most of its events, share one run lookup and
-  one write instead of a transaction each.
+  Keep lifecycle boundaries in order, but collect interleaved details by table
+  so a batch doesn't pay a replica round trip for every action or transfer.
   """
   def project_all(events, project_id, run_id, account_id) do
     events
-    |> Enum.chunk_by(&cache_event?/1)
+    |> Enum.chunk_by(&lifecycle?/1)
+    |> Enum.flat_map(fn segment -> Enum.sort_by(segment, &detail_order/1) end)
+    |> Enum.chunk_by(&event_group/1)
     |> Enum.each(fn [first | _] = chunk ->
-      if cache_event?(first),
-        do: project_cache_events(chunk, project_id, run_id),
-        else: Enum.each(chunk, &project(&1, project_id, run_id, account_id))
+      case event_group(first) do
+        :actions -> project_actions(chunk, project_id, run_id)
+        :samples -> project_samples(chunk, project_id, run_id)
+        :cache -> project_cache_events(chunk, project_id, run_id)
+        :inventory -> DependencyInventory.ingest(project_id, run_id, chunk)
+        :other -> Enum.each(chunk, &project(&1, project_id, run_id, account_id))
+      end
     end)
+  end
+
+  defp lifecycle?(%RunEvent{payload: {kind, _}}), do: kind in [:run_started, :run_finalizing, :run_completed]
+  defp lifecycle?(_), do: false
+
+  # Stable sorting preserves first observations within each table and the
+  # relative order of all non-detail events, including inventory chunks.
+  defp detail_order(event) do
+    case event_group(event) do
+      :actions -> 1
+      :cache -> 2
+      :samples -> 3
+      _ -> 0
+    end
   end
 
   defp cache_event?(%RunEvent{payload: {kind, _}}), do: kind in [:cache_upload, :cache_download, :cache_store_reused]
   defp cache_event?(_event), do: false
 
-  defp project_cache_events(events, project_id, run_id) do
-    with %{} = run <- OnceEvents.get_run(project_id, run_id) do
-      OnceEvents.ingest_cache_events(run, Enum.map(events, &cache_event_attrs/1))
+  def inventory_event?(%RunEvent{payload: {kind, _}}),
+    do: kind in [:dependency_inventory_chunk, :dependency_inventory_completed]
+
+  def inventory_event?(_event), do: false
+
+  defp event_group(%RunEvent{payload: {:action_completed, %ActionCompleted{}}}), do: :actions
+  defp event_group(%RunEvent{payload: {:system_sampled, %SystemSampled{}}}), do: :samples
+
+  defp event_group(event) do
+    cond do
+      cache_event?(event) -> :cache
+      inventory_event?(event) -> :inventory
+      true -> :other
+    end
+  end
+
+  defp project_actions(events, project_id, run_id) do
+    with %{} = run <- OnceEvents.get_run(project_id, run_id),
+         [_ | _] = events <- pending_details(events, run) do
+      actions = Enum.map(events, fn %RunEvent{payload: {_, action}} = event -> action_attrs(action, event) end)
+      OnceEvents.ingest_actions(run, actions)
+    end
+  end
+
+  defp project_samples(events, project_id, run_id) do
+    with %{} = run <- OnceEvents.get_run(project_id, run_id),
+         [_ | _] = events <- pending_details(events, run) do
+      rows =
+        Enum.map(events, fn %RunEvent{payload: {_, sample}} = event ->
+          attrs = system_sample_attrs(sample, event)
+          if sample.at_epoch_ms > 0, do: attrs, else: with_replay_key(attrs, event, run)
+        end)
+
+      OnceEvents.ingest_system_samples(run, rows)
     end
 
     :ok
   end
+
+  # The frozen PostgreSQL totals already include the acknowledged prefix.
+  defp pending_details(events, run) do
+    Enum.reject(events, &(&1.seq > 0 and &1.seq <= run.acked_seq))
+  end
+
+  defp project_cache_events(events, project_id, run_id) do
+    with %{} = run <- OnceEvents.get_run(project_id, run_id),
+         [_ | _] = events <- pending_details(events, run) do
+      rows = Enum.map(events, fn event -> with_replay_key(cache_event_attrs(event), event, run) end)
+      OnceEvents.ingest_cache_events(run, rows)
+    end
+
+    :ok
+  end
+
+  # For unstamped events the observation time is server-generated and changes
+  # on every retry. The envelope sequence is stable within the run.
+  defp with_replay_key(attrs, %{epoch_ms: ms, seq: seq}, run) when ms <= 0 and seq > 0 do
+    Map.put(attrs, :id, OnceEvents.uuid_from_seed("#{run.id}:seq:#{seq}"))
+  end
+
+  defp with_replay_key(attrs, _, _), do: attrs
 
   defp cache_event_attrs(%RunEvent{payload: {:cache_upload, %CacheUpload{} = up}} = ev) do
     %{

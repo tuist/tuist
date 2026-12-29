@@ -109,4 +109,19 @@ defmodule Tuist.GitHub.RetryTest do
       assert delay_fn.(1) == 2000
     end
   end
+
+  describe "rate_limit_delay/1" do
+    test "prefers retry-after, then the exhausted limit's reset, then a minute" do
+      delay = fn headers -> Retry.rate_limit_delay(%Req.Response{status: 403, headers: headers}) end
+      now = System.os_time(:second)
+      reset = [to_string(now + 900)]
+
+      assert delay.(%{"retry-after" => ["17"], "x-ratelimit-remaining" => ["0"], "x-ratelimit-reset" => reset}) == 17
+      assert delay.(%{"x-ratelimit-remaining" => ["0"], "x-ratelimit-reset" => reset}) in 895..900
+      assert delay.(%{"x-ratelimit-remaining" => ["0"], "x-ratelimit-reset" => [to_string(now - 5)]}) == 1
+      # A secondary limit: the primary one's reset says nothing about it.
+      assert delay.(%{"x-ratelimit-remaining" => ["4000"], "x-ratelimit-reset" => reset}) == 60
+      assert delay.(%{}) == 60
+    end
+  end
 end

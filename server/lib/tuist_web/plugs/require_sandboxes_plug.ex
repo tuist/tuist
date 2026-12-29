@@ -15,7 +15,13 @@ defmodule TuistWeb.Plugs.RequireSandboxesPlug do
   @impl true
   def init(opts), do: opts
 
+  # `:simulators` admits the cloud simulator endpoints under
+  # `FeatureFlags.simulators_available?/1` instead.
   @impl true
+  def call(%{assigns: %{selected_account: account}} = conn, :simulators) do
+    if FeatureFlags.simulators_available?(account), do: conn, else: not_enabled(conn)
+  end
+
   def call(%{assigns: %{selected_account: account}} = conn, _opts) do
     if FeatureFlags.sandboxes_enabled?(account), do: conn, else: not_enabled(conn)
   end

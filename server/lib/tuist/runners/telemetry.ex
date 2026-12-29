@@ -33,6 +33,10 @@ defmodule Tuist.Runners.Telemetry do
   # the two answers call for opposite fixes. Emitted on the macOS fleet only,
   # where cache volumes exist.
   def event_name_dispatch_affinity, do: [:tuist, :runners, :dispatch, :affinity]
+
+  # The quiet-host decision for a committed macOS dispatch, or `deferred` for a
+  # poll that left its job to a quiet runner (`Tuist.Runners.QuietHosts`).
+  def event_name_dispatch_quiet_host, do: [:tuist, :runners, :dispatch, :quiet_host]
   def event_name_recovery, do: [:tuist, :runners, :recovery]
   def event_name_webhook, do: [:tuist, :runners, :webhook]
 
@@ -63,4 +67,8 @@ defmodule Tuist.Runners.Telemetry do
   # Jobs whose ClickHouse row is still non-terminal after the outbox
   # flush has had time to settle, while Postgres holds a terminal state.
   def event_name_replica_divergence, do: [:tuist, :runners, :replica, :divergence]
+
+  # Paused runner image rollouts plus promoted lines the post-promotion
+  # check found regressed and could not revert, per platform.
+  def event_name_image_rollout_attention, do: [:tuist, :runners, :image_rollout, :attention]
 end

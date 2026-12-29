@@ -96,6 +96,8 @@ defmodule Noora.Icon do
                         device_vision_pro_share
                         device_watch_share
                         external_link
+                        layout_sidebar_right_collapse
+                        layout_sidebar_right_expand
                         list_tree
                         logout
                         menu_3

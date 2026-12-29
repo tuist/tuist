@@ -7,15 +7,15 @@ defmodule TuistTestSupport.Fixtures.TestSelectionFixtures do
   """
   import Ecto.Query
 
-  alias Tuist.ClickHouseRepo
   alias Tuist.IngestRepo
   alias Tuist.Repo
   alias Tuist.TestImpactAnalysis.Baseline
   alias Tuist.TestImpactAnalysis.Decision
   alias Tuist.TestImpactAnalysis.Run
   alias Tuist.TestImpactAnalysis.Storage
-  alias Tuist.Tests.CoverageRun
+  alias Tuist.Tests.CoverageReport
   alias Tuist.Tests.TestCase
+  alias TuistTestSupport.Fixtures.CoverageFixtures
   alias TuistTestSupport.Fixtures.RunsFixtures
 
   @doc """
@@ -95,49 +95,54 @@ defmodule TuistTestSupport.Fixtures.TestSelectionFixtures do
         matched_path: Keyword.get(attrs, :matched_path, ""),
         matched_pattern: Keyword.get(attrs, :matched_pattern, ""),
         tracked_files: Keyword.get(attrs, :tracked_files, []),
+        paths: Keyword.get(attrs, :paths, []),
         rules_version: Keyword.get(attrs, :rules_version, "1"),
         rule_trace: Enum.map(rule_trace, &{&1.rule, &1.selected, &1.skipped, &1.verdict}),
         requested_count:
           Keyword.get(attrs, :requested_count, if(outcome == "fallback", do: 0, else: length(selected) + skipped_count)),
         selected_count: Keyword.get(attrs, :selected_count, if(outcome == "fallback", do: 0, else: length(selected))),
         skipped_count: if(outcome == "fallback", do: Keyword.get(attrs, :skipped_count, 0), else: skipped_count),
-        skipped_modules: skipped_modules
+        skipped_modules: skipped_modules,
+        policy: Keyword.get(attrs, :policy)
       })
 
-    {:ok, _} = IngestRepo.insert(run)
-
-    if decided?, do: store_decided(project_id, id, selected, skipped, hd(baseline_run_ids))
+    decision = if decided?, do: store_decided(run, selected, skipped), else: %{}
+    Repo.insert!(Storage.record(run, decision))
 
     {:ok, run} = Storage.get_run(project_id, id)
     run
   end
 
-  # The decided tests' names, the evidence of those with `:files` (as the
-  # baseline run `test_run_id` recorded it) and the stored decision.
-  defp store_decided(project_id, run_id, selected, skipped, test_run_id) do
-    names_fixture(project_id, selected ++ skipped)
+  # The decided tests' names and the evidence of those with `:files` (as the
+  # baseline run recorded it), then the decision: the selected tests over
+  # the universe the baseline runs' tests make. A selected count above what
+  # was stored, or a selected test outside the universe, stands for a
+  # decision that can't be read, and stores none.
+  defp store_decided(run, selected, skipped) do
+    names_fixture(run.project_id, selected ++ skipped)
 
     for test <- selected ++ skipped, files = Map.get(test, :files), files != nil do
-      evidence_fixture(project_id: project_id, test: test, files: files, test_run_id: test_run_id)
+      evidence_fixture(project_id: run.project_id, test: test, files: files, test_run_id: hd(run.baseline_run_ids))
     end
 
-    Decision.store(
-      project_id,
-      run_id,
-      Map.new(selected, fn test ->
-        {test.test_case_id, Map.merge(test, %{decision: :selected, matched_path: Map.get(test, :matched_path, "")})}
-      end)
-    )
+    universe = Decision.universe_ids(run.project_id, run.baseline_run_ids, run.requested_modules)
+    stored = Map.new(selected, &{&1.test_case_id, {&1.reason, Map.get(&1, :matched_path) || ""}})
+
+    with true <- run.selected_count == map_size(stored),
+         {:ok, decision} <- Decision.encode_stored(stored, universe) do
+      decision
+    else
+      _ -> %{}
+    end
   end
 
   # The baseline's runs of `scheme` at `baseline_sha`, or a new baseline run
   # holding the decided tests when it has none.
   defp baseline_run_ids(project_id, baseline_sha, scheme, tests) do
     existing =
-      ClickHouseRepo.all(
-        from(r in CoverageRun,
+      Repo.all(
+        from(r in CoverageReport,
           where: r.project_id == ^project_id and r.git_commit_sha == ^baseline_sha and r.scheme == ^scheme,
-          distinct: true,
           select: r.test_run_id
         )
       )
@@ -180,6 +185,8 @@ defmodule TuistTestSupport.Fixtures.TestSelectionFixtures do
       scheme: Keyword.get(attrs, :scheme, "App"),
       platform: Keyword.get(attrs, :platform, "ios"),
       test_run_ids: Keyword.get(attrs, :test_run_ids, []),
+      measured_files: Keyword.get(attrs, :measured_files),
+      evidence_collected: Keyword.get(attrs, :evidence_collected, false),
       ran_at: Keyword.get(attrs, :ran_at, now),
       expires_at: DateTime.add(now, 31, :day)
     })
@@ -189,7 +196,8 @@ defmodule TuistTestSupport.Fixtures.TestSelectionFixtures do
   Records the content-addressed evidence of `test` (a map with
   `test_case_id`, `module_name` and `suite_name`): a version over `files`
   (the paths it executed, `Tests/` ones its test code), created `at`, and a
-  passing confirmation by the run `test_run_id` at `commit_sha`.
+  passing confirmation by the run `test_run_id` at `commit_sha`, in the
+  evidence `scope` (0 unless given).
   """
   def evidence_fixture(attrs \\ []) do
     test = Keyword.fetch!(attrs, :test)
@@ -198,6 +206,7 @@ defmodule TuistTestSupport.Fixtures.TestSelectionFixtures do
 
     params = %{
       project_id: Keyword.fetch!(attrs, :project_id),
+      scope: Keyword.get(attrs, :scope, 0),
       test_case_id: test.test_case_id,
       module_name: test.module_name,
       suite_name: test.suite_name,
@@ -217,14 +226,14 @@ defmodule TuistTestSupport.Fixtures.TestSelectionFixtures do
           """
           INSERT INTO test_evidence_versions
             (project_id, scope, test_case_id, fileset_id, state_digest, module_name, suite_name, created_at, confirmed_at)
-          SELECT {project_id:Int64}, 0, toUUID({test_case_id:String}), {fileset_id:UInt64}, 0, {module_name:String},
+          SELECT {project_id:Int64}, {scope:UInt64}, toUUID({test_case_id:String}), {fileset_id:UInt64}, 0, {module_name:String},
             {suite_name:String}, {at:DateTime64(6)}, {at:DateTime64(6)}
           """,
           """
           INSERT INTO test_evidence_confirmations
             (project_id, scope, test_case_id, fileset_id, state_digest, commit_sha, status, test_run_id, epoch,
              test_line_set, suite_line_set, recorded_at)
-          SELECT {project_id:Int64}, 0, toUUID({test_case_id:String}), {fileset_id:UInt64}, 0, {commit_sha:String},
+          SELECT {project_id:Int64}, {scope:UInt64}, toUUID({test_case_id:String}), {fileset_id:UInt64}, 0, {commit_sha:String},
             'passed', toUUID({test_run_id:String}), toMonday({at:DateTime64(6)}), 0, 0, {at:DateTime64(6)}
           """
         ],
@@ -304,7 +313,7 @@ defmodule TuistTestSupport.Fixtures.TestSelectionFixtures do
       )
     end
 
-    IngestRepo.insert_all(CoverageRun, [
+    CoverageFixtures.coverage_reports([
       %{
         project_id: project_id,
         test_run_id: test_run.id,

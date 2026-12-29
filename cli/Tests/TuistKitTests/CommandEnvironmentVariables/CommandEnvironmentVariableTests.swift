@@ -1,6 +1,7 @@
 import ArgumentParser
 import Difference
 import Foundation
+import TestCoverageAttribution
 import Testing
 import TSCUtility
 import TuistEnvironment
@@ -19,6 +20,7 @@ import TuistVersionCommand
 @testable import TuistTestCommand
 @testable import TuistTesting
 
+@Suite(.coverageAttribution)
 struct CommandEnvironmentVariableTests {
     private var tuistVariables: [String: String] {
         get {
@@ -497,7 +499,7 @@ struct CommandEnvironmentVariableTests {
         setVariable(.testSkipConfigurations, value: "SkipConfig1,SkipConfig2")
         setVariable(.testGenerateOnly, value: "true")
         setVariable(.testBinaryCache, value: "false")
-        setVariable(.testSelectiveTesting, value: "false")
+        setVariable(.testSelectiveTesting, value: "0")
         setVariable(.testShardReference, value: "shard-ref")
         setVariable(.testShardPlanId, value: "shard-plan-id")
         setVariable(.testShardIndex, value: "2")
@@ -934,7 +936,7 @@ struct CommandEnvironmentVariableTests {
         let commandWithEnvVars = try OrganizationUpdateMemberCommand.parse([])
         #expect(commandWithEnvVars.organizationName == "MyOrganization")
         #expect(commandWithEnvVars.username == "username")
-        #expect(commandWithEnvVars.role == "admin")
+        #expect(commandWithEnvVars.role == .admin)
         #expect(commandWithEnvVars.path == "/path/to/member")
 
         let commandWithArgs = try OrganizationUpdateMemberCommand.parse([
@@ -945,7 +947,7 @@ struct CommandEnvironmentVariableTests {
         ])
         #expect(commandWithArgs.organizationName == "NewOrganization")
         #expect(commandWithArgs.username == "newusername")
-        #expect(commandWithArgs.role == "user")
+        #expect(commandWithArgs.role == .user)
         #expect(commandWithArgs.path == "/new/member/path")
     }
 

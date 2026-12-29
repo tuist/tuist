@@ -73,6 +73,14 @@ reset
 printf '9 head\n8 older\n' > "$work/runs.txt"
 check "deploys when a run's jobs cannot be read" true
 
+# Runs are read in parallel; one failed read among them still counts.
+reset
+printf '9 head\n8 a\n7 b\n6 c\n' > "$work/runs.txt"
+echo 2026-12-02T10:00:00Z > "$work/jobs-8.txt"
+echo 2026-12-02T11:00:00Z > "$work/jobs-6.txt"
+echo behind > "$work/compare-c.txt"
+check "deploys when one of several runs' jobs cannot be read" true
+
 reset
 check "deploys when runs cannot be listed" true
 

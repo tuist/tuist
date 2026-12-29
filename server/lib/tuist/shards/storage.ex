@@ -7,6 +7,7 @@ defmodule Tuist.Shards.Storage do
   alias Tuist.Environment
   alias Tuist.FeatureFlags
   alias Tuist.Runners.CacheGrant
+  alias Tuist.Shards.PrivateTLS
   alias Tuist.Storage
   alias Tuist.Storage.S3Target
 
@@ -177,17 +178,33 @@ defmodule Tuist.Shards.Storage do
   end
 
   @doc """
-  The S3 target for callers on the store's private network: a public store's
-  `private_endpoint` when it publishes one, otherwise its only endpoint. The
-  Actions cache and sandbox archive buckets are only reachable there, so their
-  existing objects stay readable while new placements still wait for
-  `private_network_ready`.
+  The S3 target for callers on the store's private network: its
+  `private_tls_endpoint` while `Tuist.Shards.PrivateTLS` finds it answering,
+  else a public store's `private_endpoint` when it publishes one, otherwise its
+  only endpoint. The Actions cache and sandbox archive buckets are only
+  reachable there, so their existing objects stay readable while new placements
+  still wait for `private_network_ready`.
   """
+  def in_cluster_target(id, %{"private_tls_endpoint" => endpoint} = config) when is_binary(endpoint) do
+    if PrivateTLS.healthy?(id),
+      do: tls_target(id, config),
+      else: in_cluster_target(id, Map.delete(config, "private_tls_endpoint"))
+  end
+
   def in_cluster_target(id, %{"access" => "public", "private_endpoint" => endpoint} = config) when is_binary(endpoint) do
     s3_target(id, Map.merge(config, %{"endpoint" => endpoint, "access" => "private"}))
   end
 
   def in_cluster_target(id, config), do: s3_target(id, config)
+
+  @doc """
+  The S3 target at a store's in-cluster TLS endpoint, `private_tls_endpoint`.
+  """
+  def tls_target(id, %{"private_tls_endpoint" => endpoint} = config) when is_binary(endpoint) do
+    s3_target(id, Map.merge(config, %{"endpoint" => endpoint, "access" => "private"}))
+  end
+
+  def tls_target(_id, _config), do: {:error, :shard_storage_unavailable}
 
   @doc """
   The S3 target a storage target configuration describes: its endpoint,

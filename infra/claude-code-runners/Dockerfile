@@ -1,7 +1,7 @@
 # Runs one Claude Code self-hosted environment's on-demand orchestrator. It
 # needs no KVM or cluster API access: its spawn-runner hook hands each work
 # order to Tuist, which boots the session's sandbox.
-FROM ubuntu:24.04
+FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
 # Keep with claudeCodeVersion in infra/sandbox-image/cmd/sbx-worker/claude_code.go.
 ARG CLAUDE_CODE_VERSION=2.1.311
 ARG CLAUDE_CODE_SHA256=86dc1fcc69498159eaf15f446613e847010f9036bfbbdffd4c49350be8489ada

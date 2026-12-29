@@ -41,7 +41,7 @@ To see how one command used the cache, open it from **Invocations**. The invocat
 
 ## Remote execution {#remote-execution}
 
-Tuist can also run your Bazel actions on its Linux executors, so cache misses run remotely instead of on the local machine or CI runner. Remote execution is available for enabled accounts; [email us](mailto:contact@tuist.dev) or [book a call](https://cal.tuist.dev/team/tuist/tuist) to enable it for yours. Then pass `--remote-execution` to setup:
+Tuist can also run your Bazel actions on its Linux executors, so cache misses run remotely instead of on the local machine or CI runner. Every account can use it; pass `--remote-execution` to setup:
 
 ```bash
 tuist bazel setup --remote-execution
@@ -52,6 +52,98 @@ Setup then points Bazel at Tuist's executor in `.bazelrc.tuist`, next to the rem
 Setup also sets `--jobs` to twice the number of remote actions your account can run at once, so each one has the next action waiting. Without that, Bazel runs as many actions in parallel as the machine has cores, and a 2-core CI runner keeps only two remote actions in flight.
 
 To use a different value, pass `--jobs` on the command line, or set it in `.bazelrc` after the `try-import` line. Bazel uses the last value it reads, so a `--jobs` before that line is replaced by the generated one.
+
+### Toolchains {#remote-execution-toolchains}
+
+Remote actions run on Linux x86_64 executors with Ubuntu 24.04, GCC and Clang in `/usr/bin`, CMake and Python 3. They have no JDK and no Rust toolchain. Actions can reach public HTTPS. A build works remotely when every tool an action runs either exists on the executor at the same path or comes from Bazel itself. Toolchains that Bazel downloads (hermetic toolchains) are the reliable choice: they don't depend on what is installed on the executor or on your machine, so a build gives the same outputs on a laptop, on CI and on Tuist's executors, and their cache entries are shared between all three.
+
+The most common failure is a toolchain detected on the machine that runs Bazel. Bazel then sends commands that point at paths such as `/Library/Java/...`, `/opt/homebrew/...` or `~/.cargo/bin/rustc`, and the action fails remotely with "No such file or directory". The **Logs** and **Command** cards of the failed action show the path.
+
+#### Run Bazel from Linux, or declare the execution platform {#remote-execution-platform}
+
+Bazel picks toolchains for the execution platform, which by default is the machine running Bazel. From a Linux x86_64 machine, such as a Tuist Linux runner, that already matches the executors. From macOS or an arm64 machine, declare a Linux x86_64 platform and register it:
+
+```starlark
+# BUILD.bazel at the workspace root
+platform(
+    name = "tuist_linux_x86_64",
+    constraint_values = [
+        "@platforms//os:linux",
+        "@platforms//cpu:x86_64",
+    ],
+)
+```
+
+```bash
+# .bazelrc
+build --extra_execution_platforms=//:tuist_linux_x86_64
+```
+
+Don't set `exec_properties` on this platform. Setup passes the executor's properties, including its image, with `--remote_default_exec_properties`, and Bazel uses those only for platforms that set none.
+
+#### C and C++ {#remote-execution-cc}
+
+Bazel's auto-configured C++ toolchain uses the compiler it finds on the machine running Bazel. On a Linux x86_64 machine with GCC in `/usr/bin` that works remotely too, but a different compiler version locally and remotely gives different outputs, so cache hits drop. A hermetic LLVM toolchain fixes both:
+
+```starlark
+# MODULE.bazel
+bazel_dep(name = "toolchains_llvm", version = "1.14.0")
+
+llvm = use_extension("@toolchains_llvm//toolchain/extensions:llvm.bzl", "llvm")
+llvm.toolchain(llvm_version = "19.1.7")
+use_repo(llvm, "llvm_toolchain")
+
+register_toolchains("@llvm_toolchain//:all")
+```
+
+#### Rust {#remote-execution-rust}
+
+The executors have no `rustc`. `rules_rust` downloads the Rust toolchain for each execution platform it registers, so pin a version and register its toolchains:
+
+```starlark
+# MODULE.bazel
+bazel_dep(name = "rules_rust", version = "0.76.1")
+
+rust = use_extension("@rules_rust//rust:extensions.bzl", "rust")
+rust.toolchain(
+    edition = "2021",
+    versions = ["1.90.0"],
+)
+use_repo(rust, "rust_toolchains")
+
+register_toolchains("@rust_toolchains//:all")
+```
+
+Rust compilations of large crates can need more than the default executor's memory. If an action fails with an out-of-memory error, give that target a larger executor; see [Executor sizes](#executor-sizes).
+
+#### Java and Kotlin {#remote-execution-java}
+
+The executors have no JDK. By default Bazel compiles and runs Java with the JDK installed on the machine running Bazel (`local_jdk`), which doesn't exist remotely. Use one of the JDKs Bazel downloads instead:
+
+```bash
+# .bazelrc
+build --java_language_version=21
+build --java_runtime_version=remotejdk_21
+build --tool_java_language_version=21
+build --tool_java_runtime_version=remotejdk_21
+```
+
+#### Check a build before turning it on for everyone {#remote-execution-check}
+
+Run one full build with remote execution, then the same build again. The first build shows whether every action can run remotely; a failed action's page shows the command and the missing path. The second build should be almost entirely cache hits. Many misses on the second build mean something in the actions' inputs or environment changes between builds, such as a tool found on the machine running Bazel or an environment variable passed through `--action_env`.
+
+### Limits and billing {#limits-and-billing}
+
+An account's limits cap the vCPUs and memory its remote actions hold at once:
+
+| Plan | vCPUs | Memory |
+| --- | --- | --- |
+| Air | 8 | 16 GB |
+| Pro and Enterprise | 16 to start, growing to 64 | 32 GB to start, growing to 128 GB |
+
+On Pro and Enterprise, the limits grow on their own when actions wait on them for more than a few seconds, at most once an hour, so a growing team does not have to ask. If your builds keep queueing at 64 vCPUs, [contact us](mailto:contact@tuist.dev) with your account handle and how many actions your builds run at once.
+
+Remote execution time is billed like Linux runner time, by the executor's size, and shares the same free monthly minutes. Once an Air account has used them, its remote actions fail until the next month or an upgrade; run setup without `--remote-execution` to build locally in the meantime.
 
 ### Executor sizes {#executor-sizes}
 
@@ -72,7 +164,7 @@ build --remote_default_exec_properties=tuist-memory-gb=8
 
 For one target, use `exec_properties = {"tuist-memory-gb": "8"}` in its Bazel rule instead. Only `2`, `4`, `8` and `16` are supported. `2` runs twice as many actions at once within the same limits, but large compiler and linker steps can run out of memory in it; set those targets back to `4` or more. Larger actions consume proportionately more of the account's allocated vCPU and memory limits, reducing how many can run simultaneously. A shape must fit both limits. The generated `--jobs` uses the default shape; override it if needed when requesting larger shapes.
 
-Executors currently use Tuist's Linux amd64 image. Arbitrary container images, other execution operating systems and architectures, persistent action workers and bring-your-own executors are not configurable through setup. Rerun setup to obtain the current image and endpoint.
+Executors currently use Tuist's Linux amd64 image. Arbitrary container images, other execution operating systems and architectures, persistent action workers and bring-your-own executors are not configurable through setup. Rerun setup to obtain the current image and endpoint. When the executor's build environment changes, remote actions fail with a message asking you to rerun `tuist bazel setup --remote-execution`; CI that runs setup on each job picks up the new image automatically.
 
 ### Running actions and usage {#running-actions-and-usage}
 

@@ -14,8 +14,8 @@ final class ShortcutInbox: ObservableObject {
     import AppIntents
 
     struct StartConversationIntent: AppIntent {
-        static let title: LocalizedStringResource = "Start Conversation"
-        static let description = IntentDescription("Opens a new conversation, ready to type.")
+        static let title: LocalizedStringResource = "Start Thread"
+        static let description = IntentDescription("Opens a new thread, ready to type.")
         static let openAppWhenRun = true
 
         @MainActor func perform() async throws -> some IntentResult {
@@ -25,9 +25,9 @@ final class ShortcutInbox: ObservableObject {
     }
 
     struct DictateConversationIntent: AppIntent {
-        static let title: LocalizedStringResource = "Dictate Conversation"
+        static let title: LocalizedStringResource = "Dictate Thread"
         static let description = IntentDescription(
-            "Opens a new conversation and starts dictation on this device. Nothing is sent until you tap Start."
+            "Opens a new thread and starts dictation on this device. Nothing is sent until you tap Send."
         )
         static let openAppWhenRun = true
 
@@ -41,14 +41,25 @@ final class ShortcutInbox: ObservableObject {
         static var appShortcuts: [AppShortcut] {
             AppShortcut(
                 intent: StartConversationIntent(),
-                phrases: ["Start a conversation in \(.applicationName)"],
-                shortTitle: "Start Conversation",
+                phrases: [
+                    "Start a thread in \(.applicationName)",
+                    "New thread in \(.applicationName)",
+                    "Start a new \(.applicationName) thread",
+                    "Ask \(.applicationName)",
+                    "Start a conversation in \(.applicationName)",
+                ],
+                shortTitle: "Start Thread",
                 systemImageName: "square.and.pencil"
             )
             AppShortcut(
                 intent: DictateConversationIntent(),
-                phrases: ["Dictate a conversation in \(.applicationName)"],
-                shortTitle: "Dictate Conversation",
+                phrases: [
+                    "Dictate a thread in \(.applicationName)",
+                    "Dictate to \(.applicationName)",
+                    "Start a \(.applicationName) thread by voice",
+                    "Dictate a conversation in \(.applicationName)",
+                ],
+                shortTitle: "Dictate Thread",
                 systemImageName: "mic"
             )
         }

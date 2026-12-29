@@ -1,52 +1,38 @@
-## This file is a PO Template file.
-##
-## "msgid"s here are often extracted from source code.
-## Add new messages manually only if they're dynamic
-## messages that can't be statically extracted.
-##
-## Run "mix gettext.extract" to bring this file up to
-## date. Leave "msgstr"s empty as changing them here has no
-## effect: edit them in PO (.po) files instead.
+#  This file is a PO Template file.
 #
+#  "msgid"s here are often extracted from source code.
+#  Add new messages manually only if they're dynamic
+#  messages that can't be statically extracted.
+#
+#  Run "mix gettext.extract" to bring this file up to
+#  date. Leave "msgstr"s empty as changing them here has no
+#  effect: edit them in PO (.po) files instead.
 msgid ""
-msgstr "Language: pt\nMIME-Version: 1.0\nContent-Type: text/plain; charset=UTF-8\nContent-Transfer-Encoding: 8bit\nPlural-Forms: nplurals=2; plural=(n != 1);\n"
+msgstr ""
+"Language: pt\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
-#: lib/tuist_web/live/integrations_live.html.heex:198
-#: lib/tuist_web/live/integrations_live.html.heex:366
-#: lib/tuist_web/live/integrations_live.html.heex:858
+#: lib/tuist_web/live/integrations_live.html.heex:487 lib/tuist_web/live/integrations_live.html.heex:655 lib/tuist_web/live/integrations_live.html.heex:1147
 #, elixir-autogen, elixir-format
 msgid "Add new project connection"
 msgstr "Adicionar nova conexão de projeto"
 
-#: lib/tuist_web/components/amp_integration.ex:228
-#: lib/tuist_web/components/amp_integration.ex:269
-#: lib/tuist_web/components/amp_workspaces.ex:214
-#: lib/tuist_web/components/claude_integration.ex:596
-#: lib/tuist_web/live/integrations_live.html.heex:269
-#: lib/tuist_web/live/integrations_live.html.heex:462
-#: lib/tuist_web/live/integrations_live.html.heex:794
-#: lib/tuist_web/live/integrations_live.html.heex:924
+#: lib/tuist_web/components/amp_integration.ex:267 lib/tuist_web/components/amp_integration.ex:308 lib/tuist_web/components/amp_workspaces.ex:217 lib/tuist_web/components/claude_integration.ex:647 lib/tuist_web/components/devin_integration.ex:232 lib/tuist_web/components/devin_integration.ex:265 lib/tuist_web/components/gemini_integration.ex:460 lib/tuist_web/live/integrations_live.html.heex:193 lib/tuist_web/live/integrations_live.html.heex:308 lib/tuist_web/live/integrations_live.html.heex:377 lib/tuist_web/live/integrations_live.html.heex:558 lib/tuist_web/live/integrations_live.html.heex:751 lib/tuist_web/live/integrations_live.html.heex:1083 lib/tuist_web/live/integrations_live.html.heex:1213
 #, elixir-autogen, elixir-format
 msgid "Cancel"
 msgstr "Cancelar"
 
-#: lib/tuist_web/live/integrations_live.html.heex:221
-#: lib/tuist_web/live/integrations_live.html.heex:423
-#: lib/tuist_web/live/integrations_live.html.heex:882
+#: lib/tuist_web/live/integrations_live.html.heex:510 lib/tuist_web/live/integrations_live.html.heex:712 lib/tuist_web/live/integrations_live.html.heex:1171
 #, elixir-autogen, elixir-format
 msgid "Choose Tuist project"
 msgstr "Escolher projeto Tuist"
 
-#: lib/tuist_web/live/integrations_live.html.heex:248
-#: lib/tuist_web/live/integrations_live.html.heex:444
-#: lib/tuist_web/live/integrations_live.html.heex:906
+#: lib/tuist_web/live/integrations_live.html.heex:537 lib/tuist_web/live/integrations_live.html.heex:733 lib/tuist_web/live/integrations_live.html.heex:1195
 #, elixir-autogen, elixir-format
 msgid "Choose a repository"
 msgstr "Escolher um repositório"
 
-#: lib/tuist_web/live/integrations_live.html.heex:191
-#: lib/tuist_web/live/integrations_live.html.heex:353
-#: lib/tuist_web/live/integrations_live.html.heex:845
+#: lib/tuist_web/live/integrations_live.html.heex:480 lib/tuist_web/live/integrations_live.html.heex:642 lib/tuist_web/live/integrations_live.html.heex:1134
 #, elixir-autogen, elixir-format
 msgid "Choose repository to connect to"
 msgstr "Escolher repositório para conectar"
@@ -54,21 +40,19 @@ msgstr "Escolher repositório para conectar"
 #: lib/tuist_web/live/integrations_live.html.heex:16
 #, elixir-autogen, elixir-format
 msgid "Connect any of your GitHub repositories to a project"
-msgstr "Conecte qualquer um dos seus repositórios GitHub a um projeto"
+msgstr "Conectar qualquer um dos seus repositórios do GitHub a um projeto"
 
-#: lib/tuist_web/live/integrations_live.ex:890
+#: lib/tuist_web/live/integrations_live.ex:971
 #, elixir-autogen, elixir-format
 msgid "Connected %{time_ago}"
 msgstr "Conectado %{time_ago}"
 
-#: lib/tuist_web/live/integrations_live.ex:892
+#: lib/tuist_web/live/integrations_live.ex:973
 #, elixir-autogen, elixir-format
 msgid "Connected %{time_ago} by %{name}"
 msgstr "Conectado %{time_ago} por %{name}"
 
-#: lib/tuist_web/live/integrations_live.html.heex:276
-#: lib/tuist_web/live/integrations_live.html.heex:469
-#: lib/tuist_web/live/integrations_live.html.heex:931
+#: lib/tuist_web/live/integrations_live.html.heex:565 lib/tuist_web/live/integrations_live.html.heex:758 lib/tuist_web/live/integrations_live.html.heex:1220
 #, elixir-autogen, elixir-format
 msgid "Create Connection"
 msgstr "Criar conexão"
@@ -78,60 +62,52 @@ msgstr "Criar conexão"
 msgid "GitHub"
 msgstr "GitHub"
 
-#: lib/tuist_web/live/integrations_live.html.heex:159
+#: lib/tuist_web/live/integrations_live.html.heex:426
 #, elixir-autogen, elixir-format
 msgid "Install GitHub App"
 msgstr "Instalar aplicativo do GitHub"
 
-#: lib/tuist_web/live/integrations_live.ex:92
+#: lib/tuist_web/live/integrations_live.ex:97
 #, elixir-autogen, elixir-format
 msgid "Integrations"
 msgstr "Integrações"
 
-#: lib/tuist_web/live/integrations_live.ex:746
-#: lib/tuist_web/live/integrations_live.html.heex:964
+#: lib/tuist_web/live/integrations_live.ex:827 lib/tuist_web/live/integrations_live.html.heex:1253
 #, elixir-autogen, elixir-format
 msgid "Manage"
 msgstr "Gerenciar"
 
-#: lib/tuist_web/live/integrations_live.html.heex:174
-#: lib/tuist_web/live/integrations_live.html.heex:342
-#: lib/tuist_web/live/integrations_live.html.heex:834
+#: lib/tuist_web/live/integrations_live.html.heex:441 lib/tuist_web/live/integrations_live.html.heex:631 lib/tuist_web/live/integrations_live.html.heex:1123
 #, elixir-autogen, elixir-format
 msgid "Manage integration"
 msgstr "Gerenciar integração"
 
-#: lib/tuist_web/live/integrations_live.ex:749
-#: lib/tuist_web/live/integrations_live.html.heex:967
+#: lib/tuist_web/live/integrations_live.ex:830 lib/tuist_web/live/integrations_live.html.heex:1256
 #, elixir-autogen, elixir-format
 msgid "Remove connection"
 msgstr "Remover conexão"
 
-#: lib/tuist_web/live/integrations_live.ex:31
-#: lib/tuist_web/live/integrations_live.ex:540
+#: lib/tuist_web/live/integrations_live.ex:31 lib/tuist_web/live/integrations_live.ex:545 lib/tuist_web/live/integrations_live.ex:1457
 #, elixir-autogen, elixir-format
 msgid "You are not authorized to perform this action."
 msgstr "Você não está autorizado a realizar esta ação."
 
-#: lib/tuist_web/live/integrations_live.html.heex:186
+#: lib/tuist_web/live/integrations_live.html.heex:475
 #, elixir-autogen, elixir-format
 msgid "Your access to repositories depends on your GitHub and Tuist integration setup."
-msgstr "O seu acesso aos repositórios depende da configuração da integração com o GitHub e o Tuist."
+msgstr "Seu acesso aos repositórios depende da configuração da sua integração com GitHub e Tuist."
 
-#: lib/tuist_web/live/integrations_live.ex:552
-#: lib/tuist_web/live/integrations_live.ex:950
-#: lib/tuist_web/live/integrations_live.ex:971
+#: lib/tuist_web/live/integrations_live.ex:557 lib/tuist_web/live/integrations_live.ex:1031 lib/tuist_web/live/integrations_live.ex:1052
 #, elixir-autogen, elixir-format
 msgid "Invalid URL"
 msgstr "URL inválida"
 
-#: lib/tuist_web/live/integrations_live.ex:986
+#: lib/tuist_web/live/integrations_live.ex:1067
 #, elixir-autogen, elixir-format
 msgid "Invalid organization"
 msgstr "Organização inválida"
 
-#: lib/tuist_web/live/integrations_live.html.heex:50
-#: lib/tuist_web/live/integrations_live.html.heex:101
+#: lib/tuist_web/live/integrations_live.html.heex:50 lib/tuist_web/live/integrations_live.html.heex:101
 #, elixir-autogen, elixir-format
 msgid "Server URL"
 msgstr "URL do servidor"
@@ -141,188 +117,165 @@ msgstr "URL do servidor"
 msgid "Enterprise server"
 msgstr "Servidor Enterprise"
 
-#: lib/tuist_web/controllers/github_app_manifest_controller.ex:212
+#: lib/tuist_web/controllers/github_app_manifest_controller.ex:213
 #, elixir-autogen, elixir-format
 msgid "Continue"
 msgstr "Continuar"
 
-#: lib/tuist_web/controllers/github_app_manifest_controller.ex:211
+#: lib/tuist_web/controllers/github_app_manifest_controller.ex:212
 #, elixir-autogen, elixir-format
 msgid "Redirecting to GitHub Enterprise Server"
-msgstr "A redirecionar para o GitHub Enterprise Server"
+msgstr "Redirecionando para o GitHub Enterprise Server"
 
-#: lib/tuist_web/controllers/github_app_manifest_controller.ex:209
+#: lib/tuist_web/controllers/github_app_manifest_controller.ex:210
 #, elixir-autogen, elixir-format
 msgid "Redirecting to GitHub Enterprise Server to register the Tuist app…"
-msgstr "A redirecionar para o GitHub Enterprise Server para registar a aplicação Tuist…"
+msgstr "Redirecionando para o GitHub Enterprise Server para registrar o app Tuist…"
 
-#: lib/tuist_web/live/integrations_live.ex:937
+#: lib/tuist_web/live/integrations_live.ex:1018
 #, elixir-autogen, elixir-format
 msgid "Required"
 msgstr "Obrigatório"
 
-#: lib/tuist_web/live/integrations_live.ex:926
-#: lib/tuist_web/live/integrations_live.ex:958
+#: lib/tuist_web/live/integrations_live.ex:1007 lib/tuist_web/live/integrations_live.ex:1039
 #, elixir-autogen, elixir-format
 msgid "Use a GitHub Enterprise Server URL"
-msgstr "Use um URL do GitHub Enterprise Server"
+msgstr "Usar um URL do GitHub Enterprise Server"
 
-#: lib/tuist_web/live/integrations_live.html.heex:136
+#: lib/tuist_web/live/integrations_live.html.heex:403
 #, elixir-autogen, elixir-format
 msgid "No github.com App is configured"
-msgstr "Nenhum aplicativo github.com está configurado"
+msgstr "Nenhum app do github.com está configurado"
 
-#: lib/tuist_web/live/integrations_live.html.heex:146
+#: lib/tuist_web/live/integrations_live.html.heex:413
 #, elixir-autogen, elixir-format
 msgid "Read the setup guide"
 msgstr "Leia o guia de configuração"
 
-#: lib/tuist_web/live/integrations_live.html.heex:138
+#: lib/tuist_web/live/integrations_live.html.heex:405
 #, elixir-autogen, elixir-format
 msgid "This Tuist server needs its own GitHub App on github.com before it can install one. Register the App, then set TUIST_GITHUB_APP_NAME, TUIST_GITHUB_APP_CLIENT_ID, TUIST_GITHUB_APP_CLIENT_SECRET, and TUIST_GITHUB_APP_PRIVATE_KEY_BASE64 and restart the server."
-msgstr "Este servidor Tuist precisa de seu próprio aplicativo GitHub no github.com antes de poder instalar um. Registre o aplicativo e defina TUIST_GITHUB_APP_NAME, TUIST_GITHUB_APP_CLIENT_ID, TUIST_GITHUB_APP_CLIENT_SECRET e TUIST_GITHUB_APP_PRIVATE_KEY_BASE64 e reinicie o servidor."
+msgstr "Este servidor Tuist precisa do seu próprio app do GitHub no github.com antes de poder instalar um. Registre o app, depois defina TUIST_GITHUB_APP_NAME, TUIST_GITHUB_APP_CLIENT_ID, TUIST_GITHUB_APP_CLIENT_SECRET e TUIST_GITHUB_APP_PRIVATE_KEY_BASE64 e reinicie o servidor."
 
-#: lib/tuist_web/live/integrations_live.ex:1025
+#: lib/tuist_web/live/integrations_live.ex:1106
 #, elixir-autogen, elixir-format
 msgid "Buildkite"
 msgstr "Buildkite"
 
-#: lib/tuist_web/live/integrations_live.html.heex:713
-#: lib/tuist_web/live/integrations_live.html.heex:778
+#: lib/tuist_web/live/integrations_live.html.heex:1002 lib/tuist_web/live/integrations_live.html.heex:1067
 #, elixir-autogen, elixir-format
 msgid "Cluster agent token"
 msgstr "Token do agente do cluster"
 
-#: lib/tuist_web/components/amp_integration.ex:124
-#: lib/tuist_web/components/amp_integration.ex:235
-#: lib/tuist_web/components/amp_workspaces.ex:221
-#: lib/tuist_web/components/claude_integration.ex:350
-#: lib/tuist_web/components/claude_integration.ex:603
-#: lib/tuist_web/live/integrations_live.html.heex:526
-#: lib/tuist_web/live/integrations_live.html.heex:578
-#: lib/tuist_web/live/integrations_live.html.heex:749
-#: lib/tuist_web/live/integrations_live.html.heex:802
-#: lib/tuist_web/live/integrations_live.html.heex:1021
-#: lib/tuist_web/live/integrations_live.html.heex:1069
+#: lib/tuist_web/components/amp_integration.ex:143 lib/tuist_web/components/amp_integration.ex:274 lib/tuist_web/components/amp_workspaces.ex:224 lib/tuist_web/components/claude_integration.ex:373 lib/tuist_web/components/claude_integration.ex:654 lib/tuist_web/components/devin_integration.ex:144 lib/tuist_web/components/devin_integration.ex:239 lib/tuist_web/components/gemini_integration.ex:270 lib/tuist_web/components/gemini_integration.ex:467 lib/tuist_web/live/integrations_live.html.heex:815 lib/tuist_web/live/integrations_live.html.heex:867 lib/tuist_web/live/integrations_live.html.heex:1038 lib/tuist_web/live/integrations_live.html.heex:1091 lib/tuist_web/live/integrations_live.html.heex:1310 lib/tuist_web/live/integrations_live.html.heex:1358
 #, elixir-autogen, elixir-format
 msgid "Connect"
 msgstr "Conectar"
 
-#: lib/tuist_web/live/integrations_live.html.heex:737
+#: lib/tuist_web/live/integrations_live.html.heex:1026
 #, elixir-autogen, elixir-format
 msgid "Connect Buildkite"
 msgstr "Conectar ao Buildkite"
 
-#: lib/tuist_web/live/integrations_live.html.heex:739
+#: lib/tuist_web/live/integrations_live.html.heex:1028
 #, elixir-autogen, elixir-format
 msgid "Create an agent token under your cluster's Agent Tokens in Buildkite. Jobs are picked up from self-hosted queues named after your runner profiles."
-msgstr "Crie um token de agente em Agent Tokens do seu cluster no Buildkite. Os jobs são obtidos de filas self-hosted com o mesmo nome dos seus perfis de runner."
+msgstr "Crie um token de agente em Agent Tokens do seu cluster no Buildkite. Os jobs são coletados de filas auto-hospedadas nomeadas de acordo com seus perfis de runner."
 
-#: lib/tuist_web/components/amp_integration.ex:116
-#: lib/tuist_web/components/amp_integration.ex:244
-#: lib/tuist_web/components/amp_integration.ex:276
-#: lib/tuist_web/components/amp_workspaces.ex:133
-#: lib/tuist_web/live/integrations_live.html.heex:504
-#: lib/tuist_web/live/integrations_live.html.heex:678
-#: lib/tuist_web/live/integrations_live.html.heex:997
+#: lib/tuist_web/components/amp_integration.ex:135 lib/tuist_web/components/amp_integration.ex:283 lib/tuist_web/components/amp_integration.ex:315 lib/tuist_web/components/amp_workspaces.ex:136 lib/tuist_web/components/devin_integration.ex:135 lib/tuist_web/components/devin_integration.ex:272 lib/tuist_web/components/gemini_integration.ex:316 lib/tuist_web/live/integrations_live.html.heex:793 lib/tuist_web/live/integrations_live.html.heex:967 lib/tuist_web/live/integrations_live.html.heex:1286
 #, elixir-autogen, elixir-format
 msgid "Disconnect"
 msgstr "Desconectar"
 
-#: lib/tuist_web/live/integrations_live.html.heex:767
+#: lib/tuist_web/live/integrations_live.html.heex:1056
 #, elixir-autogen, elixir-format
 msgid "Organization slug"
 msgstr "Slug da organização"
 
-#: lib/tuist_web/live/integrations_live.ex:1027
+#: lib/tuist_web/live/integrations_live.ex:1108
 #, elixir-autogen, elixir-format
 msgid "Run Buildkite jobs on Tuist runners. Tuist watches the self-hosted queues in your cluster and runs what it finds there."
-msgstr "Execute jobs do Buildkite nos runners da Tuist. A Tuist monitora as filas self-hosted no seu cluster e executa o que encontrar lá."
+msgstr "Execute jobs do Buildkite em runners do Tuist. O Tuist monitora as filas auto-hospedadas no seu cluster e executa o que encontrar nelas."
 
-#: lib/tuist_web/components/amp_integration.ex:219
-#: lib/tuist_web/live/integrations_live.html.heex:781
+#: lib/tuist_web/components/amp_integration.ex:258 lib/tuist_web/components/devin_integration.ex:227 lib/tuist_web/live/integrations_live.html.heex:1070
 #, elixir-autogen, elixir-format
 msgid "Stored encrypted and never shown again."
 msgstr "Armazenado de forma criptografada e nunca mais exibido."
 
-#: lib/tuist_web/live/integrations_live.html.heex:703
+#: lib/tuist_web/live/integrations_live.html.heex:992
 #, elixir-autogen, elixir-format
 msgid "Organization"
 msgstr "Organização"
 
-#: lib/tuist_web/live/integrations_live.ex:483
+#: lib/tuist_web/live/integrations_live.ex:488
 #, elixir-autogen, elixir-format
 msgid "Buildkite connection saved."
 msgstr "Conexão com o Buildkite salva."
 
-#: lib/tuist_web/components/amp_integration.ex:164
-#: lib/tuist_web/live/integrations_live.html.heex:656
-#: lib/tuist_web/live/integrations_live.html.heex:722
+#: lib/tuist_web/components/amp_integration.ex:183 lib/tuist_web/live/integrations_live.html.heex:945 lib/tuist_web/live/integrations_live.html.heex:1011
 #, elixir-autogen, elixir-format
 msgid "Save changes"
 msgstr "Salvar alterações"
 
-#: lib/tuist_web/live/integrations_live.html.heex:514
+#: lib/tuist_web/live/integrations_live.html.heex:803
 #, elixir-autogen, elixir-format
 msgid "Connect GitLab CI"
-msgstr "Conectar GitLab CI"
+msgstr "Conectar ao GitLab CI"
 
-#: lib/tuist_web/live/integrations_live.html.heex:611
+#: lib/tuist_web/live/integrations_live.html.heex:900
 #, elixir-autogen, elixir-format
 msgid "Disconnecting: waiting for GitLab to settle queued assignments."
-msgstr "Desconectando: aguardando o GitLab processar as atribuições na fila."
+msgstr "Desconectando: aguardando o GitLab processar as atribuições enfileiradas."
 
-#: lib/tuist_web/live/integrations_live.html.heex:494
+#: lib/tuist_web/live/integrations_live.html.heex:783
 #, elixir-autogen, elixir-format
 msgid "GitLab CI"
 msgstr "GitLab CI"
 
-#: lib/tuist_web/live/integrations_live.html.heex:544
-#: lib/tuist_web/live/integrations_live.html.heex:623
+#: lib/tuist_web/live/integrations_live.html.heex:833 lib/tuist_web/live/integrations_live.html.heex:912
 #, elixir-autogen, elixir-format
 msgid "GitLab URL"
 msgstr "URL do GitLab"
 
-#: lib/tuist_web/live/integrations_live.html.heex:554
-#: lib/tuist_web/live/integrations_live.html.heex:633
+#: lib/tuist_web/live/integrations_live.html.heex:843 lib/tuist_web/live/integrations_live.html.heex:922
 #, elixir-autogen, elixir-format
 msgid "Runner authentication token"
 msgstr "Token de autenticação do runner"
 
-#: lib/tuist_web/live/integrations_live.ex:263
+#: lib/tuist_web/live/integrations_live.ex:268
 #, elixir-autogen, elixir-format
 msgid "Check the GitLab URL and runner authentication token."
 msgstr "Verifique a URL do GitLab e o token de autenticação do runner."
 
-#: lib/tuist_web/live/integrations_live.html.heex:516
+#: lib/tuist_web/live/integrations_live.html.heex:805
 #, elixir-autogen, elixir-format
 msgid "Create a GitLab runner with your Tuist profile tags, disable untagged jobs, and paste its token here. Select the machine in your pipeline with tags such as [tuist-macos]."
-msgstr "Crie um runner do GitLab com as tags do seu perfil Tuist, desabilite jobs sem tag e cole o token aqui. Selecione a máquina no seu pipeline com tags como [tuist-macos]."
+msgstr "Crie um runner do GitLab com as tags do seu perfil Tuist, desative jobs sem tags e cole o token dele aqui. Selecione a máquina no seu pipeline com tags como [tuist-macos]."
 
-#: lib/tuist_web/live/integrations_live.html.heex:495
+#: lib/tuist_web/live/integrations_live.html.heex:784
 #, elixir-autogen, elixir-format
 msgid "Run GitLab CI jobs on Tuist runners. Choose a machine for each job using pipeline tags."
-msgstr "Execute jobs do GitLab CI nos runners da Tuist. Escolha uma máquina para cada job usando tags de pipeline."
+msgstr "Execute jobs do GitLab CI nos runners do Tuist. Escolha uma máquina para cada job usando tags do pipeline."
 
-#: lib/tuist_web/live/integrations_live.ex:655
+#: lib/tuist_web/live/integrations_live.ex:736
 #, elixir-autogen, elixir-format
 msgid "The selected repository is not accessible to this account's GitHub App installation."
-msgstr "O repositório selecionado não está acessível à instalação do GitHub App desta conta."
+msgstr "O repositório selecionado não está acessível para a instalação do GitHub App desta conta."
 
-#: lib/tuist_web/live/integrations_live.ex:648
+#: lib/tuist_web/live/integrations_live.ex:729
 #, elixir-autogen, elixir-format
 msgid "The project connection could not be created."
 msgstr "Não foi possível criar a conexão do projeto."
 
-#: lib/tuist_web/live/integrations_live.ex:549
+#: lib/tuist_web/live/integrations_live.ex:554
 #, elixir-autogen, elixir-format
 msgid "GitHub API URL updated."
 msgstr "URL da API do GitHub atualizada."
 
-#: lib/tuist_web/live/integrations_live.ex:556
+#: lib/tuist_web/live/integrations_live.ex:561 lib/tuist_web/live/integrations_live.ex:1481
 #, elixir-autogen, elixir-format
 msgid "GitHub Enterprise integration not found."
-msgstr "Integração com GitHub Enterprise não encontrada."
+msgstr "Integração com o GitHub Enterprise não encontrada."
 
 #: lib/tuist_web/live/integrations_live.html.heex:122
 #, elixir-autogen, elixir-format
@@ -332,10 +285,9 @@ msgstr "Salvar URL da API"
 #: lib/tuist_web/live/integrations_live.html.heex:54
 #, elixir-autogen, elixir-format
 msgid "The GitHub URL your browser can access."
-msgstr "A URL do GitHub que seu navegador pode acessar."
+msgstr "A URL do GitHub que o seu navegador pode acessar."
 
-#: lib/tuist_web/live/integrations_live.html.heex:63
-#: lib/tuist_web/live/integrations_live.html.heex:109
+#: lib/tuist_web/live/integrations_live.html.heex:63 lib/tuist_web/live/integrations_live.html.heex:109
 #, elixir-autogen, elixir-format
 msgid "API URL"
 msgstr "URL da API"
@@ -345,644 +297,1002 @@ msgstr "URL da API"
 msgid "GitHub Enterprise Server"
 msgstr "GitHub Enterprise Server"
 
-#: lib/tuist_web/live/integrations_live.html.heex:66
-#: lib/tuist_web/live/integrations_live.html.heex:112
+#: lib/tuist_web/live/integrations_live.html.heex:66 lib/tuist_web/live/integrations_live.html.heex:112
 #, elixir-autogen, elixir-format
 msgid "The REST API base URL Tuist servers can access, including /api/v3. Leave empty to use the Server URL followed by /api/v3."
-msgstr "A URL base da API REST que os servidores Tuist podem acessar, incluindo /api/v3. Deixe em branco para usar a URL do servidor seguida por /api/v3."
+msgstr "A URL base da API REST que os servidores Tuist podem acessar, incluindo /api/v3. Deixe em branco para usar a URL do servidor seguida de /api/v3."
 
-#: lib/tuist_web/live/integrations_live.ex:232
+#: lib/tuist_web/live/integrations_live.ex:237
 #, elixir-autogen, elixir-format
 msgid "Could not connect this Origin repository. Check the installation's access and choose an unconnected project."
 msgstr "Não foi possível conectar este repositório Origin. Verifique o acesso da instalação e escolha um projeto não conectado."
 
-#: lib/tuist_web/live/integrations_live.html.heex:317
+#: lib/tuist_web/live/integrations_live.html.heex:606
 #, elixir-autogen, elixir-format
 msgid "Origin app not configured"
 msgstr "Aplicativo Origin não configurado"
 
-#: lib/tuist_web/live/integrations_live.html.heex:319
+#: lib/tuist_web/live/integrations_live.html.heex:608
 #, elixir-autogen, elixir-format
 msgid "Register an Origin app, then configure TUIST_ORIGIN_APP_ID and TUIST_ORIGIN_APP_PRIVATE_KEY on this Tuist server to enable installation."
 msgstr "Registre um aplicativo Origin e configure TUIST_ORIGIN_APP_ID e TUIST_ORIGIN_APP_PRIVATE_KEY neste servidor Tuist para habilitar a instalação."
 
-#: lib/tuist_web/live/integrations_live.html.heex:355
+#: lib/tuist_web/live/integrations_live.html.heex:644
 #, elixir-autogen, elixir-format
 msgid "Choose a native Origin repository available to your connected account. GitHub mirrors use the GitHub integration."
-msgstr "Escolha um repositório Origin nativo disponível para sua conta conectada. Espelhos GitHub usam a integração GitHub."
+msgstr "Escolha um repositório nativo Origin disponível para a sua conta conectada. Espelhos do GitHub usam a integração do GitHub."
 
-#: lib/tuist_web/live/integrations_live.ex:778
+#: lib/tuist_web/live/integrations_live.ex:859
 #, elixir-autogen, elixir-format
 msgid "Could not load Origin repositories"
-msgstr "Não foi possível carregar repositórios Origin"
+msgstr "Não foi possível carregar os repositórios Origin"
 
-#: lib/tuist_web/live/integrations_live.ex:771
+#: lib/tuist_web/live/integrations_live.ex:852
 #, elixir-autogen, elixir-format
 msgid "Loading repositories..."
 msgstr "Carregando repositórios..."
 
-#: lib/tuist_web/live/integrations_live.html.heex:389
+#: lib/tuist_web/live/integrations_live.html.heex:678
 #, elixir-autogen, elixir-format
 msgid "Manage the integration to grant access to a native repository, then retry loading repositories."
 msgstr "Gerencie a integração para conceder acesso a um repositório nativo e tente carregar os repositórios novamente."
 
-#: lib/tuist_web/live/integrations_live.html.heex:387
+#: lib/tuist_web/live/integrations_live.html.heex:676
 #, elixir-autogen, elixir-format
 msgid "No native Origin repositories available"
-msgstr "Nenhum repositório nativo do Origin disponível"
+msgstr "Nenhum repositório nativo Origin disponível"
 
-#: lib/tuist_web/live/integrations_live.ex:843
+#: lib/tuist_web/live/integrations_live.ex:924
 #, elixir-autogen, elixir-format
 msgid "Origin account"
-msgstr "Conta do Origin"
+msgstr "Conta de origem"
 
-#: lib/tuist_web/live/integrations_live.ex:788
-#: lib/tuist_web/live/integrations_live.html.heex:397
-#: lib/tuist_web/live/integrations_live.html.heex:871
+#: lib/tuist_web/live/integrations_live.ex:869 lib/tuist_web/live/integrations_live.html.heex:686 lib/tuist_web/live/integrations_live.html.heex:1160
 #, elixir-autogen, elixir-format
 msgid "Retry"
 msgstr "Tentar novamente"
 
-#: lib/tuist_web/live/integrations_live.ex:780
+#: lib/tuist_web/live/integrations_live.ex:861
 #, elixir-autogen, elixir-format
 msgid "Try again or manage the integration to check its repository access."
-msgstr "Tente novamente ou gerencie a integração para verificar o acesso aos repositórios."
+msgstr "Tente novamente ou gerencie a integração para verificar o acesso ao repositório."
 
-#: lib/tuist_web/live/integrations_live.html.heex:305
+#: lib/tuist_web/live/integrations_live.html.heex:594
 #, elixir-autogen, elixir-format
 msgid "Connect any of your Origin repositories to a project"
-msgstr "Conecte qualquer um dos seus repositórios do Origin a um projeto"
+msgstr "Conecte qualquer um dos seus repositórios de origem a um projeto"
 
-#: lib/tuist_web/live/integrations_live.html.heex:332
+#: lib/tuist_web/live/integrations_live.html.heex:621
 #, elixir-autogen, elixir-format
 msgid "Install Origin App"
-msgstr "Instalar o aplicativo do Origin"
+msgstr "Instalar o app Origin"
 
-#: lib/tuist_web/live/integrations_live.html.heex:565
-#: lib/tuist_web/live/integrations_live.html.heex:642
+#: lib/tuist_web/live/integrations_live.html.heex:854 lib/tuist_web/live/integrations_live.html.heex:931
 #, elixir-autogen, elixir-format
 msgid "API access token"
 msgstr "Token de acesso à API"
 
-#: lib/tuist_web/live/integrations_live.html.heex:567
-#: lib/tuist_web/live/integrations_live.html.heex:644
-#, elixir-autogen, elixir-format
-msgid "Lets merge request pipelines save cache volumes. Needs the read_api scope."
-msgstr "Permite que os pipelines de merge request salvem volumes de cache. Requer o escopo read_api."
-
-#: lib/tuist_web/components/amp_integration.ex:173
+#: lib/tuist_web/components/amp_integration.ex:212
 #, elixir-autogen, elixir-format
 msgid "Connect Amp"
 msgstr "Conectar Amp"
 
-#: lib/tuist_web/components/amp_integration.ex:202
+#: lib/tuist_web/components/amp_integration.ex:241
 #, elixir-autogen, elixir-format
 msgid "Copy the provider token and paste it below. Tuist will run the provider for this account."
 msgstr "Copie o token do provedor e cole-o abaixo. O Tuist executará o provedor para esta conta."
 
-#: lib/tuist_web/components/amp_integration.ex:51
+#: lib/tuist_web/components/amp_integration.ex:52
 #, elixir-autogen, elixir-format
 msgid "Could not save the connection. Check your provider token, account permissions, and whether this provider is already connected to another account."
 msgstr "Não foi possível salvar a conexão. Verifique o token do provedor, as permissões da conta e se este provedor já está conectado a outra conta."
 
-#: lib/tuist_web/components/amp_integration.ex:196
+#: lib/tuist_web/components/amp_integration.ex:235
 #, elixir-autogen, elixir-format
 msgid "In Amp, open Workspace Settings → Orbs and add an Orb provider."
 msgstr "No Amp, abra Configurações do Workspace → Orbs e adicione um provedor de Orb."
 
-#: lib/tuist_web/components/amp_integration.ex:156
-#: lib/tuist_web/components/amp_integration.ex:213
+#: lib/tuist_web/components/amp_integration.ex:175 lib/tuist_web/components/amp_integration.ex:252
 #, elixir-autogen, elixir-format
 msgid "Orb provider token"
 msgstr "Token do provedor de Orb"
 
-#: lib/tuist_web/components/amp_integration.ex:72
+#: lib/tuist_web/components/amp_integration.ex:85
 #, elixir-autogen, elixir-format
 msgid "You no longer have permission to disconnect this integration."
 msgstr "Você não tem mais permissão para desconectar esta integração."
 
-#: lib/tuist_web/components/amp_integration.ex:109
+#: lib/tuist_web/components/amp_integration.ex:128
 #, elixir-autogen, elixir-format
 msgid "Run your Amp workspace’s Orbs on Tuist sandboxes."
-msgstr "Execute os Orbs do seu workspace do Amp em sandboxes do Tuist."
+msgstr "Execute os Orbs do seu workspace Amp nas sandboxes do Tuist."
 
-#: lib/tuist_web/components/amp_integration.ex:144
+#: lib/tuist_web/components/amp_integration.ex:163
 #, elixir-autogen, elixir-format
 msgid "Tuist could not prepare or stop the provider. Retrying automatically."
-msgstr "O Tuist não conseguiu preparar ou parar o provedor. Tentando novamente automaticamente."
+msgstr "O Tuist não pôde preparar ou parar o provedor. Tentando novamente automaticamente."
 
-#: lib/tuist_web/components/amp_integration.ex:246
+#: lib/tuist_web/components/amp_integration.ex:285
 #, elixir-autogen, elixir-format
 msgid "This stops new work and pauses this integration’s running Orbs. Saved disks remain until you delete them. The token stored in Tuist will be removed."
-msgstr "Isso impede novos trabalhos e pausa os Orbs em execução desta integração. Os discos salvos permanecem até que você os exclua. O token armazenado no Tuist será removido."
+msgstr "Isso interrompe novos trabalhos e pausa os Orbs em execução desta integração. Os discos salvos permanecem até que você os exclua. O token armazenado no Tuist será removido."
 
-#: lib/tuist_web/live/integrations_live.html.heex:1060
-#: lib/tuist_web/live/integrations_live.html.heex:1176
+#: lib/tuist_web/live/integrations_live.html.heex:1349 lib/tuist_web/live/integrations_live.html.heex:1465
 #, elixir-autogen, elixir-format
 msgid "API token"
-msgstr "Token de API"
+msgstr "Token da API"
 
-#: lib/tuist_web/live/integrations_live.ex:1090
-#: lib/tuist_web/live/integrations_live.ex:1103
-#: lib/tuist_web/live/integrations_live.html.heex:1111
+#: lib/tuist_web/live/integrations_live.ex:1171 lib/tuist_web/live/integrations_live.ex:1184 lib/tuist_web/live/integrations_live.html.heex:1400
 #, elixir-autogen, elixir-format
 msgid "Add pool"
 msgstr "Adicionar pool"
 
-#: lib/tuist_web/live/integrations_live.html.heex:983
+#: lib/tuist_web/live/integrations_live.html.heex:1272
 #, elixir-autogen, elixir-format
 msgid "Bitrise"
 msgstr "Bitrise"
 
-#: lib/tuist_web/live/integrations_live.html.heex:1009
+#: lib/tuist_web/live/integrations_live.html.heex:1298
 #, elixir-autogen, elixir-format
 msgid "Connect Bitrise"
 msgstr "Conectar Bitrise"
 
-#: lib/tuist_web/live/integrations_live.ex:1167
+#: lib/tuist_web/live/integrations_live.ex:1248
 #, elixir-autogen, elixir-format
 msgid "Pool token"
 msgstr "Token do pool"
 
-#: lib/tuist_web/live/integrations_live.html.heex:1101
+#: lib/tuist_web/live/integrations_live.html.heex:1390
 #, elixir-autogen, elixir-format
 msgid "Runner pools"
 msgstr "Pools de runners"
 
-#: lib/tuist_web/live/integrations_live.ex:1135
+#: lib/tuist_web/live/integrations_live.ex:1216
 #, elixir-autogen, elixir-format
 msgid "Stack ID"
-msgstr "ID da pilha"
+msgstr "ID da stack"
 
-#: lib/tuist_web/live/integrations_live.html.heex:1102
+#: lib/tuist_web/live/integrations_live.html.heex:1391
 #, elixir-autogen, elixir-format
 msgid "A build runs on Tuist when its workflow selects the pool's stack under Stacks & Machines in Bitrise."
-msgstr "Uma compilação é executada no Tuist quando o fluxo de trabalho seleciona a pilha do pool em Stacks & Machines no Bitrise."
+msgstr "Uma build é executada no Tuist quando seu workflow seleciona a stack do pool em Stacks & Machines no Bitrise."
 
-#: lib/tuist_web/live/integrations_live.ex:329
+#: lib/tuist_web/live/integrations_live.ex:334
 #, elixir-autogen, elixir-format
 msgid "Bitrise API token updated."
 msgstr "Token da API do Bitrise atualizado."
 
-#: lib/tuist_web/live/integrations_live.ex:1226
+#: lib/tuist_web/live/integrations_live.ex:1307
 #, elixir-autogen, elixir-format
 msgid "Bitrise rejected this API token."
-msgstr "O Bitrise rejeitou este token da API."
+msgstr "O Bitrise rejeitou este token de API."
 
-#: lib/tuist_web/live/integrations_live.ex:1169
+#: lib/tuist_web/live/integrations_live.ex:1250
 #, elixir-autogen, elixir-format
 msgid "Bitrise shows a pool's token once, when you create the pool. If you didn't save it, create the pool again."
-msgstr "O Bitrise exibe o token de um pool apenas uma vez, quando você cria o pool. Se não o salvou, crie o pool novamente."
+msgstr "O Bitrise mostra o token de um pool apenas uma vez, quando você cria o pool. Se não o salvou, crie o pool novamente."
 
-#: lib/tuist_web/live/integrations_live.ex:375
+#: lib/tuist_web/live/integrations_live.ex:380
 #, elixir-autogen, elixir-format
 msgid "Choose a runner pool and paste its pool token."
-msgstr "Escolha um pool de executores e cole o token do pool."
+msgstr "Escolha um pool de runners e cole o token do pool."
 
-#: lib/tuist_web/live/integrations_live.ex:370
+#: lib/tuist_web/live/integrations_live.ex:375
 #, elixir-autogen, elixir-format
 msgid "Choose one of your Tuist profiles."
 msgstr "Escolha um dos seus perfis do Tuist."
 
-#: lib/tuist_web/live/integrations_live.html.heex:988
+#: lib/tuist_web/live/integrations_live.html.heex:1277
 #, elixir-autogen, elixir-format
 msgid "Connected to %{workspace}. Pair each runner pool with a Tuist profile to run its builds on Tuist runners."
-msgstr "Conectado a %{workspace}. Associe cada pool de executores a um perfil do Tuist para executar suas compilações nos executores do Tuist."
+msgstr "Conectado a %{workspace}. Associe cada pool de runners a um perfil do Tuist para executar suas compilações nos runners do Tuist."
 
-#: lib/tuist_web/live/integrations_live.html.heex:1011
+#: lib/tuist_web/live/integrations_live.html.heex:1300
 #, elixir-autogen, elixir-format
 msgid "In Bitrise, open Workspace settings, then Security, and create a workspace API token with the Viewer role and Tester/QA access to Bitrise CI. Tuist only uses it to read your builds."
-msgstr "No Bitrise, abra as configurações do Workspace, depois Segurança, e crie um token de API do workspace com a função Viewer e acesso Tester/QA ao Bitrise CI. O Tuist usa-o apenas para ler suas builds."
+msgstr "No Bitrise, abra as configurações do Workspace, depois Security, e crie um token de API do workspace com a função Viewer e acesso Tester/QA ao Bitrise CI. O Tuist o usa apenas para ler suas compilações."
 
-#: lib/tuist_web/live/integrations_live.html.heex:1155
+#: lib/tuist_web/live/integrations_live.html.heex:1444
 #, elixir-autogen, elixir-format
 msgid "Loading runner pools from Bitrise…"
 msgstr "Carregando pools de runners do Bitrise…"
 
-#: lib/tuist_web/live/integrations_live.ex:1050
+#: lib/tuist_web/live/integrations_live.ex:1131
 #, elixir-autogen, elixir-format
 msgid "Reload pools"
 msgstr "Recarregar pools"
 
-#: lib/tuist_web/live/integrations_live.html.heex:984
+#: lib/tuist_web/live/integrations_live.html.heex:1273
 #, elixir-autogen, elixir-format
 msgid "Run builds of your self-hosted Bitrise runner pools on Tuist runners. Your workflows stay on Bitrise; only the machines change."
-msgstr "Execute builds dos seus pools de runners Bitrise auto-hospedados nos runners do Tuist. Seus workflows permanecem no Bitrise; apenas as máquinas mudam."
+msgstr "Execute compilações dos seus pools de runners auto-hospedados do Bitrise nos runners do Tuist. Seus workflows permanecem no Bitrise; apenas as máquinas mudam."
 
-#: lib/tuist_web/live/integrations_live.ex:1120
-#: lib/tuist_web/live/integrations_live.ex:1124
+#: lib/tuist_web/live/integrations_live.ex:1201 lib/tuist_web/live/integrations_live.ex:1205
 #, elixir-autogen, elixir-format
 msgid "Runner pool"
 msgstr "Pool de runners"
 
-#: lib/tuist_web/live/integrations_live.ex:1229
+#: lib/tuist_web/live/integrations_live.ex:1310
 #, elixir-autogen, elixir-format
 msgid "This API token can't see any Bitrise workspace."
-msgstr "Este token de API não pode ver nenhum workspace do Bitrise."
+msgstr "Este token de API não consegue ver nenhum workspace do Bitrise."
 
-#: lib/tuist_web/live/integrations_live.ex:1233
+#: lib/tuist_web/live/integrations_live.ex:1314
 #, elixir-autogen, elixir-format
 msgid "This API token can't see the connected workspace. Disconnect first to switch workspaces."
-msgstr "Este token de API não pode ver o workspace conectado. Desconecte primeiro para trocar de workspace."
+msgstr "Este token de API não consegue ver o workspace conectado. Desconecte primeiro para alternar workspaces."
 
-#: lib/tuist_web/live/integrations_live.html.heex:1041
+#: lib/tuist_web/live/integrations_live.html.heex:1330
 #, elixir-autogen, elixir-format
 msgid "This token can see several workspaces. Choose the one whose runner pools Tuist should serve."
 msgstr "Este token pode ver vários workspaces. Escolha aquele cujos pools de runners o Tuist deve servir."
 
-#: lib/tuist_web/live/integrations_live.ex:1043
+#: lib/tuist_web/live/integrations_live.ex:1124
 #, elixir-autogen, elixir-format
 msgid "This workspace has no self-hosted runner pools yet. Create one in Bitrise under Workspace settings, then Infrastructure."
-msgstr "Este workspace ainda não tem pools de runners self-hosted. Crie um no Bitrise em Configurações do Workspace e depois Infraestrutura."
+msgstr "Este workspace ainda não tem pools de runners auto-hospedados. Crie um no Bitrise em Configurações do workspace e depois em Infraestrutura."
 
-#: lib/tuist_web/live/integrations_live.ex:1137
+#: lib/tuist_web/live/integrations_live.ex:1218
 #, elixir-autogen, elixir-format
 msgid "Tuist couldn't load your runner pools from Bitrise. Enter the pool's stack ID, which starts with agent-pool-."
-msgstr "O Tuist não conseguiu carregar seus pools de runners do Bitrise. Insira o stack ID do pool, que começa com agent-pool-."
+msgstr "O Tuist não conseguiu carregar os seus pools de runners do Bitrise. Insira o ID da stack do pool, que começa com agent-pool-."
 
-#: lib/tuist_web/live/integrations_live.ex:1239
+#: lib/tuist_web/live/integrations_live.ex:1320
 #, elixir-autogen, elixir-format
 msgid "Tuist couldn't reach Bitrise. Try again in a moment."
-msgstr "O Tuist não conseguiu acessar o Bitrise. Tente novamente em alguns instantes."
+msgstr "O Tuist não conseguiu contatar o Bitrise. Tente novamente em um momento."
 
-#: lib/tuist_web/live/integrations_live.ex:1148
-#: lib/tuist_web/live/integrations_live.ex:1156
+#: lib/tuist_web/live/integrations_live.ex:1229 lib/tuist_web/live/integrations_live.ex:1237
 #, elixir-autogen, elixir-format
 msgid "Tuist profile"
 msgstr "Perfil do Tuist"
 
-#: lib/tuist_web/live/integrations_live.html.heex:1039
+#: lib/tuist_web/live/integrations_live.html.heex:1328
 #, elixir-autogen, elixir-format
 msgid "Workspace"
 msgstr "Workspace"
 
-#: lib/tuist_web/live/integrations_live.html.heex:1178
+#: lib/tuist_web/live/integrations_live.html.heex:1467
 #, elixir-autogen, elixir-format
 msgid "Paste a new token to replace the stored one. It must belong to the same workspace."
 msgstr "Cole um novo token para substituir o armazenado. Ele deve pertencer ao mesmo workspace."
 
-#: lib/tuist_web/live/integrations_live.html.heex:1191
+#: lib/tuist_web/live/integrations_live.html.heex:1480
 #, elixir-autogen, elixir-format
 msgid "Update token"
 msgstr "Atualizar token"
 
-#: lib/tuist_web/live/integrations_live.ex:1150
+#: lib/tuist_web/live/integrations_live.ex:1231
 #, elixir-autogen, elixir-format
 msgid "The machine this pool's builds run on."
-msgstr "A máquina na qual as builds deste pool são executadas."
+msgstr "A máquina onde as builds deste pool são executadas."
 
-#: lib/tuist_web/live/integrations_live.ex:1078
+#: lib/tuist_web/live/integrations_live.ex:1159
 #, elixir-autogen, elixir-format
 msgid "Add a runner pool"
-msgstr "Adicionar um pool de executores"
+msgstr "Adicionar um pool de runners"
 
-#: lib/tuist_web/live/integrations_live.ex:1062
-#: lib/tuist_web/live/integrations_live.html.heex:1160
+#: lib/tuist_web/live/integrations_live.ex:1143 lib/tuist_web/live/integrations_live.html.heex:1449
 #, elixir-autogen, elixir-format
 msgid "No runner pools are paired yet."
-msgstr "Ainda não há pools de executores pareados."
+msgstr "Nenhum pool de runners está associado ainda."
 
-#: lib/tuist_web/live/integrations_live.ex:1080
+#: lib/tuist_web/live/integrations_live.ex:1161
 #, elixir-autogen, elixir-format
 msgid "Pair a Bitrise runner pool with the Tuist profile its builds should run on."
-msgstr "Pareie um pool de executores do Bitrise com o perfil do Tuist no qual as compilações devem ser executadas."
+msgstr "Associe um pool de runners do Bitrise ao perfil do Tuist em que suas compilações devem ser executadas."
 
-#: lib/tuist_web/live/integrations_live.html.heex:1145
+#: lib/tuist_web/live/integrations_live.html.heex:1434
 #, elixir-autogen, elixir-format
 msgid "Remove pool"
 msgstr "Remover pool"
 
-#: lib/tuist_web/live/integrations_live.ex:142
+#: lib/tuist_web/live/integrations_live.ex:147
 #, elixir-autogen, elixir-format
 msgid "Could not connect the Entire repository."
-msgstr "Não foi possível conectar o repositório Entire."
+msgstr "Não foi possível conectar o repositório do Entire."
 
-#: lib/tuist_web/live/integrations_live.html.heex:869
+#: lib/tuist_web/live/integrations_live.html.heex:1158
 #, elixir-autogen, elixir-format
 msgid "Could not load Entire repositories."
-msgstr "Não foi possível carregar os repositórios Entire."
+msgstr "Não foi possível carregar os repositórios do Entire."
 
-#: lib/tuist_web/live/integrations_live.html.heex:828
+#: lib/tuist_web/live/integrations_live.html.heex:1117
 #, elixir-autogen, elixir-format
 msgid "Install Entire plugin"
-msgstr "Instalar o plugin Entire"
+msgstr "Instalar plugin do Entire"
 
-#: lib/tuist_web/live/integrations_live.html.heex:818
+#: lib/tuist_web/live/integrations_live.html.heex:1107
 #, elixir-autogen, elixir-format
 msgid "Keep build, test, bundle, and preview insights up to date on your Trails."
-msgstr "Mantenha as análises de compilação, teste, pacote e pré-visualização atualizadas nos seus Trails."
+msgstr "Mantenha os insights de compilação, testes, bundle e previews atualizados em seus Trails."
 
-#: lib/tuist_web/live/integrations_live.html.heex:866
+#: lib/tuist_web/live/integrations_live.html.heex:1155
 #, elixir-autogen, elixir-format
 msgid "Loading Entire repositories…"
-msgstr "Carregando repositórios Entire…"
+msgstr "Carregando repositórios do Entire…"
 
-#: lib/tuist_web/live/integrations_live.html.heex:847
+#: lib/tuist_web/live/integrations_live.html.heex:1136
 #, elixir-autogen, elixir-format
 msgid "Your access to repositories depends on your Entire and Tuist integration setup."
-msgstr "Seu acesso aos repositórios depende da configuração do Entire e da integração com o Tuist."
+msgstr "Seu acesso aos repositórios depende da configuração da sua integração entre Entire e Tuist."
 
-#: lib/tuist_web/components/amp_workspaces.ex:143
+#: lib/tuist_web/components/amp_workspaces.ex:146
 #, elixir-autogen, elixir-format
 msgid "Connect an Amp workspace"
-msgstr "Conectar um workspace Amp"
+msgstr "Conectar um workspace do Amp"
 
-#: lib/tuist_web/components/amp_workspaces.ex:104
+#: lib/tuist_web/components/amp_workspaces.ex:107
 #, elixir-autogen, elixir-format
 msgid "Connect workspace"
 msgstr "Conectar workspace"
 
-#: lib/tuist_web/components/amp_workspaces.ex:126
+#: lib/tuist_web/components/amp_workspaces.ex:129
 #, elixir-autogen, elixir-format
 msgid "Connected %{time}"
-msgstr "Conectado %{time}"
+msgstr "Conectado há %{time}"
 
-#: lib/tuist_web/components/amp_workspaces.ex:174
+#: lib/tuist_web/components/amp_workspaces.ex:177
 #, elixir-autogen, elixir-format
 msgid "Copy command"
 msgstr "Copiar comando"
 
-#: lib/tuist_web/components/amp_workspaces.ex:59
+#: lib/tuist_web/components/amp_workspaces.ex:62
 #, elixir-autogen, elixir-format
 msgid "This Amp workspace is already connected."
-msgstr "Este workspace Amp já está conectado."
+msgstr "Este workspace do Amp já está conectado."
 
-#: lib/tuist_web/components/amp_workspaces.ex:118
+#: lib/tuist_web/components/amp_workspaces.ex:121
 #, elixir-autogen, elixir-format
 msgid "Workspace %{id}"
 msgstr "Workspace %{id}"
 
-#: lib/tuist_web/live/integrations_live.html.heex:1201
+#: lib/tuist_web/live/integrations_live.html.heex:1490
 #, elixir-autogen, elixir-format
 msgid "Connect your Amp workspaces to Tuist."
 msgstr "Conecte seus workspaces do Amp ao Tuist."
 
-#: lib/tuist_web/components/amp_workspaces.ex:95
+#: lib/tuist_web/components/amp_workspaces.ex:98
 #, elixir-autogen, elixir-format
 msgid "Let Orbs in your Amp workspaces sign in to Tuist without a stored token. They get CI access, including cache uploads, to every project in this account."
-msgstr "Permita que os Orbs nos seus workspaces do Amp façam login no Tuist sem um token armazenado. Eles terão acesso à CI, incluindo uploads de cache, para todos os projetos desta conta."
+msgstr "Permita que Orbs em seus workspaces do Amp façam login no Tuist sem um token armazenado. Eles obtêm acesso ao CI, incluindo uploads de cache, para todos os projetos desta conta."
 
-#: lib/tuist_web/components/amp_integration.ex:107
+#: lib/tuist_web/components/amp_integration.ex:126
 #, elixir-autogen, elixir-format
 msgid "Orb provider"
 msgstr "Provedor de Orb"
 
-#: lib/tuist_web/components/amp_workspaces.ex:93
+#: lib/tuist_web/components/amp_workspaces.ex:96
 #, elixir-autogen, elixir-format
 msgid "Workspace sign-in"
 msgstr "Login do workspace"
 
-#: lib/tuist_web/components/amp_workspaces.ex:62
+#: lib/tuist_web/components/amp_workspaces.ex:65
 #, elixir-autogen, elixir-format
 msgid "Enter the workspace ID, a UUID such as 123e4567-e89b-12d3-a456-426614174000."
 msgstr "Insira o ID do workspace, um UUID como 123e4567-e89b-12d3-a456-426614174000."
 
-#: lib/tuist_web/components/amp_workspaces.ex:191
-#: lib/tuist_web/components/claude_integration.ex:500
+#: lib/tuist_web/components/amp_workspaces.ex:194 lib/tuist_web/components/claude_integration.ex:551
 #, elixir-autogen, elixir-format
 msgid "Workspace ID"
 msgstr "ID do workspace"
 
-#: lib/tuist_web/components/amp_workspaces.ex:124
+#: lib/tuist_web/components/amp_workspaces.ex:127
 #, elixir-autogen, elixir-format
 msgid "All projects"
 msgstr "Todos os projetos"
 
-#: lib/tuist_web/components/amp_workspaces.ex:65
+#: lib/tuist_web/components/amp_workspaces.ex:68
 #, elixir-autogen, elixir-format
 msgid "Enter the project ID as a UUID, or leave it empty for the whole workspace."
-msgstr "Insira o ID do projeto como um UUID ou deixe em branco para todo o workspace."
+msgstr "Insira o ID do projeto como um UUID ou deixe-o vazio para todo o workspace."
 
-#: lib/tuist_web/components/amp_workspaces.ex:160
+#: lib/tuist_web/components/amp_workspaces.ex:163
 #, elixir-autogen, elixir-format
 msgid "In a thread of the workspace that runs in an Orb, print its workspace and project IDs:"
-msgstr "Em um thread do workspace executado em um Orb, imprima os IDs do workspace e do projeto:"
+msgstr "Em uma thread do workspace que é executada em um Orb, imprima seus IDs de workspace e projeto:"
 
-#: lib/tuist_web/components/amp_workspaces.ex:203
+#: lib/tuist_web/components/amp_workspaces.ex:206
 #, elixir-autogen, elixir-format
 msgid "Optional. Leave empty for every project in the workspace."
-msgstr "Opcional. Deixe em branco para todos os projetos no workspace."
+msgstr "Opcional. Deixe vazio para todos os projetos no workspace."
 
-#: lib/tuist_web/components/amp_workspaces.ex:181
+#: lib/tuist_web/components/amp_workspaces.ex:184
 #, elixir-autogen, elixir-format
 msgid "Paste the workspace ID below. Add the project ID to limit access to that Amp project's Orbs. Those Orbs get CI access, including cache uploads, to every project in this account."
-msgstr "Cole o ID do workspace abaixo. Adicione o ID do projeto para limitar o acesso aos Orbs desse projeto Amp. Esses Orbs recebem acesso de CI, incluindo uploads de cache, para todos os projetos nesta conta."
+msgstr "Cole o ID do workspace abaixo. Adicione o ID do projeto para limitar o acesso aos Orbs desse projeto do Amp. Esses Orbs obtêm acesso ao CI, incluindo uploads de cache, para todos os projetos desta conta."
 
-#: lib/tuist_web/components/amp_workspaces.ex:122
+#: lib/tuist_web/components/amp_workspaces.ex:125
 #, elixir-autogen, elixir-format
 msgid "Project %{id}"
 msgstr "Projeto %{id}"
 
-#: lib/tuist_web/components/amp_workspaces.ex:201
+#: lib/tuist_web/components/amp_workspaces.ex:204
 #, elixir-autogen, elixir-format
 msgid "Project ID"
 msgstr "ID do projeto"
 
-#: lib/tuist_web/components/claude_integration.ex:257
-#: lib/tuist_web/components/claude_integration.ex:387
+#: lib/tuist_web/components/claude_integration.ex:280 lib/tuist_web/components/claude_integration.ex:438
 #, elixir-autogen, elixir-format
 msgid "API key"
 msgstr "Chave de API"
 
-#: lib/tuist_web/components/claude_integration.ex:222
+#: lib/tuist_web/components/claude_integration.ex:245
 #, elixir-autogen, elixir-format
 msgid "Anthropic answered %{status}: %{message}"
 msgstr "A Anthropic respondeu %{status}: %{message}"
 
-#: lib/tuist_web/components/claude_integration.ex:186
+#: lib/tuist_web/components/claude_integration.ex:209
 #, elixir-autogen, elixir-format
 msgid "Anthropic rejected the request: %{message}"
 msgstr "A Anthropic rejeitou a solicitação: %{message}"
 
-#: lib/tuist_web/components/claude_integration.ex:472
+#: lib/tuist_web/components/claude_integration.ex:523
 #, elixir-autogen, elixir-format
 msgid "Audience"
 msgstr "Público"
 
-#: lib/tuist_web/components/claude_integration.ex:377
+#: lib/tuist_web/components/claude_integration.ex:428
 #, elixir-autogen, elixir-format
 msgid "Connect Claude Managed Agents"
 msgstr "Conectar Agentes Gerenciados do Claude"
 
-#: lib/tuist_web/components/claude_integration.ex:351
+#: lib/tuist_web/components/claude_integration.ex:374 lib/tuist_web/components/gemini_integration.ex:271
 #, elixir-autogen, elixir-format
 msgid "Connect environment"
 msgstr "Conectar ambiente"
 
-#: lib/tuist_web/components/claude_integration.ex:604
+#: lib/tuist_web/components/claude_integration.ex:655 lib/tuist_web/components/gemini_integration.ex:468
 #, elixir-autogen, elixir-format
 msgid "Connecting…"
 msgstr "Conectando…"
 
-#: lib/tuist_web/components/claude_integration.ex:308
+#: lib/tuist_web/components/claude_integration.ex:331
 #, elixir-autogen, elixir-format
 msgid "Copy %{label}"
 msgstr "Copiar %{label}"
 
-#: lib/tuist_web/components/claude_integration.ex:88
+#: lib/tuist_web/components/claude_integration.ex:109
 #, elixir-autogen, elixir-format
 msgid "Could not connect the environment. It may already be connected."
-msgstr "Não foi possível conectar o ambiente. Ele já pode estar conectado."
+msgstr "Não foi possível conectar o ambiente. Ele pode já estar conectado."
 
-#: lib/tuist_web/components/claude_integration.ex:226
+#: lib/tuist_web/components/claude_integration.ex:249
 #, elixir-autogen, elixir-format
 msgid "Could not reach Anthropic. Try again."
-msgstr "Não foi possível acessar a Anthropic. Tente novamente."
+msgstr "Não foi possível contatar a Anthropic. Tente novamente."
 
-#: lib/tuist_web/components/claude_integration.ex:561
+#: lib/tuist_web/components/claude_integration.ex:612 lib/tuist_web/components/gemini_integration.ex:415
 #, elixir-autogen, elixir-format
 msgid "Environment ID"
 msgstr "ID do ambiente"
 
-#: lib/tuist_web/components/claude_integration.ex:571
+#: lib/tuist_web/components/claude_integration.ex:622 lib/tuist_web/components/gemini_integration.ex:425
 #, elixir-autogen, elixir-format
 msgid "Environment key"
-msgstr "Chave de ambiente"
+msgstr "Chave do ambiente"
 
-#: lib/tuist_web/components/claude_integration.ex:528
+#: lib/tuist_web/components/claude_integration.ex:579
 #, elixir-autogen, elixir-format
 msgid "Federation rule ID"
 msgstr "ID da regra de federação"
 
-#: lib/tuist_web/components/claude_integration.ex:462
+#: lib/tuist_web/components/claude_integration.ex:513
 #, elixir-autogen, elixir-format
 msgid "Issuer URL"
 msgstr "URL do emissor"
 
-#: lib/tuist_web/components/claude_integration.ex:258
+#: lib/tuist_web/components/claude_integration.ex:281
 #, elixir-autogen, elixir-format
 msgid "No credentials"
 msgstr "Sem credenciais"
 
-#: lib/tuist_web/components/claude_integration.ex:422
+#: lib/tuist_web/components/claude_integration.ex:473
 #, elixir-autogen, elixir-format
 msgid "Open the authentication history"
 msgstr "Abrir o histórico de autenticação"
 
-#: lib/tuist_web/components/claude_integration.ex:486
+#: lib/tuist_web/components/claude_integration.ex:537
 #, elixir-autogen, elixir-format
 msgid "Organization ID"
 msgstr "ID da organização"
 
-#: lib/tuist_web/components/claude_integration.ex:579
-#: lib/tuist_web/components/claude_integration.ex:584
+#: lib/tuist_web/components/claude_integration.ex:630 lib/tuist_web/components/claude_integration.ex:635 lib/tuist_web/components/gemini_integration.ex:443 lib/tuist_web/components/gemini_integration.ex:448
 #, elixir-autogen, elixir-format
 msgid "Sandbox shape"
 msgstr "Formato do sandbox"
 
-#: lib/tuist_web/components/claude_integration.ex:477
+#: lib/tuist_web/components/claude_integration.ex:528
 #, elixir-autogen, elixir-format
 msgid "Scope"
 msgstr "Escopo"
 
-#: lib/tuist_web/components/claude_integration.ex:514
+#: lib/tuist_web/components/claude_integration.ex:565
 #, elixir-autogen, elixir-format
 msgid "Service account ID"
 msgstr "ID da conta de serviço"
 
-#: lib/tuist_web/components/claude_integration.ex:467
+#: lib/tuist_web/components/claude_integration.ex:518
 #, elixir-autogen, elixir-format
 msgid "Subject prefix"
-msgstr "Prefixo do assunto"
+msgstr "Prefixo do sujeito"
 
-#: lib/tuist_web/components/claude_integration.ex:433
+#: lib/tuist_web/components/claude_integration.ex:484
 #, elixir-autogen, elixir-format
 msgid "Anthropic API key"
-msgstr "Chave de API da Anthropic"
+msgstr "Chave da API da Anthropic"
 
-#: lib/tuist_web/components/claude_integration.ex:197
+#: lib/tuist_web/components/claude_integration.ex:220
 #, elixir-autogen, elixir-format
 msgid "Anthropic rejected the API key. Check that you copied all of it."
-msgstr "A Anthropic rejeitou a chave de API. Verifique se você copiou toda ela."
+msgstr "A Anthropic rejeitou a chave da API. Verifique se você a copiou por completo."
 
-#: lib/tuist_web/components/claude_integration.ex:337
+#: lib/tuist_web/components/claude_integration.ex:360
 #, elixir-autogen, elixir-format
 msgid "Run Claude Managed Agents sessions on Tuist sandboxes."
-msgstr "Execute sessões dos Agentes Gerenciados do Claude em sandboxes do Tuist."
+msgstr "Execute sessões do Claude Managed Agents nas sandboxes da Tuist."
 
-#: lib/tuist_web/components/claude_integration.ex:394
+#: lib/tuist_web/components/claude_integration.ex:445
 #, elixir-autogen, elixir-format
 msgid "Federated identity"
 msgstr "Identidade federada"
 
-#: lib/tuist_web/components/claude_integration.ex:215
+#: lib/tuist_web/components/claude_integration.ex:238
 #, elixir-autogen, elixir-format
 msgid "Anthropic has no environment with this ID in the credential's workspace. Check the ID, and that the credential belongs to the environment's workspace."
-msgstr "A Anthropic não possui um ambiente com este ID no workspace das credenciais. Verifique o ID e se a credencial pertence ao workspace do ambiente."
+msgstr "A Anthropic não possui nenhum ambiente com este ID no espaço de trabalho da credencial. Verifique o ID e se a credencial pertence ao espaço de trabalho do ambiente."
 
-#: lib/tuist_web/components/claude_integration.ex:208
+#: lib/tuist_web/components/claude_integration.ex:231
 #, elixir-autogen, elixir-format
 msgid "Anthropic refused the federated token. Set the federation rule's scope to workspace:developer."
 msgstr "A Anthropic recusou o token federado. Defina o escopo da regra de federação como workspace:developer."
 
-#: lib/tuist_web/components/claude_integration.ex:179
+#: lib/tuist_web/components/claude_integration.ex:202
 #, elixir-autogen, elixir-format
 msgid "Anthropic rejected the token. Check that the rule uses the issuer URL and subject prefix above and names this service account. The authentication history in the Claude Console shows the reason."
-msgstr "A Anthropic rejeitou o token. Verifique se a regra usa o URL do emissor e o prefixo do assunto acima e nomeia esta conta de serviço. O histórico de autenticação no Claude Console mostra o motivo."
+msgstr "A Anthropic rejeitou o token. Verifique se a regra usa a URL do emissor e o prefixo do assunto acima e nomeia esta conta de serviço. O histórico de autenticação no Console da Claude mostra o motivo."
 
-#: lib/tuist_web/components/claude_integration.ex:89
+#: lib/tuist_web/components/claude_integration.ex:110 lib/tuist_web/components/gemini_integration.ex:101 lib/tuist_web/components/gemini_integration.ex:113
 #, elixir-autogen, elixir-format
 msgid "Could not connect the environment."
 msgstr "Não foi possível conectar o ambiente."
 
-#: lib/tuist_web/components/claude_integration.ex:439
+#: lib/tuist_web/components/claude_integration.ex:490
 #, elixir-autogen, elixir-format
 msgid "Needs the developer role in the environment's workspace. Stored encrypted. Use a federated identity for environments you rely on."
 msgstr "Requer a função de desenvolvedor no espaço de trabalho do ambiente. Armazenado de forma criptografada. Use uma identidade federada para ambientes dos quais você depende."
 
-#: lib/tuist_web/components/claude_integration.ex:543
+#: lib/tuist_web/components/claude_integration.ex:594
 #, elixir-autogen, elixir-format
 msgid "Self-hosted environment"
 msgstr "Ambiente auto-hospedado"
 
-#: lib/tuist_web/components/claude_integration.ex:201
+#: lib/tuist_web/components/claude_integration.ex:224
 #, elixir-autogen, elixir-format
 msgid "This API key cannot read the environment. Use a key with the developer role in the environment's workspace."
-msgstr "Esta chave de API não pode ler o ambiente. Use uma chave com a função de desenvolvedor no espaço de trabalho do ambiente."
+msgstr "Esta chave da API não consegue ler o ambiente. Use uma chave com a função de desenvolvedor no espaço de trabalho do ambiente."
 
-#: lib/tuist_web/components/claude_integration.ex:190
+#: lib/tuist_web/components/claude_integration.ex:213
 #, elixir-autogen, elixir-format
 msgid "This environment is not self-hosted. Create a self-hosted environment in the Claude Console."
 msgstr "Este ambiente não é auto-hospedado. Crie um ambiente auto-hospedado no Claude Console."
 
-#: lib/tuist_web/components/claude_integration.ex:109
-#: lib/tuist_web/components/claude_integration.ex:121
+#: lib/tuist_web/components/claude_integration.ex:130 lib/tuist_web/components/claude_integration.ex:142 lib/tuist_web/components/gemini_integration.ex:151 lib/tuist_web/components/gemini_integration.ex:159
 #, elixir-autogen, elixir-format
 msgid "can't be blank"
 msgstr "não pode ficar em branco"
 
-#: lib/tuist_web/components/claude_integration.ex:554
+#: lib/tuist_web/components/claude_integration.ex:605
 #, elixir-autogen, elixir-format
 msgid "Claude Console"
 msgstr "Claude Console"
 
-#: lib/tuist_web/components/claude_integration.ex:547
+#: lib/tuist_web/components/claude_integration.ex:598
 #, elixir-autogen, elixir-format
 msgid "Create one in the %{link}, open it and click Generate environment key."
-msgstr "Crie um no %{link}, abra-o e clique em Gerar chave de ambiente."
+msgstr "Crie uma no %{link}, abra e clique em Gerar chave de ambiente."
 
-#: lib/tuist_web/components/claude_integration.ex:450
+#: lib/tuist_web/components/claude_integration.ex:501
 #, elixir-autogen, elixir-format
 msgid "In %{link}, connect a Custom OIDC workload with these values and add its service account to the environment's workspace."
-msgstr "No %{link}, conecte uma carga de trabalho OIDC personalizada com estes valores e adicione sua conta de serviço ao workspace do ambiente."
+msgstr "No %{link}, conecte uma workload OIDC personalizada com estes valores e adicione sua conta de serviço ao workspace do ambiente."
 
-#: lib/tuist_web/components/claude_integration.ex:457
+#: lib/tuist_web/components/claude_integration.ex:508
 #, elixir-autogen, elixir-format
 msgid "Workload identity"
-msgstr "Identidade da carga de trabalho"
+msgstr "Identidade da workload"
 
-#: lib/tuist_web/components/claude_integration.ex:488
+#: lib/tuist_web/components/claude_integration.ex:539
 #, elixir-autogen, elixir-format
 msgid "Settings → Organization in the Claude Console."
-msgstr "Configurações → Organização no Console Claude."
+msgstr "Configurações → Organização no Claude Console."
 
-#: lib/tuist_web/components/claude_integration.ex:502
+#: lib/tuist_web/components/claude_integration.ex:553
 #, elixir-autogen, elixir-format
 msgid "Settings → Workspaces in the Claude Console. Use the workspace that runs the environment."
-msgstr "Configurações → Workspaces no Console Claude. Use o workspace que executa o ambiente."
+msgstr "Configurações → Workspaces no Claude Console. Use o workspace que executa o ambiente."
 
-#: lib/tuist_web/components/claude_integration.ex:516
-#: lib/tuist_web/components/claude_integration.ex:530
+#: lib/tuist_web/components/claude_integration.ex:567 lib/tuist_web/components/claude_integration.ex:581
 #, elixir-autogen, elixir-format
 msgid "Shown when Connect workload finishes, and on the federation rule's page in Workload identity."
-msgstr "Exibido quando a conexão da carga de trabalho é concluída e na página da regra de federação em Identidade da carga de trabalho."
+msgstr "Exibido quando a conexão da workload for concluída e na página da regra de federação em Identidade da workload."
+
+#: lib/tuist_web/live/integrations_live.html.heex:856 lib/tuist_web/live/integrations_live.html.heex:933
+#, elixir-autogen, elixir-format
+msgid "Lets merge request pipelines save cache volumes (read_api scope), and sandbox prebuilds read and clone your projects (read_api and read_repository scopes)."
+msgstr "Permite que pipelines de merge request salvem volumes de cache (escopo read_api) e que prebuilds de sandbox leiam e clonem seus projetos (escopos read_api e read_repository)."
+
+#: lib/tuist_web/components/gemini_integration.ex:341
+#, elixir-autogen, elixir-format
+msgid "Connect Gemini Managed Agents"
+msgstr "Conectar Gemini Managed Agents"
+
+#: lib/tuist_web/components/gemini_integration.ex:291
+#, elixir-autogen, elixir-format
+msgid "Copy environment ID"
+msgstr "Copiar ID do ambiente"
+
+#: lib/tuist_web/components/gemini_integration.ex:109
+#, elixir-autogen, elixir-format
+msgid "Could not connect the environment. Check the ID or whether it is already connected."
+msgstr "Não foi possível conectar o ambiente. Verifique o ID ou se ele já está conectado."
+
+#: lib/tuist_web/components/gemini_integration.ex:94
+#, elixir-autogen, elixir-format
+msgid "Could not create a Gemini environment. Try again."
+msgstr "Não foi possível criar um ambiente Gemini. Tente novamente."
+
+#: lib/tuist_web/components/gemini_integration.ex:351
+#, elixir-autogen, elixir-format
+msgid "Create with API key"
+msgstr "Criar com chave de API"
+
+#: lib/tuist_web/components/gemini_integration.ex:358
+#, elixir-autogen, elixir-format
+msgid "Existing environment"
+msgstr "Ambiente existente"
+
+#: lib/tuist_web/components/gemini_integration.ex:401
+#, elixir-autogen, elixir-format
+msgid "Gemini API key"
+msgstr "Chave de API do Gemini"
+
+#: lib/tuist_web/components/gemini_integration.ex:440
+#, elixir-autogen, elixir-format
+msgid "Gemini Linux"
+msgstr "Gemini Linux"
+
+#: lib/tuist_web/components/gemini_integration.ex:391
+#, elixir-autogen, elixir-format
+msgid "Google AI Studio"
+msgstr "Google AI Studio"
+
+#: lib/tuist_web/components/gemini_integration.ex:87
+#, elixir-autogen, elixir-format
+msgid "Google rejected the Gemini API key. Check that you copied all of it."
+msgstr "O Google rejeitou a chave de API do Gemini. Verifique se você a copiou por completo."
+
+#: lib/tuist_web/components/gemini_integration.ex:439
+#, elixir-autogen, elixir-format
+msgid "Name"
+msgstr "Nome"
+
+#: lib/tuist_web/components/gemini_integration.ex:257
+#, elixir-autogen, elixir-format
+msgid "Run Google Gemini Managed Agents on Tuist sandboxes."
+msgstr "Execute agentes gerenciados do Google Gemini em sandboxes do Tuist."
+
+#: lib/tuist_web/components/gemini_integration.ex:383
+#, elixir-autogen, elixir-format
+msgid "Tuist uses your Gemini API key once to create a self-hosted environment on Google's API, stores only the returned environment key encrypted, and never persists your API key."
+msgstr "O Tuist usa sua chave de API do Gemini uma única vez para criar um ambiente auto-hospedado na API do Google, armazena apenas a chave do ambiente retornada de forma criptografada e nunca persiste a sua chave de API."
+
+#: lib/tuist_web/components/devin_integration.ex:188
+#, elixir-autogen, elixir-format
+msgid "Connect Devin"
+msgstr "Conectar Devin"
+
+#: lib/tuist_web/components/devin_integration.ex:85
+#, elixir-autogen, elixir-format
+msgid "Could not reach Devin. Try again in a moment."
+msgstr "Não foi possível conectar ao Devin. Tente novamente em instantes."
+
+#: lib/tuist_web/components/devin_integration.ex:80
+#, elixir-autogen, elixir-format
+msgid "Could not save the connection. This Devin account may already be connected to another Tuist account."
+msgstr "Não foi possível salvar a conexão. Esta conta do Devin pode já estar conectada a outra conta do Tuist."
+
+#: lib/tuist_web/components/devin_integration.ex:66
+#, elixir-autogen, elixir-format
+msgid "Devin refused the token. Use a service user token (cog_…) with the Outposts write permission."
+msgstr "O Devin recusou o token. Use um token de usuário de serviço (cog_…) com a permissão de escrita de Outposts."
+
+#: lib/tuist_web/components/devin_integration.ex:248
+#, elixir-autogen, elixir-format
+msgid "Disconnect Devin"
+msgstr "Desconectar Devin"
+
+#: lib/tuist_web/components/devin_integration.ex:205
+#, elixir-autogen, elixir-format
+msgid "In Devin, open Settings → Devin API → Service users and create a service user whose role has the Outposts write permission."
+msgstr "No Devin, abra Configurações → Devin API → Usuários de serviço e crie um usuário de serviço cuja função tenha a permissão de escrita de Outposts."
+
+#: lib/tuist_web/components/devin_integration.ex:167
+#, elixir-autogen, elixir-format
+msgid "Linux sandboxes"
+msgstr "Sandboxes Linux"
+
+#: lib/tuist_web/components/devin_integration.ex:162
+#, elixir-autogen, elixir-format
+msgid "Mac sandboxes with Xcode"
+msgstr "Sandboxes Mac com Xcode"
+
+#: lib/tuist_web/components/devin_integration.ex:211
+#, elixir-autogen, elixir-format
+msgid "Paste its token below. Tuist creates the tuist-macos and tuist-linux outposts in your Devin account and runs their sessions in this account's sandboxes."
+msgstr "Cole o token abaixo. O Tuist cria os outposts tuist-macos e tuist-linux na sua conta do Devin e executa as sessões deles nas sandboxes desta conta."
+
+#: lib/tuist_web/components/devin_integration.ex:127
+#, elixir-autogen, elixir-format
+msgid "Replace token"
+msgstr "Substituir token"
+
+#: lib/tuist_web/components/devin_integration.ex:117
+#, elixir-autogen, elixir-format
+msgid "Run Devin sessions on Tuist sandboxes, including Macs with Xcode for building and testing Apple apps."
+msgstr "Execute sessões do Devin em sandboxes do Tuist, incluindo Macs com Xcode para compilar e testar apps da Apple."
+
+#: lib/tuist_web/components/devin_integration.ex:222
+#, elixir-autogen, elixir-format
+msgid "Service user token"
+msgstr "Token de usuário de serviço"
+
+#: lib/tuist_web/components/devin_integration.ex:73
+#, elixir-autogen, elixir-format
+msgid "This token belongs to another Devin account. Disconnect Devin first, then connect the new account."
+msgstr "Este token pertence a outra conta Devin. Desconecte o Devin primeiro e depois conecte a nova conta."
+
+#: lib/tuist_web/components/devin_integration.ex:250
+#, elixir-autogen, elixir-format
+msgid "Tuist stops running sessions from the tuist-macos and tuist-linux outposts and deletes the sandboxes of running sessions. The token stored in Tuist is removed."
+msgstr "O Tuist interrompe as sessões em execução nos outposts tuist-macos e tuist-linux e exclui os sandboxes das sessões em execução. O token armazenado no Tuist é removido."
+
+#: lib/tuist_web/live/integrations_live.html.heex:332
+#, elixir-autogen, elixir-format
+msgid "Accepted until %{expiry} UTC"
+msgstr "Aceito até %{expiry} UTC"
+
+#: lib/tuist_web/live/integrations_live.html.heex:287
+#, elixir-autogen, elixir-format
+msgid "By default, the old secret remains valid for one hour so deliveries already in progress can finish."
+msgstr "Por padrão, o segredo antigo permanece válido por uma hora para que as entregas já em andamento possam ser concluídas."
+
+#: lib/tuist_web/live/integrations_live.html.heex:465
+#, elixir-autogen, elixir-format
+msgid "Choose which GitHub repositories are connected to your Tuist projects."
+msgstr "Escolha quais repositórios do GitHub estão conectados aos seus projetos do Tuist."
+
+#: lib/tuist_web/live/integrations_live.ex:632
+#, elixir-autogen, elixir-format
+msgid "Could not update webhook credentials. Refresh the page and try again."
+msgstr "Não foi possível atualizar as credenciais do webhook. Atualize a página e tente novamente."
+
+#: lib/tuist_web/live/integrations_live.html.heex:234
+#, elixir-autogen, elixir-format
+msgid "Couldn't confirm the secret update"
+msgstr "Não foi possível confirmar a atualização do segredo"
+
+#: lib/tuist_web/live/integrations_live.html.heex:152
+#, elixir-autogen, elixir-format
+msgid "Generate a new private key in your GitHub App's settings. Keep the old key active until Tuist accepts the replacement."
+msgstr "Gere uma nova chave privada nas configurações do seu GitHub App. Mantenha a chave antiga ativa até que o Tuist aceite a substituição."
+
+#: lib/tuist_web/live/integrations_live.ex:1478
+#, elixir-autogen, elixir-format
+msgid "GitHub did not accept this key for the App."
+msgstr "O GitHub não aceitou esta chave para o App."
+
+#: lib/tuist_web/live/integrations_live.html.heex:177
+#, elixir-autogen, elixir-format
+msgid "New private key"
+msgstr "Nova chave privada"
+
+#: lib/tuist_web/live/integrations_live.ex:1472
+#, elixir-autogen, elixir-format
+msgid "Paste the complete PEM file, including its BEGIN and END lines."
+msgstr "Cole o arquivo PEM completo, incluindo suas linhas BEGIN e END."
+
+#: lib/tuist_web/live/integrations_live.html.heex:330
+#, elixir-autogen, elixir-format
+msgid "Previous secret"
+msgstr "Segredo anterior"
+
+#: lib/tuist_web/live/integrations_live.ex:609
+#, elixir-autogen, elixir-format
+msgid "Previous webhook secret revoked."
+msgstr "Segredo anterior do webhook revogado."
+
+#: lib/tuist_web/live/integrations_live.html.heex:140
+#, elixir-autogen, elixir-format
+msgid "Private key"
+msgstr "Chave privada"
+
+#: lib/tuist_web/live/integrations_live.ex:583
+#, elixir-autogen, elixir-format
+msgid "Private key updated. You can now delete the old key in the App's settings on GitHub."
+msgstr "Chave privada atualizada. Agora você pode excluir a chave antiga nas configurações do aplicativo no GitHub."
+
+#: lib/tuist_web/live/integrations_live.html.heex:462
+#, elixir-autogen, elixir-format
+msgid "Project connections"
+msgstr "Conexões do projeto"
+
+#: lib/tuist_web/live/integrations_live.html.heex:150 lib/tuist_web/live/integrations_live.html.heex:202
+#, elixir-autogen, elixir-format
+msgid "Replace private key"
+msgstr "Substituir chave privada"
+
+#: lib/tuist_web/live/integrations_live.html.heex:161
+#, elixir-autogen, elixir-format
+msgid "Replace private key…"
+msgstr "Substituir chave privada…"
+
+#: lib/tuist_web/live/integrations_live.html.heex:252
+#, elixir-autogen, elixir-format
+msgid "Retry update"
+msgstr "Tentar atualizar novamente"
+
+#: lib/tuist_web/live/integrations_live.html.heex:386
+#, elixir-autogen, elixir-format
+msgid "Revoke previous secret"
+msgstr "Revogar segredo anterior"
+
+#: lib/tuist_web/live/integrations_live.html.heex:371
+#, elixir-autogen, elixir-format
+msgid "Revoke previous secret…"
+msgstr "Revogar segredo anterior…"
+
+#: lib/tuist_web/live/integrations_live.html.heex:295
+#, elixir-autogen, elixir-format
+msgid "Revoke the old secret immediately"
+msgstr "Revogar o segredo antigo imediatamente"
+
+#: lib/tuist_web/live/integrations_live.html.heex:357
+#, elixir-autogen, elixir-format
+msgid "Revoke the previous secret?"
+msgstr "Revogar o segredo anterior?"
+
+#: lib/tuist_web/live/integrations_live.html.heex:346
+#, elixir-autogen, elixir-format
+msgid "Revoke…"
+msgstr "Revogar…"
+
+#: lib/tuist_web/live/integrations_live.html.heex:317
+#, elixir-autogen, elixir-format
+msgid "Rotate secret"
+msgstr "Rotacionar segredo"
+
+#: lib/tuist_web/live/integrations_live.html.heex:262
+#, elixir-autogen, elixir-format
+msgid "Rotate webhook secret?"
+msgstr "Rotacionar segredo do webhook?"
+
+#: lib/tuist_web/live/integrations_live.html.heex:273
+#, elixir-autogen, elixir-format
+msgid "Rotate webhook secret…"
+msgstr "Rotacionar segredo do webhook…"
+
+#: lib/tuist_web/live/integrations_live.html.heex:243
+#, elixir-autogen, elixir-format
+msgid "The old secret is no longer accepted. Deliveries may fail until the update succeeds."
+msgstr "O segredo antigo não é mais aceito. As entregas podem falhar até que a atualização seja bem-sucedida."
+
+#: lib/tuist_web/live/integrations_live.html.heex:236
+#, elixir-autogen, elixir-format
+msgid "The replacement is saved, but GitHub hasn't confirmed it. Retry to finish updating GitHub."
+msgstr "A substituição foi salva, mas o GitHub não a confirmou. Tente novamente para concluir a atualização no GitHub."
+
+#: lib/tuist_web/live/integrations_live.ex:1475
+#, elixir-autogen, elixir-format
+msgid "This key belongs to a different GitHub App."
+msgstr "Esta chave pertence a um aplicativo do GitHub diferente."
+
+#: lib/tuist_web/live/integrations_live.ex:1485
+#, elixir-autogen, elixir-format
+msgid "Tuist could not reach your GitHub API URL to check the key. The current key was kept."
+msgstr "O Tuist não conseguiu acessar a URL da API do GitHub para verificar a chave. A chave atual foi mantida."
+
+#: lib/tuist_web/live/integrations_live.html.heex:264
+#, elixir-autogen, elixir-format
+msgid "Tuist will generate a replacement and apply it to your GitHub App. No reinstall is needed."
+msgstr "O Tuist gerará uma substituição e a aplicará ao seu aplicativo do GitHub. Nenhuma reinstalação é necessária."
+
+#: lib/tuist_web/live/integrations_live.html.heex:359
+#, elixir-autogen, elixir-format
+msgid "Tuist will stop accepting deliveries signed with the previous secret immediately. This cannot be undone and may interrupt webhook delivery."
+msgstr "O Tuist parará de aceitar imediatamente as entregas assinadas com o segredo anterior. Isso não pode ser desfeito e pode interromper a entrega do webhook."
+
+#: lib/tuist_web/live/integrations_live.html.heex:296
+#, elixir-autogen, elixir-format
+msgid "Use this if the secret may be compromised. Webhook deliveries may be interrupted until GitHub applies the replacement."
+msgstr "Use esta opção se o segredo puder estar comprometido. As entregas do webhook podem ser interrompidas até que o GitHub aplique a substituição."
+
+#: lib/tuist_web/live/integrations_live.html.heex:142
+#, elixir-autogen, elixir-format
+msgid "Used to authenticate Tuist with your GitHub App."
+msgstr "Usado para autenticar o Tuist com o seu GitHub App."
+
+#: lib/tuist_web/live/integrations_live.html.heex:222
+#, elixir-autogen, elixir-format
+msgid "Used to verify that webhook deliveries come from GitHub."
+msgstr "Usado para verificar que as entregas de webhook vêm do GitHub."
+
+#: lib/tuist_web/live/integrations_live.html.heex:217
+#, elixir-autogen, elixir-format
+msgid "Webhook secret"
+msgstr "Segredo do webhook"
+
+#: lib/tuist_web/live/integrations_live.ex:610
+#, elixir-autogen, elixir-format
+msgid "Webhook secret rotated."
+msgstr "Segredo do webhook rotacionado."
+
+#: lib/tuist_web/components/agent_environment_image.ex:81
+#, elixir-autogen, elixir-format
+msgid "Custom image"
+msgstr "Imagem personalizada"
+
+#: lib/tuist_web/components/agent_environment_image.ex:56 lib/tuist_web/components/agent_environment_image.ex:77
+#, elixir-autogen, elixir-format
+msgid "Ubuntu 24.04"
+msgstr "Ubuntu 24.04"
+
+#: lib/tuist_web/components/agent_environment_image.ex:52
+#, elixir-autogen, elixir-format
+msgid "Image"
+msgstr "Imagem"
+
+#: lib/tuist_web/components/agent_environment_image.ex:37
+#, elixir-autogen, elixir-format
+msgid "The environment could not use this image."
+msgstr "O ambiente não pôde usar esta imagem."
+
+#: lib/tuist_web/components/agent_egress_policy.ex:85
+#, elixir-autogen, elixir-format
+msgid "Account default (%{policy})"
+msgstr "Padrão da conta (%{policy})"
+
+#: lib/tuist_web/components/agent_egress_policy.ex:84
+#, elixir-autogen, elixir-format
+msgid "Account default (open internet)"
+msgstr "Padrão da conta (internet aberta)"
+
+#: lib/tuist_web/components/agent_egress_policy.ex:33
+#, elixir-autogen, elixir-format
+msgid "Could not change the network policy. Try again."
+msgstr "Não foi possível alterar a política de rede. Tente novamente."
+
+#: lib/tuist_web/components/agent_egress_policy.ex:48
+#, elixir-autogen, elixir-format
+msgid "Network policy"
+msgstr "Política de rede"
+
+#: lib/tuist_web/components/amp_integration.ex:194
+#, elixir-autogen, elixir-format
+msgid "New Linux orbs follow the network policy you pick. They always reach Amp and all of github.com, because Amp doesn't tell Tuist which repository it clones."
+msgstr "Novos orbs Linux seguem a política de rede que você escolher. Eles sempre acessam o Amp e todo o github.com, porque o Amp não informa ao Tuist qual repositório ele clona."
+
+#: lib/tuist_web/components/devin_integration.ex:177
+#, elixir-autogen, elixir-format
+msgid "New Linux sessions follow the network policy you pick, unless Devin restricts the session's network itself. They always reach Devin."
+msgstr "Novas sessões Linux seguem a política de rede que você escolher, a menos que o próprio Devin restrinja a rede da sessão. Elas sempre acessam o Devin."
+
+#: lib/tuist_web/components/claude_integration.ex:414
+#, elixir-autogen, elixir-format
+msgid "New Linux sessions follow the network policy you pick. They always reach Anthropic's API, and all of github.com when the session names a GitHub repository."
+msgstr "Novas sessões Linux seguem a política de rede que você escolher. Elas sempre acessam a API da Anthropic e todo o github.com quando a sessão nomeia um repositório do GitHub."
+
+#: lib/tuist_web/components/gemini_integration.ex:327
+#, elixir-autogen, elixir-format
+msgid "New Linux sessions follow the network policy you pick. They always reach Google's Gemini API."
+msgstr "Novas sessões Linux seguem a política de rede que você escolher. Elas sempre acessam a API Gemini do Google."

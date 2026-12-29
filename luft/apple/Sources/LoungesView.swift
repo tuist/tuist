@@ -31,6 +31,7 @@ struct LoungeMessage: Decodable, Identifiable {
     let author: LoungePerson?
     let mine: Bool
     let inserted_at: String?
+    var request_id: String?
 
     var date: Date? { inserted_at.flatMap { ISO8601DateFormatter().date(from: $0) } }
 }
@@ -74,12 +75,18 @@ struct LoungesView: View {
     let client: AppClient
     /// `lounges` or `dms`, the tab this list is.
     let tab: String
+    /// The window is one column, as on iPhone.
+    var compact = false
     /// Lounges and DMs from one `lounges` answer, owned by `AppWorkspace` so switching
     /// tabs shows them as they were instead of a spinner.
     let inbox: LoungeInbox
-    /// The Mac's open conversation: the list is the middle column of a split view, as in Mail.
+    /// The open conversation: the list is the middle column of a split view, as in Mail.
+    /// Collapsed on iPhone, picking a row pushes the conversation.
     var selection: Binding<String?> = .constant(nil)
     @State private var creating = false
+    /// The IDs the search field matched, or nil when it's empty.
+    @State private var matches: Set<String>?
+
 
     private var page: LoungesPage? { inbox.page }
     private var error: String? { inbox.error }
@@ -87,38 +94,39 @@ struct LoungesView: View {
     private var directs: Bool { tab == "dms" }
     private var title: LocalizedStringKey { directs ? "DMs" : "Lounges" }
     private var createLabel: LocalizedStringKey { directs ? "New Message" : "New Lounge" }
-    private var rows: [AppLounge] { directs ? page?.directs ?? [] : page?.lounges ?? [] }
+    private var rows: [AppLounge] {
+        (directs ? page?.directs ?? [] : page?.lounges ?? []).filter { matches?.contains($0.id) != false }
+    }
 
     var body: some View {
         list
+        // As Threads: the system's plain list on iOS, the theme's surface on the Mac.
         #if os(macOS)
         .listStyle(.inset)
-        #endif
         .scrollContentBackground(.hidden)
         .background(Noora.backgroundPrimary)
+        #else
+        .listStyle(.plain)
+        #endif
         .overlay { if error == nil { emptyState } }
         .navigationTitle(title)
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
         .toolbar {
             if page?.available == true {
-                ToolbarItem(placement: .primaryAction) {
-                    Button(createLabel, systemImage: "square.and.pencil") { creating = true }
-                        .help(createLabel)
-                }
+                ComposeToolbar(title: createLabel, compact: compact) { creating = true }
             }
         }
         .sheet(isPresented: $creating) {
-            NavigationStack {
-                if directs {
-                    NewDirectView(client: client) { open($0) }
-                } else {
-                    NewLoungeView(client: client) { open($0) }
-                }
-            }
             #if os(iOS)
-            .presentationDetents([.medium, .large])
+                NavigationStack { composer }.presentationDetents([.medium, .large])
+            #else
+                composer
             #endif
         }
         .refreshable { await load() }
+        .listSearch(client, kind: directs ? "dm" : "lounge", matches: $matches)
         // ⌘N in the menu bar; both lists stay mounted, so only the open tab offers it.
         .focusedSceneValue(\.compose, page?.available == true && client.view.navigation.tab.rawValue == tab
             ? ComposeAction(title: createLabel) { creating = true } : nil)
@@ -133,6 +141,14 @@ struct LoungesView: View {
         .onChange(of: client.view.navigation.revision) { _, _ in
             creating = false
             Task { await load() }
+        }
+    }
+
+    @ViewBuilder private var composer: some View {
+        if directs {
+            NewDirectView(client: client) { open($0) }
+        } else {
+            NewLoungeView(client: client) { open($0) }
         }
     }
 
@@ -154,12 +170,12 @@ struct LoungesView: View {
                     )
                 default:
                     ContentUnavailableView(
-                        "Lounges Aren't Available Yet",
+                        "Lounges Aren’t Available Yet",
                         systemImage: "number",
                         description: Text("Lounges aren't enabled for this organization or server.")
                     )
                 }
-            } else if rows.isEmpty {
+            } else if rows.isEmpty, matches == nil {
                 ContentUnavailableView {
                     Label(directs ? LocalizedStringKey("No Messages Yet") : "No Lounges Yet", systemImage: directs ? "bubble.left.and.text.bubble.right" : "number")
                 } description: {
@@ -175,24 +191,23 @@ struct LoungesView: View {
         }
     }
 
+    /// Conversations, as in Messages: no row fills, only the system's selection and unread badges.
     private var list: some View {
-        #if os(macOS)
-            // Conversations, as in Messages: no row fills or rules, only the system's selection.
-            List(selection: selection) {
-                errorSection
-                ForEach(rows) { lounge in
-                    LoungeRow(lounge: lounge).tag(lounge.id).listRowSeparator(.hidden)
-                }
+        List(selection: selection) {
+            errorSection
+            ForEach(rows) { lounge in
+                #if os(macOS)
+                    LoungeRow(lounge: lounge)
+                        .badge(lounge.unread)
+                        .tag(lounge.id)
+                        .listRowSeparator(.hidden)
+                #else
+                    // The count sits before the chevron, as in Mail's mailboxes.
+                    NavigationLink(value: lounge.id) { LoungeRow(lounge: lounge).badge(lounge.unread) }
+                        .listRowSeparator(lounge.id == rows.first?.id ? .hidden : .automatic, edges: .top)
+                #endif
             }
-        #else
-            List {
-                errorSection
-                ForEach(rows) { lounge in
-                    NavigationLink(value: WorkspaceRoute.lounge(lounge.id)) { LoungeRow(lounge: lounge) }
-                        .listRowBackground(Noora.backgroundTertiary)
-                }
-            }
-        #endif
+        }
     }
 
     @ViewBuilder private var errorSection: some View {
@@ -238,11 +253,12 @@ final class LoungeInbox {
 
 private struct LoungeRow: View {
     let lounge: AppLounge
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: lounge.kind == "lounge" ? "number" : lounge.members.count > 1 ? "person.2" : "person")
-                .foregroundStyle(lounge.unread > 0 ? Noora.primary : Noora.labelSecondary)
+                .rowSecondary(accented: lounge.unread > 0)
                 .frame(width: 20)
                 .overlay(alignment: .bottomTrailing) {
                     OnlineDot(online: lounge.kind == "direct" && lounge.members.contains { $0.online == true })
@@ -251,20 +267,14 @@ private struct LoungeRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(verbatim: lounge.kind == "lounge" ? String(lounge.title.dropFirst()) : lounge.title)
                     .font(Font.body.weight(lounge.unread > 0 ? .semibold : .medium))
-                    .foregroundStyle(Noora.labelPrimary)
-                    .lineLimit(1)
+                    .foregroundStyle(.primary)
+                    // Titles wrap at accessibility sizes instead of hiding behind an ellipsis.
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
                 if let preview {
-                    Text(verbatim: preview).font(.caption).foregroundStyle(Noora.labelSecondary).lineLimit(2)
+                    Text(verbatim: preview).font(.caption).rowSecondary().lineLimit(2)
                 }
             }
             Spacer(minLength: 8)
-            if lounge.unread > 0 {
-                Text(verbatim: lounge.unread > 99 ? "99+" : "\(lounge.unread)")
-                    .font(.caption.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(Noora.backgroundPrimary)
-                    .padding(.horizontal, 7).padding(.vertical, 2)
-                    .background(Noora.primary, in: Capsule())
-            }
         }
         // The Mac's rows breathe like Messages'; the iPhone's stay compact.
         #if os(macOS)
@@ -312,6 +322,7 @@ struct LoungeConversationView: View {
     @State private var loadingOlder = false
     @State private var reply = ""
     @State private var sending = false
+    @State private var outgoing: OutgoingMessage?
     @State private var error: String?
     @State private var atLatest = true
     @State private var voice = VoiceInput()
@@ -325,7 +336,12 @@ struct LoungeConversationView: View {
     private var messages: [LoungeMessage] {
         let latest = lounge?.messages ?? []
         let ids = Set(latest.map(\.id))
-        return older.filter { !ids.contains($0.id) } + latest
+        var all = older.filter { !ids.contains($0.id) } + latest
+        if let outgoing, let message = outgoing.decode(LoungeMessage.self),
+           !all.contains(where: { $0.request_id == message.request_id || $0.id == message.id }) {
+            all.append(message)
+        }
+        return all
     }
 
     private var hasOlder: Bool {
@@ -341,7 +357,8 @@ struct LoungeConversationView: View {
                             Task { await loadOlder() }
                         }
                         .disabled(loadingOlder)
-                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .touchTarget()
+                        .frame(maxWidth: .infinity)
                     }
                     if let lounge, messages.isEmpty, !hasOlder {
                         intro(lounge)
@@ -349,9 +366,6 @@ struct LoungeConversationView: View {
                     ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
                         LoungeMessageRow(message: message, continued: continues(index))
                             .id(message.id)
-                    }
-                    if let error {
-                        Text(verbatim: error).font(.callout).foregroundStyle(Noora.labelDestructive)
                     }
                     Color.clear.frame(height: 1).id("latest")
                         .onAppear { atLatest = true }
@@ -361,27 +375,63 @@ struct LoungeConversationView: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .defaultScrollAnchor(.bottom)
+            .onChange(of: outgoing?.args["request_id"] as? String) { _, id in
+                guard id != nil else { return }
+                withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo("latest", anchor: .bottom) }
+            }
             .onChange(of: lounge?.messages?.last?.id) { _, _ in
                 guard atLatest else { return }
                 withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo("latest", anchor: .bottom) }
             }
         }
         .background(Noora.backgroundPrimary)
-        .overlay { if lounge == nil, error == nil { ProgressView() } }
-        .safeAreaInset(edge: .bottom) {
+        .overlay {
+            if lounge == nil, error == nil {
+                ProgressView()
+            } else if lounge == nil, let error {
+                ConversationUnavailable(error: error) { Task { await refresh() } }
+            }
+        }
+        .bottomGlassBar {
             VStack(spacing: 8) {
                 if !inviting.isEmpty, let lounge { inviteBanner(lounge) }
-                ReplyComposer(reply: $reply, disabled: lounge == nil, sending: sending, voice: voice,
+                // A failed send has its own Retry Sending; this covers refreshes and earlier pages.
+                if lounge != nil, let error, outgoing?.failed != true {
+                    ErrorBanner(error: error) { Task { await refresh() } }
+                }
+                if let outgoing {
+                    OutgoingMessageStatus(failed: outgoing.failed) { Task { await send(retry: true) } }
+                }
+                ReplyComposer(reply: $reply, disabled: lounge == nil || outgoing != nil, sending: sending, voice: voice,
                               mentions: mentions, place: lounge?.title) {
                     Task { await send() }
                 }
             }
             .padding(.horizontal)
             .padding(.vertical, 8)
+            .sensoryFeedback(.error, trigger: outgoing?.failures) { _, failures in (failures ?? 0) > 0 }
         }
         .navigationTitle(Text(verbatim: lounge?.title ?? listedTitle ?? ""))
         #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+        #else
+            // The split view's window title is the list's, so the conversation names itself here.
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    VStack(spacing: 1) {
+                        Text(verbatim: lounge?.title ?? listedTitle ?? "").font(.headline).lineLimit(1)
+                        if let topic = lounge?.topic, !topic.isEmpty {
+                            Text(verbatim: topic).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        } else if let count = lounge?.members.count, count > 0 {
+                            Text("\(count) members").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .frame(maxWidth: 360)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isHeader)
+                }
+                .sharedBackgroundHidden()
+            }
         #endif
             // Only while someone can see it: a conversation left open behind
             // other apps must not mark new messages read.
@@ -403,9 +453,9 @@ struct LoungeConversationView: View {
                 .font(.callout).foregroundStyle(Noora.labelPrimary)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Button("Not Now") { inviting = [] }
-                .font(.callout).foregroundStyle(Noora.labelSecondary).frame(minHeight: 44)
+                .font(.callout).foregroundStyle(Noora.labelSecondary).touchTarget()
             Button("Invite") { Task { await invite() } }
-                .font(.callout.weight(.semibold)).frame(minHeight: 44)
+                .font(.callout.weight(.semibold)).touchTarget()
                 .disabled(invitingBusy)
         }
         .padding(.horizontal, 12)
@@ -453,14 +503,18 @@ struct LoungeConversationView: View {
     /// Polls while the conversation is on screen; people write at any time.
     private func follow() async {
         while !Task.isCancelled {
-            do {
-                show(try await client.lounge("lounge", ["id": id]))
-                error = nil
-            } catch {
-                guard !Task.isCancelled else { return }
-                self.error = error.localizedDescription
-            }
+            await refresh()
             try? await Task.sleep(for: .seconds(3))
+        }
+    }
+
+    private func refresh() async {
+        do {
+            show(try await client.lounge("lounge", ["id": id]))
+            error = nil
+        } catch {
+            guard !Task.isCancelled else { return }
+            self.error = error.localizedDescription
         }
     }
 
@@ -498,20 +552,79 @@ struct LoungeConversationView: View {
         }
     }
 
-    private func send() async {
+    private func send(retry: Bool = false) async {
         let text = reply
-        guard !sending, !voice.busy, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        guard !sending, !voice.busy,
+              retry || (outgoing == nil && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) else { return }
         sending = true
         defer { sending = false }
         let absent = mentions?.state.invite ?? []
+        let generation = client.view.generation
         do {
-            show(try await client.lounge("send_lounge_message", ["id": id, "content": text]))
-            reply = ""
+            if !retry {
+                outgoing = try OutgoingMessage(["id": id, "content": text])
+                reply = ""
+            }
+            guard let args = outgoing?.args else { return }
+            outgoing?.failed = false
+            error = nil
+            let result = try await client.lounge("send_lounge_message", args)
+            guard generation == client.view.generation else { return }
+            outgoing = nil
+            show(result)
             inviting = absent
             error = nil
         } catch {
+            guard generation == client.view.generation else { return }
+            outgoing?.failed = true
             self.error = error.localizedDescription
         }
+    }
+}
+
+/// In place of a thread or conversation that couldn't load.
+struct ConversationUnavailable: View {
+    let error: String
+    let retry: () -> Void
+
+    var body: some View {
+        ContentUnavailableView {
+            Label("Can’t Load Conversation", systemImage: "exclamationmark.bubble")
+        } description: {
+            Text(verbatim: error)
+        } actions: {
+            Button("Try Again", action: retry)
+        }
+    }
+}
+
+/// A failure that leaves the conversation readable: a quiet banner above the composer, as
+/// Mail shows above a message list, instead of red text in the transcript.
+struct ErrorBanner: View {
+    let error: String
+    var retry: (() -> Void)?
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+                .accessibilityHidden(true)
+            Text(verbatim: error)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .lineLimit(3)
+            Spacer(minLength: 8)
+            if let retry {
+                Button("Try Again", action: retry).touchTarget()
+                #if os(macOS)
+                    .controlSize(.small)
+                #endif
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .interactiveGlass(in: RoundedRectangle(cornerRadius: 12))
+        .accessibilityElement(children: .contain)
     }
 }
 
@@ -523,16 +636,18 @@ private struct FollowKey: Equatable {
 private struct LoungeMessageRow: View {
     let message: LoungeMessage
     let continued: Bool
+    /// The author's initial grows with Dynamic Type.
+    @ScaledMetric(relativeTo: .subheadline) private var avatarSize = 32.0
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             if continued {
-                Color.clear.frame(width: 32, height: 1)
+                Color.clear.frame(width: avatarSize, height: 1)
             } else {
                 Text(verbatim: String((message.author?.handle ?? "?").prefix(1)).uppercased())
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(message.mine ? Noora.backgroundPrimary : Noora.labelPrimary)
-                    .frame(width: 32, height: 32)
+                    .foregroundStyle(message.mine ? Noora.primaryLabel : Noora.labelPrimary)
+                    .frame(width: avatarSize, height: avatarSize)
                     .background(message.mine ? Noora.primary : Noora.neutralHover, in: RoundedRectangle(cornerRadius: 8))
                     .overlay(alignment: .bottomTrailing) {
                         OnlineDot(online: online).offset(x: 2, y: 2)
@@ -582,6 +697,29 @@ private struct NewLoungeView: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
+        #if os(macOS)
+            MacSheet(title: "New Lounge", confirm: "Create", canConfirm: canCreate, busy: creating) {
+                Task { await create() }
+            } content: {
+                form.formStyle(.grouped).scrollDisabled(true).fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(width: 440)
+        #else
+            form
+                .disabled(creating)
+                .navigationTitle("New Lounge")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Create") { Task { await create() } }
+                            .disabled(!canCreate)
+                    }
+                }
+        #endif
+    }
+
+    private var form: some View {
         Form {
             Section {
                 TextField("Name", text: $name, prompt: Text(verbatim: "releases"))
@@ -604,31 +742,18 @@ private struct NewLoungeView: View {
                     .textInputAutocapitalization(.never)
                 #endif
                     .onChange(of: invites) { _, text in mentions.update(text) }
-                MentionBar(mentions: mentions, text: $invites)
-                    .listRowInsets(EdgeInsets(top: 4, leading: 8, bottom: 8, trailing: 8))
+                // Its own row only while it has something to say.
+                let bar = MentionBar(mentions: mentions, text: $invites)
+                if !bar.isEmpty {
+                    bar.listRowInsets(EdgeInsets(top: 4, leading: 8, bottom: 8, trailing: 8))
+                }
             }
             if let error {
                 Text(verbatim: error).foregroundStyle(Noora.labelDestructive)
             }
         }
-        #if os(macOS)
-        .formStyle(.grouped)
-        .frame(width: 440, height: 380)
-        #endif
-        .disabled(creating)
         .task { await mentions.load(client) }
-        .navigationTitle("New Lounge")
-        #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-        #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Create") { Task { await create() } }
-                        .disabled(!canCreate)
-                }
-            }
-            .onAppear { focused = true }
+        .onAppear { focused = true }
     }
 
     private var canCreate: Bool { !creating && !name.trimmingCharacters(in: .whitespaces).isEmpty }
@@ -666,6 +791,37 @@ private struct NewDirectView: View {
     }
 
     var body: some View {
+        #if os(macOS)
+            MacSheet(title: "New Message", confirm: "Message", canConfirm: !chosen.isEmpty, busy: starting) {
+                Task { await start() }
+            } content: {
+                TextField("Find people", text: $search)
+                    .textFieldStyle(.roundedBorder)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 12)
+                peopleList.listStyle(.bordered).padding(.horizontal, 20)
+                limitNote
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 8)
+            }
+            .frame(width: 400, height: 420)
+        #else
+            peopleList
+                .searchable(text: $search, prompt: Text("Find people"))
+                .navigationTitle("New Message")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Message") { Task { await start() } }.disabled(starting || chosen.isEmpty)
+                    }
+                }
+        #endif
+    }
+
+    private var peopleList: some View {
         List {
             if let error {
                 Text(verbatim: error).foregroundStyle(Noora.labelDestructive)
@@ -693,32 +849,19 @@ private struct NewDirectView: View {
                     .accessibilityValue(person.online == true ? Text("Online") : Text(verbatim: ""))
                 }
             } footer: {
-                if people?.isEmpty == false {
-                    Text("You can message up to \(Self.limit) people at once.")
-                }
+                #if os(iOS)
+                    limitNote
+                #endif
             }
         }
         .overlay {
             if people == nil, error == nil { ProgressView() }
+            else if people?.isEmpty == false, matches.isEmpty { ContentUnavailableView.search(text: search) }
             else if people?.isEmpty == true {
                 ContentUnavailableView("Nobody Else Is Here Yet", systemImage: "person.3",
                                        description: Text("Invite people to your organization to message them."))
             }
         }
-        .searchable(text: $search, prompt: Text("Find people"))
-        #if os(macOS)
-            .frame(width: 400, height: 460)
-        #endif
-            .navigationTitle("New Message")
-        #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-        #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Message") { Task { await start() } }.disabled(starting || chosen.isEmpty)
-                }
-            }
             .task {
                 do {
                     let data = try await client.call("lounge_people")
@@ -727,6 +870,12 @@ private struct NewDirectView: View {
                     self.error = error.localizedDescription
                 }
             }
+    }
+
+    @ViewBuilder private var limitNote: some View {
+        if people?.isEmpty == false {
+            Text("You can message up to \(Self.limit) people at once.")
+        }
     }
 
     /// The server allows eight people in a conversation, you included.

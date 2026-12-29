@@ -21,7 +21,7 @@ That's really almost all you need to do to dramatically speed up running your te
 ## Get started
 
 If you want to see selective testing of Xcode projects in action, check out the video below:
-<iframe title="Selective testing" width="560" height="315" src="https://videos.tuist.dev/videos/embed/9ac56b06-130f-4b76-af75-3b55545c4851" frameborder="0" allowfullscreen="" sandbox="allow-same-origin allow-scripts allow-popups allow-forms"></iframe>
+<iframe title="Selective testing" width="560" height="315" src="https://www.youtube-nocookie.com/embed/plAvms8qFLI" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" allow="fullscreen" allowfullscreen style="display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; border: 0;"></iframe>
 
 To get started with selective testing, you need to first [install Tuist](https://tuist.dev/en/docs/guides/install-tuist). Once installed, you can run your tests almost as if you were using the `xcodebuild` CLI. The only difference being that you need to prefix the `xcodebuild` command with `tuist`:
 ```sh

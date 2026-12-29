@@ -2,6 +2,8 @@ defmodule AtlasWeb.SocialAccountControllerTest do
   use AtlasWeb.ConnCase, async: true
   use Mimic
 
+  import Ecto.Query
+
   alias Atlas.Connections.Config
   alias Atlas.GTM.SocialAccount
   alias Atlas.Repo
@@ -65,15 +67,6 @@ defmodule AtlasWeb.SocialAccountControllerTest do
       end
     end)
 
-    # LinkedIn Pages are brands; a personal kind is refused before LinkedIn is asked.
-    personal = get(conn, "/commercial/gtm/social/accounts/connect/personal?platform=linkedin")
-    personal_state = personal |> redirected_to() |> URI.parse() |> Map.fetch!(:query) |> URI.decode_query()
-
-    refused =
-      get(recycle(personal), "/connections/linkedin/callback", %{"code" => "c", "state" => personal_state["state"]})
-
-    assert Phoenix.Flash.get(refused.assigns.flash, :error)
-
     authorize = get(conn, "/commercial/gtm/social/accounts/connect/brand?platform=linkedin")
     location = URI.parse(redirected_to(authorize))
     params = URI.decode_query(location.query)
@@ -95,6 +88,34 @@ defmodule AtlasWeb.SocialAccountControllerTest do
              Repo.get_by!(SocialAccount, platform: "linkedin", external_id: page_id)
 
     assert connected_by == user.id
+  end
+
+  test "a person connects their own LinkedIn profile for post analytics only, keyed to their Atlas user",
+       %{conn: conn} do
+    {conn, user} = log_in_user(conn, %{scopes: ["gtm:write"]})
+
+    stub(Req, :request, fn opts ->
+      assert opts[:url] == "https://www.linkedin.com/oauth/v2/accessToken"
+      body = %{"access_token" => "li-member", "expires_in" => 5_184_000, "scope" => "r_member_postAnalytics"}
+      {:ok, %Req.Response{status: 200, body: body}}
+    end)
+
+    connect = fn ->
+      authorize = get(conn, "/commercial/gtm/social/accounts/connect/personal?platform=linkedin")
+      params = authorize |> redirected_to() |> URI.parse() |> Map.fetch!(:query) |> URI.decode_query()
+      # No Page permissions: the member grants only analytics of their own posts.
+      assert params["scope"] == "r_member_postAnalytics"
+      get(recycle(authorize), "/connections/linkedin/callback", %{"code" => "c", "state" => params["state"]})
+    end
+
+    assert redirected_to(connect.()) == "/commercial/gtm/social/performance"
+    assert redirected_to(connect.()) == "/commercial/gtm/social/performance"
+
+    # Reconnecting replaces the grant instead of adding a second account.
+    assert [%SocialAccount{kind: "personal", handle: handle}] =
+             Repo.all(from a in SocialAccount, where: a.platform == "linkedin" and a.connected_by_id == ^user.id)
+
+    assert handle =~ "(LinkedIn)"
   end
 
   test "readers cannot start a connection, and X is no longer a personal connection", %{conn: conn} do

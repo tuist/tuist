@@ -54,10 +54,14 @@ jobs:
               exit 1
             }
           fi
-          if ! jq -e '.mounted == true' /home/runner/.tuist-docker.json; then
+          # The job-start hook writes its state under the agent bundle on runners
+          # that carry one, and in the runner's home otherwise.
+          state="${TUIST_AGENT_ROOT:+$TUIST_AGENT_ROOT/state}"
+          state="${state:-/home/runner}/.tuist-docker.json"
+          if ! jq -e '.mounted == true' "$state"; then
             echo '::error::Docker cache is not mounted; check pool provisioning, server authorization and the job-start hook.'
             # Only include the local outcome, never tokens or the full manifest.
-            jq '{mounted, reason}' /home/runner/.tuist-docker.json || true
+            jq '{mounted, reason}' "$state" || true
             exit 1
           fi
           echo "Runner image: ${TUIST_RUNNER_IMAGE:-unknown}" >> "$GITHUB_STEP_SUMMARY"

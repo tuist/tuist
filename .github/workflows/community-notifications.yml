@@ -2,7 +2,7 @@ name: Notify Slack of community contributions
 
 on:
   issues:
-    types: [opened]
+    types: [opened, labeled]
   pull_request_target:
     types: [opened]
 
@@ -11,9 +11,14 @@ permissions:
 
 jobs:
   notify:
-    if: github.repository == 'tuist/tuist'
+    if: >-
+      github.repository == 'tuist/tuist' &&
+      (github.event.action == 'opened' || github.event.label.name == 'agent:investigate')
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      requested: ${{ steps.notification.outputs.requested }}
+      investigation: ${{ steps.notification.outputs.investigation }}
     steps:
       # Only load the trusted event SHA, never the PR head or merge commit.
       - uses: actions/checkout@v4
@@ -40,12 +45,21 @@ jobs:
           script: |
             const { writeFile } = require('node:fs/promises');
             const { join } = require('node:path');
-            const { communityNotification } = require('./.github/scripts/community-notifications.cjs');
-            const payload = await communityNotification({
-              github,
-              context,
-              hasTeamToken: Boolean(process.env.TEAM_TOKEN),
-            });
+            const { communityNotification, investigationRequest } = require('./.github/scripts/community-notifications.cjs');
+            const input = { github, context, hasTeamToken: Boolean(process.env.TEAM_TOKEN) };
+            // Opening an issue only notifies Slack. An Amp agent starts on it (through
+            // .amp/plugins/github-community-issues.ts) once a staff member adds the label.
+            if (context.payload.action === 'labeled') {
+              const request = await investigationRequest(input);
+              if (!request) {
+                core.warning('Not started: only @tuist/company and @tuist/external members can request an investigation.');
+                return;
+              }
+              core.setOutput('requested', 'true');
+              core.setOutput('investigation', JSON.stringify(request));
+              return;
+            }
+            const payload = await communityNotification(input);
             if (!payload) {
               core.info('No community notification needed.');
               return;
@@ -63,3 +77,36 @@ jobs:
           webhook: ${{ secrets.COMMUNITY_SLACK_WEBHOOK_URL }}
           webhook-type: incoming-webhook
           payload-file-path: ${{ runner.temp }}/community-slack-payload.json
+
+  # Sends the request the staff check above produced to the Amp community issue
+  # listener (.amp/plugins/github-community-issues.ts). A separate job, so only
+  # accepted requests, which always run on main, enter the main-only environment.
+  amp:
+    needs: notify
+    if: needs.notify.outputs.requested == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: amp-listeners
+    permissions: {}
+    steps:
+      - name: Send the issue to the Amp community issue listener
+        env:
+          AMP_SUPPORT_WEBHOOK_URL: ${{ secrets.AMP_SUPPORT_WEBHOOK_URL }}
+          AMP_SUPPORT_WEBHOOK_SECRET: ${{ secrets.AMP_SUPPORT_WEBHOOK_SECRET }}
+          INVESTIGATION: ${{ needs.notify.outputs.investigation }}
+          ISSUE_ID: ${{ github.event.issue.id }}
+        run: |
+          set -euo pipefail
+          : "${AMP_SUPPORT_WEBHOOK_URL:?Set it in the amp-listeners environment}"
+          : "${AMP_SUPPORT_WEBHOOK_SECRET:?Set it in the amp-listeners environment}"
+          : "${INVESTIGATION:?GitHub drops a job output that looks like it contains a secret}"
+          BODY="$RUNNER_TEMP/amp-issue-event.json"
+          printf '%s' "$INVESTIGATION" > "$BODY"
+          SIGNATURE=$(openssl dgst -sha256 -hmac "$AMP_SUPPORT_WEBHOOK_SECRET" -r < "$BODY" | cut -d' ' -f1)
+          curl -sS --fail-with-body --retry 5 --retry-all-errors --max-time 30 -o /dev/null \
+            -H 'Content-Type: application/json' \
+            -H 'X-GitHub-Event: issues' \
+            -H "X-GitHub-Delivery: community-issue-$ISSUE_ID" \
+            -H "Idempotency-Key: community-issue-$ISSUE_ID" \
+            -H "X-Hub-Signature-256: sha256=$SIGNATURE" \
+            --data-binary "@$BODY" "$AMP_SUPPORT_WEBHOOK_URL"

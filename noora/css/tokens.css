@@ -340,14 +340,14 @@
     --noora-button-primary-background
   );
   --noora-button-border-primary:
-    0px 1px 0px 0px oklch(100% 0 0 / 0.2) inset,
+    0px -0.5px 0px 0px oklch(100% 0 0 / 0.3),
     0px 1px 1px 0px
       light-dark(oklch(32% 0.005 247.968 / 0.05), oklch(16.2% 0 0 / 0.2)),
     0px 0px 0px 1px oklch(from var(--noora-purple-600) l c h / 0.9),
     0px 1px 3px 0px
       light-dark(oklch(32% 0.005 247.968 / 0.16), oklch(0% 0 0 / 0.4));
   --noora-button-border-primary-hover:
-    0px 1px 0px oklch(100% 0 0 / 0.1) inset,
+    0px -0.5px 0px 0px oklch(100% 0 0 / 0.35),
     0px 1px 1px oklch(32% 0.005 247.968 / 0.12),
     0px 0px 0px 1px oklch(from var(--noora-purple-600) l c h / 0.9),
     0px 2px 3px oklch(32% 0.005 247.968 / 0.16);
@@ -385,17 +385,21 @@
     ),
     var(--noora-button-disabled-background);
   --noora-button-border-secondary:
-    0px 1px 0px 0px light-dark(oklch(100% 0 0 / 0.9), oklch(100% 0 0 / 0.16))
-      inset,
+    0px -0.5px 0px 0px
+      light-dark(oklch(100% 0 0 / 0.15), oklch(100% 0 0 / 0.16)),
     0px 1px 1px 0px
       light-dark(oklch(32% 0.005 247.968 / 0.05), oklch(16.2% 0 0 / 0.1)),
     0px 0px 0px 1px
       light-dark(oklch(32% 0.005 247.968 / 0.08), oklch(34.8% 0 0 / 0.9)),
     0px 2px 3px 0px
       light-dark(oklch(32% 0.005 247.968 / 0.06), oklch(0% 0 0 / 0.5));
+  --noora-button-border-secondary-hover:
+    0px -0.5px 0px 0px oklch(100% 0 0 / 0.2),
+    0px 1px 1px 0px oklch(32% 0.005 247.968 / 0.05),
+    0px 0px 0px 1px oklch(32% 0.005 247.968 / 0.08),
+    0px 2px 3px 0px oklch(32% 0.005 247.968 / 0.06);
   --noora-button-border-disabled:
-    0px 1px 0px 0px light-dark(oklch(100% 0 0 / 0.7), oklch(100% 0 0 / 0.16))
-      inset,
+    0px -0.5px 0px 0px light-dark(oklch(100% 0 0 / 0.2), oklch(100% 0 0 / 0.16)),
     0px 1px 1px 0px
       light-dark(oklch(32% 0.005 247.968 / 0.05), oklch(16.2% 0 0 / 0.1)),
     0px 0px 0px 1px
@@ -418,7 +422,7 @@
     linear-gradient(180deg, oklch(100% 0 0 / 0.06), oklch(100% 0 0 / 0)),
     var(--noora-button-destructive-background);
   --noora-button-border-destructive:
-    0px 1px 0px 0px oklch(100% 0 0 / 0.2) inset,
+    0px -0.5px 0px 0px oklch(100% 0 0 / 0.3),
     0px 1px 1px 0px
       light-dark(oklch(32% 0.005 247.968 / 0.12), oklch(16.2% 0 0 / 0.2)),
     0px 0px 0px 1px oklch(from var(--noora-red-600) l c h / 0.8),
@@ -428,7 +432,7 @@
     linear-gradient(180deg, oklch(100% 0 0 / 0.24), oklch(100% 0 0 / 0)),
     var(--noora-button-destructive-background);
   --noora-button-border-destructive-hover:
-    0px 1px 0px 0px oklch(100% 0 0 / 0.1) inset,
+    0px -0.5px 0px 0px oklch(100% 0 0 / 0.35),
     0px 1px 1px 0px
       light-dark(oklch(32% 0.005 247.968 / 0.12), oklch(16.2% 0 0 / 0.2)),
     0px 0px 0px 1px oklch(from var(--noora-red-600) l c h / 0.8),
@@ -911,12 +915,12 @@
 
   &[data-theme="dark"] {
     --noora-button-border-primary-hover:
-      0px 1px 0px 0px oklch(100% 0 0 / 0.1) inset,
+      0px -0.5px 0px 0px oklch(100% 0 0 / 0.35),
       0px 1px 1px 0px oklch(16.2% 0 0 / 0.2),
       0px 0px 0px 1px oklch(from var(--noora-purple-600) l c h / 0.9),
       0px 2px 3px 0px oklch(0% 0 0 / 0.4);
     --noora-button-border-secondary-hover:
-      0px 1px 0px 0px oklch(100% 0 0 / 0.24) inset,
+      0px -0.5px 0px 0px oklch(100% 0 0 / 0.2),
       0px 1px 1px 0px oklch(16.2% 0 0 / 0.1),
       0px 0px 0px 1px oklch(34.8% 0 0 / 0.9),
       0px 2px 3px 0px oklch(0% 0 0 / 0.5);

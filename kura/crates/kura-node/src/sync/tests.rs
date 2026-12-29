@@ -794,6 +794,7 @@ async fn ascending_index_read_filters_pages_and_settles() {
     apply("unknown-1", base + 2, None).await;
     apply("eu-2", base + 2, Some("eu")).await;
     apply("local-2", base + 3, Some("local")).await;
+    apply("eu-tail", base + 4, Some("eu")).await;
     apply("young", now_ms() + 1_000, Some("local")).await;
 
     let page = store
@@ -809,7 +810,7 @@ async fn ascending_index_read_filters_pages_and_settles() {
     );
     let next = page.next_after.expect("more to come");
     let page = store
-        .backfill_index_page_ascending(base, Some(&next), 10, now_ms(), Some("local"))
+        .backfill_index_page_ascending(base, Some(&next), 1, now_ms(), Some("local"))
         .expect("page");
     assert_eq!(
         page.entries
@@ -817,7 +818,7 @@ async fn ascending_index_read_filters_pages_and_settles() {
             .map(|row| row.version_ms)
             .collect::<Vec<_>>(),
         vec![base + 3],
-        "the young row sits above the settle guard"
+        "the last local row still counts towards the page limit"
     );
     assert!(
         page.next_after.is_some(),
@@ -828,13 +829,25 @@ async fn ascending_index_read_filters_pages_and_settles() {
         .backfill_index_page_ascending(base, Some(&cursor), 10, now_ms(), Some("local"))
         .expect("page");
     assert!(
+        page.entries.is_empty(),
+        "the foreign tail must not be listed"
+    );
+    let foreign_cursor = page.next_after.expect("a filtered-only scan must advance");
+    assert!(
+        foreign_cursor < cursor,
+        "reverse scan must advance strictly"
+    );
+    let page = store
+        .backfill_index_page_ascending(base, Some(&foreign_cursor), 10, now_ms(), Some("local"))
+        .expect("page");
+    assert!(
         page.entries.is_empty() && page.next_after.is_none(),
         "nothing scanned: caught up"
     );
     let unfiltered = store
         .backfill_index_page_ascending(base, None, 10, now_ms(), None)
         .expect("page");
-    assert_eq!(unfiltered.entries.len(), 5);
+    assert_eq!(unfiltered.entries.len(), 6);
 
     store
         .run_backfill_index_build()
@@ -859,7 +872,7 @@ async fn ascending_index_read_filters_pages_and_settles() {
         .iter()
         .map(|entry| entry["version_ms"].as_u64().expect("version"))
         .collect();
-    assert_eq!(versions, vec![base + 1, base + 2, base + 2]);
+    assert_eq!(versions, vec![base + 1, base + 2, base + 2, base + 4]);
     assert!(
         body["now"].as_u64().is_some(),
         "the page carries the serving clock"

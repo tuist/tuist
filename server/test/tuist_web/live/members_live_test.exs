@@ -154,6 +154,37 @@ defmodule TuistWeb.MembersLiveTest do
     end
   end
 
+  test "a member allowed to invite people can't renew an Admin invitation or see its link", %{
+    user: admin,
+    organization: organization,
+    account: account
+  } do
+    opts = %{inviter: admin, to: organization, url: &"/auth/invitations/#{&1}"}
+    {:ok, for_admin} = Accounts.invite_user_to_organization("admin@example.com", opts, role: :admin)
+    {:ok, for_user} = Accounts.invite_user_to_organization("user@example.com", opts, role: :user)
+    member = AccountsFixtures.user_fixture()
+    Accounts.add_user_to_organization(member, organization, role: :user)
+    role = organization |> Accounts.organization_roles() |> Enum.find(&(&1.preset == :user))
+
+    {:ok, _} =
+      Accounts.update_organization_role(role, %{
+        permissions: ["account:invitations:read", "account:invitations:write" | role.permissions]
+      })
+
+    {:ok, view, _html} = build_conn() |> log_in_user(member) |> live(~p"/#{account.name}/members")
+    html = view |> element("[phx-value-tab='invitations']") |> render_click()
+
+    assert html =~ "admin@example.com"
+    refute html =~ for_admin.token
+    refute html =~ "resend-invite-#{for_admin.id}"
+    assert html =~ for_user.token
+
+    render_hook(view, "resend_invite", %{"id" => for_admin.id})
+    assert Accounts.get_invitation_by_id(for_admin.id).token == for_admin.token
+    render_hook(view, "resend_invite", %{"id" => for_user.id})
+    refute Accounts.get_invitation_by_id(for_user.id).token == for_user.token
+  end
+
   describe "invitations table" do
     test "surfaces a copy-able invite link so members can be onboarded without email delivery", %{
       conn: conn,
@@ -315,6 +346,57 @@ defmodule TuistWeb.MembersLiveTest do
                "forged-invite@example.com",
                organization
              )
+    end
+
+    test "doesn't let a member allowed to manage members demote or remove an admin", %{
+      user: admin,
+      organization: organization,
+      account: account
+    } do
+      [manager, colleague, promoted] = for _ <- 1..3, do: AccountsFixtures.user_fixture()
+      for member <- [manager, colleague, promoted], do: Accounts.add_user_to_organization(member, organization)
+      role = organization |> Accounts.organization_roles() |> Enum.find(&(&1.preset == :user))
+      {:ok, _} = Accounts.update_organization_role(role, %{permissions: ["account:members:write" | role.permissions]})
+
+      {:ok, view, _html} = build_conn() |> log_in_user(manager) |> live(~p"/#{account.name}/members")
+      # Made an admin after the page listed them as a user.
+      {:ok, _} = Accounts.update_user_role_in_organization(promoted, organization, :admin)
+
+      for target <- [admin, promoted] do
+        id = to_string(target.id)
+        render_hook(view, "select-member-role", %{"member_id" => id, "role" => "viewer"})
+        render_hook(view, "save-member-role", %{"member-id" => id})
+        assert Accounts.get_user_role_in_organization(target, organization).name == "admin"
+
+        html = render_hook(view, "confirm-remove-member", %{"member-id" => id})
+        assert Accounts.get_user_role_in_organization(target, organization).name == "admin"
+        assert html =~ "Only an admin can change another admin&#39;s role or remove them."
+      end
+
+      refute has_element?(view, "#member-actions-#{admin.id}")
+      assert has_element?(view, "#member-actions-#{colleague.id}")
+
+      render_hook(view, "confirm-remove-member", %{"member-id" => to_string(colleague.id)})
+      refute Accounts.get_user_role_in_organization(colleague, organization)
+    end
+
+    test "explains why the organization's last admin can't remove themselves or step down", %{
+      conn: conn,
+      user: user,
+      organization: organization,
+      account: account
+    } do
+      {:ok, live_view, _html} = live(conn, ~p"/#{account.name}/members")
+
+      html = render_hook(live_view, "confirm-remove-member", %{"member-id" => to_string(user.id)})
+
+      assert html =~ "The organization needs at least one admin."
+      assert Accounts.get_user_role_in_organization(user, organization).name == "admin"
+
+      render_hook(live_view, "select-member-role", %{"member_id" => to_string(user.id), "role" => "user"})
+      render_hook(live_view, "save-member-role", %{"member-id" => to_string(user.id)})
+
+      assert Accounts.get_user_role_in_organization(user, organization).name == "admin"
     end
 
     test "renders members table with admin and regular users", %{

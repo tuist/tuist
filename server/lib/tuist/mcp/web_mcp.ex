@@ -31,7 +31,8 @@ defmodule Tuist.MCP.WebMCP do
       Tools.ListXcodeBuildIssues,
       Tools.ListXcodeBuildCacheTasks,
       Tools.ListXcodeBuildCASOutputs,
-      Tools.GetBuildTrace
+      Tools.GetBuildTrace,
+      Tools.GetBuildAnalytics
     ],
     gradle: [
       Tools.ListGradleBuilds,
@@ -39,7 +40,8 @@ defmodule Tuist.MCP.WebMCP do
       Tools.ListGradleBuildTasks,
       Tools.ListGradleBuildSteps,
       Tools.GetGradleBuildStep,
-      Tools.GetBuildTrace
+      Tools.GetBuildTrace,
+      Tools.GetBuildAnalytics
     ],
     bazel: [
       Tools.ListBazelInvocations,
@@ -56,11 +58,17 @@ defmodule Tuist.MCP.WebMCP do
       Tools.GetBuildTrace
     ],
     cargo: [Tools.ListCargoBuilds, Tools.GetCargoBuild],
-    mix: [Tools.ListMixBuilds, Tools.GetMixBuild, Tools.GetBuildTrace],
+    mix: [Tools.ListMixBuilds, Tools.GetMixBuild, Tools.GetBuildTrace, Tools.GetBuildAnalytics],
     once: [Tools.ListOnceRuns, Tools.GetOnceRun]
   }
 
-  @build_entity_tools [Tools.ListBuildEntities, Tools.GetBuildEntity, Tools.ListBuildEntityHistory]
+  @shared_build_tools [
+    Tools.ListBuildReleases,
+    Tools.ListDependencies,
+    Tools.ListBuildEntities,
+    Tools.GetBuildEntity,
+    Tools.ListBuildEntityHistory
+  ]
 
   @test_tools [
     Tools.ListTestRuns,
@@ -72,6 +80,7 @@ defmodule Tuist.MCP.WebMCP do
     Tools.ListTestCaseRunAttachments,
     Tools.ListTestCases,
     Tools.GetTestCase,
+    Tools.GetFlakyTests,
     Tools.ListTestCaseEvents,
     Tools.GetCoverage,
     Tools.ListCoverageFiles,
@@ -90,8 +99,10 @@ defmodule Tuist.MCP.WebMCP do
   @module_cache_tools [
     Tools.ListCacheRuns,
     Tools.GetCacheRun,
+    Tools.GetModuleCacheAnalytics,
     Tools.ListGenerations,
     Tools.GetGeneration,
+    Tools.GetRun,
     Tools.ListXcodeModuleCacheTargets
   ]
 
@@ -158,6 +169,7 @@ defmodule Tuist.MCP.WebMCP do
   defp project_page(["remote-execution"]), do: "remote-execution"
   defp project_page(["bundles" | _]), do: "bundles"
   defp project_page(["previews" | _]), do: "previews"
+  defp project_page(["snapshots" | _]), do: "snapshots"
   defp project_page(["settings" | _]), do: "project-settings"
   defp project_page(["connect"]), do: "connect"
   defp project_page(_segments), do: nil
@@ -192,7 +204,7 @@ defmodule Tuist.MCP.WebMCP do
       Map.get(@build_tools, build_system, []) ++
         [Tools.ListTestRuns, Tools.GetTestRun] ++ overview_bundle_tools(build_system)
 
-  defp page_tools("builds", build_system), do: Map.get(@build_tools, build_system, []) ++ @build_entity_tools
+  defp page_tools("builds", build_system), do: Map.get(@build_tools, build_system, []) ++ @shared_build_tools
 
   defp page_tools("tests", build_system), do: @test_tools ++ Map.get(@build_system_test_tools, build_system, [])
 
@@ -203,6 +215,8 @@ defmodule Tuist.MCP.WebMCP do
   defp page_tools("bundles", _build_system), do: [Tools.ListBundles, Tools.GetBundle, Tools.GetBundleArtifactTree]
 
   defp page_tools("previews", _build_system), do: [Tools.ListPreviews, Tools.GetPreview, Tools.GetLatestPreview]
+
+  defp page_tools("snapshots", _build_system), do: [Tools.ListSnapshotCommits, Tools.GetSnapshotCommit]
 
   defp page_tools("project-settings", _build_system), do: @project_settings_tools
 
@@ -230,9 +244,18 @@ defmodule Tuist.MCP.WebMCP do
     do: [
       Tools.ListSandboxes,
       Tools.GetSandbox,
+      Tools.ListSandboxPorts,
       Tools.GetSandboxAnalytics,
-      Tools.ListRepositorySnapshotBuilds,
-      Tools.GetRepositorySnapshotBuild
+      Tools.GetSandboxUsage,
+      Tools.ListSimulators,
+      Tools.GetSandboxSettings,
+      Tools.ListPrebuilds,
+      Tools.GetPrebuild,
+      Tools.ListSandboxSnapshots,
+      Tools.GetSandboxSnapshot,
+      Tools.GetSandboxEgressLog,
+      Tools.ListSandboxEgressPolicies,
+      Tools.GetSandboxEgressPolicy
     ]
 
   defp page_tools("account-tokens", _build_system), do: [Tools.ListAccountTokens, Tools.GetAccountToken]

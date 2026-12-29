@@ -153,12 +153,22 @@ func (s *vmSize) UnmarshalJSON(b []byte) error {
 // and runner Pods waited on pulls for up to 50 minutes. An hour finishes
 // such a pull down to about 140 Mbit/s and matches the prewarm and follow
 // bounds (podagent's defaultPrewarmTimeout).
+//
+// A background pull (InBackground) stages an image ahead of the Pods that
+// need it, at half Tart's network concurrency, so it is slower, and the
+// deploy's staging gate is what waits on it: it gets backgroundPullTimeout.
+// The host pulls one image at a time, so a Pod that needs another image it
+// lacks waits behind such a pull for as long as it runs.
+// On 2026-12-03 canary's only Mac pulled two stacked bundle images in 32 and
+// 39 minutes, and bundle-26's failed at the hour, so the gate held every
+// canary deploy.
 var (
-	pullTimeout   = time.Hour
-	cloneTimeout  = 5 * time.Minute
-	setTimeout    = 1 * time.Minute
-	deleteTimeout = 5 * time.Minute
-	queryTimeout  = 30 * time.Second
+	pullTimeout           = time.Hour
+	backgroundPullTimeout = 3 * time.Hour
+	cloneTimeout          = 5 * time.Minute
+	setTimeout            = 1 * time.Minute
+	deleteTimeout         = 5 * time.Minute
+	queryTimeout          = 30 * time.Second
 	// runWaitDelay bounds how long Wait blocks for the I/O pipes to
 	// close after the timeout context kills the process (see run).
 	runWaitDelay = 2 * time.Second
@@ -177,13 +187,12 @@ func (c *Client) Pull(ctx context.Context, image string) error {
 func (c *Client) PullFrom(ctx context.Context, image string, insecure bool) error {
 	name, args := c.Binary, withInsecure([]string{"pull"}, insecure, image)
 	if IsInBackground(ctx) {
-		args = append(args, "--concurrency", strconv.Itoa(backgroundPullConcurrency))
-		if len(c.BackgroundPull) > 0 {
-			args = append(append(append([]string{}, c.BackgroundPull[1:]...), c.Binary), args...)
-			name = c.BackgroundPull[0]
-		}
+		name, args = c.backgroundPull(args)
 	}
 	timeout := c.PullTimeout
+	if timeout <= 0 && IsInBackground(ctx) {
+		timeout = backgroundPullTimeout
+	}
 	if timeout <= 0 {
 		timeout = pullTimeout
 	}
@@ -194,6 +203,43 @@ func (c *Client) PullFrom(ctx context.Context, image string, insecure bool) erro
 		return fmt.Errorf("pull %s: %w", image, ctx.Err())
 	}
 	return err
+}
+
+// backgroundPull is the command and arguments that run the `tart` arguments
+// args as a background pull: at backgroundPullConcurrency, under
+// BackgroundPull.
+func (c *Client) backgroundPull(args []string) (string, []string) {
+	args = append(args, "--concurrency", strconv.Itoa(backgroundPullConcurrency))
+	if len(c.BackgroundPull) == 0 {
+		return c.Binary, args
+	}
+	return c.BackgroundPull[0], append(append(append([]string{}, c.BackgroundPull[1:]...), c.Binary), args...)
+}
+
+// StartPull starts `tart pull image` (with `--insecure` when insecure is
+// set, as PullFrom) as a background pull in a session of
+// its own, so it outlives this process as a VM's `tart run` does (Start):
+// tart-kubelet restarts on every host with each release, and a pull it runs
+// as its child dies with it. A shell around the pull appends its output to
+// dir/output and, once it exits, writes its exit status to dir/status. The
+// shell's process ID, returned, is also its process group's. exited closes
+// when the pull exits while this process lives. The pull has no deadline;
+// the caller kills the group when it runs too long.
+func (c *Client) StartPull(image string, insecure bool, dir string) (pid int, exited <-chan struct{}, err error) {
+	name, args := c.backgroundPull(withInsecure([]string{"pull"}, insecure, image))
+	const script = `"$@" >>"$0/output" 2>&1; echo $? >"$0/status.tmp" && mv "$0/status.tmp" "$0/status"`
+	cmd := exec.Command("/bin/sh", append([]string{"-c", script, dir, name}, args...)...)
+	cmd.Env = c.environment()
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		return 0, nil, err
+	}
+	done := make(chan struct{})
+	go func() {
+		_ = cmd.Wait()
+		close(done)
+	}()
+	return cmd.Process.Pid, done, nil
 }
 
 // backgroundPullConcurrency is the network concurrency of a background pull,
@@ -281,6 +327,16 @@ func (c *Client) ResizeDisk(ctx context.Context, name string, sizeGB int) error 
 	return err
 }
 
+// SetDisplay sets a stopped VM's display (`tart set --display`), such as
+// "2560x1600px@220". The @PPI suffix needs the macOS sandbox runtime's Tart
+// (macosandbox/runtime/tart.patch backports it); upstream 2.42.0 rejects it.
+func (c *Client) SetDisplay(ctx context.Context, name, display string) error {
+	ctx, cancel := context.WithTimeout(ctx, setTimeout)
+	defer cancel()
+	_, err := c.run(ctx, c.Binary, "set", name, "--display", display)
+	return err
+}
+
 // RegenerateIdentity gives a freshly-cloned macOS VM its own device identity.
 // `tart clone` copies the source VM's ECID (VZMacMachineIdentifier) verbatim,
 // so every clone off one golden base presents the SAME serial + IOPlatformUUID
@@ -298,10 +354,18 @@ func (c *Client) RegenerateIdentity(ctx context.Context, name string) error {
 	return err
 }
 
+// RegenerateMAC gives a stopped VM a new MAC. Guests on the host's bridge may
+// have learned the one it ran with, and its DHCP lease outlives the run.
+func (c *Client) RegenerateMAC(ctx context.Context, name string) error {
+	ctx, cancel := context.WithTimeout(ctx, setTimeout)
+	defer cancel()
+	_, err := c.run(ctx, c.Binary, "set", name, "--random-mac")
+	return err
+}
+
 // RunHandle exposes the lifecycle of a backgrounded `tart run`
 // process. The reconciler stashes one in its Store entry alongside
-// the VM name so subsequent reconciles can detect a process that
-// exited *after* the launch sanity check window without depending
+// the VM name so it can detect the process exiting without depending
 // on the IP poll alone.
 type RunHandle struct {
 	// Name is the Tart VM name the process was started for.
@@ -417,6 +481,11 @@ type RunOptions struct {
 	// API. Keep this and all disk/share attachments identical across resumptions.
 	Suspendable bool
 
+	// Nested exposes virtualization extensions to a Linux guest (`tart run
+	// --nested`, Apple Silicon M3 or later on macOS 15 or later), so the guest
+	// gets /dev/kvm. Apple offers it to Linux guests only.
+	Nested bool
+
 	// SharedDirs are Tart --dir mounts, for example env:/path:ro.
 	SharedDirs []string
 
@@ -437,22 +506,13 @@ type RunOptions struct {
 	VNC bool
 }
 
-// Run launches a VM in the background and returns a handle as soon
-// as the `tart run` process is alive. It does NOT wait for the
-// guest to obtain an IP — that's the reconciler's job (via Tart.IP,
-// polled from podStatus). Decoupling makes the VM lifecycle bound
-// by the Pod lifecycle rather than by an arbitrary in-process
-// timeout: a slow-but-still-booting guest stays alive across
-// reconcile passes and the Pod transitions to Running the moment
-// configd hands out a DHCP lease, however many minutes that takes.
-// Helm's own `--wait --timeout` is the right place for a top-level
-// deadline; an inner one that destroyed the VM on expiry just
-// forced re-clones and re-boots that hit the same wall.
-//
-// The returned RunHandle reports later exits (after the 5s sanity
-// window). Callers MUST poll handle.Exited() each reconcile so a
-// process that drops, say, 30s in surfaces as a Pod failure rather
-// than stranding helm on an IP poll that will never succeed.
+// StartWithOptions launches a VM in the background and returns a handle as
+// soon as the `tart run` process has started. It does not wait for the guest:
+// a returned handle is NOT admission or readiness evidence. The caller must
+// keep the capacity charged, watch Done, and wait for the guest (Tart.IP or
+// WaitReady) outside the kubelet's reconcile worker. Cancellation never kills
+// a VM started successfully. A VM's lifetime is bound by its Pod's, not by an
+// in-process timeout: a slow guest stays alive across reconciles.
 //
 // Tart quirks accommodated here:
 //   - `tart run` is foreground-only. We start it directly from Go with
@@ -466,32 +526,6 @@ type RunOptions struct {
 //   - We deliberately do NOT use `nohup` — it requires a controlling
 //     TTY to detach from, and launchd-spawned processes don't have
 //     one. With Setsid we don't need it.
-func (c *Client) Run(ctx context.Context, name string, sharedDirs []string) (*RunHandle, error) {
-	return c.RunWithOptions(ctx, name, RunOptions{SharedDirs: sharedDirs})
-}
-
-// RunWithOptions is Run with explicit boot options.
-func (c *Client) RunWithOptions(ctx context.Context, name string, opts RunOptions) (*RunHandle, error) {
-	handle, err := c.StartWithOptions(ctx, name, opts)
-	if err != nil {
-		return nil, err
-	}
-	// Preserve the runner launch contract. Sandboxes use StartWithOptions and
-	// WaitReady instead: a restored guest must not wait out this fixed window.
-	select {
-	case <-handle.done:
-		return nil, fmt.Errorf("tart run %s exited immediately: %w (see %s)\n--- tart log tail ---\n%s", name, handle.exitErr, handle.LogPath, tailFile(handle.LogPath, 20))
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case <-time.After(5 * time.Second):
-		return handle, nil
-	}
-}
-
-// StartWithOptions starts the process without waiting for guest readiness. A
-// returned handle is NOT admission or readiness evidence. The caller must keep
-// the capacity charged, monitor Done, and run WaitReady outside the kubelet's
-// reconcile worker. Cancellation never kills a VM started successfully.
 func (c *Client) StartWithOptions(ctx context.Context, name string, opts RunOptions) (*RunHandle, error) {
 	if opts.DetachedLogs && opts.VNC {
 		return nil, errors.New("detached logs cannot expose VNC credentials")
@@ -507,9 +541,8 @@ func (c *Client) StartWithOptions(ctx context.Context, name string, opts RunOpti
 	// `tart run` exits in <1s with `VZErrorDomain Code=-9 / Failed
 	// to create new HostKey` and the Pod stalls in
 	// TartCreateFailed. Verify (and reanimate) the session here
-	// rather than after the fact — the runner's 5s sanity window
-	// would otherwise just observe the immediate exit on every
-	// retry forever.
+	// rather than after the fact — the runner's immediate-exit check
+	// would otherwise just observe the exit on every retry forever.
 	if c.EnsureGUISession != nil {
 		if err := c.EnsureGUISession(ctx); err != nil {
 			return nil, fmt.Errorf("ensure gui session: %w", err)
@@ -528,6 +561,9 @@ func (c *Client) StartWithOptions(ctx context.Context, name string, opts RunOpti
 	args := []string{"run", name}
 	if opts.Suspendable {
 		args = append(args, "--suspendable")
+	}
+	if opts.Nested {
+		args = append(args, "--nested")
 	}
 	if opts.VNC {
 		// Keep Tart's generated-password VNC server, but attach the VM view so
@@ -652,6 +688,9 @@ func (c *Client) StartWithOptions(ctx context.Context, name string, opts RunOpti
 	return handle, nil
 }
 
+// LogTail returns the last n lines of the process's Tart log, best-effort.
+func (h *RunHandle) LogTail(n int) string { return tailFile(h.LogPath, n) }
+
 // tailFile returns the last n non-empty lines of a file, best-effort.
 // Used to surface the tail of a VM's tart log in an error when the VM
 // exits immediately, since the log path itself is host-local and not
@@ -737,7 +776,23 @@ func (c *Client) Stop(ctx context.Context, name string, gracePeriod time.Duratio
 	ctx, cancel := context.WithTimeout(ctx, to)
 	defer cancel()
 	_, err := c.run(ctx, c.Binary, args...)
+	if isAlreadyStopped(err) {
+		return nil
+	}
 	return err
+}
+
+// isAlreadyStopped recognizes a `tart stop` that failed only because the VM
+// had already exited. Tart before 2.42.0 SIGKILLs the PID it last saw once the
+// grace period ends and fails with ESRCH ("No such process") when the VM shut
+// down in between, which a VM that honors the SIGINT within about the grace
+// period does; a VM that exited before the stop reads "is not running".
+func isAlreadyStopped(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "No such process") || strings.Contains(msg, "is not running")
 }
 
 // Delete removes a VM's filesystem.
@@ -780,9 +835,22 @@ func (c *Client) Get(ctx context.Context, name string) (*VM, error) {
 
 // List returns every VM Tart knows about on this host.
 func (c *Client) List(ctx context.Context) ([]VM, error) {
+	return c.list(ctx, "list", "--format", "json")
+}
+
+// ListLocal is List without the OCI cache. Prefer it on paths that run often:
+// listing a cached plain-ASIF image (the macOS 27 Xcode bases) runs `diskutil
+// image info` on it, and on macOS 27 every such call leaks a few APFS
+// containers of kernel wired memory, which took the image builders to 94%
+// wired and broke their VMs.
+func (c *Client) ListLocal(ctx context.Context) ([]VM, error) {
+	return c.list(ctx, "list", "--source", "local", "--format", "json")
+}
+
+func (c *Client) list(ctx context.Context, args ...string) ([]VM, error) {
 	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
-	out, err := c.run(ctx, c.Binary, "list", "--format", "json")
+	out, err := c.run(ctx, c.Binary, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -873,6 +941,38 @@ func (c *Client) IsRunning(ctx context.Context, name string) (bool, error) {
 		return false, fmt.Errorf("pgrep %q: %w", pattern, err)
 	}
 	return true, nil
+}
+
+// MACs returns the MAC address of every VM in this client's store, by name,
+// from the VMs' own configuration, which no guest can write.
+func (c *Client) MACs() (map[string]string, error) {
+	home := c.HomeDir
+	if home == "" {
+		home = os.Getenv("TART_HOME")
+	}
+	if home == "" {
+		user, err := os.UserHomeDir()
+		if err != nil {
+			return nil, err
+		}
+		home = filepath.Join(user, ".tart")
+	}
+	paths, err := filepath.Glob(filepath.Join(home, "vms", "*", "config.json"))
+	if err != nil {
+		return nil, err
+	}
+	macs := map[string]string{}
+	for _, path := range paths {
+		var config struct {
+			MACAddress string `json:"macAddress"`
+		}
+		// A VM being cloned or deleted has no readable config yet, or no longer.
+		if data, err := os.ReadFile(path); err != nil || json.Unmarshal(data, &config) != nil || config.MACAddress == "" {
+			continue
+		}
+		macs[filepath.Base(filepath.Dir(path))] = config.MACAddress
+	}
+	return macs, nil
 }
 
 // StageEnvFile writes a Pod's resolved env into

@@ -26,6 +26,21 @@ defmodule Tuist.Ops.ClickHouseIntegrationTest do
              )
   end
 
+  test "refuses system tables hidden behind a quote in a comment" do
+    assert {:error, "System metadata tables are not available through the query endpoint"} =
+             ClickHouse.execute("SELECT 1 AS a /* ' */ UNION ALL SELECT count() FROM system.tables /* ' */")
+  end
+
+  test "runs statements with comments and literals as ClickHouse reads them" do
+    assert {:ok, %{rows: [%{"value" => "it's -- not a comment"}]}} =
+             ClickHouse.execute("""
+             SELECT /* it's a comment */ 'it''s -- not a comment' AS value -- don't
+             """)
+
+    assert {:ok, %{rows: [%{"value" => "system.tables"}]}} =
+             ClickHouse.execute("SELECT $$system.tables$$ AS value # it's fine")
+  end
+
   test "executes the operator identity reconciliation against ClickHouse" do
     suffix = 8 |> :crypto.strong_rand_bytes() |> Base.encode16(case: :lower)
     username = "tuist_ops_test_#{suffix}"

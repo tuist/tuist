@@ -36,6 +36,14 @@ defmodule AtlasWeb.LicenseCheckoutControllerTest do
     assert response(conn, 403)
   end
 
+  test "forbids Members, who can only list licenses", %{conn: conn} do
+    {conn, _user} = log_in_user(conn, %{role: :member})
+
+    conn = get(conn, ~p"/commercial/sales/licenses/#{Ecto.UUID.generate()}/air-gapped")
+
+    assert response(conn, 403) == "Licenses are only available to executives."
+  end
+
   test "returns not found for an unknown license", %{conn: conn} do
     {conn, _user} = log_in_user(conn, %{email: "license-download-missing@example.com", role: :executive})
 

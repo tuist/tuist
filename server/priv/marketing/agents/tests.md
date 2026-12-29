@@ -18,7 +18,7 @@ Tuist is build infrastructure for engineering teams and coding agents. It is not
 - [Test Insights](/en/docs-markdown/guides/features/test-insights) collects reported failures, durations, and history. Available evidence depends on the integration.
 - [Flaky-test management](/en/docs-markdown/guides/features/test-insights/flaky-tests) identifies inconsistent outcomes. Quarantine can mute or skip known flakes where supported; someone still needs to fix them.
 - [Sharding](/en/docs-markdown/guides/features/test-sharding) distributes test work across machines using timing history. It reduces waiting, not necessarily total machine time.
-- [Selective testing](/en/docs-markdown/guides/features/selective-testing) has separate generated-project requirements. Its default hashing strategy skips unchanged test targets, not individual lines of code. An account-enabled early-access coverage strategy has additional requirements.
+- [Selective testing](/en/docs-markdown/guides/features/selective-testing) skips unchanged test targets by default in generated Xcode projects. Account-enabled early-access coverage selection supports generated Xcode and [Gradle](/en/docs-markdown/guides/features/selective-testing/gradle), with integration-specific coverage and full-run baseline requirements. Gradle also needs JUnit Platform tests and Git; until account enablement, every test runs.
 
 ## Questions before you start
 

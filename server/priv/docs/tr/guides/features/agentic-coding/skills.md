@@ -1,30 +1,30 @@
 ---
 {
-  "title": "Beceriler",
+  "title": "Yetenekler",
   "titleTemplate": ":title · Ajan tabanlı kodlama · Özellikler · Kılavuzlar · Tuist",
-  "description": "Kodlama ajanlarının proje geçişi gibi yaygın Tuist görevlerini gerçekleştirmek için kullanabileceği önceden hazırlanmış beceriler."
+  "description": "Kodlama ajanlarının proje geçişi gibi yaygın Tuist görevlerini gerçekleştirmek için kullanabileceği önceden hazırlanmış yetenekler."
 }
 ---
 
 # Yetenekler
 
-Yetenekler, karmaşık ve çok adımlı Tuist görevlerini gerçekleştirmek için önceden hazırlanmış talimat setleridir. Bir taşıma veya kurulum sürecinde bir aracıyı manuel olarak yönlendirmek yerine, bir yetenek yükleyip işi aracıya bırakabilirsiniz.
+Yetenekler, karmaşık ve çok adımlı Tuist görevlerini gerçekleştirmek için önceden hazırlanmış talimat kümeleridir. Bir ajanı geçiş veya kurulum sürecinde manuel olarak yönlendirmek yerine, bir yetenek yüklersiniz ve işi ajanın halletmesine izin verirsiniz.
 
-Kodlama aracınız eklentileri destekliyorsa, <.localized_link href="/guides/features/agentic-coding/plugins">Tuist eklentileri</.localized_link> bu yetenekleri ve barındırılan Model Context Protocol sunucusunu birlikte yükler.
+Kodlama ajanınız eklentileri destekliyorsa, <.localized_link href="/guides/features/agentic-coding/plugins">Tuist eklentileri</.localized_link> bu yetenekleri ve barındırılan Model Context Protocol sunucusunu birlikte yükler.
 
-## Mevcut yetenekler
+## Kullanılabilir yetenekler
 
 | Yetenek | Açıklama |
 | --- | --- |
-| `migrate` | Mevcut Xcode projelerini, derleme ve çalıştırma doğrulaması, harici bağımlılık eşlemesi ve taşıma kontrol listeleriyle Tuist tarafından oluşturulan çalışma alanlarına taşır. |
+| `migrate` | Mevcut Xcode projelerini derleme ve çalıştırma doğrulaması, harici bağımlılık eşlemesi ve geçiş kontrol listeleriyle Tuist tarafından oluşturulan çalışma alanlarına geçirir. |
 | `generated-projects` | Tuist tarafından oluşturulan çalışma alanlarında günlük çalışmaları yönlendirir: oluşturma, derleme/test komutları ve derlenebilir klasörler. |
-| `fix-flaky-tests` | Tuist test içgörülerinden hata desenlerini analiz ederek, kök nedenleri belirleyerek ve hedefe yönelik düzeltmeler uygulayarak kararsız testleri çözer. |
-| `debug-generated-project` | Senaryoyu yeniden üreterek, gerektiğinde Tuist'i kaynaktan derleyerek ve sorunun bir hata, yanlış yapılandırma mı yoksa ekip girdisi gerektiren bir durum mu olduğunu sınıflandırarak Tuist tarafından oluşturulan projelerdeki sorunları ayıklar. |
-| `compare-gradle-builds` | Süre gerilemelerini, önbellek değişikliklerini ve görev sonucu farklarını belirlemek için iki Gradle derleme çalışmasını karşılaştırır. Derleme kimlikleri, pano URL'leri veya dal adlarıyla çağrılabilir. |
+| `fix-flaky-tests` | Tuist test içgörülerinden hata kalıplarını analiz ederek, kök nedenleri belirleyerek ve hedefli düzeltmeler uygulayarak kararsız testleri düzeltir. |
+| `debug-generated-project` | Senaryoyu yeniden oluşturarak, gerektiğinde Tuist'i kaynaktan derleyerek ve bunun bir hata, yanlış yapılandırma veya ekip girdisi gerektiren bir durum olup olmadığını değerlendirerek Tuist tarafından oluşturulan projelerdeki sorunları ayıklar. |
+| `compare-gradle-builds` | Süre gerilemelerini, önbellek değişikliklerini ve görev sonucu farklılıklarını belirlemek için iki Gradle derleme çalıştırmasını karşılaştırır. Derleme kimlikleri, pano URL'leri veya dal adlarıyla çağrılabilir. |
 
 ## Kurulum {#installation}
 
-Tuist yeteneklerini kurmanın önerilen yolu [`skills`](https://github.com/vercel-labs/skills) CLI'dır. Kodlama ajanlarınızı otomatik olarak algılar ve `SKILL.md` dosyalarını doğru konuma yerleştirir.
+Tuist yeteneklerini yüklemenin önerilen yolu, [`skills`](https://github.com/vercel-labs/skills) CLI'dır. Kodlama ajanlarınızı otomatik olarak algılar ve `SKILL.md` dosyaları doğru konuma yerleştirir.
 
 ### Tüm yetenekleri yükle
 
@@ -32,7 +32,7 @@ Tuist yeteneklerini kurmanın önerilen yolu [`skills`](https://github.com/verce
 npx skills add tuist/agent-skills
 ```
 
-Etkileşimli istem, hangi yeteneklerin ve ajanların kurulacağını seçmenizi sağlar.
+Etkileşimli istem, hangi yeteneklerin ve ajanlar için yükleneceğini seçmenizi sağlar.
 
 ### Belirli bir yeteneği yükle
 
@@ -48,7 +48,7 @@ npx skills add tuist/agent-skills -a claude-code
 
 ### Genel olarak yükle
 
-Yetenekleri ana dizininize yükleyerek tüm projelerde kullanılabilir hale getirmek için `-g` bayrağını ekleyin:
+Tüm projelerde kullanılabilir olmaları için yetenekleri ev dizininize yüklemek üzere `-g` bayrağını ekleyin:
 
 ```bash
 npx skills add tuist/agent-skills -g
@@ -68,7 +68,7 @@ npx skills add tuist/agent-skills --all -y
 
 ### Manuel kurulum {#manual}
 
-`skills` CLI'ını kullanmamayı tercih ediyorsanız, `SKILL.md` dosyalarını doğrudan indirebilirsiniz. İstediğiniz yetenek için değişkenleri ayarlayın ve ajanınız için `curl` komutunu çalıştırın:
+Eğer `skills` CLI'ı kullanmak istemezseniz, `SKILL.md` dosyalarını doğrudan indirebilirsiniz. İstediğiniz yetenek için değişkenleri ayarlayın ve ajanınız için `curl` komutunu çalıştırın:
 
 ```bash
 SKILL_NAME=tuist-migrate          # or tuist-generated-projects

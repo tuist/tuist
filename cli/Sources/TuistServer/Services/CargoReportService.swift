@@ -5,7 +5,8 @@ import TuistHTTP
 public struct CargoReportService {
     public init() {}
 
-    public func submit(_ data: Data, fullHandle: String, serverURL: URL, kind: String) async throws {
+    @discardableResult
+    public func submit(_ data: Data, fullHandle: String, serverURL: URL, kind: String) async throws -> String? {
         let handles = try FullHandleService().parse(fullHandle)
         let client = Client.authenticated(serverURL: serverURL)
         let decoder = JSONDecoder()
@@ -16,7 +17,10 @@ public struct CargoReportService {
                 path: .init(account_handle: handles.accountHandle, project_handle: handles.projectHandle),
                 body: .json(payload)
             )
-            guard case .created = response else { throw CargoReportError(message: "Tuist rejected the Cargo build report.") }
+            guard case let .created(created) = response else {
+                throw CargoReportError(message: "Tuist rejected the Cargo build report.")
+            }
+            return try created.body.json.id
         } else {
             var payload = try decoder.decode(Operations.createTest.Input.Body.jsonPayload.self, from: data)
             payload.id = payload.id ?? UUIDv7.generate()
@@ -25,6 +29,7 @@ public struct CargoReportService {
                 body: .json(payload)
             )
             guard case .ok = response else { throw CargoReportError(message: "Tuist rejected the Cargo test report.") }
+            return nil
         }
     }
 }

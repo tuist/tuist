@@ -108,6 +108,8 @@ While a stream is in flight you can:
 
 On an idle session either one starts a turn at once. Turns started from queued
 input have no caller, so their events go to the notifier and `handle_event/2`.
+`Condukt.abort/1` withdraws queued steering and follow-ups and returns them as
+`{:ok, withdrawn}`, steering first, so a UI can put them back in its composer.
 A `Condukt.run/3` or `Condukt.stream/3` that arrives during such a turn waits
 for it and runs next, instead of failing with `:already_streaming`. Aborting
 the turn withdraws queued messages and answers waiting callers with

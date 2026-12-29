@@ -1,6 +1,7 @@
 defmodule Tuist.Sandboxes.NodesTest do
   use ExUnit.Case, async: true
 
+  alias Tuist.Sandboxes.NodePresence_shard0
   alias Tuist.Sandboxes.Nodes
 
   defp connect(name) do
@@ -27,5 +28,18 @@ defmodule Tuist.Sandboxes.NodesTest do
 
     next = connect(name)
     assert {:ok, ^next, _info} = Nodes.await_reconnect(name, gone, 1_000)
+  end
+
+  # Phoenix.Presence crashed the shard on the :DOWN of a diff task that
+  # timed out its start handshake, dropping every node on the replica.
+  test "a stray :DOWN leaves the presence shard and its nodes in place" do
+    name = "mac-#{System.unique_integer([:positive])}"
+    socket = connect(name)
+    shard = Process.whereis(NodePresence_shard0)
+
+    send(shard, {:DOWN, make_ref(), :process, spawn(fn -> :ok end), :timeout})
+
+    assert {:ok, ^socket, _info} = Nodes.lookup(name)
+    assert Process.whereis(NodePresence_shard0) == shard
   end
 end

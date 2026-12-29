@@ -11,6 +11,7 @@ defmodule TuistWeb.LayoutLive do
   alias Tuist.Accounts
   alias Tuist.AppBuilds
   alias Tuist.Authorization
+  alias Tuist.Authorization.Access
   alias Tuist.CommandEvents
   alias Tuist.GitHub.Releases
   alias Tuist.Observability
@@ -99,7 +100,7 @@ defmodule TuistWeb.LayoutLive do
           if is_nil(current_user) do
             []
           else
-            get_user_organization_accounts(current_user) ++ [current_user.account]
+            user_accounts(current_user)
           end
 
         {get_projects(selected_account, current_user), organization_accounts}
@@ -186,7 +187,7 @@ defmodule TuistWeb.LayoutLive do
     # Deferred until connected — see :project.
     current_user_accounts =
       if connected?(socket) and not is_nil(current_user) do
-        get_user_organization_accounts(current_user) ++ [current_user.account]
+        user_accounts(current_user)
       else
         []
       end
@@ -262,12 +263,12 @@ defmodule TuistWeb.LayoutLive do
     socket
   end
 
-  defp get_user_organization_accounts(user) do
-    if is_nil(user) do
-      []
-    else
-      user |> Accounts.get_user_organization_accounts() |> Enum.map(& &1.account)
-    end
+  defp user_accounts(user) do
+    organization_accounts = user |> Accounts.get_user_organization_accounts() |> Enum.map(& &1.account)
+
+    (organization_accounts ++ [user.account])
+    |> Enum.uniq_by(& &1.id)
+    |> Enum.reject(&Accounts.organization_deleted?/1)
   end
 
   defp project_matches_handles?(
@@ -299,7 +300,7 @@ defmodule TuistWeb.LayoutLive do
     # rather than re-querying accounts/organizations/users_roles per project.
     user_belongs_to_account? =
       not is_nil(current_user) and
-        Accounts.owns_account_or_is_member_of_account_organization?(current_user, %{id: account.id})
+        Access.member?(Access.for(current_user, %{id: account.id}))
 
     account
     |> Projects.get_all_project_accounts()
@@ -314,11 +315,13 @@ defmodule TuistWeb.LayoutLive do
     if is_nil(params["run_id"]) do
       assign(socket, :selected_run, nil)
     else
+      # The URL's project is the only one authorized, so a run of any other
+      # project is treated as missing rather than shown under it.
       case CommandEvents.get_command_event_by_id(params["run_id"]) do
-        {:ok, run} ->
+        {:ok, %{project_id: project_id} = run} when project_id == socket.assigns.selected_project.id ->
           assign(socket, :selected_run, run)
 
-        {:error, :not_found} ->
+        _ ->
           raise NotFoundError,
                 dgettext("dashboard", "The run you are looking for doesn't exist or has been moved.")
       end

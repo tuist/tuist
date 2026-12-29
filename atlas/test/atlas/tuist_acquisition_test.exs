@@ -6,11 +6,21 @@ defmodule Atlas.TuistAcquisitionTest do
   @range {~D[2026-09-01], ~D[2026-09-07]}
 
   # The landings query returns its groups as JSON in one row.
-  defp ch_query(rows), do: fn _sql, _opts -> {:ok, %{"rows" => [%{"groups" => JSON.encode!(rows)}]}} end
+  defp ch_query(rows) do
+    fn sql, _opts ->
+      if sql =~ "FROM sandbox_events",
+        do: {:ok, %{"rows" => [%{"launches" => "[]"}]}},
+        else: {:ok, %{"rows" => [%{"groups" => JSON.encode!(rows)}]}}
+    end
+  end
 
   defp pg_query(groups, subscriptions \\ []) do
-    fn _sql, _opts ->
-      {:ok, %{"rows" => [%{"groups" => JSON.encode!(groups), "subscriptions" => JSON.encode!(subscriptions)}]}}
+    fn sql, _opts ->
+      if sql =~ "AS simulator_account_ids" do
+        {:ok, %{"rows" => [%{"count" => 0, "simulator_account_ids" => []}]}}
+      else
+        {:ok, %{"rows" => [%{"groups" => JSON.encode!(groups), "subscriptions" => JSON.encode!(subscriptions)}]}}
+      end
     end
   end
 
@@ -34,6 +44,8 @@ defmodule Atlas.TuistAcquisitionTest do
       "medium" => "",
       "campaign" => "hub",
       "signups" => 4,
+      "runner_activations" => 2,
+      "simulator_activations" => 1,
       "customers" => 1
     },
     %{"day" => "2026-09-04", "source" => "", "medium" => "", "campaign" => "", "signups" => 10, "customers" => 2},
@@ -47,14 +59,60 @@ defmodule Atlas.TuistAcquisitionTest do
     }
   ]
 
+  test "a failed simulator batch leaves the rest of the funnel usable and never reports partial counts" do
+    pg = fn sql, opts ->
+      if sql =~ "AS simulator_account_ids" do
+        {:ok, %{"rows" => [%{"count" => 1_001, "simulator_account_ids" => Enum.to_list(1..1_001)}]}}
+      else
+        pg_query(@signups).(sql, opts)
+      end
+    end
+
+    ch = fn sql, opts ->
+      case opts[:params]["account_ids"] do
+        nil ->
+          ch_query(@landings).(sql, opts)
+
+        [1 | _] = ids ->
+          assert length(ids) == 1_000
+
+          {:ok,
+           %{
+             "rows" => [%{"launches" => ~s([{"account_id":"1","launched_at":"2026-09-03 00:00:00"}])}],
+             "truncated" => false
+           }}
+
+        [1_001] ->
+          {:error, :timeout}
+      end
+    end
+
+    assert {:ok, funnel} = funnel(@landings, @signups, pg_query: pg, ch_query: ch)
+
+    assert %{landings: 105, signups: 17, runner_activations: 2, customers: 3, simulator_activations: nil} =
+             funnel.totals
+
+    assert funnel.previous.simulator_activations == nil
+    assert Enum.all?(funnel.channels ++ funnel.campaigns, &is_nil(&1.simulator_activations))
+    assert Enum.all?(funnel.series.simulator_activations, &match?({%Date{}, nil}, &1))
+  end
+
   test "joins landings and signups per channel and keeps unattributed signups out of attributed totals" do
     assert {:ok, funnel} = funnel(@landings, @signups)
 
-    assert funnel.totals == %{landings: 105, signups: 17, attributed_signups: 7, customers: 3}
+    assert funnel.totals == %{
+             landings: 105,
+             signups: 17,
+             attributed_signups: 7,
+             runner_activations: 2,
+             simulator_activations: 1,
+             customers: 3
+           }
+
     # Direct signups have no landing, so they stay out of the rate.
     assert funnel.effectiveness.signup_rate == 7 / 105
 
-    assert %{landings: 100, signups: 4, customers: 1} =
+    assert %{landings: 100, signups: 4, runner_activations: 2, customers: 1} =
              Enum.find(funnel.channels, &(&1.source == "chatgpt.com"))
 
     assert %{landings: 0, signups: 3} = Enum.find(funnel.channels, &(&1.source == "news.ycombinator.com"))
@@ -69,7 +127,7 @@ defmodule Atlas.TuistAcquisitionTest do
 
     ch_query = fn sql, opts ->
       send(test_pid, {:landings, sql, opts[:params]["site"]})
-      ch_query(@landings).(nil, nil)
+      ch_query(@landings).(sql, opts)
     end
 
     assert {:ok, tuist} = funnel([], @signups, ch_query: ch_query)
@@ -79,7 +137,16 @@ defmodule Atlas.TuistAcquisitionTest do
 
     assert {:ok, struo} = funnel([], @signups, ch_query: ch_query, site: "struo.run")
     assert_received {:landings, _sql, "struo.run"}
-    assert struo.totals == %{landings: 105, signups: 0, attributed_signups: 0, customers: 0}
+
+    assert struo.totals == %{
+             landings: 105,
+             signups: 0,
+             attributed_signups: 0,
+             runner_activations: 0,
+             simulator_activations: 0,
+             customers: 0
+           }
+
     assert struo.subscriptions == []
   end
 
@@ -91,9 +158,9 @@ defmodule Atlas.TuistAcquisitionTest do
 
     test_pid = self()
 
-    ch_query = fn _sql, opts ->
+    ch_query = fn sql, opts ->
       send(test_pid, {:params, opts[:params]})
-      ch_query(@landings ++ earlier).(nil, nil)
+      ch_query(@landings ++ earlier).(sql, opts)
     end
 
     assert {:ok, funnel} = funnel([], @signups, ch_query: ch_query)
@@ -261,7 +328,16 @@ defmodule Atlas.TuistAcquisitionTest do
              all.campaigns
 
     assert {:ok, launch} = funnel(landings, [], pg_query: pg_query(signups, subscriptions), campaign: "launch")
-    assert launch.totals == %{landings: 100, signups: 10, attributed_signups: 10, customers: 2}
+
+    assert launch.totals == %{
+             landings: 100,
+             signups: 10,
+             attributed_signups: 10,
+             runner_activations: 0,
+             simulator_activations: 0,
+             customers: 2
+           }
+
     assert launch.sources == ["google", "linkedin"]
     assert Enum.map(launch.subscriptions, & &1.account) == ["a", "b"]
 
@@ -344,12 +420,22 @@ defmodule Atlas.TuistAcquisitionTest do
            ]
 
     assert Enum.map(series.attributed_signups, &elem(&1, 1)) == [0, 4, 0, 0, 3, 0, 0]
+    assert Enum.map(series.runner_activations, &elem(&1, 1)) == [0, 2, 0, 0, 0, 0, 0]
+    assert Enum.map(series.simulator_activations, &elem(&1, 1)) == [0, 1, 0, 0, 0, 0, 0]
   end
 
   test "narrows every figure to one source" do
     assert {:ok, funnel} = funnel(@landings, @signups, source: "chatgpt.com")
 
-    assert funnel.totals == %{landings: 100, signups: 4, attributed_signups: 4, customers: 1}
+    assert funnel.totals == %{
+             landings: 100,
+             signups: 4,
+             attributed_signups: 4,
+             runner_activations: 2,
+             simulator_activations: 1,
+             customers: 1
+           }
+
     assert [%{source: "chatgpt.com"}] = funnel.channels
   end
 

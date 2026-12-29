@@ -3,9 +3,9 @@ defmodule TuistWeb.Internal.KuraUsageController do
 
   alias Boruta.BasicAuth
   alias Boruta.Oauth.Authorization.Client
-  alias Tuist.Accounts.Account
   alias Tuist.Environment
   alias Tuist.Kura.Identity
+  alias Tuist.Kura.ManagedCredentials
   alias Tuist.Kura.SelfHostedClients
   alias Tuist.Kura.Usage
 
@@ -17,8 +17,25 @@ defmodule TuistWeb.Internal.KuraUsageController do
         {:ok, :unconstrained} ->
           ingest(conn, events, evictions, storage_snapshots, nil)
 
+        # A managed pod's tenant-bound credential keeps the trusted managed
+        # ingestion (storage telemetry, origins, demand), but only for its own
+        # account: one foreign tenant rejects the whole batch.
+        {:ok, {:managed, account}} ->
+          handles = Identity.handles(account)
+
+          if events_scoped_to_handles?(events ++ evictions ++ storage_snapshots, handles) do
+            {events, evictions, storage_snapshots} =
+              Usage.bind_managed_event_ids(account, handles, {events, evictions, storage_snapshots})
+
+            ingest(conn, events, evictions, storage_snapshots, nil)
+          else
+            conn
+            |> put_status(:forbidden)
+            |> json(%{error: "tenant_mismatch"})
+          end
+
         {:ok, {:account, account}} ->
-          if events_scoped_to_account?(events ++ evictions ++ storage_snapshots, account) do
+          if events_scoped_to_handles?(events ++ evictions ++ storage_snapshots, Identity.handles(account)) do
             # Storage telemetry from a self-hosted credential is discarded, not
             # persisted: every field in it (region included) is
             # customer-controlled, while claim sizing reads the tables as
@@ -84,8 +101,7 @@ defmodule TuistWeb.Internal.KuraUsageController do
   # A self-hosted credential may only report usage for its own tenant. Rejecting
   # the whole batch on any foreign `tenant_id` keeps a customer's node from
   # attributing traffic or storage telemetry to another account.
-  defp events_scoped_to_account?(events, %Account{} = account) do
-    handles = Identity.handles(account)
+  defp events_scoped_to_handles?(events, handles) do
     Enum.all?(events, &(String.downcase(to_string(&1["tenant_id"])) in handles))
   end
 
@@ -95,10 +111,10 @@ defmodule TuistWeb.Internal.KuraUsageController do
   defp authorize(conn) do
     case basic_credentials(conn) do
       {:ok, client_id, client_secret} ->
-        if dedicated_kura_client?(client_id) do
-          authorize_control_plane(client_id, client_secret)
-        else
-          authorize_self_hosted(client_id, client_secret)
+        cond do
+          ManagedCredentials.managed_client_id?(client_id) -> authorize_managed(client_id, client_secret)
+          dedicated_kura_client?(client_id) -> authorize_control_plane(client_id, client_secret)
+          true -> authorize_self_hosted(client_id, client_secret)
         end
 
       {:error, :missing_credentials} ->
@@ -114,6 +130,13 @@ defmodule TuistWeb.Internal.KuraUsageController do
          ) do
       {:ok, _client} -> {:ok, :unconstrained}
       _ -> {:error, :unauthorized}
+    end
+  end
+
+  defp authorize_managed(client_id, client_secret) do
+    case ManagedCredentials.verify(client_id, client_secret) do
+      {:ok, account} -> {:ok, {:managed, account}}
+      :error -> {:error, :unauthorized}
     end
   end
 
@@ -134,7 +157,8 @@ defmodule TuistWeb.Internal.KuraUsageController do
   end
 
   defp dedicated_kura_client?(client_id) do
-    Environment.kura_control_plane_configured?() and
+    Environment.kura_fleet_credential_accepted?() and
+      Environment.kura_control_plane_configured?() and
       client_id == Environment.kura_control_plane_client_id()
   end
 end

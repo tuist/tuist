@@ -122,13 +122,21 @@ It never reformats or resizes an existing image; growing one is an operator
 step ("Changing the cache size"). A dedicated block device with
 XFS is also supported with automatic provisioning disabled.
 
-Kata runner hosts collect unused container images at 70% host-filesystem usage,
-targeting 65%, before the disk guard stops admission at 80% (cleared at 75%).
-The 24-hour image age limit alone is insufficient after kubelet restarts, which
-reset its in-memory last-use times. Kura cache hosts retain the default image-GC
-thresholds. This policy does not shrink the preallocated cache or delete active
-containers or sandboxes. Deploying the provider change uses the existing drained
-kubelet-config rollout; a live diagnostic session does not apply it.
+Kata runner hosts collect unused container images at 77% host-filesystem usage,
+targeting 74%, before the disk guard stops admission at 80% (cleared at 75%).
+The cache image, Kata pool and sandbox data alone keep these hosts at 55-75%.
+A lower threshold cannot reach its target, so every pass deletes every idle
+runner image, as 70/65 did on every host above 70% after its 2026-12-01 rollout.
+Sandbox placement stops near 70% used, so the thresholds rarely run; superseded
+runner and sandbox template images leave by age instead, six hours after their
+last use (a day on other Linux hosts). With a day, containerd grew from about
+30 GB to 78 GB per host over the releases of 2026-12-14 and held every host at
+the placement line. Kubelet restarts reset its in-memory last-use times, so an
+image goes six hours after the restart at the earliest. Kura cache hosts retain
+the default image-GC thresholds. This policy does not shrink the preallocated
+cache or delete active containers or sandboxes. Deploying the provider change
+uses the existing drained kubelet-config rollout; a live diagnostic session
+does not apply it.
 
 Managed production sets `cacheVolumes.provisioning.enabled=true`. A privileged
 init container runs this same script in the host mount namespace before the
@@ -169,46 +177,25 @@ XFS grows while mounted, so a host keeps its masters, checkouts and Docker
 caches, and needs no cordon or drain. The agent reads capacity and free space
 with `statfs` on every admission, so it uses the new room at once, and the init
 container keeps the grown file on its next start because it then matches
-`sizeGB`. Writes to canary or production need elevation (infra/AGENTS.md).
+`sizeGB`.
 
-Save this as `grow-cache.sh`, with `new` set to the new `sizeGB` in bytes. It
-takes the provisioning script's lock, checks that the mount is this backing
-file, and refuses a grow that would leave less than `keep` free on `/data`
-(the host's peak use outside the cache plus kubelet's 15% margin; 200 GB on the
-889 GB production hosts):
+Deploy the new `sizeGB`, then run the "Cluster maintenance" workflow for one
+host, check its output, and do the rest one at a time. A reviewer approves each
+run; an elevation cannot do this once the write-tier fence denies:
 
 ```bash
-set -euo pipefail
-img=/var/lib/kubelet/tuist-runner-cache.img mnt=/var/lib/kubelet/tuist-runner-cache
-new=350000000000 keep=200000000000
-exec 9>"$img.lock"; flock -x 9
-dev=$(losetup --noheadings --output NAME -j "$img")
-[[ -n $dev && $(findmnt -n -o SOURCE --mountpoint "$mnt") == "$dev" ]] || { echo "skip: mount does not match $img"; exit 1; }
-grow=$(( new - $(stat -c %s "$img") ))
-avail=$(df -B1 --output=avail "$(dirname "$img")" | tail -1 | tr -d ' ')
-(( grow > 0 && avail - grow >= keep )) || { echo "skip: grow=$grow avail=$avail"; exit 1; }
-fallocate -l "$new" "$img"   # preallocate the added bytes on /data
-losetup -c "$dev"            # the loop device picks up the new length
-xfs_growfs "$mnt" | tail -1  # grow XFS online
-df -B1G --output=size,avail "$mnt" | tail -1
-df -B1G --output=size,avail "$(dirname "$img")" | tail -1
+gh workflow run cluster-maintenance.yml -f environment=<env> -f action=runner-cache-grow -f node=<node>
 ```
 
-Run it on one host, check it, then do the rest one at a time:
-
-```bash
-kubectl -n tuist-runners debug node/<node> --image=ubuntu --profile=sysadmin -i -q -- \
-  nsenter -t 1 -m -- bash -s < grow-cache.sh
-kubectl -n tuist-runners logs <node-debugger pod>
-kubectl -n tuist-runners delete pod <node-debugger pod>
-```
-
-The attached session can end before it prints anything, so read the result from
-the debugger Pod's log: `data blocks changed from … to …` followed by the cache's
-and `/data`'s size and free GiB. The debugger Pod stays behind; delete it. A
-rerun on a grown host prints `skip` and changes nothing. Afterwards the agent's
-log should show attaches succeeding and prefetch restoring listed masters it
-had refused with `no_space`.
+It takes the size from the chart values on `main`, refuses to run while the live
+DaemonSet has another path or size, takes the provisioning script's lock, checks that the mount is this backing file, and refuses a grow that would leave
+less than 22.5% of `/data` free (the host's peak use outside the cache plus
+kubelet's 15% margin; 200 GB on the 889 GB production hosts). The run prints
+`data blocks changed from … to …` followed by the cache's and `/data`'s size
+and free GiB. A rerun on a grown host changes nothing. With GitHub down, run
+`KUBE_CONTEXT="" mise run k8s:cluster-maintenance <env> runner-cache-grow <node>`
+with the admin kubeconfig in `KUBECONFIG`. Afterwards the agent's log should show attaches succeeding
+and prefetch restoring listed masters it had refused with `no_space`.
 
 #### Shrinking
 
@@ -218,24 +205,22 @@ prefetch and jobs refill it. Do one host at a time.
 
 1. `kubectl cordon <node>` and wait until no runner Pod is left on it.
 2. Wait until the host's agent has published every job: its log shows no
-   `publish`, `upload` or `delete` operation for ten minutes, and
-   `kubectl debug node/<node> --image=busybox --profile=sysadmin -q -- ls /host/var/lib/kubelet/tuist-runner-cache/state`
-   lists no journals.
+   `publish`, `upload` or `delete` operation for ten minutes.
 3. Move the agent off with a taint it does not tolerate:
    `kubectl taint node <node> tuist.dev/cache-rebuild=true:NoExecute`, and
    wait for its `runner-cache-volumes` Pod to go.
-4. In a sysadmin debug shell (`kubectl debug node/<node> --image=ubuntu --profile=sysadmin -it -- chroot /host bash`):
-   `systemctl stop "$(systemd-escape --path --suffix=mount /var/lib/kubelet/tuist-runner-cache)"`,
-   confirm `findmnt /var/lib/kubelet/tuist-runner-cache` and
-   `losetup -j /var/lib/kubelet/tuist-runner-cache.img` print nothing and the
-   directory is empty, then `rm /var/lib/kubelet/tuist-runner-cache.img`.
+4. Run the "Cluster maintenance" workflow, which a reviewer approves:
+   `gh workflow run cluster-maintenance.yml -f environment=<env> -f action=runner-cache-remove -f node=<node>`.
+   It refuses a host that skipped a step above or whose agent has not finished a
+   job (then remove the taint, let the agent finish and start again), unmounts
+   the cache and deletes its backing file. Journals with `"state":"sealed"` do
+   not block it: the server has accepted those versions or refused them for
+   good, and the agent keeps the journal while the version is current.
 5. `kubectl taint node <node> tuist.dev/cache-rebuild-`. The agent's init
    container provisions the new size (it needs that size plus 40 GB free on
    `/data`), and the agent becomes ready.
-6. Check the new size with
-   `kubectl debug node/<node> --image=busybox --profile=sysadmin -q -- df -B1G /host/var/lib/kubelet/tuist-runner-cache`
-   (the agents' capacity metric does not keep a node label), then
-   `kubectl uncordon <node>`.
+6. Check the new size by running `runner-cache-grow` for the host, which changes
+   nothing at the configured size and prints it, then `kubectl uncordon <node>`.
 
 ## Trust, publication and recovery
 
@@ -544,6 +529,40 @@ is still open there. A job that does not fit loses the preference and is still
 dispatched as usual. The `prefetch` results and subsequent `attach{source="local"}` observations
 should determine whether its bounded extra bandwidth earns enough later hits.
 
+**macOS warm-spare placement.**
+
+Queued jobs supply `preferred_nodes` in scaling signals. When no queued
+candidates exist, `recent_preferred_nodes` predicts the next job instead:
+up to five distinct `(account, repository, workflow, job)` identities among the
+fleet's newest 100 claimed, running or completed jobs enqueued in the last
+24 hours. Skipped and cancelled jobs are excluded. Each server replica caches
+those identities for one minute; current holder labels, volume predictions and
+cache-room accounting still go through `VolumeAffinities.preferred_nodes/3`.
+The recent list is never computed alongside queued placement, so the two lists
+cannot independently spend the same host's remaining cache room.
+
+New warm runner Pods use this list as a soft preference, with no preference
+beyond the entries that fit. Host reservations use it only after the existing
+eligibility, convergence, sandbox reclaim and golden-image priorities. A warm
+spare still cannot wait out a running job or retire a same-size sibling's
+warm runner. Neither runner counts nor dispatch wait times change. Missing
+signals or an older server preserve the previous placement behavior.
+
+The controller's `reserving node to fit a starved runner` log records whether
+the reservation is queued-job-backed, signal availability, queued/recent holder
+sets, and every considered host's exclusion reason, immediate-clearance status,
+occupants to wait for, sandbox excess CPU, golden image, holder membership and
+sandbox-session status. These are the selection-time alternatives, emitted on
+the reservation attempt rather than on every polling tick. A no-eligible-host
+snapshot is available at verbosity 1.
+
+This improves the chance that a spare is already on a holder before demand
+arrives; it does not promise that every future job starts warm. Other accounts
+can use the pool, caches can be evicted, and a recent job need not predict the
+next one. After rollout, correlate reservation logs with the resulting Pod's
+node and cache-volume uses; compare build and shard jobs separately, alongside
+queue latency. A build-only cohort cannot establish a shard hit-rate improvement.
+
 Publishing a generation supersedes every other host's replica of that volume.
 When maintenance finds a superseded replica last used (cloned, restored or
 published) within the last 24 hours, it restores the new HEAD in the background
@@ -579,9 +598,11 @@ populator as on macOS
   after its job, unpacked by `cachevolumes.ReceiveCheckoutExport` into
   `checkouts/.incoming/<uid>` and verified again by the build (`git index-pack
   --strict`, LFS SHA-256, the host writes the tree and index). A master only
-  starts from, and only advances to, a default-branch commit with all its LFS
-  objects; other exports only add objects. A master that advanced is published
-  as the volume's HEAD.
+  starts from, and only advances to, a default-branch commit; other exports
+  only add objects. It leaves out of its tree the LFS files whose objects no
+  export carried, and a master with every LFS object only advances to a commit
+  with all of its own. A master that advanced is published as the volume's
+  HEAD.
 - bounds what exports hold: each entry is admitted above the job reserve,
   exports waiting for a build hold at most one maximal export (30 GB) per host,
   a newer export displaces builds still waiting for room, sparse entries are
@@ -643,13 +664,14 @@ Pod's address and NetworkPolicy identity.
   export, 409 while the same use's export is still being received.
 - `POST /sandbox-cache/image` with `{"pod_name": ..., "grant": {"id",
   "scope", "base_generation", "image_digest", "content_digest"}, "held":
-  [generations]}` copies a volume's saved master for a sandbox's cache drive:
-  the head's, or the newest older master of the lineage when the node keeps
+  [generations], "uncompressed": bool}` copies a volume's saved master for a
+  sandbox's cache drive: the head's, or the newest older master of the lineage when the node keeps
   only that (prefetch holds refreshed masters instead of downloading every
   head). It reflinks the master under the scope lock into
   `.sandbox-cache/<id>/master.img`, marks it used, names its generation in
   `Tuist-Cache-Generation`, and answers 200 with the clone in the sparse zstd
-  format the host publishes masters in, deleting the clone afterwards, or 204
+  format the host publishes masters in, or the same archive without zstd when
+  `uncompressed` is set, deleting the clone afterwards, or 204
   without a clone when that generation is in `held`. It never fetches a
   master: without one of the lineage it answers 404 `{"error":"cold"}`, and 400
   for an invalid grant. It shares the seeds' four slots; clones left by a
@@ -677,7 +699,8 @@ The agent:
 - reports a finished Docker use with the inventory from the guest's `docker.json`,
   including whether the guest formatted it empty because the saved data root
   would not mount; the server counts such a use as a miss.
-  Publication follows the custom-volume rules; before it the host requires the
+  Only default-branch jobs publish it (the server grants no other job, whatever
+  the runner profile's branches); before it the host requires the
   guest's clean-unmount report, the same inode at the pod's link and an ext4
   superblock with no journal to recover and no errors, and withholds an unchanged
   data root or one above 30 GB.
@@ -774,3 +797,23 @@ Persist that rollback by setting
 overlay and deploying it; a live-only patch can be overwritten by a subsequent
 deployment. Verify new Pods have the flag off, DinD is Ready, and native and
 container jobs complete. Clearing saved volumes is not required for rollback.
+
+## Account image BuildKit state
+
+Dockerfile builds of account images (`Tuist.Images.Builds`, Jobs in
+`tuist-image-sourcebuilds`) keep each account's BuildKit state in a
+`buildkit` cache volume, so a rebuild reuses the layers and build cache of
+the account's previous builds. The build runs root BuildKit in a privileged
+container of its Kata VM, as a runner's dockerd, and before building asks the
+node's agent at `/image-build` with its Pod name and UID. The agent checks the
+caller is that live Pod on its node (`--image-builds-namespace`, label
+`app.kubernetes.io/component=account-image-builder`, Pod IP, UID and phase),
+then asks the server (`/runners/cache-volumes/image-build`), which binds the
+volume to the account of the image the Pod builds. The volume is a
+`MountGuest` custom volume: the agent exposes the unmounted `volume.img` in the
+Pod's directory, the VM loop-mounts it onto `/var/lib/buildkit`, and after a
+successful build writes `volume.json` (the same `VolumeReport` the runner
+image's broker writes). The agent's writer fence for the Pod is the CRI check,
+by UID, as for runner Pods. The server publishes only once the build pushed its
+image; any refusal or failure leaves BuildKit on the Pod's `emptyDir`, and a
+failed build writes no report, so the host withholds its copy.

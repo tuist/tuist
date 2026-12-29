@@ -19,6 +19,8 @@ defmodule Tuist.DashboardSearch do
   All runs and native Once case attempts are restricted to the last 30 days.
   Shared case catalogs cannot honor run metadata filters and are excluded for them.
   Unsupported filters exclude a provider, rather than widening its scope.
+  Previews of remote builds are left out unless `remote_builds: true`, as in
+  `Tuist.AppBuilds.list_previews/2`.
 
   Every provider query is bounded:
 
@@ -64,6 +66,14 @@ defmodule Tuist.DashboardSearch do
     {"build", "cargo_builds", "id", "command", ["command"], "inserted_at", "builds/cargo-builds", :cargo, true},
     {"build", "mix_builds", "id", "mix_env", ["mix_env"], "inserted_at", "builds/mix-builds", :mix, true}
   ]
+
+  # `Tuist.AppBuilds.remote_build_preview?/1` negated; visibility 1 is private.
+  @without_remote_builds """
+  AND (visibility IS DISTINCT FROM 1 OR NOT EXISTS (
+    SELECT 1 FROM runner_remote_builds r
+    WHERE r.project_id = previews.project_id AND r.preview_id = previews.id AND r.inserted_at <= previews.inserted_at
+  ))
+  """
 
   def search(projects, raw_query, opts \\ []) do
     initial = %{results: [], unavailable: [], metadata: %{window_days: 30, per_type_limit: 5}}
@@ -115,7 +125,7 @@ defmodule Tuist.DashboardSearch do
         deadline = Keyword.get(opts, :deadline, System.monotonic_time(:millisecond) + 2_000)
 
         {rows, unavailable} =
-          Enum.reduce(providers(projects, query, preferred), {project_rows, []}, fn {type, load}, {rows, errors} ->
+          Enum.reduce(providers(projects, query, preferred, opts), {project_rows, []}, fn {type, load}, {rows, errors} ->
             # Never start another provider after the budget expires. An in-flight
             # query still has its own server/driver timeout and retains admission.
             outcome =
@@ -145,7 +155,7 @@ defmodule Tuist.DashboardSearch do
     do: type in ["build", "test_run"] and is_nil(query.filters["is"]) and not metadata_filter?(query)
 
   # credo:disable-for-next-line Credo.Check.Refactor.CyclomaticComplexity
-  defp providers(projects, query, preferred) do
+  defp providers(projects, query, preferred, opts) do
     broad? = Enum.any?(query.terms, &(String.length(&1) >= 3)) or map_size(query.filters) > 0
     uuid? = Enum.any?(query.terms, &uuid?/1)
     ci_link? = Map.has_key?(query.filters, "ci")
@@ -194,7 +204,7 @@ defmodule Tuist.DashboardSearch do
             eligible?(query, type, kind != :once_case, kind == :preview) and
             not (kind == :preview and Map.has_key?(query.filters, "status"))
 
-        if ids != [] and supported, do: [{type, fn -> postgres(kind, ids, query, preferred) end}], else: []
+        if ids != [] and supported, do: [{type, fn -> postgres(kind, ids, query, preferred, opts) end}], else: []
       end)
 
     ch ++ pg
@@ -345,8 +355,8 @@ defmodule Tuist.DashboardSearch do
   defp pg_pr,
     do: "coalesce(substring(git_ref from '^refs/(?:pull|merge-requests)/([0-9]{1,10})/(?:head|merge)$'), '0')::bigint"
 
-  defp postgres(kind, ids, query, preferred) do
-    c = pg_source(kind)
+  defp postgres(kind, ids, query, preferred, opts) do
+    c = pg_source(kind, opts)
     text = Enum.map_join(c.fields, ", ' ', ", &"coalesce(#{&1}, '')")
     filters = predicates(query, :pg, %{branch: c.branch, commit: c.commit, status: c.status, date: c.timestamp, pr: c.pr})
 
@@ -382,7 +392,7 @@ defmodule Tuist.DashboardSearch do
     end
   end
 
-  defp pg_source(:preview) do
+  defp pg_source(:preview, opts) do
     %{
       type: "preview",
       table: "previews",
@@ -397,11 +407,11 @@ defmodule Tuist.DashboardSearch do
       status: "''",
       pr: pg_pr(),
       route: "'previews'",
-      window: ""
+      window: if(Keyword.get(opts, :remote_builds, false), do: "", else: @without_remote_builds)
     }
   end
 
-  defp pg_source(:once_case) do
+  defp pg_source(:once_case, _opts) do
     %{
       type: "test_case",
       table: "once_test_case_runs c JOIN once_runs r ON r.id = c.once_run_id AND r.project_id = c.project_id",
@@ -420,7 +430,7 @@ defmodule Tuist.DashboardSearch do
     }
   end
 
-  defp pg_source(kind) do
+  defp pg_source(kind, _opts) do
     test? = kind == :once_test
 
     %{

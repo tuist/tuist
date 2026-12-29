@@ -32,8 +32,10 @@ type fakeCheckoutHost struct {
 	mu    sync.Mutex
 	calls []checkoutCall
 	fail  func(checkoutCall) bool
-	// lfs is what `git lfs ls-files --long` lists for any commit.
-	lfs []string
+	// lfs is what `git lfs ls-files --long` lists for any commit not in lfsAt,
+	// and what `git checkout` writes as pointer files.
+	lfs   []string
+	lfsAt map[string][]string
 	// parents is what `git cat-file commit` names as each commit's parents.
 	parents map[string][]string
 }
@@ -44,6 +46,7 @@ func (f *fakeCheckoutHost) run(_ context.Context, dir string, env []string, name
 	f.calls = append(f.calls, call)
 	fail := f.fail
 	lfs := append([]string(nil), f.lfs...)
+	lfsAt := f.lfsAt
 	parents := f.parents
 	f.mu.Unlock()
 	if fail != nil && fail(call) {
@@ -73,7 +76,20 @@ func (f *fakeCheckoutHost) run(_ context.Context, dir string, env []string, name
 		return []byte(object + "author t <t@t> 0 +0000\n\nparent " + checkoutTestOther + "\n"), nil
 	case name == "git" && args[0] == "rev-parse":
 		return []byte(checkoutTestCommit + "\n"), nil
+	case name == "git" && args[0] == "checkout":
+		if at, ok := lfsAt[args[len(args)-1]]; ok {
+			lfs = at
+		}
+		for _, oid := range lfs {
+			if err := os.WriteFile(filepath.Join(dir, "file-"+oid[:4]), []byte("version https://git-lfs.github.com/spec/v1\n"), 0644); err != nil {
+				return nil, err
+			}
+		}
+		return nil, nil
 	case name == "git" && len(args) > 1 && args[0] == "lfs" && args[1] == "ls-files":
+		if at, ok := lfsAt[args[len(args)-1]]; ok {
+			lfs = at
+		}
 		var out []string
 		for _, oid := range lfs {
 			out = append(out, oid+" * file-"+oid[:4])
@@ -276,18 +292,19 @@ func TestCheckoutTipOnlyMovesToCompleteDefaultBranchCommits(t *testing.T) {
 		t.Fatalf("tip %s", meta.Tip)
 	}
 
-	// A default-branch commit whose LFS objects are not all here stays a ref only.
+	// A default-branch commit whose LFS objects are not all here stays a ref only
+	// while the tip has every object of its own.
 	host.reset()
-	host.lfs = []string{lfsOID("missing")}
+	host.lfsAt = map[string][]string{checkoutTestOther: {lfsOID("missing")}}
 	next := exportFrom(t, c, "next", checkoutTestOther, nil)
 	next.Commit = checkoutTestOther
 	c.Process(context.Background(), next)
 	if host.ran("git", "checkout") {
-		t.Fatal("moved the tip to a commit whose LFS objects are missing")
+		t.Fatal("moved a tip with every LFS object to a commit whose LFS objects are missing")
 	}
 
 	host.reset()
-	host.lfs = nil
+	host.lfsAt = nil
 	next = exportFrom(t, c, "complete", checkoutTestOther, nil)
 	next.Commit = checkoutTestOther
 	c.Process(context.Background(), next)
@@ -296,32 +313,31 @@ func TestCheckoutTipOnlyMovesToCompleteDefaultBranchCommits(t *testing.T) {
 	}
 }
 
-func TestCheckoutColdBuildNeedsEveryLFSObjectOfItsCommit(t *testing.T) {
+// Jobs that never fetch LFS export no LFS objects. Their lineage still gets a
+// master, which leaves those files out of its tree for each job's checkout to
+// restore as that job asks, and moves along their default branch.
+func TestCheckoutMastersLeaveOutLFSFilesWhoseObjectsAreMissing(t *testing.T) {
 	c, host := newCheckouts(t)
-	var build error
-	c.Observe = func(o Observation) {
-		if o.Operation == "checkout_build" {
-			build = o.Err
-		}
+	present, missing := lfsOID("present"), lfsOID("missing")
+	host.lfs = []string{present, missing}
+	c.Process(context.Background(), exportFrom(t, c, "job", checkoutTestCommit, map[string]string{present: "present"}))
+	if c.Master(checkoutTestScope, 1) == "" || c.Refusing(checkoutTestScope) {
+		t.Fatal("a lineage whose jobs skip LFS never gets a master")
 	}
-	host.lfs = []string{lfsOID("missing")}
-	c.Process(context.Background(), exportFrom(t, c, "job", checkoutTestCommit, nil))
-	if c.Master(checkoutTestScope, 1) != "" {
-		t.Fatal("a master with LFS pointers in its working tree would serve them as content")
+	tree := filepath.Join(c.dir(checkoutTestScope, 1), "next.mnt")
+	if _, err := os.Stat(filepath.Join(tree, "file-"+missing[:4])); !os.IsNotExist(err) {
+		t.Fatal("a master serves an LFS pointer as the file's content")
 	}
-	// Every job of the lineage exports the same way, so the refusal is not a fault.
-	if !errors.Is(build, errCheckoutLFSMissing) || Result(build) != "withheld" {
-		t.Fatalf("checkout_build reported %v", build)
+	if _, err := os.Stat(filepath.Join(tree, "file-"+present[:4])); err != nil {
+		t.Fatal("a master left out an LFS file whose object it has")
 	}
-	// The host denies the lineage for a while instead of taking the same export again.
-	now := time.Now()
-	c.Now = func() time.Time { return now.Add(checkoutRefusedFor - time.Minute) }
-	if !c.Refusing(checkoutTestScope) {
-		t.Fatal("a refused lineage was granted again at once")
-	}
-	c.Now = func() time.Time { return now.Add(checkoutRefusedFor + time.Minute) }
-	if c.Refusing(checkoutTestScope) {
-		t.Fatal("a refused lineage was denied for good")
+
+	host.reset()
+	next := exportFrom(t, c, "next", checkoutTestOther, nil)
+	next.Commit = checkoutTestOther
+	c.Process(context.Background(), next)
+	if meta, _ := c.readMeta(checkoutTestScope, 1); meta.Tip != checkoutTestOther {
+		t.Fatalf("a master without every LFS object stayed at %s", meta.Tip)
 	}
 }
 
@@ -588,6 +604,12 @@ func TestCheckoutBranchJobsOnlyStartLineagesTheServerAllows(t *testing.T) {
 			if c.Refusing(checkoutTestScope) != test.refused {
 				t.Fatalf("refusing %v", c.Refusing(checkoutTestScope))
 			}
+			// The host denies the lineage for a while, not for good.
+			now := time.Now()
+			c.Now = func() time.Time { return now.Add(checkoutRefusedFor + time.Minute) }
+			if c.Refusing(checkoutTestScope) {
+				t.Fatal("a refused lineage was denied for good")
+			}
 		})
 	}
 }
@@ -678,7 +700,12 @@ func TestCheckoutTasksAreValidated(t *testing.T) {
 	c, _ := newCheckouts(t)
 	c.queue, c.ready = make(chan string, 1), true
 	for name, mutate := range map[string]func(*CheckoutTask){
-		"other host":            func(t *CheckoutTask) { t.CloneURL = "https://example.com/org/repo" },
+		"plain HTTP":            func(t *CheckoutTask) { t.CloneURL = "http://git.example.com/org/repo" },
+		"credentials":           func(t *CheckoutTask) { t.CloneURL = "https://user:token@git.example.com/org/repo" },
+		"query":                 func(t *CheckoutTask) { t.CloneURL = "https://git.example.com/org/repo?x=1" },
+		"fragment":              func(t *CheckoutTask) { t.CloneURL = "https://git.example.com/org/repo#x" },
+		"parent segment":        func(t *CheckoutTask) { t.CloneURL = "https://git.example.com/org/../repo" },
+		"no path":               func(t *CheckoutTask) { t.CloneURL = "https://git.example.com" },
 		"option branch":         func(t *CheckoutTask) { t.DefaultBranch = "--upload-pack=evil" },
 		"dotted branch":         func(t *CheckoutTask) { t.DefaultBranch = "a..b" },
 		"short commit":          func(t *CheckoutTask) { t.Commit = "abc" },
@@ -696,6 +723,14 @@ func TestCheckoutTasksAreValidated(t *testing.T) {
 		mutate(&task)
 		if c.Enqueue(task) {
 			t.Fatalf("%s accepted", name)
+		}
+	}
+	// API jobs name repositories on any forge.
+	for _, url := range []string{"https://git.example.com/acme/app", "https://git.example.com:8443/group/sub/repo.git"} {
+		task := checkoutTestTask()
+		task.Export, task.CloneURL = c.Incoming("job"), url
+		if !c.validTask(task) {
+			t.Fatalf("%s refused", url)
 		}
 	}
 	first := exportFrom(t, c, "first", checkoutTestCommit, nil)

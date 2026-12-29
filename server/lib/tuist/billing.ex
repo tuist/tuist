@@ -15,6 +15,7 @@ defmodule Tuist.Billing do
   alias Tuist.Billing.Subscription
   alias Tuist.Billing.TokenUsage
   alias Tuist.Billing.UsagePricing
+  alias Tuist.Billing.Workers.CancelSubscriptionWorker
   alias Tuist.RemoteExecution.Usage, as: RemoteExecutionUsage
   alias Tuist.Repo
   alias Tuist.Runners.Billing, as: RunnerBilling
@@ -1089,6 +1090,47 @@ defmodule Tuist.Billing do
   end
 
   @doc """
+  The jobs that stop the account's subscriptions from renewing once it is
+  deleted, to insert in the deletion transaction.
+  """
+  def cancellation_jobs(%Account{id: account_id}) do
+    from(s in Subscription,
+      where: s.account_id == ^account_id and s.status not in ^@ended_subscription_statuses,
+      select: s.subscription_id
+    )
+    |> Repo.all()
+    |> Enum.map(&CancelSubscriptionWorker.new(%{subscription_id: &1}))
+  end
+
+  @doc """
+  Cancels the subscription of a deleted account at the end of its billing
+  period, as a downgrade does: the last invoice still collects the usage of the
+  period. One that already ended, or that Stripe doesn't know, needs nothing.
+  """
+  def stop_renewal(subscription_id) do
+    case Stripe.Subscription.retrieve(subscription_id) do
+      {:ok, %{status: status}} when status in @ended_subscription_statuses -> :ok
+      {:ok, %{cancel_at_period_end: true}} -> :ok
+      {:ok, stripe_subscription} -> cancel_renewal(stripe_subscription)
+      {:error, %Stripe.Error{extra: %{http_status: 404}}} -> :ok
+      {:error, error} -> {:error, error}
+    end
+  end
+
+  # Stripe refuses to change the cancellation of a subscription that a schedule
+  # (`schedule_pro_plan/3`) still manages.
+  defp cancel_renewal(%{id: subscription_id} = stripe_subscription) do
+    with {:ok, _} <- release_schedule(Map.get(stripe_subscription, :schedule)),
+         {:ok, _} <- Stripe.Subscription.update(subscription_id, %{cancel_at_period_end: true}) do
+      :ok
+    end
+  end
+
+  defp release_schedule(nil), do: {:ok, nil}
+  defp release_schedule(%{id: schedule_id}), do: release_schedule(schedule_id)
+  defp release_schedule(schedule_id), do: Stripe.SubscriptionSchedule.release(schedule_id)
+
+  @doc """
   One-off cleanup of the Air subscriptions earlier downgrades left behind,
   each of which renews into a $0 invoice every month.
 
@@ -1382,19 +1424,19 @@ defmodule Tuist.Billing do
   def on_invoice_payment_failed(invoice), do: PaymentFailedNotifications.enqueue(invoice)
 
   def on_subscription_change(subscription) do
-    case Accounts.get_account_from_customer_id(subscription.customer) do
-      {:error, :not_found} ->
-        # We had a race-condition that caused multiple customers to be created on Stripe
-        # for the same account. Because of that, we were getting webhooks for customers
-        # that we couldn't look up in our database. Until we sync the customers, we'll
-        # ignore the webhooks for those customers.
-        :ok
-
-      {:ok, account} ->
-        if prepaid_instalment_subscription?(subscription),
-          do: :ok,
-          else: on_subscription_change_for_account(subscription, account)
+    if !prepaid_instalment_subscription?(subscription) do
+      # Serialize deliveries even before the first subscription row exists.
+      # Commit the transition and its notification jobs together.
+      {:ok, :ok} =
+        Repo.transaction(fn ->
+          case Repo.one(from(a in Account, where: a.customer_id == ^subscription.customer, lock: "FOR UPDATE")) do
+            nil -> :ok
+            account -> on_subscription_change_for_account(subscription, account)
+          end
+        end)
     end
+
+    :ok
   end
 
   @doc """
@@ -1425,42 +1467,27 @@ defmodule Tuist.Billing do
   defp apply_subscription_change(subscription, account, current_subscription) do
     plan = get_plan(subscription)
 
-    trial_end = stripe_timestamp(subscription, :trial_end)
-    current_period_start = stripe_timestamp(subscription, :current_period_start)
-    current_period_end = stripe_timestamp(subscription, :current_period_end)
+    if plan == :none do
+      raise "Unable to determine plan from subscription items. Subscription ID: #{subscription.id}, Price IDs: #{inspect(Enum.map(subscription.items.data, & &1.price.id))}"
+    end
+
+    attrs = %{
+      plan: plan,
+      subscription_id: subscription.id,
+      account_id: account.id,
+      status: subscription.status,
+      default_payment_method: subscription.default_payment_method,
+      trial_end: stripe_timestamp(subscription, :trial_end),
+      cancel_at_period_end: Map.get(subscription, :cancel_at_period_end) || false,
+      current_period_start: stripe_timestamp(subscription, :current_period_start),
+      current_period_end: stripe_timestamp(subscription, :current_period_end)
+    }
 
     stored =
-      cond do
-        plan == :none ->
-          raise "Unable to determine plan from subscription items. Subscription ID: #{subscription.id}, Price IDs: #{inspect(Enum.map(subscription.items.data, & &1.price.id))}"
-
-        is_nil(current_subscription) ->
-          %Subscription{}
-          |> Subscription.create_changeset(%{
-            plan: plan,
-            subscription_id: subscription.id,
-            status: subscription.status,
-            account_id: account.id,
-            default_payment_method: subscription.default_payment_method,
-            trial_end: trial_end,
-            cancel_at_period_end: Map.get(subscription, :cancel_at_period_end, false) || false,
-            current_period_start: current_period_start,
-            current_period_end: current_period_end
-          })
-          |> Repo.insert!()
-
-        true ->
-          current_subscription
-          |> Subscription.update_changeset(%{
-            plan: plan,
-            status: subscription.status,
-            default_payment_method: subscription.default_payment_method,
-            trial_end: trial_end,
-            cancel_at_period_end: Map.get(subscription, :cancel_at_period_end, false) || false,
-            current_period_start: current_period_start,
-            current_period_end: current_period_end
-          })
-          |> Repo.update!()
+      if current_subscription do
+        Repo.update!(Subscription.update_changeset(current_subscription, attrs))
+      else
+        Repo.insert!(Subscription.create_changeset(%Subscription{}, attrs))
       end
 
     # Air starts with lower runner and macOS sandbox limits than the paid

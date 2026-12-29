@@ -1,7 +1,7 @@
 ---
 {
   "editLink": false,
-  "titleTemplate": ":title · 範例 · 參考資料 · Tuist"
+  "titleTemplate": ":title · 範例 · 參考 · Tuist"
 }
 ---
 <script setup>

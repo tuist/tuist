@@ -76,6 +76,8 @@ defmodule Tuist.Runners.Workers.LostQueuedJobsWorkerTest do
     run_id = 45_650_194_221
     enqueue_row(account, 1, run_id, DateTime.add(DateTime.utc_now(), -10, :minute))
 
+    expect(GitHubClient, :list_active_workflow_run_ids, fn _installation, "tuist/tuist" -> {:ok, MapSet.new([run_id])} end)
+
     expect(GitHubClient, :list_workflow_run_jobs, fn _installation, "tuist/tuist", ^run_id ->
       {:ok,
        [
@@ -120,8 +122,38 @@ defmodule Tuist.Runners.Workers.LostQueuedJobsWorkerTest do
   test "does not poll runs whose last enqueued job is older than the lookback", %{account: account} do
     enqueue_row(account, 10, 777, DateTime.add(DateTime.utc_now(), -2, :hour))
 
+    reject(&GitHubClient.list_active_workflow_run_ids/2)
     reject(&GitHubClient.list_workflow_run_jobs/3)
     reject(&Dispatch.handle_webhook/3)
+
+    assert :ok = LostQueuedJobsWorker.perform(%Oban.Job{})
+  end
+
+  test "asks GitHub only for the jobs of runs it has not finished", %{account: account} do
+    for {job_id, run_id} <- [{30, 901}, {31, 902}, {32, 903}] do
+      enqueue_row(account, job_id, run_id, DateTime.utc_now())
+    end
+
+    expect(GitHubClient, :list_active_workflow_run_ids, 1, fn _installation, "tuist/tuist" ->
+      {:ok, MapSet.new([902, 999])}
+    end)
+
+    expect(GitHubClient, :list_workflow_run_jobs, 1, fn _installation, "tuist/tuist", 902 -> {:ok, []} end)
+
+    assert :ok = LostQueuedJobsWorker.perform(%Oban.Job{})
+  end
+
+  test "stops asking for an account's runs once GitHub rate limits it", %{account: account} do
+    enqueue_row(account, 40, 911, DateTime.utc_now())
+    enqueue_row(account, 41, 912, DateTime.utc_now())
+
+    expect(GitHubClient, :list_active_workflow_run_ids, fn _installation, "tuist/tuist" ->
+      {:ok, MapSet.new([911, 912])}
+    end)
+
+    expect(GitHubClient, :list_workflow_run_jobs, 1, fn _installation, _repository, _run_id ->
+      {:error, "Rate limit exceeded: status 403. Body: {}"}
+    end)
 
     assert :ok = LostQueuedJobsWorker.perform(%Oban.Job{})
   end
@@ -129,6 +161,7 @@ defmodule Tuist.Runners.Workers.LostQueuedJobsWorkerTest do
   test "a failed run lookup leaves the tick healthy", %{account: account} do
     enqueue_row(account, 20, 888, DateTime.utc_now())
 
+    expect(GitHubClient, :list_active_workflow_run_ids, fn _installation, "tuist/tuist" -> {:ok, MapSet.new([888])} end)
     expect(GitHubClient, :list_workflow_run_jobs, fn _installation, "tuist/tuist", 888 -> {:error, {:http, 502, ""}} end)
     reject(&Dispatch.handle_webhook/3)
 

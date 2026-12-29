@@ -36,8 +36,8 @@ defmodule NooraStorybook.MixProject do
       {:esbuild, "~> 0.8", runtime: Mix.env() == :dev},
       {:jason, "~> 1.2"},
       {:phoenix_storybook, "~> 1.3"},
-      {:bandit, "~> 1.12"},
-      {:hackney, "~> 4.5.2", override: true},
+      {:bandit, "~> 1.14"},
+      {:hackney, "~> 4.9", override: true},
       {:tailwind, "~> 0.4", runtime: false},
       {:noora, path: ".."}
     ]

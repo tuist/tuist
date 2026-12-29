@@ -1,0 +1,199 @@
+{{- /*
+Keeps managed Kura pods from reaching cluster services and private networks
+they have no reason to talk to (TUIST-X8-06).
+
+A Kura pod dials addresses that customers influence: the `node_url` a
+self-hosted node enrolls with becomes a peer the account's managed pods poll.
+The server only hands public https URLs to managed pods, but a public name
+can still resolve to a private address. This fence is the network-side
+backstop: whatever the pod is told to dial, the connection never reaches the
+API server, a metadata service, an off-cluster private address, or a pod
+outside the few it needs.
+
+It is a deny-only policy. A deny wins over every allow, and
+`enableDefaultDeny: false` keeps it from switching the pods to default deny,
+so everything not named here works as before. An allowlist cannot work: a
+Kura pod reaches other boxes' node addresses for cross-box and cross-region
+peer traffic (the host-network peer demux, NodePort regions), and Cilium
+gives those the `host` and `remote-node` identities, which a NetworkPolicy
+cannot select.
+
+What stays reachable:
+- the internet, which carries self-hosted peers and other regions' public
+  peer hosts;
+- in-cluster node addresses, for the same reason (CIDR rules skip them, since
+  `policy-cidr-match-mode` is not set);
+- Kura pods and the peer demux in the Kura namespaces, on any port (the
+  account's own peers, discovered pod to pod), but not the controller or
+  activation pods beside them;
+- the Tuist server pods (`KURA_CONTROL_PLANE_URL`, `KURA_AUTH_TUIST_URL`,
+  `KURA_ANALYTICS_SERVER_URL`), but not the database, Redis, ClickHouse or
+  object storage pods beside them;
+- cluster DNS, the OTLP receiver on 4317/4318 and the Pulse frontend on 4000
+  (Sentry copies), and nothing else in observability.
+
+Every namespace that runs managed Kura pods must be listed in `namespaces`,
+or its pods run unfenced.
+
+The CIDR deny only matches the `world` identity, so pod and node addresses
+in those ranges are governed by the selectors above, not by it.
+*/ -}}
+{{- if .Values.kuraEgressFence.enabled }}
+{{- $f := .Values.kuraEgressFence }}
+{{- $kura := required "kuraEgressFence.namespaces must name at least one namespace" $f.namespaces }}
+apiVersion: cilium.io/v2
+kind: CiliumClusterwideNetworkPolicy
+metadata:
+  name: kura-egress-fence
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: kura
+    matchExpressions:
+      - key: k8s:io.kubernetes.pod.namespace
+        operator: In
+        values:
+          {{- range $kura }}
+          - {{ . | quote }}
+          {{- end }}
+  enableDefaultDeny:
+    ingress: false
+    egress: false
+  egressDeny:
+    - toEntities:
+        - kube-apiserver
+    {{- if $f.nodeAddresses.restrict }}
+    # Node addresses carry peer traffic on the peer port only: the regional
+    # peer demux and public peer hosts that resolve to a box. The NodePort
+    # range (the API server default; no cluster sets
+    # --service-node-port-range) stays open for peers in NodePort regions.
+    # This keeps the kubelet, node-exporter and the control plane's own ports
+    # out of reach. Host and remote-node are two identities, so the ranges
+    # cost the policy map little.
+    - toEntities:
+        - host
+        - remote-node
+      toPorts:
+        - ports:
+            - {port: "1", endPort: {{ sub (int $f.nodeAddresses.peerPort) 1 }}}
+            - {port: {{ add (int $f.nodeAddresses.peerPort) 1 | quote }}, endPort: 29999}
+            - {port: "32768", endPort: 65535}
+    {{- end }}
+    - toCIDR:
+        - 0.0.0.0/8
+        - 10.0.0.0/8
+        - 100.64.0.0/10
+        - 127.0.0.0/8
+        - 169.254.0.0/16
+        - 172.16.0.0/12
+        - 192.168.0.0/16
+        - 224.0.0.0/4
+        - 240.0.0.0/4
+    - toEndpoints:
+        # A pod in any namespace Kura does not need.
+        - matchExpressions:
+            - key: k8s:io.kubernetes.pod.namespace
+              operator: Exists
+            - key: k8s:io.kubernetes.pod.namespace
+              operator: NotIn
+              values:
+                {{- range $kura }}
+                - {{ . | quote }}
+                {{- end }}
+                - {{ $f.serverNamespace | quote }}
+                - {{ $f.observabilityNamespace | quote }}
+                - kube-system
+        # In the Kura namespaces, anything but Kura pods and the peer demux
+        # (the controller, the activation gateway, the scheduler).
+        - matchExpressions:
+            - key: k8s:io.kubernetes.pod.namespace
+              operator: In
+              values:
+                {{- range $kura }}
+                - {{ . | quote }}
+                {{- end }}
+            - key: k8s:app.kubernetes.io/name
+              operator: NotIn
+              values:
+                - kura
+                - kura-peer-demux
+        # In kube-system, anything but cluster DNS.
+        - matchExpressions:
+            - key: k8s:io.kubernetes.pod.namespace
+              operator: In
+              values:
+                - kube-system
+            - key: k8s:k8s-app
+              operator: NotIn
+              values:
+                - kube-dns
+        # In the Tuist release namespace, anything but the server.
+        - matchExpressions:
+            - key: k8s:io.kubernetes.pod.namespace
+              operator: In
+              values:
+                - {{ $f.serverNamespace | quote }}
+            - key: k8s:app.kubernetes.io/component
+              operator: NotIn
+              values:
+                - server
+        # In observability, anything but the OTLP receiver and the Pulse
+        # frontend (or a standalone Pulse, which has no component): not
+        # Pulse's etcd, Kafka, datanodes, metasrv or flownodes, not the other
+        # collectors, kube-state-metrics or node-exporter.
+        - matchExpressions:
+            - key: k8s:io.kubernetes.pod.namespace
+              operator: In
+              values:
+                - {{ $f.observabilityNamespace | quote }}
+            - key: k8s:app.kubernetes.io/name
+              operator: NotIn
+              values:
+                - alloy-receiver
+            - key: k8s:app.kubernetes.io/instance
+              operator: NotIn
+              values:
+                - pulse
+        - matchExpressions:
+            - key: k8s:io.kubernetes.pod.namespace
+              operator: In
+              values:
+                - {{ $f.observabilityNamespace | quote }}
+            - key: k8s:app.kubernetes.io/instance
+              operator: In
+              values:
+                - pulse
+            - key: k8s:app.kubernetes.io/component
+              operator: Exists
+            - key: k8s:app.kubernetes.io/component
+              operator: NotIn
+              values:
+                - frontend
+    # Kura peers stay reachable on every port. Never add a port-range rule
+    # whose selector matches every Kura pod: Cilium stores a range as port
+    # prefixes per protocol and per destination identity, so "all but 7443"
+    # costs 81 policy-map entries for each KuraInstance. At production's 235
+    # instances that passes bpf-policy-map-max (16384), and a Kura pod started
+    # after that gets an empty policy map and drops all traffic, probes and
+    # DNS included, while Cilium still reports the endpoint ready. The rules
+    # below stay small because each matches only a few pods.
+    # The receiver only on OTLP (4317 gRPC, 4318 HTTP): not its debug UI,
+    # Loki push or remote write.
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $f.observabilityNamespace | quote }}
+            app.kubernetes.io/name: alloy-receiver
+      toPorts:
+        - ports:
+            - {port: "1", endPort: 4316}
+            - {port: "4319", endPort: 65535}
+    # Pulse only on the frontend's HTTP port, where Kura posts Sentry copies.
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $f.observabilityNamespace | quote }}
+            app.kubernetes.io/instance: pulse
+      toPorts:
+        - ports:
+            - {port: "1", endPort: 3999}
+            - {port: "4001", endPort: 65535}
+{{- end }}

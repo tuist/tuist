@@ -27,6 +27,14 @@ defmodule TuistWeb.Helpers.TestLabels do
   def suite_label(%Project{build_system: :gradle}), do: dgettext("dashboard_tests", "Class")
   def suite_label(_), do: dgettext("dashboard_tests", "Suite")
 
+  # Placeholders of the module and suite filters' value fields.
+  def module_placeholder(%Project{build_system: :bazel}), do: dgettext("dashboard_tests", "Enter test target")
+  def module_placeholder(%Project{build_system: :once}), do: dgettext("dashboard_tests", "Enter target")
+  def module_placeholder(_), do: dgettext("dashboard_tests", "Enter module")
+
+  def suite_placeholder(%Project{build_system: :gradle}), do: dgettext("dashboard_tests", "Enter class")
+  def suite_placeholder(_), do: dgettext("dashboard_tests", "Enter suite")
+
   def test_suite_label(%Project{build_system: :gradle}), do: dgettext("dashboard_tests", "Test Class")
   def test_suite_label(_), do: dgettext("dashboard_tests", "Test Suite")
 

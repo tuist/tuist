@@ -1,136 +1,128 @@
-## This file is a PO Template file.
-##
-## "msgid"s here are often extracted from source code.
-## Add new messages manually only if they're dynamic
-## messages that can't be statically extracted.
-##
-## Run "mix gettext.extract" to bring this file up to
-## date. Leave "msgstr"s empty as changing them here has no
-## effect: edit them in PO (.po) files instead.
+#  This file is a PO Template file.
 #
+#  "msgid"s here are often extracted from source code.
+#  Add new messages manually only if they're dynamic
+#  messages that can't be statically extracted.
+#
+#  Run "mix gettext.extract" to bring this file up to
+#  date. Leave "msgstr"s empty as changing them here has no
+#  effect: edit them in PO (.po) files instead.
 msgid ""
-msgstr "Language: ja\nMIME-Version: 1.0\nContent-Type: text/plain; charset=UTF-8\nContent-Transfer-Encoding: 8bit\nPlural-Forms: nplurals=1; plural=0;\n"
+msgstr ""
+"Language: ja\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
 
-#: lib/tuist_web/live/pulse_live.ex:958
+#: lib/tuist_web/live/pulse_live.ex:977
 #, elixir-autogen, elixir-format
 msgid "All log entries with a service name in the selected period, independently of table search. The chart shows entries per interval."
-msgstr "選択した期間内のサービス名を持つすべてのログエントリ（テーブル検索とは無関係）。チャートは区間ごとのエントリ数を示します。"
+msgstr "選択された期間内のサービス名を含むすべてのログエントリ（テーブル検索とは独立）。チャートは区間ごとのエントリ数を表示します。"
 
-#: lib/tuist_web/live/pulse_live.ex:992
+#: lib/tuist_web/live/pulse_live.ex:1011
 #, elixir-autogen, elixir-format
 msgid "All recorded spans in the selected period, not distinct traces. The chart shows spans per interval."
-msgstr "選択した期間内に記録されたすべてのスパン（個別のトレースではありません）。チャートは区間ごとのスパン数を示します。"
+msgstr "選択された期間内に記録されたすべてのスパン（個別のトレースではありません）。チャートは区間ごとのスパン数を表示します。"
 
-#: lib/tuist_web/live/pulse_live.ex:1012
+#: lib/tuist_web/live/pulse_live.ex:1031
 #, elixir-autogen, elixir-format
 msgid "Approximate 95th percentile of span durations over the entire selected period, in milliseconds. The chart shows the percentile per interval."
-msgstr "選択した期間全体におけるスパン継続時間の概算95パーセンタイル（ミリ秒単位）。チャートは区間ごとのパーセンタイルを示します。"
+msgstr "選択された期間全体におけるスパン所要時間の概算95パーセンタイル（ミリ秒単位）。チャートは区間ごとのパーセンタイルを表示します。"
 
-#: lib/tuist_web/live/pulse_live.ex:1057
+#: lib/tuist_web/live/pulse_live.ex:1076
 #, elixir-autogen, elixir-format
 msgid "Check your query and time range, then try again."
 msgstr "クエリと時間範囲を確認して、もう一度お試しください。"
 
-#: lib/tuist_web/live/pulse_live.ex:800
+#: lib/tuist_web/live/pulse_live.ex:803
 #, elixir-autogen, elixir-format
 msgid "Duration (ms)"
-msgstr "継続時間（ms）"
+msgstr "所要時間 (ms)"
 
 #: lib/tuist_web/live/pulse_live.ex:337
 #, elixir-autogen, elixir-format
 msgid "Each point is the p95 span duration for one interval, not an individual span."
-msgstr "各ポイントは個別のスパンではなく、1つの区間のp95スパン継続時間です。"
+msgstr "各ポイントは個別のスパンではなく、1区間におけるp95スパン所要時間を表します。"
 
-#: lib/tuist_web/live/pulse_live.ex:965
+#: lib/tuist_web/live/pulse_live.ex:984
 #, elixir-autogen, elixir-format
 msgid "Error logs"
 msgstr "エラーログ"
 
-#: lib/tuist_web/live/pulse_live.ex:999
+#: lib/tuist_web/live/pulse_live.ex:1018
 #, elixir-autogen, elixir-format
 msgid "Error spans"
 msgstr "エラースパン"
 
-#: lib/tuist_web/live/pulse_live.ex:935
+#: lib/tuist_web/live/pulse_live.ex:954
 #, elixir-autogen, elixir-format
 msgid "Healthy targets"
 msgstr "正常なターゲット"
 
-#: lib/tuist_web/live/pulse_live.ex:791
+#: lib/tuist_web/live/pulse_live.ex:794
 #, elixir-autogen, elixir-format
 msgid "Labels"
 msgstr "ラベル"
 
-#: lib/tuist_web/live/pulse_live.ex:916
+#: lib/tuist_web/live/pulse_live.ex:935
 #, elixir-autogen, elixir-format
 msgid "Last 15 minutes"
 msgstr "過去15分"
 
-#: lib/tuist_web/live/pulse_live.ex:918
-#: lib/tuist_web/live/pulse_symptoms_live.ex:577
+#: lib/tuist_web/live/pulse_live.ex:937 lib/tuist_web/live/pulse_symptoms_live.ex:580
 #, elixir-autogen, elixir-format
 msgid "Last 24 hours"
 msgstr "過去24時間"
 
-#: lib/tuist_web/live/pulse_live.ex:917
+#: lib/tuist_web/live/pulse_live.ex:936
 #, elixir-autogen, elixir-format
 msgid "Last 6 hours"
 msgstr "過去6時間"
 
-#: lib/tuist_web/live/pulse_live.ex:919
+#: lib/tuist_web/live/pulse_live.ex:938
 #, elixir-autogen, elixir-format
 msgid "Last hour"
 msgstr "過去1時間"
 
-#: lib/tuist_web/live/pulse_live.ex:792
+#: lib/tuist_web/live/pulse_live.ex:795
 #, elixir-autogen, elixir-format
 msgid "Latest value"
 msgstr "最新の値"
 
-#: lib/tuist_web/live/pulse_error_live.ex:173
-#: lib/tuist_web/live/pulse_error_live.ex:261
-#: lib/tuist_web/live/pulse_live.ex:817
-#: lib/tuist_web/live/pulse_live.ex:832
+#: lib/tuist_web/live/pulse_error_live.ex:173 lib/tuist_web/live/pulse_error_live.ex:261 lib/tuist_web/live/pulse_live.ex:820 lib/tuist_web/live/pulse_live.ex:835
 #, elixir-autogen, elixir-format
 msgid "Level"
 msgstr "レベル"
 
-#: lib/tuist_web/live/pulse_live.ex:955
+#: lib/tuist_web/live/pulse_live.ex:974
 #, elixir-autogen, elixir-format
 msgid "Log entries"
 msgstr "ログエントリ"
 
-#: lib/tuist_web/live/pulse_live.ex:968
+#: lib/tuist_web/live/pulse_live.ex:987
 #, elixir-autogen, elixir-format
 msgid "Log entries labelled error or fatal in the selected period. The chart shows entries per interval."
-msgstr "選択した期間中にエラーまたは致命的としてラベル付けされたログエントリ。グラフはインターバルごとのエントリ数を示します。"
+msgstr "選択された期間内にエラーまたは致命的としてラベル付けされたログエントリ。チャートは期間ごとのエントリ数を表示します。"
 
-#: lib/tuist_web/live/pulse_live.ex:978
+#: lib/tuist_web/live/pulse_live.ex:997
 #, elixir-autogen, elixir-format
 msgid "Log entries labelled warn or warning in the selected period. The chart shows entries per interval."
-msgstr "選択した期間中に警告としてラベル付けされたログエントリ。グラフはインターバルごとのエントリ数を示します。"
+msgstr "選択された期間内に警告としてラベル付けされたログエントリ。チャートは期間ごとのエントリ数を表示します。"
 
-#: lib/tuist_web/live/pulse_live.ex:906
-#: lib/tuist_web/live/pulse_symptom_live.ex:462
-#: lib/tuist_web/live/pulse_symptoms_live.ex:451
+#: lib/tuist_web/live/pulse_live.ex:925 lib/tuist_web/live/pulse_symptom_live.ex:460 lib/tuist_web/live/pulse_symptoms_live.ex:454
 #, elixir-autogen, elixir-format
 msgid "Logs"
 msgstr "ログ"
 
-#: lib/tuist_web/live/pulse_error_live.ex:355
-#: lib/tuist_web/live/pulse_live.ex:818
+#: lib/tuist_web/live/pulse_error_live.ex:355 lib/tuist_web/live/pulse_live.ex:821
 #, elixir-autogen, elixir-format
 msgid "Message"
 msgstr "メッセージ"
 
-#: lib/tuist_web/live/pulse_live.ex:790
+#: lib/tuist_web/live/pulse_live.ex:793
 #, elixir-autogen, elixir-format
 msgid "Metric"
-msgstr "メトリック"
+msgstr "メトリクス"
 
-#: lib/tuist_web/live/pulse_live.ex:905
-#: lib/tuist_web/live/pulse_symptom_live.ex:460
-#: lib/tuist_web/live/pulse_symptoms_live.ex:450
+#: lib/tuist_web/live/pulse_live.ex:924 lib/tuist_web/live/pulse_symptom_live.ex:458 lib/tuist_web/live/pulse_symptoms_live.ex:453
 #, elixir-autogen, elixir-format
 msgid "Metrics"
 msgstr "メトリクス"
@@ -138,25 +130,24 @@ msgstr "メトリクス"
 #: lib/tuist_web/live/pulse_live.ex:352
 #, elixir-autogen, elixir-format
 msgid "No measurements in this period"
-msgstr "この期間の測定値はありません"
+msgstr "この期間の計測値はありません"
 
-#: lib/tuist_web/live/pulse_live.ex:465
+#: lib/tuist_web/live/pulse_live.ex:468
 #, elixir-autogen, elixir-format
 msgid "No telemetry matches this query and time range."
-msgstr "このクエリと時間範囲に一致するテレメトリデータはありません。"
+msgstr "このクエリと時間範囲に一致するテレメトリはありません。"
 
-#: lib/tuist_web/live/pulse_live.ex:257
-#: lib/tuist_web/live/pulse_symptoms_live.ex:138
+#: lib/tuist_web/live/pulse_live.ex:257 lib/tuist_web/live/pulse_symptoms_live.ex:138
 #, elixir-autogen, elixir-format
 msgid "Period:"
 msgstr "期間:"
 
-#: lib/tuist_web/live/pulse_live.ex:1067
+#: lib/tuist_web/live/pulse_live.ex:1086
 #, elixir-autogen, elixir-format
 msgid "Pulse could not complete this query. Adjust the query or refresh to try again."
-msgstr "Pulseはこのクエリを完了できませんでした。クエリを調整するか、再読み込みして再度お試しください。"
+msgstr "Pulseはこのクエリを完了できませんでした。クエリを調整するか、更新して再試行してください。"
 
-#: lib/tuist_web/live/pulse_live.ex:925
+#: lib/tuist_web/live/pulse_live.ex:944
 #, elixir-autogen, elixir-format
 msgid "Reporting targets"
 msgstr "レポート対象"
@@ -164,14 +155,14 @@ msgstr "レポート対象"
 #: lib/tuist_web/live/pulse_live.ex:251
 #, elixir-autogen, elixir-format
 msgid "Resume live"
-msgstr "ライブ再開"
+msgstr "リアルタイム表示を再開"
 
-#: lib/tuist_web/live/pulse_live.ex:799
+#: lib/tuist_web/live/pulse_live.ex:802
 #, elixir-autogen, elixir-format
 msgid "Root span"
 msgstr "ルートスパン"
 
-#: lib/tuist_web/live/pulse_live.ex:442
+#: lib/tuist_web/live/pulse_live.ex:445
 #, elixir-autogen, elixir-format
 msgid "Run query"
 msgstr "クエリを実行"
@@ -181,130 +172,117 @@ msgstr "クエリを実行"
 msgid "Search telemetry"
 msgstr "テレメトリを検索"
 
-#: lib/tuist_web/live/pulse_live.ex:387
-#: lib/tuist_web/live/pulse_symptoms_live.ex:224
+#: lib/tuist_web/live/pulse_live.ex:387 lib/tuist_web/live/pulse_symptoms_live.ex:224
 #, elixir-autogen, elixir-format
 msgid "Search..."
 msgstr "検索..."
 
-#: lib/tuist_web/live/pulse_live.ex:522
-#: lib/tuist_web/live/pulse_live.ex:798
-#: lib/tuist_web/live/pulse_live.ex:807
-#: lib/tuist_web/live/pulse_live.ex:816
-#: lib/tuist_web/live/pulse_live.ex:831
-#: lib/tuist_web/live/pulse_symptom_live.ex:209
+#: lib/tuist_web/live/pulse_live.ex:525 lib/tuist_web/live/pulse_live.ex:801 lib/tuist_web/live/pulse_live.ex:810 lib/tuist_web/live/pulse_live.ex:819 lib/tuist_web/live/pulse_live.ex:834 lib/tuist_web/live/pulse_symptom_live.ex:207
 #, elixir-autogen, elixir-format
 msgid "Service"
 msgstr "サービス"
 
-#: lib/tuist_web/live/pulse_live.ex:989
+#: lib/tuist_web/live/pulse_live.ex:1008
 #, elixir-autogen, elixir-format
 msgid "Spans"
 msgstr "スパン"
 
-#: lib/tuist_web/live/pulse_live.ex:1002
+#: lib/tuist_web/live/pulse_live.ex:1021
 #, elixir-autogen, elixir-format
 msgid "Spans with error status in the selected period. The chart shows spans per interval."
-msgstr "選択した期間中にエラー状態のスパン。チャートはインターバルごとのスパン数を示します。"
+msgstr "選択した期間内でエラーステータスのスパン。チャートにはインターバルごとのスパン数が表示されます。"
 
-#: lib/tuist_web/live/pulse_live.ex:797
+#: lib/tuist_web/live/pulse_live.ex:800
 #, elixir-autogen, elixir-format
 msgid "Started (UTC)"
 msgstr "開始時刻 (UTC)"
 
-#: lib/tuist_web/live/pulse_live.ex:944
+#: lib/tuist_web/live/pulse_live.ex:963
 #, elixir-autogen, elixir-format
 msgid "Targets reporting up = 0 at the end of the period. Missing samples are not counted as unhealthy."
-msgstr "期間終了時に up = 0 を報告しているターゲット。欠損サンプルは不健全としてカウントされません。"
+msgstr "期間終了時にアップ状態を報告したターゲット = 0。欠落したサンプルは非正常とはカウントされません。"
 
-#: lib/tuist_web/live/pulse_live.ex:937
+#: lib/tuist_web/live/pulse_live.ex:956
 #, elixir-autogen, elixir-format
 msgid "Targets reporting up = 1 at the end of the period."
-msgstr "期間終了時に up = 1 を報告しているターゲット。"
+msgstr "期間終了時にアップ状態を報告したターゲット = 1。"
 
-#: lib/tuist_web/live/pulse_live.ex:928
+#: lib/tuist_web/live/pulse_live.ex:947
 #, elixir-autogen, elixir-format
 msgid "Targets with an up sample at the end of the period. The chart shows the target count over time."
-msgstr "期間終了時に up サンプルがあるターゲット。チャートは時間経過に伴うターゲット数を示します。"
+msgstr "期間終了時にアップ状態のサンプルを持つターゲット。チャートはターゲット数の経時変化を示します。"
 
-#: lib/tuist_web/live/pulse_live.ex:588
+#: lib/tuist_web/live/pulse_live.ex:591
 #, elixir-autogen, elixir-format
 msgid "Telemetry pages"
 msgstr "テレメトリページ"
 
-#: lib/tuist_web/live/pulse_live.ex:449
+#: lib/tuist_web/live/pulse_live.ex:452
 #, elixir-autogen, elixir-format
 msgid "Telemetry unavailable"
-msgstr "テレメトリを利用できません"
+msgstr "テレメトリが利用できません"
 
-#: lib/tuist_web/live/pulse_live.ex:1054
+#: lib/tuist_web/live/pulse_live.ex:1073
 #, elixir-autogen, elixir-format
 msgid "The Pulse connection is not configured. Contact your administrator."
-msgstr "Pulse 接続が設定されていません。管理者に連絡してください。"
+msgstr "Pulse接続が設定されていません。管理者に連絡してください。"
 
-#: lib/tuist_web/live/pulse_live.ex:1061
+#: lib/tuist_web/live/pulse_live.ex:1080
 #, elixir-autogen, elixir-format
 msgid "This query exceeds the result limit. Narrow the time range or native query and try again."
-msgstr "このクエリは結果の上限を超えています。時間範囲またはネイティブクエリを絞り込んで、もう一度お試しください。"
+msgstr "このクエリは結果の制限を超えています。時間範囲またはネイティブクエリを絞り込んで、再試行してください。"
 
-#: lib/tuist_web/live/pulse_error_live.ex:115
-#: lib/tuist_web/live/pulse_error_live.ex:258
-#: lib/tuist_web/live/pulse_live.ex:815
+#: lib/tuist_web/live/pulse_error_live.ex:115 lib/tuist_web/live/pulse_error_live.ex:258 lib/tuist_web/live/pulse_live.ex:818
 #, elixir-autogen, elixir-format
 msgid "Time (UTC)"
 msgstr "時刻 (UTC)"
 
-#: lib/tuist_web/live/pulse_error_live.ex:132
-#: lib/tuist_web/live/pulse_live.ex:801
-#: lib/tuist_web/live/pulse_live.ex:819
+#: lib/tuist_web/live/pulse_error_live.ex:132 lib/tuist_web/live/pulse_live.ex:804 lib/tuist_web/live/pulse_live.ex:822
 #, elixir-autogen, elixir-format
 msgid "Trace ID"
-msgstr "トレース ID"
+msgstr "トレースID"
 
-#: lib/tuist_web/live/pulse_live.ex:907
-#: lib/tuist_web/live/pulse_symptom_live.ex:461
-#: lib/tuist_web/live/pulse_symptoms_live.ex:452
+#: lib/tuist_web/live/pulse_live.ex:926 lib/tuist_web/live/pulse_symptom_live.ex:459 lib/tuist_web/live/pulse_symptoms_live.ex:455
 #, elixir-autogen, elixir-format
 msgid "Traces"
 msgstr "トレース"
 
-#: lib/tuist_web/live/pulse_live.ex:941
+#: lib/tuist_web/live/pulse_live.ex:960
 #, elixir-autogen, elixir-format
 msgid "Unhealthy targets"
-msgstr "正常でないターゲット"
+msgstr "非正常なターゲット"
 
-#: lib/tuist_web/live/pulse_live.ex:975
+#: lib/tuist_web/live/pulse_live.ex:994
 #, elixir-autogen, elixir-format
 msgid "Warning logs"
 msgstr "警告ログ"
 
-#: lib/tuist_web/live/pulse_live.ex:1009
+#: lib/tuist_web/live/pulse_live.ex:1028
 #, elixir-autogen, elixir-format
 msgid "p95 span duration"
 msgstr "p95スパン期間"
 
-#: lib/tuist_web/live/pulse_live.ex:651
-#, elixir-autogen, elixir-format
-msgid "vs previous 15 minutes"
-msgstr "前15分と比較"
-
-#: lib/tuist_web/live/pulse_live.ex:653
-#: lib/tuist_web/live/pulse_symptoms_live.ex:584
-#, elixir-autogen, elixir-format
-msgid "vs previous 24 hours"
-msgstr "前24時間と比較"
-
-#: lib/tuist_web/live/pulse_live.ex:652
-#, elixir-autogen, elixir-format
-msgid "vs previous 6 hours"
-msgstr "前6時間と比較"
-
 #: lib/tuist_web/live/pulse_live.ex:654
 #, elixir-autogen, elixir-format
-msgid "vs previous hour"
-msgstr "前1時間と比較"
+msgid "vs previous 15 minutes"
+msgstr "前の15分間と比較"
 
-#: lib/tuist_web/live/pulse_live.ex:910
+#: lib/tuist_web/live/pulse_live.ex:656 lib/tuist_web/live/pulse_symptoms_live.ex:587
+#, elixir-autogen, elixir-format
+msgid "vs previous 24 hours"
+msgstr "前の24時間と比較"
+
+#: lib/tuist_web/live/pulse_live.ex:655
+#, elixir-autogen, elixir-format
+msgid "vs previous 6 hours"
+msgstr "前の6時間と比較"
+
+#: lib/tuist_web/live/pulse_live.ex:657
+#, elixir-autogen, elixir-format
+msgid "vs previous hour"
+msgstr "前の1時間と比較"
+
+#: lib/tuist_web/live/pulse_live.ex:929
 #, elixir-autogen, elixir-format
 msgid "Text search (* for all)"
 msgstr "テキスト検索（*ですべて）"
@@ -319,39 +297,27 @@ msgstr "追加データ"
 msgid "Contexts"
 msgstr "コンテキスト"
 
-#: lib/tuist_web/live/pulse_error_live.ex:119
-#: lib/tuist_web/live/pulse_error_live.ex:267
-#: lib/tuist_web/live/pulse_error_live.ex:376
-#: lib/tuist_web/live/pulse_live.ex:528
-#: lib/tuist_web/live/pulse_live.ex:833
-#: lib/tuist_web/live/pulse_symptom_live.ex:210
+#: lib/tuist_web/live/pulse_error_live.ex:119 lib/tuist_web/live/pulse_error_live.ex:267 lib/tuist_web/live/pulse_error_live.ex:376 lib/tuist_web/live/pulse_live.ex:531 lib/tuist_web/live/pulse_live.ex:836 lib/tuist_web/live/pulse_symptom_live.ex:208
 #, elixir-autogen, elixir-format
 msgid "Environment"
 msgstr "環境"
 
-#: lib/tuist_web/live/pulse_live.ex:1023
+#: lib/tuist_web/live/pulse_live.ex:1042
 #, elixir-autogen, elixir-format
 msgid "Error events"
 msgstr "エラーイベント"
 
-#: lib/tuist_web/live/pulse_error_live.ex:87
-#: lib/tuist_web/live/pulse_live.ex:908
-#: lib/tuist_web/live/pulse_symptom_live.ex:463
-#: lib/tuist_web/live/pulse_symptoms_live.ex:453
+#: lib/tuist_web/live/pulse_error_live.ex:87 lib/tuist_web/live/pulse_live.ex:927 lib/tuist_web/live/pulse_symptom_live.ex:461 lib/tuist_web/live/pulse_symptoms_live.ex:456
 #, elixir-autogen, elixir-format
 msgid "Errors"
 msgstr "エラー"
 
-#: lib/tuist_web/live/pulse_error_live.ex:127
-#: lib/tuist_web/live/pulse_error_live.ex:273
+#: lib/tuist_web/live/pulse_error_live.ex:127 lib/tuist_web/live/pulse_error_live.ex:273
 #, elixir-autogen, elixir-format
 msgid "Event ID"
 msgstr "イベントID"
 
-#: lib/tuist_web/live/pulse_error_live.ex:220
-#: lib/tuist_web/live/pulse_live.ex:574
-#: lib/tuist_web/live/pulse_live.ex:808
-#: lib/tuist_web/live/pulse_symptom_live.ex:288
+#: lib/tuist_web/live/pulse_error_live.ex:220 lib/tuist_web/live/pulse_live.ex:577 lib/tuist_web/live/pulse_live.ex:811 lib/tuist_web/live/pulse_symptom_live.ex:286
 #, elixir-autogen, elixir-format
 msgid "Events"
 msgstr "イベント"
@@ -371,8 +337,7 @@ msgstr "例外"
 msgid "External"
 msgstr "外部"
 
-#: lib/tuist_web/live/pulse_live.ex:760
-#: lib/tuist_web/live/pulse_live.ex:809
+#: lib/tuist_web/live/pulse_live.ex:763 lib/tuist_web/live/pulse_live.ex:812
 #, elixir-autogen, elixir-format
 msgid "First seen"
 msgstr "初回検出"
@@ -387,15 +352,12 @@ msgstr "この期間で初回検出"
 msgid "In app"
 msgstr "アプリ内"
 
-#: lib/tuist_web/live/pulse_live.ex:495
-#: lib/tuist_web/live/pulse_live.ex:806
+#: lib/tuist_web/live/pulse_live.ex:498 lib/tuist_web/live/pulse_live.ex:809
 #, elixir-autogen, elixir-format
 msgid "Issue"
 msgstr "問題"
 
-#: lib/tuist_web/live/pulse_error_live.ex:202
-#: lib/tuist_web/live/pulse_live.ex:759
-#: lib/tuist_web/live/pulse_live.ex:810
+#: lib/tuist_web/live/pulse_error_live.ex:202 lib/tuist_web/live/pulse_live.ex:762 lib/tuist_web/live/pulse_live.ex:813
 #, elixir-autogen, elixir-format
 msgid "Last seen"
 msgstr "最終検出"
@@ -403,7 +365,7 @@ msgstr "最終検出"
 #: lib/tuist_web/live/pulse_error_live.ex:371
 #, elixir-autogen, elixir-format
 msgid "Latest event"
-msgstr "最新イベント"
+msgstr "最新のイベント"
 
 #: lib/tuist_web/live/pulse_error_live.ex:390
 #, elixir-autogen, elixir-format
@@ -413,19 +375,14 @@ msgstr "例外は記録されていません"
 #: lib/tuist_web/live/pulse_error_live.ex:400
 #, elixir-autogen, elixir-format
 msgid "No stack frames recorded"
-msgstr "スタックフレームは記録されていません"
+msgstr "スタックフレームが記録されていません"
 
-#: lib/tuist_web/live/pulse_error_live.ex:158
-#: lib/tuist_web/live/pulse_error_live.ex:211
-#: lib/tuist_web/live/pulse_error_live.ex:248
-#: lib/tuist_web/live/pulse_symptom_live.ex:267
+#: lib/tuist_web/live/pulse_error_live.ex:158 lib/tuist_web/live/pulse_error_live.ex:211 lib/tuist_web/live/pulse_error_live.ex:248 lib/tuist_web/live/pulse_symptom_live.ex:265
 #, elixir-autogen, elixir-format
 msgid "Occurrences"
 msgstr "発生回数"
 
-#: lib/tuist_web/live/pulse_error_live.ex:123
-#: lib/tuist_web/live/pulse_error_live.ex:270
-#: lib/tuist_web/live/pulse_error_live.ex:380
+#: lib/tuist_web/live/pulse_error_live.ex:123 lib/tuist_web/live/pulse_error_live.ex:270 lib/tuist_web/live/pulse_error_live.ex:380
 #, elixir-autogen, elixir-format
 msgid "Release"
 msgstr "リリース"
@@ -440,24 +397,22 @@ msgstr "スタックトレース"
 msgid "Tags"
 msgstr "タグ"
 
-#: lib/tuist_web/live/pulse_live.ex:1043
+#: lib/tuist_web/live/pulse_live.ex:1062
 #, elixir-autogen, elixir-format
 msgid "Affected services"
-msgstr "影響を受けたサービス"
+msgstr "影響を受けるサービス"
 
 #: lib/tuist_web/live/pulse_error_live.ex:86
 #, elixir-autogen, elixir-format
 msgid "Back to issue"
-msgstr "イシューに戻る"
+msgstr "issueに戻る"
 
-#: lib/tuist_web/live/pulse_live.ex:1046
+#: lib/tuist_web/live/pulse_live.ex:1065
 #, elixir-autogen, elixir-format
 msgid "Distinct named services with Sentry events in the selected period. The chart shows affected services per interval."
-msgstr "選択した期間中にSentryイベントが発生した、名前が異なるサービスの数。グラフはインターバルごとの影響を受けたサービスを示しています。"
+msgstr "選択された期間内にSentryイベントが発生した個別の名前付きサービスです。チャートは期間ごとの影響を受けたサービスを示しています。"
 
-#: lib/tuist_web/live/pulse_error_live.ex:42
-#: lib/tuist_web/live/pulse_error_live.ex:95
-#: lib/tuist_web/live/pulse_error_live.ex:105
+#: lib/tuist_web/live/pulse_error_live.ex:42 lib/tuist_web/live/pulse_error_live.ex:95 lib/tuist_web/live/pulse_error_live.ex:105
 #, elixir-autogen, elixir-format
 msgid "Error details"
 msgstr "エラーの詳細"
@@ -472,12 +427,12 @@ msgstr "エラーの詳細は利用できません"
 msgid "Event details"
 msgstr "イベントの詳細"
 
-#: lib/tuist_web/live/pulse_live.ex:550
+#: lib/tuist_web/live/pulse_live.ex:553
 #, elixir-autogen, elixir-format
 msgid "Events over the selected period"
-msgstr "選択した期間のイベント"
+msgstr "選択された期間のイベント"
 
-#: lib/tuist_web/live/pulse_live.ex:1033
+#: lib/tuist_web/live/pulse_live.ex:1052
 #, elixir-autogen, elixir-format
 msgid "Fatal events"
 msgstr "致命的なイベント"
@@ -485,11 +440,9 @@ msgstr "致命的なイベント"
 #: lib/tuist_web/live/pulse_error_live.ex:278
 #, elixir-autogen, elixir-format
 msgid "No occurrences in this period"
-msgstr "この期間中の発生はありません"
+msgstr "この期間に発生したイベントはありません"
 
-#: lib/tuist_web/live/pulse_error_live.ex:182
-#: lib/tuist_web/live/pulse_live.ex:731
-#: lib/tuist_web/live/pulse_symptom_live.ex:409
+#: lib/tuist_web/live/pulse_error_live.ex:182 lib/tuist_web/live/pulse_live.ex:734 lib/tuist_web/live/pulse_symptom_live.ex:407
 #, elixir-autogen, elixir-format
 msgid "Not recorded"
 msgstr "記録されていません"
@@ -497,7 +450,7 @@ msgstr "記録されていません"
 #: lib/tuist_web/live/pulse_error_live.ex:285
 #, elixir-autogen, elixir-format
 msgid "Occurrence pages"
-msgstr "発生のページ"
+msgstr "発生ページ"
 
 #: lib/tuist_web/live/pulse_error_live.ex:190
 #, elixir-autogen, elixir-format
@@ -507,32 +460,32 @@ msgstr "プラットフォーム"
 #: lib/tuist_web/live/pulse_error_live.ex:695
 #, elixir-autogen, elixir-format
 msgid "Pulse could not load these details. Return to Errors and try again."
-msgstr "Pulse はこれらの詳細を読み込めませんでした。エラー一覧に戻り、もう一度お試しください。"
+msgstr "Pulseで詳細を読み込めませんでした。エラーページに戻って再試行してください。"
 
-#: lib/tuist_web/live/pulse_live.ex:1026
+#: lib/tuist_web/live/pulse_live.ex:1045
 #, elixir-autogen, elixir-format
 msgid "Sentry events in the selected period, not grouped issues. The chart shows events per interval."
-msgstr "選択した期間内の Sentry イベント（グループ化された問題ではなく）。グラフは期間ごとのイベント数を示しています。"
+msgstr "選択された期間内のSentryイベントです。グループ化されたイシューではありません。チャートは期間ごとのイベント数を表示します。"
 
-#: lib/tuist_web/live/pulse_live.ex:1036
+#: lib/tuist_web/live/pulse_live.ex:1055
 #, elixir-autogen, elixir-format
 msgid "Sentry events labelled fatal in the selected period. The chart shows events per interval."
-msgstr "選択した期間内に fatal とラベル付けされた Sentry イベント。グラフは期間ごとのイベント数を示しています。"
+msgstr "選択された期間内で致命的とラベル付けされたSentryイベントです。チャートは期間ごとのイベント数を表示します。"
 
 #: lib/tuist_web/live/pulse_error_live.ex:137
 #, elixir-autogen, elixir-format
 msgid "Span ID"
-msgstr "スパン ID"
+msgstr "Span ID"
 
 #: lib/tuist_web/live/pulse_error_live.ex:692
 #, elixir-autogen, elixir-format
 msgid "This issue or event was not found in the selected period."
-msgstr "この問題またはイベントは、選択した期間内に見つかりませんでした。"
+msgstr "選択された期間内に、このイシューまたはイベントは見つかりませんでした。"
 
-#: lib/tuist_web/live/pulse_live.ex:547
+#: lib/tuist_web/live/pulse_live.ex:550
 #, elixir-autogen, elixir-format
 msgid "Trend"
-msgstr "傾向"
+msgstr "トレンド"
 
 #: lib/tuist_web/live/pulse_error_live.ex:364
 #, elixir-autogen, elixir-format
@@ -547,7 +500,7 @@ msgstr "このイベントは例外ではなくメッセージを記録しまし
 #: lib/tuist_web/live/pulse_error_live.ex:524
 #, elixir-autogen, elixir-format
 msgid "Breadcrumbs"
-msgstr "ブレッドクラム"
+msgstr "パンくず"
 
 #: lib/tuist_web/live/pulse_error_live.ex:570
 #, elixir-autogen, elixir-format
@@ -574,91 +527,88 @@ msgstr "バージョン"
 msgid "Unavailable"
 msgstr "利用不可"
 
-#: lib/tuist_web/live/pulse_live.ex:753
+#: lib/tuist_web/live/pulse_live.ex:756
 #, elixir-autogen, elixir-format
 msgid "Seen in %{count} environment"
 msgid_plural "Seen in %{count} environments"
-msgstr[0] "%{count} 個の環境で確認"
+msgstr[0] "%{count} 件の環境で検出"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:363
+#: lib/tuist_web/live/pulse_symptoms_live.ex:366
 #, elixir-autogen, elixir-format
 msgid "Activity"
 msgstr "アクティビティ"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:439
+#: lib/tuist_web/live/pulse_symptom_live.ex:437
 #, elixir-autogen, elixir-format
 msgid "Annotated"
 msgstr "注釈付き"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:332
+#: lib/tuist_web/live/pulse_symptom_live.ex:330
 #, elixir-autogen, elixir-format
 msgid "At"
 msgstr "日時"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:487
+#: lib/tuist_web/live/pulse_symptoms_live.ex:490
 #, elixir-autogen, elixir-format
 msgid "Audit"
 msgstr "監査"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:479
+#: lib/tuist_web/live/pulse_symptoms_live.ex:482
 #, elixir-autogen, elixir-format
 msgid "Availability"
-msgstr "可用性"
+msgstr "稼働状況"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:486
+#: lib/tuist_web/live/pulse_symptoms_live.ex:489
 #, elixir-autogen, elixir-format
 msgid "Board"
 msgstr "ボード"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:223
-#: lib/tuist_web/live/pulse_symptoms_live.ex:333
-#: lib/tuist_web/live/pulse_symptoms_live.ex:515
+#: lib/tuist_web/live/pulse_symptom_live.ex:221 lib/tuist_web/live/pulse_symptoms_live.ex:336 lib/tuist_web/live/pulse_symptoms_live.ex:518
 #, elixir-autogen, elixir-format
 msgid "Confidence"
 msgstr "信頼度"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:435
+#: lib/tuist_web/live/pulse_symptom_live.ex:433
 #, elixir-autogen, elixir-format
 msgid "De-escalated"
 msgstr "エスカレーション解除"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:466
-#: lib/tuist_web/live/pulse_symptoms_live.ex:456
+#: lib/tuist_web/live/pulse_symptom_live.ex:464 lib/tuist_web/live/pulse_symptoms_live.ex:459
 #, elixir-autogen, elixir-format
 msgid "Deployments"
-msgstr "デプロイメント"
+msgstr "デプロイ"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:240
+#: lib/tuist_web/live/pulse_symptom_live.ex:238
 #, elixir-autogen, elixir-format
 msgid "Detection feedback"
-msgstr "検出フィードバック"
+msgstr "検知フィードバック"
 
 #: lib/tuist_web/live/pulse_symptom_live.ex:55
 #, elixir-autogen, elixir-format
 msgid "Detection feedback saved."
-msgstr "検出フィードバックを保存しました。"
+msgstr "検知フィードバックを保存しました。"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:434
+#: lib/tuist_web/live/pulse_symptom_live.ex:432
 #, elixir-autogen, elixir-format
 msgid "Escalated"
-msgstr "エスカレート済み"
+msgstr "エスカレーション"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:323
+#: lib/tuist_web/live/pulse_symptoms_live.ex:326
 #, elixir-autogen, elixir-format
 msgid "Estimated probability that this service is degraded, not the percentage of requests affected."
-msgstr "このサービスが劣化している推定確率であり、影響を受けたリクエストの割合ではありません。"
+msgstr "サービス劣化の推定確率であり、影響を受けたリクエストの割合ではありません。"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:341
+#: lib/tuist_web/live/pulse_symptom_live.ex:339
 #, elixir-autogen, elixir-format
 msgid "Evidence"
-msgstr "証拠"
+msgstr "エビデンス"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:304
+#: lib/tuist_web/live/pulse_symptoms_live.ex:307
 #, elixir-autogen, elixir-format
 msgid "Evidence sources"
-msgstr "証拠ソース"
+msgstr "エビデンスソース"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:347
+#: lib/tuist_web/live/pulse_symptom_live.ex:345
 #, elixir-autogen, elixir-format
 msgid "Example IDs"
 msgstr "IDの例"
@@ -678,59 +628,57 @@ msgstr "24時間"
 msgid "For 7 days"
 msgstr "7日間"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:368
+#: lib/tuist_web/live/pulse_symptom_live.ex:366
 #, elixir-autogen, elixir-format
 msgid "History"
 msgstr "履歴"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:212
+#: lib/tuist_web/live/pulse_symptom_live.ex:210
 #, elixir-autogen, elixir-format
 msgid "Impact"
 msgstr "影響"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:324
+#: lib/tuist_web/live/pulse_symptom_live.ex:322
 #, elixir-autogen, elixir-format
 msgid "Kind"
 msgstr "種類"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:465
-#: lib/tuist_web/live/pulse_symptoms_live.ex:455
+#: lib/tuist_web/live/pulse_symptom_live.ex:463 lib/tuist_web/live/pulse_symptoms_live.ex:458
 #, elixir-autogen, elixir-format
 msgid "Kubernetes events"
 msgstr "Kubernetesイベント"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:578
+#: lib/tuist_web/live/pulse_symptoms_live.ex:581
 #, elixir-autogen, elixir-format
 msgid "Last 30 days"
 msgstr "過去30日間"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:579
+#: lib/tuist_web/live/pulse_symptoms_live.ex:582
 #, elixir-autogen, elixir-format
 msgid "Last 7 days"
 msgstr "過去7日間"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:230
+#: lib/tuist_web/live/pulse_symptom_live.ex:228
 #, elixir-autogen, elixir-format
 msgid "Last updated"
 msgstr "最終更新"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:477
+#: lib/tuist_web/live/pulse_symptoms_live.ex:480
 #, elixir-autogen, elixir-format
 msgid "Latency"
 msgstr "レイテンシ"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:360
+#: lib/tuist_web/live/pulse_symptom_live.ex:358
 #, elixir-autogen, elixir-format
 msgid "Masked excerpts"
-msgstr "マスキングされた抜粋"
+msgstr "マスクされた抜粋"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:275
+#: lib/tuist_web/live/pulse_symptom_live.ex:273
 #, elixir-autogen, elixir-format
 msgid "Measurements are unavailable for this window. Missing data is not zero events."
-msgstr "この期間の測定データはありません。欠損データはゼロイベントではありません。"
+msgstr "この期間の計測データは利用できません。データがないことは、イベントが0件であることを意味しません。"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:436
-#: lib/tuist_web/live/pulse_symptoms_live.ex:496
+#: lib/tuist_web/live/pulse_symptom_live.ex:434 lib/tuist_web/live/pulse_symptoms_live.ex:499
 #, elixir-autogen, elixir-format
 msgid "Merged"
 msgstr "マージ済み"
@@ -740,80 +688,77 @@ msgstr "マージ済み"
 msgid "Mute %{phenomenon}"
 msgstr "%{phenomenon}をミュート"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:258
+#: lib/tuist_web/live/pulse_symptom_live.ex:256
 #, elixir-autogen, elixir-format
 msgid "Muted until %{time}"
 msgstr "%{time}までミュート"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:510
+#: lib/tuist_web/live/pulse_symptoms_live.ex:513
 #, elixir-autogen, elixir-format
 msgid "No symptoms match these filters."
 msgstr "これらのフィルターに一致する症状はありません。"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:505
+#: lib/tuist_web/live/pulse_symptoms_live.ex:508
 #, elixir-autogen, elixir-format
 msgid "No symptoms on this page."
 msgstr "このページには症状がありません。"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:426
+#: lib/tuist_web/live/pulse_symptom_live.ex:424
 #, elixir-autogen, elixir-format
 msgid "No, not a problem"
 msgstr "いいえ、問題ありません"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:430
-#: lib/tuist_web/live/pulse_symptom_live.ex:454
+#: lib/tuist_web/live/pulse_symptom_live.ex:428 lib/tuist_web/live/pulse_symptom_live.ex:452
 #, elixir-autogen, elixir-format
 msgid "Not a problem"
 msgstr "問題ありません"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:508
+#: lib/tuist_web/live/pulse_symptoms_live.ex:511
 #, elixir-autogen, elixir-format
 msgid "Nothing has needed investigation yet."
-msgstr "まだ調査が必要な項目はありません。"
+msgstr "まだ調査が必要なものはありません。"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:481
+#: lib/tuist_web/live/pulse_symptoms_live.ex:484
 #, elixir-autogen, elixir-format
 msgid "Novelty"
 msgstr "新規性"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:516
+#: lib/tuist_web/live/pulse_symptoms_live.ex:519
 #, elixir-autogen, elixir-format
 msgid "Observation"
-msgstr "観察"
+msgstr "観測"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:495
+#: lib/tuist_web/live/pulse_symptoms_live.ex:498
 #, elixir-autogen, elixir-format
 msgid "Open"
-msgstr "開く"
+msgstr "未解決"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:614
+#: lib/tuist_web/live/pulse_symptoms_live.ex:617
 #, elixir-autogen, elixir-format
 msgid "Open symptoms"
-msgstr "症状を開く"
+msgstr "未解決の症状"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:219
-#: lib/tuist_web/live/pulse_symptom_live.ex:433
-#: lib/tuist_web/live/pulse_symptoms_live.ex:514
+#: lib/tuist_web/live/pulse_symptom_live.ex:217 lib/tuist_web/live/pulse_symptom_live.ex:431 lib/tuist_web/live/pulse_symptoms_live.ex:517
 #, elixir-autogen, elixir-format
 msgid "Opened"
-msgstr "開封済み"
+msgstr "発生"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:374
+#: lib/tuist_web/live/pulse_symptoms_live.ex:377
 #, elixir-autogen, elixir-format
 msgid "Opened %{time}"
-msgstr "%{time} に開封"
+msgstr "%{time}にオープン"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:196
+#: lib/tuist_web/live/pulse_symptom_live.ex:194
 #, elixir-autogen, elixir-format
 msgid "Overview"
 msgstr "概要"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:485
+#: lib/tuist_web/live/pulse_symptoms_live.ex:488
 #, elixir-autogen, elixir-format
 msgid "Page"
 msgstr "ページ"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:560
+#: lib/tuist_web/live/pulse_symptoms_live.ex:563
 #, elixir-autogen, elixir-format
 msgid "Phenomenon"
 msgstr "現象"
@@ -821,106 +766,99 @@ msgstr "現象"
 #: lib/tuist_web/live/pulse_symptom_live.ex:43
 #, elixir-autogen, elixir-format
 msgid "Phenomenon muted on this entity."
-msgstr "このエンティティでは現象がミュートされています。"
+msgstr "このエンティティの現象はミュートされています。"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:480
+#: lib/tuist_web/live/pulse_symptoms_live.ex:483
 #, elixir-autogen, elixir-format
 msgid "Platform events"
 msgstr "プラットフォームイベント"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:464
-#: lib/tuist_web/live/pulse_symptoms_live.ex:454
+#: lib/tuist_web/live/pulse_symptom_live.ex:462 lib/tuist_web/live/pulse_symptoms_live.ex:457
 #, elixir-autogen, elixir-format
 msgid "Probes"
 msgstr "プローブ"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:429
-#: lib/tuist_web/live/pulse_symptom_live.ex:453
+#: lib/tuist_web/live/pulse_symptom_live.ex:427 lib/tuist_web/live/pulse_symptom_live.ex:451
 #, elixir-autogen, elixir-format
 msgid "Real problem"
 msgstr "実際の問題"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:328
+#: lib/tuist_web/live/pulse_symptom_live.ex:326
 #, elixir-autogen, elixir-format
 msgid "Reference"
 msgstr "参照"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:261
+#: lib/tuist_web/live/pulse_symptoms_live.ex:264
 #, elixir-autogen, elixir-format
 msgid "Refresh the page to try again."
-msgstr "ページを再読み込みして再試行してください。"
+msgstr "ページを更新して再試行してください。"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:438
+#: lib/tuist_web/live/pulse_symptom_live.ex:436
 #, elixir-autogen, elixir-format
 msgid "Reopened"
-msgstr "再開済み"
+msgstr "再オープン"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:476
+#: lib/tuist_web/live/pulse_symptoms_live.ex:479
 #, elixir-autogen, elixir-format
 msgid "Request errors"
 msgstr "リクエストエラー"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:235
-#: lib/tuist_web/live/pulse_symptom_live.ex:437
-#: lib/tuist_web/live/pulse_symptoms_live.ex:497
+#: lib/tuist_web/live/pulse_symptom_live.ex:233 lib/tuist_web/live/pulse_symptom_live.ex:435 lib/tuist_web/live/pulse_symptoms_live.ex:500
 #, elixir-autogen, elixir-format
 msgid "Resolved"
 msgstr "解決済み"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:478
+#: lib/tuist_web/live/pulse_symptoms_live.ex:481
 #, elixir-autogen, elixir-format
 msgid "Saturation"
-msgstr "飽和"
+msgstr "飽和度"
 
 #: lib/tuist_web/live/pulse_symptoms_live.ex:225
 #, elixir-autogen, elixir-format
 msgid "Search symptoms"
 msgstr "症状を検索"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:354
+#: lib/tuist_web/live/pulse_symptom_live.ex:352
 #, elixir-autogen, elixir-format
 msgid "Series"
-msgstr "シリーズ"
+msgstr "系列"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:202
+#: lib/tuist_web/live/pulse_symptom_live.ex:200
 #, elixir-autogen, elixir-format
 msgid "Severity"
-msgstr "重要度"
+msgstr "重大度"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:381
+#: lib/tuist_web/live/pulse_symptom_live.ex:379
 #, elixir-autogen, elixir-format
 msgid "Severity: %{severity}"
-msgstr "重要度: %{severity}"
+msgstr "重大度: %{severity}"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:244
-#: lib/tuist_web/live/pulse_symptoms_live.ex:301
+#: lib/tuist_web/live/pulse_symptom_live.ex:242 lib/tuist_web/live/pulse_symptoms_live.ex:304
 #, elixir-autogen, elixir-format
 msgid "Sources"
 msgstr "ソース"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:206
+#: lib/tuist_web/live/pulse_symptom_live.ex:204
 #, elixir-autogen, elixir-format
 msgid "State"
 msgstr "状態"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:294
-#: lib/tuist_web/live/pulse_symptoms_live.ex:553
+#: lib/tuist_web/live/pulse_symptoms_live.ex:297 lib/tuist_web/live/pulse_symptoms_live.ex:556
 #, elixir-autogen, elixir-format
 msgid "Status"
 msgstr "ステータス"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:318
+#: lib/tuist_web/live/pulse_symptom_live.ex:316
 #, elixir-autogen, elixir-format
 msgid "Suspected change"
 msgstr "疑わしい変更"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:77
-#: lib/tuist_web/live/pulse_symptoms_live.ex:279
+#: lib/tuist_web/live/pulse_symptom_live.ex:77 lib/tuist_web/live/pulse_symptoms_live.ex:282
 #, elixir-autogen, elixir-format
 msgid "Symptom"
 msgstr "症状"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:389
+#: lib/tuist_web/live/pulse_symptoms_live.ex:392
 #, elixir-autogen, elixir-format
 msgid "Symptom pages"
 msgstr "症状ページ"
@@ -930,23 +868,22 @@ msgstr "症状ページ"
 msgid "Symptoms"
 msgstr "症状"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:592
+#: lib/tuist_web/live/pulse_symptoms_live.ex:595
 #, elixir-autogen, elixir-format
 msgid "Symptoms opened"
-msgstr "症状がオープン"
+msgstr "症状の検出"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:603
+#: lib/tuist_web/live/pulse_symptoms_live.ex:606
 #, elixir-autogen, elixir-format
 msgid "Symptoms resolved"
-msgstr "症状が解決済み"
+msgstr "症状の解決"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:260
+#: lib/tuist_web/live/pulse_symptoms_live.ex:263
 #, elixir-autogen, elixir-format
 msgid "Symptoms unavailable"
-msgstr "症状が利用不可"
+msgstr "症状は利用できません"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:467
-#: lib/tuist_web/live/pulse_symptoms_live.ex:457
+#: lib/tuist_web/live/pulse_symptom_live.ex:465 lib/tuist_web/live/pulse_symptoms_live.ex:460
 #, elixir-autogen, elixir-format
 msgid "Telemetry health"
 msgstr "テレメトリの健全性"
@@ -956,88 +893,102 @@ msgstr "テレメトリの健全性"
 msgid "The symptom could not be updated."
 msgstr "症状を更新できませんでした。"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:556
+#: lib/tuist_web/live/pulse_symptoms_live.ex:559
 #, elixir-autogen, elixir-format
 msgid "Tier"
 msgstr "ティア"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:149
-#: lib/tuist_web/live/pulse_symptoms_live.ex:283
+#: lib/tuist_web/live/pulse_symptom_live.ex:149 lib/tuist_web/live/pulse_symptoms_live.ex:286
 #, elixir-autogen, elixir-format
 msgid "Untitled symptom"
 msgstr "無題の症状"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:517
+#: lib/tuist_web/live/pulse_symptoms_live.ex:520
 #, elixir-autogen, elixir-format
 msgid "Updated"
 msgstr "更新済み"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:369
+#: lib/tuist_web/live/pulse_symptoms_live.ex:372
 #, elixir-autogen, elixir-format
 msgid "Updated %{time}"
-msgstr "%{time} に更新"
+msgstr "%{time}に更新"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:431
+#: lib/tuist_web/live/pulse_symptom_live.ex:429
 #, elixir-autogen, elixir-format
 msgid "Was this a real problem?"
 msgstr "これは実際の問題でしたか？"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:425
+#: lib/tuist_web/live/pulse_symptom_live.ex:423
 #, elixir-autogen, elixir-format
 msgid "Yes, a real problem"
-msgstr "はい、実際の課題です"
+msgstr "はい、実際の問題です"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:471
+#: lib/tuist_web/live/pulse_symptoms_live.ex:474
 #, elixir-autogen, elixir-format
 msgid "affected users/min"
-msgstr "影響を受けたユーザー数/分"
+msgstr "影響ユーザー数/分"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:469
+#: lib/tuist_web/live/pulse_symptoms_live.ex:472
 #, elixir-autogen, elixir-format
 msgid "failed requests/min"
-msgstr "失敗したリクエスト数/分"
+msgstr "失敗リクエスト/分"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:470
+#: lib/tuist_web/live/pulse_symptoms_live.ex:473
 #, elixir-autogen, elixir-format
 msgid "stuck jobs/min"
-msgstr "停滞中のジョブ数/分"
+msgstr "停滞ジョブ/分"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:581
+#: lib/tuist_web/live/pulse_symptoms_live.ex:584
 #, elixir-autogen, elixir-format
 msgid "vs 24 hours ago"
-msgstr "24時間前との比較"
-
-#: lib/tuist_web/live/pulse_symptoms_live.ex:582
-#, elixir-autogen, elixir-format
-msgid "vs 30 days ago"
-msgstr "30日前との比較"
-
-#: lib/tuist_web/live/pulse_symptoms_live.ex:583
-#, elixir-autogen, elixir-format
-msgid "vs 7 days ago"
-msgstr "7日前との比較"
+msgstr "24時間前と比較"
 
 #: lib/tuist_web/live/pulse_symptoms_live.ex:585
 #, elixir-autogen, elixir-format
-msgid "vs previous 30 days"
-msgstr "直近30日間との比較"
+msgid "vs 30 days ago"
+msgstr "30日前と比較"
 
 #: lib/tuist_web/live/pulse_symptoms_live.ex:586
 #, elixir-autogen, elixir-format
-msgid "vs previous 7 days"
-msgstr "前の7日間と比較"
+msgid "vs 7 days ago"
+msgstr "7日前と比較"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:618
+#: lib/tuist_web/live/pulse_symptoms_live.ex:588
+#, elixir-autogen, elixir-format
+msgid "vs previous 30 days"
+msgstr "過去30日間と比較"
+
+#: lib/tuist_web/live/pulse_symptoms_live.ex:589
+#, elixir-autogen, elixir-format
+msgid "vs previous 7 days"
+msgstr "過去7日間と比較"
+
+#: lib/tuist_web/live/pulse_symptoms_live.ex:621
 #, elixir-autogen, elixir-format
 msgid "Board or page symptoms open now, compared with the start of the period. The chart shows how many were open at the end of each hour or day."
-msgstr "期間の開始時と比較して、現在ボードまたはページング症状が開いている数。グラフには、毎時間または毎日終了時に開いていた数が表示されます。"
+msgstr "期間開始時と比較した、現在ボードまたはページで発生中の症状。チャートは、各時間または日の終了時点で発生していた症状の数を示します。"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:607
+#: lib/tuist_web/live/pulse_symptoms_live.ex:610
 #, elixir-autogen, elixir-format
 msgid "Times board or page symptoms resolved in the selected period, after several quiet windows."
-msgstr "複数の静穏ウィンドウの後、選択した期間中に解決されたボードまたはページング症状の回数。"
+msgstr "選択した期間中に、複数の静穏期間を経てボードまたはページの症状が解決した回数"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:596
+#: lib/tuist_web/live/pulse_symptoms_live.ex:599
 #, elixir-autogen, elixir-format
 msgid "Times symptoms that reached the board or paged opened or reopened in the selected period. Symptoms that stayed at audit tier, which the evaluator only logs, are not counted."
-msgstr "選択した期間中に、ボードに到達した症状またはページングが発生した症状が開かれたり再開されたりした回数。評価者がログのみを記録する監査層にとどまっていた症状はカウントされません。"
+msgstr "選択した期間中に、ボードに到達した、またはページングされた症状が発生・再発生した回数。評価者がログ記録のみを行う監査ティアに留まった症状はカウントされません。"
+
+#: lib/tuist_web/live/pulse_live.ex:842
+#, elixir-autogen, elixir-format
+msgid "Enter environment"
+msgstr "環境を入力"
+
+#: lib/tuist_web/live/pulse_live.ex:841
+#, elixir-autogen, elixir-format
+msgid "Enter level"
+msgstr "レベルを入力"
+
+#: lib/tuist_web/live/pulse_live.ex:840
+#, elixir-autogen, elixir-format
+msgid "Enter service"
+msgstr "サービスに移動"

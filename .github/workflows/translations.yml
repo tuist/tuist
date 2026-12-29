@@ -10,17 +10,30 @@ on:
         required: false
         type: string
 
-concurrency:
-  group: translations
-  cancel-in-progress: true
-
 permissions:
   contents: read
 
 jobs:
   translate:
-    if: github.repository == 'tuist/tuist' && github.ref == 'refs/heads/main'
+    # The App's own translation commits never translate again: they change only
+    # outputs and locks, and skipping them makes a push loop impossible.
+    if: >-
+      github.repository == 'tuist/tuist' && github.ref == 'refs/heads/main' &&
+      github.actor != 'tuist-translations[bot]'
+    # On the job, so a skipped run for a translation commit cannot cancel the
+    # run that pushed it.
+    concurrency:
+      group: translations
+      cancel-in-progress: true
     runs-on: ubuntu-24.04
+    # Main-only environment: the only place the Tuist Translations App's key
+    # exists. Every branch's workflows can read repository secrets.
+    environment: l10n-publish
+    # The action restores translation memory from the Actions cache, which any
+    # job of a main run can save, and restoring an archive can write any file on
+    # the runner. This job holds a key that pushes to main, so it gets no cache:
+    # memory comes from the checkpoint branch, which only the App can push.
+    cache-mode: none
     timeout-minutes: 360
     permissions:
       contents: write
@@ -34,6 +47,8 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
+          # l10n authenticates as the App and create-pull-request with its token.
+          persist-credentials: false
 
       - name: Resolve Atlas profile
         env:
@@ -79,12 +94,25 @@ jobs:
           path.write_text("---\nmodel: " + json.dumps(model) + "\n" + text[4:])
           PY
 
-      - name: Translate and open PR
+      - name: Translate and publish
         id: translate
-        uses: tuist/l10n@0.1.15
+        uses: tuist/l10n@26b792cff1b0437e34c380b69b454287a56f079e # 0.5.0
         with:
-          version: 0.1.15
-          jobs: '2'
+          version: 0.5.0
+          jobs: '6'
+          # The Tuist Translations App may push to main past its rules. l10n mints
+          # a fresh token before each push, since runs outlast the App's one-hour
+          # tokens. Translation commits skip the server deploy and ship with the
+          # next one. Pushing is off unless the L10N_PUSH_TO_MAIN repository
+          # variable is 'true'; the release coordinator flips it, for example
+          # around release freezes.
+          # When it is off, l10n opens a translation PR instead; the App pushes its
+          # branch, which the `l10n checkpoints` ruleset limits to the App.
+          push: ${{ vars.L10N_PUSH_TO_MAIN == 'true' && vars.L10N_APP_CLIENT_ID != '' }}
+          # Tells the App's commits from those any GITHUB_TOKEN can make.
+          commit-author: tuist-translations[bot] <374172929+tuist-translations[bot]@users.noreply.github.com>
+          github-app-client-id: ${{ vars.L10N_APP_CLIENT_ID }}
+          github-app-private-key: ${{ secrets.L10N_APP_PRIVATE_KEY }}
           api-url: ${{ env.L10N_API_URL }}
           api-key: ${{ !inputs.verified_model && secrets.L10N_ATLAS_API_KEY || '' }}
           # Translation memory/build caching is separate from Atlas inference.
@@ -118,8 +146,9 @@ jobs:
           if [[ -n "$L10N_VERIFIED_MODEL" ]]; then
             jq -e '.changed == [] and .translated_units == 0 and .cached_units == 0' .l10n/report.json
           fi
-          # create-pull-request restores main's working tree. Verify the generated
-          # branch in a fresh worktree, with neither credentials nor local memory.
+          # create-pull-request restores main's working tree, so verify its branch;
+          # in push mode HEAD is the pushed commit. Verify in a fresh worktree,
+          # with neither credentials nor local memory.
           ref=HEAD
           if [[ -n "$TRANSLATION_PR" ]]; then ref=l10n/translations; fi
           rerun="$RUNNER_TEMP/l10n-rerun"

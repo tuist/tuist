@@ -14,8 +14,7 @@ use serde_json::{Value, json};
 use tuist_oauth::endpoint;
 use url::Url;
 
-use crate::client::{Result, is_uuid, segment, successful, text};
-use crate::threads::Transport;
+use crate::request::{Result, Transport, is_uuid, segment, successful, text};
 
 pub(crate) const UNAVAILABLE: &str = "MCP servers are not available for this account.";
 pub(crate) const ADMINS_ONLY: &str = "Only organization admins can change these servers.";

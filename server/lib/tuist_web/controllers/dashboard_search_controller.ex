@@ -5,6 +5,7 @@ defmodule TuistWeb.DashboardSearchController do
   alias Tuist.Accounts
   alias Tuist.AppBuilds
   alias Tuist.Authorization
+  alias Tuist.Authorization.Access
   alias Tuist.DashboardSearch
   alias Tuist.KeyValueStore.LoadLimiter
   alias Tuist.Projects
@@ -91,7 +92,7 @@ defmodule TuistWeb.DashboardSearchController do
   defp search_projects(user, account, params, query) do
     # Account membership is identical for every project. Resolve it once,
     # using fresh data on every request, just as LayoutLive does.
-    member? = Accounts.owns_account_or_is_member_of_account_organization?(user, %{id: account.id})
+    member? = Access.member?(Access.for(user, %{id: account.id}))
     opts = if member?, do: [], else: [visibility: :public]
     projects = Projects.list_accessible_projects(account, opts)
     project_name = params["project"]
@@ -101,7 +102,11 @@ defmodule TuistWeb.DashboardSearchController do
       {:error, :not_found, "Not found"}
     else
       result =
-        DashboardSearch.search(projects, query, preferred_project_id: preferred && preferred.id, project: project_name)
+        DashboardSearch.search(projects, query,
+          preferred_project_id: preferred && preferred.id,
+          project: project_name,
+          remote_builds: member?
+        )
 
       result =
         if params["catalog"] == true do

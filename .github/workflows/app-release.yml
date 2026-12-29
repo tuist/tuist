@@ -49,7 +49,9 @@ concurrency:
 env:
   MISE_GITHUB_TOKEN: ${{ github.token }}
   GITHUB_TOKEN: ${{ github.token }}
-  TUIST_ENABLE_CACHING: "true"
+  # Off, because any CI job can save to that cache: releases compile everything
+  # themselves (.github/AGENTS.md, "Deploy sources, credentials and action pins").
+  TUIST_ENABLE_CACHING: "false"
   MISE_GITHUB_ATTESTATIONS: 0
 
 jobs:
@@ -76,7 +78,7 @@ jobs:
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
       - id: check
         if: github.event_name == 'push'
-        run: mise run --skip-tools release:check
+        run: mise run --skip-tools release:check app
       - id: hotfix
         if: github.event_name == 'workflow_dispatch'
         env:
@@ -109,13 +111,14 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ needs.check-releases.outputs.source-sha }}
-      - uses: tuist/xcode-cache@v1
-      - uses: tuist/module-cache@v1
       - uses: ./.github/actions/mise
         with:
-          install_args: "--locked tuist 1password-cli jq yq"
+          install_args: "--locked tuist jq yq"
           cache: "false"
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
+      - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
+        with:
+          version: 2.43.0
       - name: Authenticate with Tuist
         run: tuist auth login
       - name: Setup Tuist
@@ -205,11 +208,9 @@ jobs:
     needs: check-releases
     if: github.event_name == 'push' && needs.check-releases.outputs.app-should-release == 'true'
     runs-on: tuist-macos
-    # Matches release-app. `app:upload-ios` archives before it uploads,
-    # and `tuist generate` runs with --no-binary-cache, so a cold
-    # compilation cache (any runner image roll invalidates it) makes
-    # this a full build of the app. 30 minutes fit only while the
-    # cache was warm; it cancelled mid-`xcodebuild` on run 31618151811.
+    # Matches release-app. `app:upload-ios` archives before it uploads, and
+    # releases compile without a cache, so this is a full build of the app.
+    # 30 minutes was too short for one: run 31618151811 hit it mid-`xcodebuild`.
     timeout-minutes: 50
     # Main-only environment whose 1Password token reads only tuist-apple-signing.
     environment: apple-signing
@@ -221,17 +222,18 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: tuist/xcode-cache@v1
-      - uses: tuist/module-cache@v1
       - name: Skip Xcode Macro Fingerprint Validation
         run: defaults write com.apple.dt.Xcode IDESkipMacroFingerprintValidation -bool YES
       - name: Skip Xcode Package Validation
         run: defaults write com.apple.dt.Xcode IDESkipPackagePluginFingerprintValidation -bool YES
       - uses: ./.github/actions/mise
         with:
-          install_args: "--locked tuist 1password-cli"
+          install_args: "--locked tuist"
           cache: "false"
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
+      - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
+        with:
+          version: 2.43.0
       - name: Authenticate with Tuist
         run: tuist auth login
       - name: Setup Tuist
@@ -275,9 +277,12 @@ jobs:
 
       - uses: ./.github/actions/mise
         with:
-          install_args: "--locked java gradle 1password-cli tuist"
+          install_args: "--locked java gradle tuist"
           cache: "false"
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
+      - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
+        with:
+          version: 2.43.0
 
       - name: Authenticate with Tuist
         working-directory: android
@@ -311,7 +316,8 @@ jobs:
           export ANDROID_KEYSTORE_PASSWORD=$(op read "op://tuist-google-play/Google Play release.keystore/password")
           export ANDROID_KEY_ALIAS=tuist
           export ANDROID_KEY_PASSWORD=$(op read "op://tuist-google-play/Google Play release.keystore/password")
-          ./gradlew publishReleaseBundle
+          # Any CI job can save to the remote build cache.
+          ./gradlew --no-build-cache publishReleaseBundle
 
   publish-app:
     name: Publish App release
@@ -322,6 +328,8 @@ jobs:
       (github.event_name == 'workflow_dispatch' ||
        (needs.release-ios.result == 'success' && needs.release-android.result == 'success'))
     runs-on: tuist-linux
+    # Main-only environment: the only place the Tuist Automation App key exists.
+    environment: github-automation
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -330,7 +338,7 @@ jobs:
           ref: ${{ needs.check-releases.outputs.source-sha }}
       - uses: ./.github/actions/mise
         with:
-          install_args: "--locked git-cliff 1password-cli"
+          install_args: "--locked git-cliff"
           cache: "false"
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
       - name: Get release notes
@@ -378,7 +386,7 @@ jobs:
       - id: release-token
         uses: ./.github-app-token/.github/actions/github-app-token
         with:
-          op_service_account_token: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+          private-key: ${{ secrets.TUIST_AUTOMATION_APP_PRIVATE_KEY }}
           permission-contents: write
           permission-workflows: write
       - name: Revalidate merged hotfix source and tag
@@ -440,7 +448,7 @@ jobs:
         id: homebrew-token
         uses: ./.github-app-token/.github/actions/github-app-token
         with:
-          op_service_account_token: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+          private-key: ${{ secrets.TUIST_AUTOMATION_APP_PRIVATE_KEY }}
           repositories: homebrew-tuist
           permission-actions: write
       - name: Trigger Homebrew Cask Update

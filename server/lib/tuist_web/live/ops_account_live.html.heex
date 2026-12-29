@@ -470,7 +470,7 @@
       <p>
         {dgettext(
           "dashboard",
-          "Sandbox limits are independent of CI. Creating, resuming and running Linux sandboxes count toward the Linux vCPU and memory limits; macOS sandboxes count toward the macOS vCPU limit, each at least half a host (8 vCPUs). Disk is budgeted per sandbox node, not per account."
+          "Sandbox limits are independent of CI. Creating, resuming and running Linux sandboxes count toward the Linux vCPU and memory limits; macOS sandboxes count toward the macOS vCPU limit, each at least half a host (8 vCPUs); cloud iOS simulators count toward the iOS simulator limit instead, four to a Mac. Disk is budgeted per sandbox node, not per account."
         )}
       </p>
       <.form
@@ -499,6 +499,14 @@
           input_type="number"
           min={1}
           label={dgettext("dashboard", "macOS vCPU limit")}
+          required
+          show_required
+        />
+        <.text_input
+          field={@sandbox_concurrency_form[:simulator_concurrency_limit]}
+          input_type="number"
+          min={1}
+          label={dgettext("dashboard", "iOS simulator limit")}
           required
           show_required
         />

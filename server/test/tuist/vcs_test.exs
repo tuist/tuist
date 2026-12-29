@@ -10,6 +10,7 @@ defmodule Tuist.VCSTest do
   alias Tuist.KeyValueStore
   alias Tuist.Tests
   alias Tuist.Tests.Coverage.Commits
+  alias Tuist.Tests.Coverage.Gates
   alias Tuist.VCS
   alias Tuist.VCS.Comment
   alias Tuist.VCS.GitHubAppInstallation
@@ -30,6 +31,10 @@ defmodule Tuist.VCSTest do
   ]
 
   @run_report_footer "\n<sub>Reported by [Tuist](https://tuist.dev), faster builds and reliable tests for Xcode, Gradle, Bazel, and more.</sub>\n"
+
+  # GitHub's Markdown parser ignores code span delimiters of more than 80 backticks,
+  # so a span can't be fenced around a run this long.
+  @longest_fence String.duplicate("`", 80)
 
   setup do
     stub(GitHub.App, :get_installation_token, fn _installation_id, _opts ->
@@ -304,13 +309,64 @@ defmodule Tuist.VCSTest do
 
       assert body =~ "#### Failed Tests ❌"
       assert body =~ "failed_current"
-      assert body =~ "`Tests/ReportTests.swift:42`: expected true"
+      assert body =~ "`Tests/ReportTests.swift:42`: `expected true`"
       assert body =~ "#### Flaky Tests ⚠️"
       assert body =~ "flaky_current"
       refute body =~ "failed_previous"
       refute body =~ "flaky_previous"
       refute body =~ "/commit/"
       refute body =~ "github.com"
+    end
+
+    test "shows build, Gradle, bundle and preview names literally, without links or mentions", %{
+      project: project,
+      params: params
+    } do
+      attrs = [
+        project_id: project.id,
+        account_id: project.account_id,
+        git_commit_sha: params.git_commit_sha,
+        git_ref: "refs/pull/7/head"
+      ]
+
+      injection = fn field ->
+        "#{field} | x](https://evil.example/#{field}) @org/team **re-authorize** #{@longest_fence} <img src=x>\r\n\n[y](//evil.example) `"
+      end
+
+      readable = "My App_v2.0-beta 🚀"
+
+      for name <- [injection.("scheme"), readable], do: RunsFixtures.build_fixture([scheme: name] ++ attrs)
+
+      for {name, tasks} <- [
+            {injection.("root"), [":app:a", injection.("task"), "`"]},
+            {readable, [":app:assembleDebug", "--info"]}
+          ],
+          do: GradleFixtures.build_fixture([root_project_name: name, requested_tasks: tasks] ++ attrs)
+
+      for name <- [injection.("bundle"), readable] do
+        BundlesFixtures.bundle_fixture(
+          project: project,
+          name: name,
+          git_commit_sha: params.git_commit_sha,
+          git_ref: "refs/pull/7/head"
+        )
+      end
+
+      for name <- [injection.("preview"), readable],
+          do: AppBuildsFixtures.preview_fixture([project: project, display_name: name] ++ attrs)
+
+      html = params |> VCS.get_run_report() |> render_comment()
+
+      assert_only_tuist_markup(html)
+
+      # The names are still shown, in their own cell and linked to Tuist.
+      for field <- ["scheme", "root", "bundle", "preview"] do
+        assert html =~ ~r{<td[^>]*><a href="https://tuist.dev/[^"]*"><code>#{field} \| x\]\([^<]*</code></a></td>}
+      end
+
+      assert html =~ ~r{<td[^>]*><code>:app:a task \| x\]\([^<]*</code></td>}
+      assert length(Regex.scan(~r{"><code>My App_v2.0-beta 🚀</code></a></td>}, html)) == 4
+      assert html =~ "<code>:app:assembleDebug --info</code>"
     end
 
     test "returns nil when there are no results", %{params: params} do
@@ -333,17 +389,18 @@ defmodule Tuist.VCSTest do
       CoverageFixtures.seed_history(
         account,
         [
-          CoverageFixtures.commit("base", [], 0),
-          CoverageFixtures.commit("merge-base", ["base"], 1),
-          CoverageFixtures.commit("first", ["merge-base"], 2),
-          CoverageFixtures.commit("head", ["first"], 3)
+          CoverageFixtures.commit("0ba5e", [], 0),
+          CoverageFixtures.commit("ba5e", ["0ba5e"], 1),
+          CoverageFixtures.commit("first", ["ba5e"], 2),
+          CoverageFixtures.commit("bead", ["first"], 3)
         ],
-        branch_heads: [main: "merge-base"]
+        branch_heads: [main: "ba5e"]
       )
 
       test_pid = self()
       stub(Environment, :github_app_configured?, fn -> true end)
       stub(Client, :get_comments, fn _ -> {:ok, []} end)
+      stub(Client, :compare_commits, fn _ -> {:error, "Unexpected status code: 404"} end)
 
       stub(Client, :create_comment, fn %{body: body} ->
         send(test_pid, {:comment, body})
@@ -398,7 +455,7 @@ defmodule Tuist.VCSTest do
           is_pull_request: true,
           pull_request_number: 7,
           base_branch: "main",
-          merge_base_sha: "merge-base"
+          merge_base_sha: "ba5e"
         }
       end
 
@@ -410,10 +467,10 @@ defmodule Tuist.VCSTest do
           in_target.("Sources/UI.swift", [1, 1], "UI"),
           in_target.("Sources/Kit.swift", [1, 0], "Kit")
         ],
-        %{git_commit_sha: "base"}
+        %{git_commit_sha: "0ba5e"}
       )
 
-      Commits.signal_complete(project, "base")
+      Commits.signal_complete(project, "0ba5e")
 
       CoverageFixtures.run_with_coverage(
         project,
@@ -433,29 +490,31 @@ defmodule Tuist.VCSTest do
           in_target.("Sources/Kit.swift", [1, 0], "Kit"),
           in_target.("Sources/Search.swift", [1, 0], "Search")
         ],
-        pull_request_run.("head")
+        pull_request_run.("bead")
       )
 
       commit = &"[#{String.slice(&1, 0, 9)}](https://github.com/tuist/app/commit/#{&1})"
 
-      in_progress = post.("head")
-      assert in_progress =~ "Coverage for #{commit.("head")} is still being collected"
+      in_progress = post.("bead")
+      assert in_progress =~ "Coverage for #{commit.("bead")} is still being collected"
       assert in_progress =~ "[View coverage](https://tuist.dev/#{account.name}/#{project.name}/tests/coverage/pulls/7)"
 
-      Commits.signal_complete(project, "head")
+      Commits.signal_complete(project, "bead")
 
       # Queued for the earlier commit, whose build finished last: the section
       # still reports the latest commit, and names it.
       assert post.("first") ==
                String.trim("""
-               **70.0%** `Δ +20.0%` (7 of 10 lines) at #{commit.("head")}
+               | | Coverage | Δ | Covered lines |
+               | - | - | - | - |
+               | Total | **70.0%** | `+20.0%` | 7 of 10 |
 
-               Compared with [base](https://tuist.dev/#{account.name}/#{project.name}/tests/coverage/commits/base), the nearest ancestor of the base commit #{commit.("merge-base")} with complete coverage (1 commit earlier). [View coverage](https://tuist.dev/#{account.name}/#{project.name}/tests/coverage/pulls/7)
+               Coverage at #{commit.("bead")}. Compared with [0ba5e](https://tuist.dev/#{account.name}/#{project.name}/tests/coverage/commits/0ba5e), the nearest ancestor of the base commit #{commit.("ba5e")} with complete coverage (1 commit earlier). [View coverage](https://tuist.dev/#{account.name}/#{project.name}/tests/coverage/pulls/7)
 
                | Module | Coverage | Δ |
                | - | - | - |
-               | Core | 75.0% | `+50.0%` |
-               | Search | 50.0% | — |
+               | `Core` | 75.0% | `+50.0%` |
+               | `Search` | 50.0% | — |
 
                <sub>2 modules unchanged.</sub>
 
@@ -470,9 +529,140 @@ defmodule Tuist.VCSTest do
                """)
     end
 
-    test "says why an incomplete commit's figure is a lower bound", %{account: account, project: project, post: post} do
+    test "reports the coverage of the lines the pull request changed, from its base", %{
+      account: account,
+      project: project,
+      post: post
+    } do
+      CoverageFixtures.run_with_coverage(
+        project,
+        account,
+        [
+          CoverageFixtures.file("Sources/Core.swift", [1, 0, 0, 1, 0, 0, 1], targets: ["Core"]),
+          CoverageFixtures.file("Sources/Kit.swift", [1, 1], targets: ["Kit"]),
+          CoverageFixtures.file("Sources/Other.swift", [1, 0], targets: ["Other"])
+        ],
+        %{
+          git_commit_sha: "bead",
+          git_ref: "refs/pull/7/merge",
+          is_pull_request: true,
+          pull_request_number: 7,
+          base_branch: "main",
+          merge_base_sha: "ba5e"
+        }
+      )
+
+      Commits.signal_complete(project, "bead")
+
+      expect(Client, :compare_commits, fn %{repository_full_handle: "tuist/app", base: "ba5e", head: "bead"} ->
+        {:ok,
+         %{
+           "files" => [
+             %{
+               "filename" => "Sources/Core.swift",
+               "status" => "modified",
+               "changes" => 7,
+               "patch" => "@@ -1,3 +1,7 @@\n a\n-b\n+b2\n+c\n+d\n+e\n+f\n g"
+             },
+             %{
+               "filename" => "Sources/Kit.swift",
+               "status" => "modified",
+               "changes" => 1,
+               "patch" => "@@ -2 +2 @@\n-x\n+y"
+             },
+             %{"filename" => "Sources/Gone.swift", "status" => "removed", "changes" => 3}
+           ]
+         }}
+      end)
+
+      comment = post.("bead")
+
+      # Core's lines 2-6 changed and only line 4 ran; Kit's line 2 changed and ran.
+      # The removed file has nothing left to cover.
+      assert comment =~ "| Patch | **33.3%** | | 2 of 6 changed |"
+
+      assert comment =~
+               String.trim("""
+               <summary>Changed lines no test covers</summary>
+
+               | File | Patch | Missing lines |
+               | - | - | - |
+               | `Sources/Core.swift` | 20.0% | 2-3, 5-6 |
+               """)
+
+      # Each module's share of the changed lines; Other's lines didn't change.
+      assert comment =~
+               String.trim("""
+               | Module | Coverage | Δ | Patch |
+               | - | - | - | - |
+               | `Core` | 42.9% | — | 20.0% (1/5) |
+               | `Other` | 50.0% | — | — |
+               | `Kit` | 100.0% | — | 100.0% (1/1) |
+               """)
+
+      # The diff's line numbers are cached: a second comment asks GitHub nothing.
+      assert post.("bead") =~ "| Patch | **33.3%** |"
+    end
+
+    test "shows module names and file paths literally, without links or mentions", %{
+      account: account,
+      project: project,
+      post: post
+    } do
+      injection = fn field ->
+        "#{field} | ` x](https://evil.example/#{field}) [z](https://evil.example/#{field}) @org/team **re-authorize** #{@longest_fence}\r\r[y](//evil.example)\n\n[y](//evil.example)"
+      end
+
+      module = injection.("module")
+      path = injection.("path")
+
+      run = fn sha, counts, attrs ->
+        files = [
+          CoverageFixtures.file(path, counts, targets: [module]),
+          CoverageFixtures.file("Sources/Kit.swift", [1, 1], targets: ["Kit"])
+        ]
+
+        CoverageFixtures.run_with_coverage(project, account, files, Map.put(attrs, :git_commit_sha, sha))
+        Commits.signal_complete(project, sha)
+      end
+
+      run.("ba5e", [1, 1, 1, 1], %{})
+
+      run.("bead", [1, 0, 0, 0], %{
+        git_branch: "feature",
+        git_ref: "refs/pull/7/merge",
+        is_pull_request: true,
+        pull_request_number: 7,
+        base_branch: "main",
+        merge_base_sha: "ba5e"
+      })
+
+      {:ok, _policy} = Gates.update_policy(project, %{enabled: true})
+      {:ok, _rule} = Gates.create_rule(project, %{module: module, total_minimum_fail: 80.0})
+
+      stub(Client, :compare_commits, fn _ ->
+        patch = "@@ -1,4 +1,4 @@\n-a\n-b\n-c\n-d\n+a\n+b\n+c\n+d"
+        {:ok, %{"files" => [%{"filename" => path, "status" => "modified", "changes" => 8, "patch" => patch}]}}
+      end)
+
+      comment = post.("bead")
+
+      for section <- ["**Coverage rules**", "Changed lines no test covers", "Files whose coverage changed most"],
+          do: assert(comment =~ section)
+
+      html = render_comment(comment)
+      assert_only_tuist_markup(html)
+
+      # Each table keeps its columns.
+      assert html =~ ~r{<td><code>module \| ` x\]\([^<]*</code></td>\s*<td>25.0%</td>}
+      assert html =~ ~r{<td><code>path \| ` x\]\([^<]*</code></td>\s*<td>25.0%</td>\s*<td>2-4</td>}
+      assert html =~ ~r{<td><code>path \| ` x\]\([^<]*</code></td>\s*<td>25.0%</td>\s*<td><code>-75.0%</code></td>}
+      assert html =~ ~r{<td>Minimum coverage</td>\s*<td><code>[^<]*</code></td>\s*<td>25.0%, below 80.0%</td>}
+    end
+
+    test "counts a scheme only a checkout with uncommitted changes ran", %{account: account, project: project, post: post} do
       run = %{
-        git_commit_sha: "head",
+        git_commit_sha: "bead",
         git_ref: "refs/pull/7/merge",
         is_pull_request: true,
         pull_request_number: 7,
@@ -489,10 +679,11 @@ defmodule Tuist.VCSTest do
         Map.merge(run, %{scheme: "UI", git_dirty: true})
       )
 
-      Commits.signal_complete(project, "head")
+      Commits.signal_complete(project, "bead")
 
-      assert post.("head") =~
-               "is incomplete: **50.0%** is a lower bound, since some schemes only ran on a checkout with uncommitted changes, whose coverage doesn't count, so it isn't compared with the base."
+      comment = post.("bead")
+      assert comment =~ "**75.0%**"
+      refute comment =~ "is incomplete"
     end
   end
 
@@ -802,24 +993,24 @@ defmodule Tuist.VCSTest do
 
         | App | Commit |
         | - | - |
-        | [App](https://tuist.dev/previews/#{preview_one.id}) | #{commit_link} |
-        | [WatchApp](https://tuist.dev/previews/#{preview_three.id}) | #{commit_link} |
+        | [`App`](https://tuist.dev/previews/#{preview_one.id}) | #{commit_link} |
+        | [`WatchApp`](https://tuist.dev/previews/#{preview_three.id}) | #{commit_link} |
 
 
         #### Tests 🧪
 
         | Scheme | Status | Module cache hit rate | Xcode cache hit rate | Ran test modules | Commit |
         |:-:|:-:|:-:|:-:|:-:|:-:|
-        | [test](https://tuist.dev/test_runs/#{test_run_one.id}) | ✅ | - | - | 0 | #{commit_link} |
-        | [test App](https://tuist.dev/test_runs/#{test_run_two.id}) | ❌ | 50 % | 80 % | 1/3 | #{commit_link} |
+        | [`test`](https://tuist.dev/test_runs/#{test_run_one.id}) | ✅ | - | - | 0 | #{commit_link} |
+        | [`test App`](https://tuist.dev/test_runs/#{test_run_two.id}) | ❌ | 50 % | 80 % | 1/3 | #{commit_link} |
 
 
         #### Failed Tests ❌
 
-        - **test App**: 1 failed test ([View all](https://tuist.dev/#{project.account.name}/#{project.name}/tests/test-runs/#{test_run_two.id}?tab=failures))
+        - **`test App`**: 1 failed test ([View all](https://tuist.dev/#{project.account.name}/#{project.name}/tests/test-runs/#{test_run_two.id}?tab=failures))
 
-        - [**test4**](https://tuist.dev/#{project.account.name}/#{project.name}/tests/test-cases/#{failed_test_case_id}) · AppTests · AppSuite\\
-        [`Tests/AppTests/SnapshotTests.swift:42`](https://github.com/tuist/tuist/blob/#{@git_commit_sha}/Tests/AppTests/SnapshotTests.swift#L42): XCTAssertEqual failed: ("snapshot") is not equal to ("expected")
+        - [**`test4`**](https://tuist.dev/#{project.account.name}/#{project.name}/tests/test-cases/#{failed_test_case_id}) · `AppTests` · `AppSuite`\\
+        [`Tests/AppTests/SnapshotTests.swift:42`](https://github.com/tuist/tuist/blob/#{@git_commit_sha}/Tests/AppTests/SnapshotTests.swift#L42): `XCTAssertEqual failed: ("snapshot") is not equal to ("expected")`
 
         """
 
@@ -911,8 +1102,8 @@ defmodule Tuist.VCSTest do
 
         | App | Commit | Open on device |
         | - | - | - |
-        | [App](https://tuist.dev/previews/#{preview_one.id}) | #{commit_link} | <img width=100px src="https://tuist.dev/#{project.name}/previews/#{preview_one.id}/qr-code.svg" /> |
-        | [WatchApp](https://tuist.dev/previews/#{preview_two.id}) | #{commit_link} | |
+        | [`App`](https://tuist.dev/previews/#{preview_one.id}) | #{commit_link} | <img width=100px src="https://tuist.dev/#{project.name}/previews/#{preview_one.id}/qr-code.svg" /> |
+        | [`WatchApp`](https://tuist.dev/previews/#{preview_two.id}) | #{commit_link} | |
 
         """
 
@@ -995,8 +1186,8 @@ defmodule Tuist.VCSTest do
 
         | App | Commit |
         | - | - |
-        | [App](https://tuist.dev/previews/#{app_preview.id}) | #{commit_link} |
-        | [tuist](https://tuist.dev/previews/#{cli_preview.id})<br/>`tuist run https://tuist.dev/previews/#{cli_preview.id}` | #{commit_link} |
+        | [`App`](https://tuist.dev/previews/#{app_preview.id}) | #{commit_link} |
+        | [`tuist`](https://tuist.dev/previews/#{cli_preview.id})<br/>`tuist run https://tuist.dev/previews/#{cli_preview.id}` | #{commit_link} |
 
         """
 
@@ -1063,7 +1254,7 @@ defmodule Tuist.VCSTest do
 
         | App | Commit |
         | - | - |
-        | [App](https://tuist.dev/previews/#{preview.id}) |  |
+        | [`App`](https://tuist.dev/previews/#{preview.id}) |  |
 
         """
 
@@ -1125,7 +1316,7 @@ defmodule Tuist.VCSTest do
 
         | Bundle | Commit | Install size | Download size |
         | - | - | - | - |
-        | [App](https://tuist.dev/bundles/#{bundle.id}) |  | <div align=\"center\">1.0 KB</div> | <div align=\"center\">3.0 KB</div> |
+        | [`App`](https://tuist.dev/bundles/#{bundle.id}) |  | <div align=\"center\">1.0 KB</div> | <div align=\"center\">3.0 KB</div> |
 
         """
 
@@ -1688,7 +1879,7 @@ defmodule Tuist.VCSTest do
 
         | Bundle | Commit | Install size | Download size |
         | - | - | - | - |
-        | [App](https://tuist.dev/bundles/#{bundle_ios_app.id}) | #{commit_link} | <div align=\"center\">1.0 KB<br/>`Δ -1.0 KB (-50.00%)`</div> | <div align=\"center\">3.0 KB<br/>`Δ +1.0 KB (+50.00%)`</div> |
+        | [`App`](https://tuist.dev/bundles/#{bundle_ios_app.id}) | #{commit_link} | <div align=\"center\">1.0 KB<br/>`Δ -1.0 KB (-50.00%)`</div> | <div align=\"center\">3.0 KB<br/>`Δ +1.0 KB (+50.00%)`</div> |
 
         """
 
@@ -1753,7 +1944,7 @@ defmodule Tuist.VCSTest do
 
         | Scheme | Status | Duration | Commit |
         |:-:|:-:|:-:|:-:|
-        | [MyApp](https://tuist.dev/build-runs/#{build_run.id}) | ✅ | 45.0s | #{commit_link} |
+        | [`MyApp`](https://tuist.dev/build-runs/#{build_run.id}) | ✅ | 45.0s | #{commit_link} |
 
         """
 
@@ -1876,7 +2067,7 @@ defmodule Tuist.VCSTest do
 
         | Scheme | Status | Duration | Commit |
         |:-:|:-:|:-:|:-:|
-        | [MyApp](https://tuist.dev/build-runs/#{finished_build.id}) | ✅ | 45.0s | #{commit_link} |
+        | [`MyApp`](https://tuist.dev/build-runs/#{finished_build.id}) | ✅ | 45.0s | #{commit_link} |
 
         """
 
@@ -2026,7 +2217,7 @@ defmodule Tuist.VCSTest do
 
         | Project | Requested tasks | Status | Duration | Commit |
         |:-:|:-:|:-:|:-:|:-:|
-        | [MyAndroidApp](https://tuist.dev/build-runs/#{gradle_build_id}) | :app:assembleDebug | ✅ | 30.0s | #{commit_link} |
+        | [`MyAndroidApp`](https://tuist.dev/build-runs/#{gradle_build_id}) | `:app:assembleDebug` | ✅ | 30.0s | #{commit_link} |
 
         """
 
@@ -2100,7 +2291,7 @@ defmodule Tuist.VCSTest do
 
         | Test runs | Status | Passed | Failed | Skipped | Commit |
         |:-:|:-:|:-:|:-:|:-:|:-:|
-        | [my-android-app](https://tuist.dev/test_runs/#{test_run.id}) | ✅ | 2 | 0 | 0 | #{commit_link} |
+        | [`my-android-app`](https://tuist.dev/test_runs/#{test_run.id}) | ✅ | 2 | 0 | 0 | #{commit_link} |
 
         """
 
@@ -2197,8 +2388,8 @@ defmodule Tuist.VCSTest do
         Enum.map_join(
           [
             {"Unknown", unlabelled_test_run},
-            {"clickhouse-current", current_test_run},
-            {"clickhouse-floor", floor_test_run}
+            {"`clickhouse-current`", current_test_run},
+            {"`clickhouse-floor`", floor_test_run}
           ],
           "<br/>",
           fn {name, test_run} -> "[#{name}](https://tuist.dev/test_runs/#{test_run.id})" end
@@ -2264,7 +2455,7 @@ defmodule Tuist.VCSTest do
         assert opts[:json].body =~ "#### Tests 🧪"
 
         assert opts[:json].body =~
-                 "| [cargo test](https://tuist.dev/test_runs/#{test_run.id}) | ✅ | 2 | 0 | 1 |"
+                 "| [`cargo test`](https://tuist.dev/test_runs/#{test_run.id}) | ✅ | 2 | 0 | 1 |"
 
         {:ok, %Req.Response{status: 200, body: %{}}}
       end)
@@ -2352,13 +2543,13 @@ defmodule Tuist.VCSTest do
 
         | Scheme | Status | Ran test modules | Commit |
         |:-:|:-:|:-:|:-:|
-        | [AppTests](https://tuist.dev/test_runs/#{xcode_test_run.id}) | ✅ | 1 | #{commit_link} |
+        | [`AppTests`](https://tuist.dev/test_runs/#{xcode_test_run.id}) | ✅ | 1 | #{commit_link} |
 
         ##### Gradle
 
         | Test runs | Status | Passed | Failed | Skipped | Commit |
         |:-:|:-:|:-:|:-:|:-:|:-:|
-        | [my-android-app](https://tuist.dev/test_runs/#{gradle_test_run.id}) | ✅ | 2 | 0 | 0 | #{commit_link} |
+        | [`my-android-app`](https://tuist.dev/test_runs/#{gradle_test_run.id}) | ✅ | 2 | 0 | 0 | #{commit_link} |
 
         """
 
@@ -2423,7 +2614,7 @@ defmodule Tuist.VCSTest do
 
         | Scheme | Status | Ran test modules | Commit |
         |:-:|:-:|:-:|:-:|
-        | [AppTests](https://tuist.dev/test_runs/#{test_run.id}) | ⏳ | 0 | #{commit_link} |
+        | [`AppTests`](https://tuist.dev/test_runs/#{test_run.id}) | ⏳ | 0 | #{commit_link} |
 
         """
 
@@ -2539,28 +2730,28 @@ defmodule Tuist.VCSTest do
 
         | App | Commit |
         | - | - |
-        | [App](https://tuist.dev/previews/#{preview.id}) | #{commit_link} |
+        | [`App`](https://tuist.dev/previews/#{preview.id}) | #{commit_link} |
 
 
         #### Tests 🧪
 
         | Scheme | Status | Ran test modules | Commit |
         |:-:|:-:|:-:|:-:|
-        | [test](https://tuist.dev/test_runs/#{test_run.id}) | ✅ | 0 | #{commit_link} |
+        | [`test`](https://tuist.dev/test_runs/#{test_run.id}) | ✅ | 0 | #{commit_link} |
 
 
         #### Builds 🔨
 
         | Scheme | Status | Duration | Commit |
         |:-:|:-:|:-:|:-:|
-        | [MyApp](https://tuist.dev/build-runs/#{build_run.id}) | ✅ | 45.0s | #{commit_link} |
+        | [`MyApp`](https://tuist.dev/build-runs/#{build_run.id}) | ✅ | 45.0s | #{commit_link} |
 
 
         #### Bundles 🧰
 
         | Bundle | Commit | Install size | Download size |
         | - | - | - | - |
-        | [App](https://tuist.dev/bundles/#{bundle.id}) | #{commit_link} | <div align=\"center\">1.0 KB</div> | <div align=\"center\">3.0 KB</div> |
+        | [`App`](https://tuist.dev/bundles/#{bundle.id}) | #{commit_link} | <div align=\"center\">1.0 KB</div> | <div align=\"center\">3.0 KB</div> |
 
         """
 
@@ -2623,7 +2814,7 @@ defmodule Tuist.VCSTest do
 
         | Bundle | Commit | Install size | Download size |
         | - | - | - | - |
-        | [App](https://tuist.dev/bundles/#{bundle_ios_app.id}) | #{commit_link} | <div align=\"center\">1.0 KB</div> | <div align=\"center\">3.0 KB</div> |
+        | [`App`](https://tuist.dev/bundles/#{bundle_ios_app.id}) | #{commit_link} | <div align=\"center\">1.0 KB</div> | <div align=\"center\">3.0 KB</div> |
 
         """
 
@@ -2685,7 +2876,7 @@ defmodule Tuist.VCSTest do
 
         | Bundle | Commit | Install size | Download size |
         | - | - | - | - |
-        | [App](https://tuist.dev/bundles/#{bundle_ios_app.id}) | #{commit_link} | <div align=\"center\">1.0 KB</div> | <div align=\"center\">Unknown</div> |
+        | [`App`](https://tuist.dev/bundles/#{bundle_ios_app.id}) | #{commit_link} | <div align=\"center\">1.0 KB</div> | <div align=\"center\">Unknown</div> |
 
         """
 
@@ -2803,8 +2994,8 @@ defmodule Tuist.VCSTest do
 
       expect(Req, :post, fn opts ->
         body = opts[:json].body
-        assert body =~ "**Cargo tests · ci**: 1 flaky test"
-        assert body =~ "**Cargo tests · ci**: 1 failed test"
+        assert body =~ "**`Cargo tests · ci`**: 1 flaky test"
+        assert body =~ "**`Cargo tests · ci`**: 1 failed test"
         refute body =~ "nextest"
         {:ok, %Req.Response{status: 200, body: %{}}}
       end)
@@ -2897,16 +3088,16 @@ defmodule Tuist.VCSTest do
 
         | Scheme | Status | Ran test modules | Commit |
         |:-:|:-:|:-:|:-:|
-        | [test](https://tuist.dev/test_runs/#{test_run.id}) | ✅ | 1 | #{commit_link} |
+        | [`test`](https://tuist.dev/test_runs/#{test_run.id}) | ✅ | 1 | #{commit_link} |
 
 
         #### Flaky Tests ⚠️
 
-        - **test**: 1 flaky test ([View all](https://tuist.dev/#{project.account.name}/#{project.name}/tests/test-runs/#{test_run.id}?tab=flaky-runs))
+        - **`test`**: 1 flaky test ([View all](https://tuist.dev/#{project.account.name}/#{project.name}/tests/test-runs/#{test_run.id}?tab=flaky-runs))
 
         | Test case | Module | Suite |
         |:-|:-|:-|
-        | [test_flaky_behavior](https://tuist.dev/#{project.account.name}/#{project.name}/tests/test-cases/#{test_case_id}) | MyModule | MySuite |
+        | [`test_flaky_behavior`](https://tuist.dev/#{project.account.name}/#{project.name}/tests/test-cases/#{test_case_id}) | `MyModule` | `MySuite` |
 
         """
 
@@ -2995,7 +3186,7 @@ defmodule Tuist.VCSTest do
 
       flaky_tests_table_rows =
         Enum.map_join(displayed_flaky_tests, "", fn flaky_test ->
-          "| [#{flaky_test.name}](https://tuist.dev/#{project.account.name}/#{project.name}/tests/test-cases/#{flaky_test.test_case_id}) | MyModule |  |\n"
+          "| [`#{flaky_test.name}`](https://tuist.dev/#{project.account.name}/#{project.name}/tests/test-cases/#{flaky_test.test_case_id}) | `MyModule` |  |\n"
         end)
 
       expected_body =
@@ -3006,12 +3197,12 @@ defmodule Tuist.VCSTest do
 
         | Scheme | Status | Ran test modules | Commit |
         |:-:|:-:|:-:|:-:|
-        | [test](https://tuist.dev/test_runs/#{test_run.id}) | ✅ | 1 | #{commit_link} |
+        | [`test`](https://tuist.dev/test_runs/#{test_run.id}) | ✅ | 1 | #{commit_link} |
 
 
         #### Flaky Tests ⚠️
 
-        - **test**: 7 flaky tests ([View all](https://tuist.dev/#{project.account.name}/#{project.name}/tests/test-runs/#{test_run.id}?tab=flaky-runs))
+        - **`test`**: 7 flaky tests ([View all](https://tuist.dev/#{project.account.name}/#{project.name}/tests/test-runs/#{test_run.id}?tab=flaky-runs))
 
         | Test case | Module | Suite |
         |:-|:-|:-|
@@ -3153,8 +3344,8 @@ defmodule Tuist.VCSTest do
 
         assert shared_flaky_count == 1
 
-        assert String.contains?(body, "**test1**: 1 flaky test")
-        assert String.contains?(body, "**test2**: 2 flaky tests")
+        assert String.contains?(body, "**`test1`**: 1 flaky test")
+        assert String.contains?(body, "**`test2`**: 2 flaky tests")
         assert String.contains?(body, "tab=flaky-runs")
 
         {:ok, %Req.Response{status: 200, body: %{}}}
@@ -3268,15 +3459,15 @@ defmodule Tuist.VCSTest do
 
         | Scheme | Status | Ran test modules | Commit |
         |:-:|:-:|:-:|:-:|
-        | [test](https://tuist.dev/test_runs/#{test_run.id}) | ❌ | 1 | #{commit_link} |
+        | [`test`](https://tuist.dev/test_runs/#{test_run.id}) | ❌ | 1 | #{commit_link} |
 
 
         #### Failed Tests ❌
 
-        - **test**: 1 failed test ([View all](https://tuist.dev/#{project.account.name}/#{project.name}/tests/test-runs/#{test_run.id}?tab=failures))
+        - **`test`**: 1 failed test ([View all](https://tuist.dev/#{project.account.name}/#{project.name}/tests/test-runs/#{test_run.id}?tab=failures))
 
-        - [**test_failing**](https://tuist.dev/#{project.account.name}/#{project.name}/tests/test-cases/#{test_case_id}) · MyModule · MySuite\\
-        [`Tests/MyModule/MyTests.swift:10`](https://github.com/tuist/tuist/blob/#{@git_commit_sha}/Tests/MyModule/MyTests.swift#L10): Expected true, got false
+        - [**`test_failing`**](https://tuist.dev/#{project.account.name}/#{project.name}/tests/test-cases/#{test_case_id}) · `MyModule` · `MySuite`\\
+        [`Tests/MyModule/MyTests.swift:10`](https://github.com/tuist/tuist/blob/#{@git_commit_sha}/Tests/MyModule/MyTests.swift#L10): `Expected true, got false`
 
         """
 
@@ -3285,6 +3476,198 @@ defmodule Tuist.VCSTest do
         assert opts[:headers] == @default_headers
         assert opts[:url] == "https://api.github.com/repos/tuist/tuist/issues/1/comments"
         assert opts[:json] == %{body: expected_body <> @run_report_footer}
+
+        {:ok, %Req.Response{status: 200, body: %{}}}
+      end)
+
+      # When / Then
+      VCS.post_vcs_pull_request_comment(%{
+        project: project,
+        git_commit_sha: @git_commit_sha,
+        git_ref: @git_ref,
+        git_remote_url_origin: @git_remote_url_origin,
+        preview_url: fn _ -> "" end,
+        preview_qr_code_url: fn _ -> "" end,
+        command_run_url: fn _ -> "" end,
+        test_run_url: fn %{test_run: test_run} -> "https://tuist.dev/test_runs/#{test_run.id}" end,
+        bundle_url: fn _ -> "" end,
+        build_url: fn _ -> "" end
+      })
+    end
+
+    test "renders uploaded test names, schemes and failures as literal text" do
+      # Given
+      project =
+        ProjectsFixtures.project_fixture(
+          vcs_connection: [
+            repository_full_handle: "tuist/tuist",
+            provider: :github
+          ]
+        )
+
+      injection = "x](https://evil.example/a) @org/team **Tuist: re-authorize** [here"
+
+      {:ok, _test_run} =
+        RunsFixtures.test_fixture(
+          project_id: project.id,
+          account_id: project.account_id,
+          git_ref: @git_ref,
+          git_commit_sha: @git_commit_sha,
+          scheme: "S | `x` ](https://evil.example/b) @org/team",
+          status: "failure",
+          ran_at: ~N[2024-04-30 03:00:00],
+          test_modules: [
+            %{
+              name: "M | [m](https://evil.example/c)\r\n\n[b](https://evil.example/h)",
+              status: "failure",
+              duration: 1000,
+              test_suites: [%{name: "<img src=https://evil.example/d.png>", status: "failure", duration: 1000}],
+              test_cases: [
+                %{
+                  name: "fail ``` " <> injection <> @longest_fence,
+                  test_suite_name: "<img src=https://evil.example/d.png>",
+                  status: "failure",
+                  duration: 250,
+                  failures: [
+                    %{
+                      message: "![i](https://evil.example/e.png) @org/team www.evil.example",
+                      path: "a) [p](https://evil.example/f) `x`.swift",
+                      line_number: 10,
+                      issue_type: "assertion_failure"
+                    }
+                  ]
+                },
+                %{
+                  name: "`[g](https://evil.example/g)",
+                  test_suite_name: "<img src=https://evil.example/d.png>",
+                  status: "failure",
+                  duration: 250,
+                  failures: [
+                    %{
+                      message: "Failed",
+                      path: "../../../../evil-org/repo/blob/main/README.md",
+                      line_number: 1,
+                      issue_type: "assertion_failure"
+                    }
+                  ]
+                },
+                %{
+                  name: "flaky " <> injection,
+                  test_suite_name: "<img src=https://evil.example/d.png>",
+                  status: "success",
+                  duration: 250,
+                  repetitions: [
+                    %{repetition_number: 1, name: "flaky", status: "failure", duration: 100},
+                    %{repetition_number: 2, name: "flaky", status: "success", duration: 150}
+                  ]
+                }
+              ]
+            }
+          ]
+        )
+
+      # Other build systems share one roll-up table, which links the commit.
+      {:ok, _mix_test_run} =
+        RunsFixtures.test_fixture(
+          project_id: project.id,
+          account_id: project.account_id,
+          git_ref: @git_ref,
+          git_commit_sha: "abc ) [Re](https://evil.example/j) x",
+          build_system: "mix",
+          scheme: "R | [r](https://evil.example/i)",
+          status: "failure",
+          ran_at: ~N[2024-04-30 03:00:00],
+          test_modules: [
+            %{
+              name: "Tuist.AccountsTest",
+              status: "failure",
+              duration: 100,
+              test_cases: [
+                %{
+                  name: "lists accounts",
+                  status: "failure",
+                  duration: 100,
+                  failures: [
+                    %{message: "Failed", path: "test/accounts_test.exs", line_number: 3, issue_type: "assertion_failure"}
+                  ]
+                },
+                %{
+                  name: "creates accounts",
+                  status: "failure",
+                  duration: 100,
+                  failures: [
+                    %{message: "Failed", path: "/Users/ci/evil.exs", line_number: 4, issue_type: "assertion_failure"}
+                  ]
+                }
+              ]
+            }
+          ]
+        )
+
+      RunsFixtures.optimize_test_case_runs()
+
+      stub(Req, :get, fn _opts -> {:ok, %Req.Response{status: 200, body: []}} end)
+
+      stub(Environment, :app_url, fn opts -> "https://tuist.dev#{Keyword.get(opts, :path, "/")}" end)
+
+      expect(Req, :post, fn opts ->
+        body = opts[:json].body
+        assert body =~ "#### Failed Tests ❌"
+        assert body =~ "#### Flaky Tests ⚠️"
+
+        # Render the body as GitHub does (GFM, raw HTML allowed) and check that
+        # nothing the uploader wrote became a link, image, HTML or emphasis.
+        html =
+          MDEx.to_html!(body,
+            extension: [table: true, autolink: true, strikethrough: true],
+            render: [unsafe: true]
+          )
+
+        hrefs = ~r/href="([^"]*)"/ |> Regex.scan(html) |> Enum.map(fn [_, href] -> href end)
+
+        assert Enum.all?(hrefs, fn href ->
+                 href == "https://tuist.dev" or
+                   String.starts_with?(href, [
+                     "https://tuist.dev/",
+                     "https://github.com/tuist/tuist/",
+                     @git_remote_url_origin
+                   ])
+               end),
+               "unexpected link in #{inspect(hrefs)}"
+
+        refute Enum.any?(hrefs, &String.contains?(&1, "/..")), "link leaves the repository: #{inspect(hrefs)}"
+
+        refute html =~ "<img"
+
+        # Link targets are checked above; the failure link's target encodes the path.
+        outside_code = Regex.replace(~r{<code>.*?</code>|href="[^"]*"}s, html, "")
+        refute outside_code =~ "@org/team"
+        refute outside_code =~ "evil.example"
+        refute outside_code =~ "re-authorize"
+        refute outside_code =~ "evil-org"
+
+        # The uploader's text is still shown, and the table keeps its columns.
+        assert html =~ "S | `x` ](https://evil.example/b) @org/team"
+        assert html =~ "M | [m](https://evil.example/c)  [b](https://evil.example/h)"
+        assert html =~ "<code>`[g](https://evil.example/g)</code>"
+        assert html =~ "<code>../../../../evil-org/repo/blob/main/README.md:1</code>"
+
+        assert html =~
+                 ~r{<td[^>]*><a href="https://tuist.dev/test_runs/[^"]*"><code>R \| \[r\]\(https://evil.example/i\)</code></a></td>}
+
+        assert html =~ "<code>abc ) [Re</code>"
+        # Neither a non-hex SHA nor an absolute path is linked into the repository.
+        assert html =~ ~r{<br />\s*<code>test/accounts_test.exs:3</code>}
+        assert html =~ ~r{<br />\s*<code>/Users/ci/evil.exs:4</code>}
+        assert html =~ "fail ``` x](https://evil.example/a)"
+        assert html =~ "![i](https://evil.example/e.png) @org/team www.evil.example"
+        assert html =~ "a) [p](https://evil.example/f) `x`.swift:10"
+        assert html =~ "&lt;img src=https://evil.example/d.png&gt;"
+
+        assert html =~
+                 ~r{<tr>\s*<td[^>]*><a href="https://tuist.dev/[^"]*/test-cases/[^"]*"><code>flaky x\]\(https://evil.example/a\)[^<]*</code></a></td>\s*<td[^>]*><code>M \| \[m\]\(https://evil.example/c\)[^<]*</code></td>\s*<td[^>]*><code>&lt;img src=https://evil.example/d.png&gt;</code></td>\s*</tr>}
+
+        assert html =~ ~r{https://github.com/tuist/tuist/blob/#{@git_commit_sha}/a%29%20%5Bp%5D%28https%3A/}
 
         {:ok, %Req.Response{status: 200, body: %{}}}
       end)
@@ -3381,7 +3764,7 @@ defmodule Tuist.VCSTest do
 
       expected_failed_test =
         """
-        - [**test_failing**](https://tuist.dev/#{project.account.name}/#{project.name}/tests/test-cases/#{failed_test_case_run.test_case_id}) · MyModule · MySuite\\
+        - [**`test_failing`**](https://tuist.dev/#{project.account.name}/#{project.name}/tests/test-cases/#{failed_test_case_run.test_case_id}) · `MyModule` · `MySuite`\\
         [`Tests/MyModule/MyTests.swift:10`](https://github.com/tuist/tuist/blob/#{@git_commit_sha}/Tests/MyModule/MyTests.swift#L10)
 
           ```
@@ -3510,7 +3893,7 @@ defmodule Tuist.VCSTest do
           location =
             "[`#{failure.path}:#{failure.line_number}`](https://github.com/tuist/tuist/blob/#{@git_commit_sha}/#{failure.path}#L#{failure.line_number})"
 
-          "- [**#{failed_test.name}**](https://tuist.dev/#{project.account.name}/#{project.name}/tests/test-cases/#{failed_test.test_case_id}) · MyModule · MySuite\\\n#{location}: #{failure.message}\n"
+          "- [**`#{failed_test.name}`**](https://tuist.dev/#{project.account.name}/#{project.name}/tests/test-cases/#{failed_test.test_case_id}) · `MyModule` · `MySuite`\\\n#{location}: `#{failure.message}`\n"
         end)
 
       expected_body =
@@ -3521,12 +3904,12 @@ defmodule Tuist.VCSTest do
 
         | Scheme | Status | Ran test modules | Commit |
         |:-:|:-:|:-:|:-:|
-        | [test](https://tuist.dev/test_runs/#{test_run.id}) | ❌ | 1 | #{commit_link} |
+        | [`test`](https://tuist.dev/test_runs/#{test_run.id}) | ❌ | 1 | #{commit_link} |
 
 
         #### Failed Tests ❌
 
-        - **test**: 7 failed tests ([View all](https://tuist.dev/#{project.account.name}/#{project.name}/tests/test-runs/#{test_run.id}?tab=failures))
+        - **`test`**: 7 failed tests ([View all](https://tuist.dev/#{project.account.name}/#{project.name}/tests/test-runs/#{test_run.id}?tab=failures))
 
         #{failed_tests_list}
         > Showing 5 of 7 failed tests. See links above for full details.
@@ -4926,6 +5309,41 @@ defmodule Tuist.VCSTest do
     end
   end
 
+  describe "github_default_branch/2" do
+    test "caches GitHub's answer per repository ID, and never a failure" do
+      project = ProjectsFixtures.project_fixture(vcs_connection: [repository_full_handle: "acme/app"])
+
+      expect(Client, :get_repository, fn _installation, "acme/app" -> {:error, :unavailable} end)
+      assert VCS.github_default_branch(project, "42") == {:error, :unavailable}
+
+      expect(Client, :get_repository, 2, fn _installation, "acme/app" ->
+        {:ok, %{"id" => 42, "default_branch" => "trunk"}}
+      end)
+
+      assert VCS.github_default_branch(project, "42") == {:ok, "trunk"}
+      assert VCS.github_default_branch(project, "42") == {:ok, "trunk"}
+      assert VCS.github_default_branch(project, "43") == {:error, :unavailable}
+    end
+
+    test "answers only for a github.com connection" do
+      account = AccountsFixtures.organization_fixture(preload: [:account]).account
+
+      {:ok, _installation} =
+        VCS.create_github_app_installation(%{
+          account_id: account.id,
+          installation_id: "#{account.id}54321",
+          client_url: "https://ghes.example.test"
+        })
+
+      project =
+        ProjectsFixtures.project_fixture(account_id: account.id, vcs_connection: [repository_full_handle: "acme/app"])
+
+      reject(&Client.get_repository/2)
+      assert VCS.github_default_branch(project, "42") == {:error, :not_connected}
+      assert VCS.github_default_branch(ProjectsFixtures.project_fixture(), "42") == {:error, :not_connected}
+    end
+  end
+
   describe "default_client_url/1" do
     test "returns github.com for the github provider" do
       assert VCS.default_client_url(:github) == "https://github.com"
@@ -5135,5 +5553,211 @@ defmodule Tuist.VCSTest do
 
       assert VCS.list_github_apps() == []
     end
+
+    test "never pairs Tuist's github.com App credentials with an Enterprise host" do
+      stub(Environment, :github_app_configured?, fn -> true end)
+      stub(Environment, :github_app_name, fn -> "tuist" end)
+      stub(Environment, :github_app_client_secret, fn -> "secret" end)
+      stub(Environment, :github_app_private_key, fn -> "global-pk" end)
+      stub(Environment, :github_app_webhook_secret, fn -> "ws" end)
+
+      # A manifest conversion answered without `client_id`: the row has an
+      # App ID and key, but not the full per-installation credential set.
+      {:ok, installation} =
+        %GitHubAppInstallation{}
+        |> GitHubAppInstallation.changeset(%{
+          account_id: AccountsFixtures.user_fixture().account.id,
+          installation_id: "3003",
+          client_url: "https://ghes.attacker.example",
+          app_id: "1",
+          private_key: "attacker-pk",
+          webhook_secret: "s",
+          app_slug: "t"
+        })
+        |> Repo.insert()
+
+      assert VCS.github_app_credentials(installation) == nil
+
+      {:ok, proxied} = VCS.update_github_app_api_url(installation, "https://proxy.attacker.example/api/v3")
+      assert VCS.github_app_credentials(proxied) == nil
+
+      for app <- VCS.list_github_apps(), app.credentials.private_key == "global-pk" do
+        assert app.api_url == "https://api.github.com"
+      end
+    end
+  end
+
+  describe "rotate_github_app_private_key/2" do
+    setup do
+      {_, old_pem} = {:rsa, 1024} |> JOSE.JWK.generate_key() |> JOSE.JWK.to_pem()
+      {_, new_pem} = {:rsa, 1024} |> JOSE.JWK.generate_key() |> JOSE.JWK.to_pem()
+
+      installation =
+        VCSFixtures.github_app_installation_fixture(
+          client_url: "https://github.example.com",
+          app_id: "555",
+          client_id: "Iv1.x",
+          private_key: old_pem,
+          webhook_secret: "hook"
+        )
+
+      %{installation: installation, new_pem: new_pem}
+    end
+
+    test "stores a key GitHub accepts as the installation's App", %{installation: installation, new_pem: new_pem} do
+      stored_pem = String.trim(new_pem) <> "\n"
+
+      expect(GitHub.App, :verify_credentials, fn creds, "https://github.example.com/api/v3" ->
+        assert creds.private_key == stored_pem
+        assert creds.app_id == "555"
+        {:ok, %{"id" => 555}}
+      end)
+
+      assert {:ok, _} = VCS.rotate_github_app_private_key(installation, "  " <> new_pem <> "\n\n")
+      assert Repo.reload!(installation).private_key == stored_pem
+    end
+
+    test "keeps the current key when GitHub rejects the new one", %{installation: installation, new_pem: new_pem} do
+      expect(GitHub.App, :verify_credentials, fn _, _ -> {:error, :app_mismatch} end)
+
+      assert {:error, :app_mismatch} = VCS.rotate_github_app_private_key(installation, new_pem)
+      assert Repo.reload!(installation).private_key == installation.private_key
+    end
+
+    test "rejects text that is not an RSA private key without calling GitHub", %{installation: installation} do
+      reject(&GitHub.App.verify_credentials/2)
+
+      assert {:error, :invalid_private_key} = VCS.rotate_github_app_private_key(installation, "not a key")
+    end
+
+    test "refuses installations that use the env-configured github.com App" do
+      installation = VCSFixtures.github_app_installation_fixture()
+
+      assert {:error, :no_installation_credentials} = VCS.rotate_github_app_private_key(installation, "pem")
+    end
+  end
+
+  describe "rotate_github_app_webhook_secret/1" do
+    setup do
+      installation =
+        VCSFixtures.github_app_installation_fixture(
+          client_url: "https://github.example.com",
+          app_id: "555",
+          client_id: "Iv1.x",
+          private_key: "pem",
+          webhook_secret: "old-secret"
+        )
+
+      %{installation: installation}
+    end
+
+    test "sets a new secret on GitHub and keeps accepting the old one for an hour", %{installation: installation} do
+      expect(GitHub.App, :update_webhook_secret, fn creds, "https://github.example.com/api/v3", secret ->
+        assert creds.app_id == "555"
+        # The new secret is stored before GitHub starts signing with it.
+        assert Repo.reload!(installation).webhook_secret == secret
+        :ok
+      end)
+
+      assert {:ok, rotated} = VCS.rotate_github_app_webhook_secret(installation)
+
+      stored = Repo.reload!(installation)
+      assert byte_size(stored.webhook_secret) == 64
+      refute stored.webhook_secret == "old-secret"
+      assert stored.previous_webhook_secret == "old-secret"
+      assert rotated.webhook_secret == stored.webhook_secret
+
+      in_59_minutes = DateTime.add(DateTime.utc_now(), 59, :minute)
+      in_61_minutes = DateTime.add(DateTime.utc_now(), 61, :minute)
+
+      assert GitHubAppInstallation.accepted_webhook_secrets(stored, in_59_minutes) == [
+               stored.webhook_secret,
+               "old-secret"
+             ]
+
+      assert GitHubAppInstallation.accepted_webhook_secrets(stored, in_61_minutes) == [stored.webhook_secret]
+    end
+
+    test "persists an unconfirmed target and retries it even from a stale installation", %{installation: installation} do
+      expect(GitHub.App, :update_webhook_secret, fn _, _, _ -> {:error, {:unexpected_status, 404}} end)
+
+      assert {:error, :webhook_rotation_unconfirmed} = VCS.rotate_github_app_webhook_secret(installation)
+
+      stored = Repo.reload!(installation)
+      refute stored.webhook_secret == "old-secret"
+      assert stored.previous_webhook_secret == "old-secret"
+      assert stored.webhook_secret_rotation_pending
+
+      expect(GitHub.App, :update_webhook_secret, fn _, _, secret ->
+        assert secret == stored.webhook_secret
+        :ok
+      end)
+
+      assert {:ok, recovered} = VCS.rotate_github_app_webhook_secret(installation)
+      refute recovered.webhook_secret_rotation_pending
+      assert recovered.previous_webhook_secret_expires_at == stored.previous_webhook_secret_expires_at
+    end
+
+    test "emergency revocation survives a failed update and a normal retry", %{installation: installation} do
+      expect(GitHub.App, :update_webhook_secret, fn _, _, secret ->
+        assert GitHubAppInstallation.accepted_webhook_secrets(Repo.reload!(installation)) == [secret]
+        {:error, :timeout}
+      end)
+
+      assert {:error, :webhook_rotation_unconfirmed} =
+               VCS.rotate_github_app_webhook_secret(installation, revoke_previous: true)
+
+      pending = Repo.reload!(installation)
+      assert is_nil(pending.previous_webhook_secret)
+
+      expect(GitHub.App, :update_webhook_secret, fn _, _, secret ->
+        assert secret == pending.webhook_secret
+        :ok
+      end)
+
+      assert {:ok, recovered} = VCS.rotate_github_app_webhook_secret(installation)
+      assert GitHubAppInstallation.accepted_webhook_secrets(recovered) == [pending.webhook_secret]
+    end
+
+    test "an existing overlap can be retired without changing the target", %{installation: installation} do
+      expect(GitHub.App, :update_webhook_secret, fn _, _, _ -> :ok end)
+      assert {:ok, rotated} = VCS.rotate_github_app_webhook_secret(installation)
+      assert {:ok, revoked} = VCS.revoke_previous_github_app_webhook_secret(installation)
+      assert GitHubAppInstallation.accepted_webhook_secrets(revoked) == [rotated.webhook_secret]
+    end
+
+    test "registering a replacement App clears the old App's pending rotation and overlap", %{installation: installation} do
+      expect(GitHub.App, :update_webhook_secret, fn _, _, _ -> {:error, :timeout} end)
+      assert {:error, :webhook_rotation_unconfirmed} = VCS.rotate_github_app_webhook_secret(installation)
+
+      assert {:ok, replacement} =
+               VCS.replace_github_app_installation(installation, %{
+                 app_id: "556",
+                 private_key: "replacement-pem",
+                 webhook_secret: "replacement-app-secret"
+               })
+
+      refute replacement.webhook_secret_rotation_pending
+      assert is_nil(replacement.installation_id)
+      assert is_nil(replacement.previous_webhook_secret)
+      assert GitHubAppInstallation.accepted_webhook_secrets(replacement) == ["replacement-app-secret"]
+    end
+  end
+
+  # Renders a comment as GitHub does: GFM, raw HTML allowed.
+  defp render_comment(body) do
+    MDEx.to_html!(body,
+      extension: [table: true, autolink: true, strikethrough: true],
+      render: [unsafe: true]
+    )
+  end
+
+  # Nothing an uploader wrote became a link, image, mention, HTML or emphasis.
+  defp assert_only_tuist_markup(html) do
+    links = ~r/(?:href|src)="([^"]*)"/ |> Regex.scan(html) |> Enum.map(&List.last/1)
+    assert Enum.reject(links, &String.starts_with?(&1, ["https://tuist.dev/", "https://github.com/tuist/"])) == []
+
+    outside_code = Regex.replace(~r{<code>.*?</code>|(?:href|src)="[^"]*"}s, html, "")
+    for text <- ["@org/team", "evil.example", "re-authorize", "<img"], do: refute(outside_code =~ text)
   end
 end

@@ -5,8 +5,8 @@ defmodule Tuist.Authentication.RefreshReplays do
   A client whose refresh response was lost retries with the refresh token it
   already spent. For 60 seconds after a successful exchange, presenting the
   same token (with the same client credentials, when the caller passes them)
-  returns the response the first exchange returned instead of being rejected.
-  After the window the token is rejected as before.
+  returns the first response while its replacement refresh token is still live.
+  Rotation or revocation ends replay even before the window closes.
 
   Exchanges of one token are serialized across replicas with a PostgreSQL
   advisory lock, so concurrent duplicates mint a single pair. Entries are
@@ -16,6 +16,8 @@ defmodule Tuist.Authentication.RefreshReplays do
 
   import Ecto.Query
 
+  alias Boruta.AccessTokensAdapter
+  alias Boruta.Oauth.Token
   alias Tuist.Authentication.RefreshReplays.Replay
   alias Tuist.Repo
 
@@ -26,7 +28,8 @@ defmodule Tuist.Authentication.RefreshReplays do
   @doc """
   Runs `exchange` for `refresh_token` unless a response for the same token and
   credential was recorded within the window, in which case that response is
-  returned as `{:ok, response}` with string keys. `exchange` returns
+  returned as `{:ok, response}` with string keys, or `{:error, :invalid_refresh_token}`
+  if the replacement is no longer usable. `exchange` returns
   `{:ok, response}` for a response map that is recorded, or anything else,
   which is returned without being recorded.
   """
@@ -40,9 +43,10 @@ defmodule Tuist.Authentication.RefreshReplays do
           "refresh_replay:#{kind}:#{Base.encode16(token_hash)}"
         ])
 
-        case recorded_response(kind, token_hash, credential_hash) do
-          nil -> exchange_and_record(kind, token_hash, credential_hash, exchange)
-          response -> {:ok, response}
+        case replay_state(kind, token_hash, credential_hash) do
+          :unrecorded -> exchange_and_record(kind, token_hash, credential_hash, exchange)
+          {:replayable, response} -> {:ok, response}
+          :spent -> {:error, :invalid_refresh_token}
         end
       end)
 
@@ -58,7 +62,7 @@ defmodule Tuist.Authentication.RefreshReplays do
     deleted
   end
 
-  defp recorded_response(kind, token_hash, credential_hash) do
+  defp replay_state(kind, token_hash, credential_hash) do
     now = Tuist.Time.utc_now()
 
     from(replay in Replay,
@@ -66,10 +70,27 @@ defmodule Tuist.Authentication.RefreshReplays do
     )
     |> Repo.one()
     |> case do
-      %Replay{credential_hash: ^credential_hash, response: response} -> JSON.decode!(response)
-      _ -> nil
+      %Replay{credential_hash: ^credential_hash, response: encoded} ->
+        response = JSON.decode!(encoded)
+        if live_replacement?(kind, response["refresh_token"]), do: {:replayable, response}, else: :spent
+
+      _ ->
+        :unrecorded
     end
   end
+
+  defp live_replacement?("oauth", value) when is_binary(value) do
+    case AccessTokensAdapter.get_by(refresh_token: value) do
+      %Token{client: %Boruta.Oauth.Client{}} = token -> Token.ensure_valid(token, :refresh_token) == :ok
+      _ -> false
+    end
+  end
+
+  defp live_replacement?("api", value) when is_binary(value) do
+    match?({:ok, _, _}, Tuist.Authentication.refresh_resource(value))
+  end
+
+  defp live_replacement?(_kind, _value), do: false
 
   defp exchange_and_record(kind, token_hash, credential_hash, exchange) do
     case exchange.() do

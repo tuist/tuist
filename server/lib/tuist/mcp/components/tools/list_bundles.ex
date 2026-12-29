@@ -1,6 +1,6 @@
 defmodule Tuist.MCP.Components.Tools.ListBundles do
   @moduledoc """
-  List bundles (app binaries) for a project. The account_handle and project_handle can be extracted from a Tuist dashboard URL: https://tuist.dev/{account_handle}/{project_handle}.
+  List bundles (app binaries) for a project.
   """
 
   use Tuist.MCP.Tool,
@@ -17,7 +17,7 @@ defmodule Tuist.MCP.Components.Tools.ListBundles do
         },
         "project_handle" => %{
           "type" => "string",
-          "description" => "The project handle."
+          "description" => "Project segment of the dashboard path /{account_handle}/{project_handle}."
         },
         "git_branch" => %{
           "type" => "string",
@@ -94,8 +94,7 @@ defmodule Tuist.MCP.Components.Tools.ListBundles do
 
   @impl EMCP.Tool
   def description,
-    do:
-      "List bundles (app binaries) for a project. Filter by git_branch and tags (ALL tags must match exactly). The account_handle and project_handle can be extracted from a Tuist dashboard URL: #{Tuist.Environment.app_url()}/{account_handle}/{project_handle}."
+    do: "List bundles (app binaries) for a project. Filter by git_branch and tags (ALL tags must match exactly)."
 
   def execute(_conn, args, project) do
     page = MCPTool.page(args)

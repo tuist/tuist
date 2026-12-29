@@ -34,7 +34,11 @@ defmodule TuistWeb.PreviewController do
         %{"account_handle" => account_handle, "project_handle" => project_handle} = params
       ) do
     bundle_id = params["bundle-id"]
-    latest_previews = AppBuilds.latest_previews_with_distinct_bundle_ids(project)
+
+    remote_builds =
+      Authorization.authorize(:remote_build_preview_read, Authentication.current_user(conn), project) == :ok
+
+    latest_previews = AppBuilds.latest_previews_with_distinct_bundle_ids(project, remote_builds: remote_builds)
 
     latest_preview =
       if is_nil(bundle_id) do
@@ -196,6 +200,11 @@ defmodule TuistWeb.PreviewController do
       |> ipa_download_url(account_handle, project_handle, account, @manifest_ipa_url_expires_in)
       |> Plug.HTML.html_escape()
 
+    # Uploaders choose these freely, and the manifest is served from the
+    # dashboard origin, so unescaped markup would run as script there.
+    bundle_identifier = Plug.HTML.html_escape(preview.bundle_identifier || "")
+    version = Plug.HTML.html_escape(preview.version || "")
+
     plist_content = """
     <?xml version="1.0" encoding="UTF-8"?>
     <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -216,9 +225,9 @@ defmodule TuistWeb.PreviewController do
                     <key>metadata</key>
                     <dict>
                         <key>bundle-identifier</key>
-                        <string>#{preview.bundle_identifier}</string>
+                        <string>#{bundle_identifier}</string>
                         <key>bundle-version</key>
-                        <string>#{preview.version}</string>
+                        <string>#{version}</string>
                         <key>kind</key>
                         <string>software</string>
                         <key>title</key>
@@ -231,7 +240,10 @@ defmodule TuistWeb.PreviewController do
     </plist>
     """
 
+    # Only iOS' installer reads the manifest; a browser opening it must not
+    # run anything or load subresources.
     conn
+    |> put_resp_header("content-security-policy", "default-src 'none'; sandbox")
     |> put_resp_content_type("application/xml")
     |> send_resp(200, plist_content)
   end
@@ -323,7 +335,7 @@ defmodule TuistWeb.PreviewController do
 
   defp can_read_preview?(conn, preview) do
     AppBuilds.public_preview?(preview) or
-      Authorization.authorize(:preview_read, Authentication.current_user(conn), preview.project) == :ok
+      AppBuilds.authorize_preview_read(Authentication.current_user(conn), preview, preview.project) == :ok
   end
 
   defp deny_preview_access(conn) do

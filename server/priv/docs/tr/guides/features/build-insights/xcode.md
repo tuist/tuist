@@ -1,17 +1,17 @@
 ---
 {
-  "title": "Xcode Derleme Analizleri",
-  "titleTemplate": ":title · Derleme Analizleri · Özellikler · Kılavuzlar · Tuist",
-  "description": "Yerel ve CI derleme performansını izlemek için Xcode derleme analizlerini Tuist kontrol panelinde takip edin."
+  "title": "Xcode Derleme İçgörüleri",
+  "titleTemplate": ":title · Derleme İçgörüleri · Özellikler · Kılavuzlar · Tuist",
+  "description": "Yerel ve CI derleme performansını izlemek için Tuist kontrol panelinde Xcode derleme analizlerini takip edin."
 }
 ---
 # Xcode derleme içgörüleri {#xcode-build-insights}
 
-Büyük projelerde çalışmak, aynı kodun defalarca yeniden derlenmesini gerektirmemelidir. Tuist Build Insights, yerel ve CI derleme süreleri darboğaza dönüşmeden önce eğilimleri belirlemenizi sağlayan derleme analizlerini takip etmenize olanak tanır.
+Büyük projeler üzerinde çalışmak, aynı kodu defalarca yeniden derlemeyi gerektirmemelidir. Tuist Derleme İçgörüleri, yerel ve CI derleme süreleri dar boğaza dönüşmeden önce eğilimleri belirleyebilmeniz için derleme analizlerini takip etmenize olanak tanır.
 
-Derleme içgörülerinin kaynağı `tuist inspect build` komutudur; bu komut genellikle şemanızın post-action adımına eklenir.
+Derleme içgörüleri,  `tuist inspect build` komutu tarafından oluşturulur ve genellikle şemanızın post-action adımına eklenir.
 
-Yerel derleme sürelerini izlemeye başlamak için `tuist inspect build` komutunu şemanızın post-action adımına ekleyerek kullanabilirsiniz:
+Yerel derleme sürelerini takip etmeye başlamak için  `tuist inspect build` komutunu şemanızın post-action adımına ekleyebilirsiniz:
 
 ![Derlemeleri incelemek için post-action](/images/guides/features/build-insights/inspect-build-scheme-post-action.png)
 
@@ -19,9 +19,9 @@ Yerel derleme sürelerini izlemeye başlamak için `tuist inspect build` komutun
 > Derleme yapılandırmasını yakalamak için "Provide build settings from" alanını yürütülebilir dosyaya veya ana derleme hedefinize ayarlayın.
 
 > [!NOTE]
-> Derleme başarısız olduğunda post-scheme eylemi çalıştırılmaz.
+> Derleme başarısız olduğunda post-scheme eylemi yürütülmez.
 >
-> Bu durumda, şemanın `.xcscheme` dosyasındaki `<BuildAction>` öğesinde `runPostActionsOnFailure` değerini `YES` olarak ayarlayarak bunu çalıştırabilirsiniz:
+> Bu durumda,  `runPostActionsOnFailure` olarak ayarlayarak  `YES` şemanın  `<BuildAction>` öğesinin  `.xcscheme` dosyasında:
 >
 > ```diff
 > <BuildAction
@@ -30,7 +30,7 @@ Yerel derleme sürelerini izlemeye başlamak için `tuist inspect build` komutun
 > +  runPostActionsOnFailure="YES">
 > ```
 
-[Mise](https://mise.jdx.dev/) için, post-action ortamında `tuist` etkinleştirin:
+Şunun için: [Mise](https://mise.jdx.dev/), şunu etkinleştirin: `tuist` post-action ortamında:
 
 ```sh
 # -C ensures that Mise loads the configuration from the Mise configuration
@@ -41,21 +41,21 @@ $HOME/.local/bin/mise x -C $SRCROOT -- tuist inspect build
 > [!TIP]
 > **Mise yol çözümlemesi**
 >
-> Ortamınızın `PATH` değeri şema post-action tarafından devralınmaz, bu nedenle Mise'in mutlak yolunu kullanın. Bu, Mise'i nasıl yüklediğinize bağlıdır. Derleme ayarları bir hedeften devralınmalıdır, böylece `mise` `$SRCROOT` üzerinden çalışabilir.
+> Ortamınızın  `PATH` şema post action tarafından devralınmaz, bu nedenle Mise'ın mutlak yolunu kullanın. Bu, Mise'ı nasıl kurduğunuza bağlıdır. Derleme ayarları bir hedeften devralınmalıdır, böylece  `mise` şuradan çalışabilir: `$SRCROOT`.
 
-[Homebrew](https://brew.sh/) için, Homebrew yollarını post-action ortamına ekleyin:
+Şunun için: [Homebrew](https://brew.sh/), Homebrew yollarını post-action ortamına ekleyin:
 
 ```sh
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 tuist inspect build
 ```
 
-Giriş yaptıktan sonra, yerel derlemeler izlenir ve Tuist kontrol panelinden erişilebilir:
+Giriş yaptıktan sonra, yerel derlemeler takip edilir ve Tuist kontrol panelinden kullanılabilir hale gelir:
 
 > [!TIP]
-> Kontrol paneline hızlıca erişmek için CLI'dan `tuist project show --web` komutunu çalıştırın.
+> Kontrol paneline hızlıca erişmek için  `tuist project show --web` komutunu CLI'dan çalıştırın.
 
-![Derleme içgörülerini içeren kontrol paneli](/images/guides/features/build-insights/builds-dashboard.png)
+![Derleme içgörüleri içeren kontrol paneli](/images/guides/features/build-insights/builds-dashboard.png)
 
 <!-- @snippet: ./_xcode-ci -->
 

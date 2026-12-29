@@ -50,15 +50,7 @@ defmodule TuistWeb.Marketing.Localization do
         |> halt()
 
       conn.request_path == "/" ->
-        conn = conn |> fetch_cookies() |> private_response()
-        locale = preferred_locale(conn)
-
-        if locale in additional_locales() and conn.query_params["disable_locale_redirect"] != "true" do
-          target = %URI{path: locale_path_prefix(locale), query: if(conn.query_string != "", do: conn.query_string)}
-          conn |> Phoenix.Controller.redirect(to: URI.to_string(target)) |> halt()
-        else
-          conn
-        end
+        negotiate_homepage(fetch_cookies(conn))
 
       true ->
         conn
@@ -92,6 +84,18 @@ defmodule TuistWeb.Marketing.Localization do
     URI.to_string(%{uri | query: query})
   end
 
+  defp negotiate_homepage(conn) do
+    conn = if TuistWeb.Marketing.EdgeCache.english_template?(conn), do: conn, else: private_response(conn)
+    locale = preferred_locale(conn)
+
+    if locale in additional_locales() and conn.query_params["disable_locale_redirect"] != "true" do
+      target = %URI{path: locale_path_prefix(locale), query: if(conn.query_string != "", do: conn.query_string)}
+      conn |> Phoenix.Controller.redirect(to: URI.to_string(target)) |> halt()
+    else
+      conn
+    end
+  end
+
   defp preferred_locale(conn) do
     preference = conn.cookies[@preference_cookie]
 
@@ -109,6 +113,19 @@ defmodule TuistWeb.Marketing.Localization do
     register_before_send(conn, fn conn ->
       put_resp_header(conn, "cache-control", "private, no-store")
     end)
+  end
+
+  @doc """
+  A tuist.dev page path as the traffic tables count it: under its English
+  path, with the locale it was served in beside it ('' for English), and
+  without a trailing slash, so `/ko/blog/` and `/blog` are one page.
+  """
+  def counted_page(path) do
+    path = if path in [nil, ""], do: "/", else: path
+    page = path_without_locale(path)
+    locale = path |> String.split("/", trim: true) |> List.first()
+    locale = if page != path and locale in all_locales(), do: locale, else: ""
+    {if(page == "/", do: page, else: String.trim_trailing(page, "/")), locale}
   end
 
   def path_without_locale(path) do

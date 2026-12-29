@@ -14,7 +14,6 @@ defmodule TuistWeb.WebhookLive do
   alias Noora.Filter
   alias Tuist.Authorization
   alias Tuist.Webhooks
-  alias Tuist.Webhooks.WebhookEndpoint
   alias TuistWeb.Helpers.DatePicker
   alias TuistWeb.Utilities.Query
 
@@ -22,7 +21,7 @@ defmodule TuistWeb.WebhookLive do
 
   @impl true
   def mount(%{"id" => id}, _uri, %{assigns: %{selected_account: selected_account, current_user: current_user}} = socket) do
-    if Authorization.authorize(:account_update, current_user, selected_account) != :ok do
+    if Authorization.authorize(:account_webhooks_update, current_user, selected_account) != :ok do
       raise TuistWeb.Errors.UnauthorizedError,
             dgettext("dashboard_account", "You are not authorized to perform this action.")
     end
@@ -34,7 +33,7 @@ defmodule TuistWeb.WebhookLive do
          |> assign(:selected_tab, "webhooks")
          |> assign(:endpoint, endpoint)
          |> assign(:head_title, "#{endpoint.name} · #{dgettext("dashboard_account", "Webhooks")} · Tuist")
-         |> assign(:event_groups, WebhookEndpoint.event_groups())
+         |> assign(:event_groups, event_groups(selected_account))
          |> assign(:available_filters, available_filters(endpoint))
          |> reset_edit_form()
          |> reset_disclosure()}
@@ -59,7 +58,7 @@ defmodule TuistWeb.WebhookLive do
 
   @impl true
   def handle_event("rotate_endpoint_signing_secret", _params, socket) do
-    case Webhooks.rotate_signing_secret(socket.assigns.endpoint) do
+    case Webhooks.rotate_signing_secret(socket.assigns.endpoint, socket.assigns.current_user) do
       {:ok, updated, plaintext} ->
         {:noreply,
          socket
@@ -84,7 +83,7 @@ defmodule TuistWeb.WebhookLive do
   def handle_event("disclosure_modal_open_change", _params, socket), do: {:noreply, socket}
 
   def handle_event("delete_endpoint", _params, %{assigns: %{endpoint: endpoint, selected_account: account}} = socket) do
-    {:ok, _} = Webhooks.delete_endpoint(endpoint)
+    {:ok, _} = Webhooks.delete_endpoint(endpoint, socket.assigns.current_user)
     {:noreply, push_navigate(socket, to: ~p"/#{account.name}/webhooks")}
   end
 
@@ -146,7 +145,7 @@ defmodule TuistWeb.WebhookLive do
       "event_types" => assigns.edit_form_event_types
     }
 
-    case Webhooks.update_endpoint(assigns.endpoint, attrs) do
+    case Webhooks.update_endpoint(assigns.endpoint, attrs, assigns.current_user) do
       {:ok, endpoint} ->
         {:noreply,
          socket
@@ -263,6 +262,7 @@ defmodule TuistWeb.WebhookLive do
         id: "status",
         field: "status",
         display_name: dgettext("dashboard_account", "Status"),
+        searchable: false,
         type: :option,
         options: ["delivered", "failed"],
         options_display_names: %{

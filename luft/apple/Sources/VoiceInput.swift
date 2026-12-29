@@ -26,6 +26,9 @@ final class VoiceInput: ObservableObject {
     @Published private(set) var transcript = ""
     @Published private(set) var levels: [CGFloat] = Array(repeating: 0, count: 24)
     @Published private(set) var errorMessage: String?
+    /// The permission the person turned off, so the error can offer to open Settings.
+    enum Permission { case speech, microphone }
+    @Published private(set) var deniedPermission: Permission?
     var busy: Bool { phase != .idle }
 
     private let capture: any VoiceCapturing
@@ -97,6 +100,7 @@ final class VoiceInput: ObservableObject {
         guard !Task.isCancelled else { cancel(); return false }
         guard speech == .authorized else {
             fail(String(localized: "Allow speech recognition in Settings to transcribe on this device."))
+            deniedPermission = .speech
             return false
         }
         let microphone = await microphonePermission()
@@ -104,6 +108,7 @@ final class VoiceInput: ObservableObject {
         guard !Task.isCancelled else { cancel(); return false }
         guard microphone else {
             fail(String(localized: "Allow microphone access in Settings to record a message."))
+            deniedPermission = .microphone
             return false
         }
         return true
@@ -156,9 +161,16 @@ final class VoiceInput: ObservableObject {
         transcript = ""
         captureEnded = false
         levels = Array(repeating: 0, count: 24)
-        errorMessage = awaitingPermission
-            ? String(localized: "Dictation did not start. After allowing permissions, tap or hold the microphone again.")
-            : nil
+        deniedPermission = nil
+        #if os(macOS)
+            errorMessage = awaitingPermission
+                ? String(localized: "Dictation did not start. After allowing permissions, click or hold the microphone again.")
+                : nil
+        #else
+            errorMessage = awaitingPermission
+                ? String(localized: "Dictation did not start. After allowing permissions, tap or hold the microphone again.")
+                : nil
+        #endif
     }
 
     private func fail(_ message: String) {

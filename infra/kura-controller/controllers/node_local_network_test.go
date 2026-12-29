@@ -296,15 +296,6 @@ func TestRuntimeStatusOverPortForwardStreamReportsForwardingErrors(t *testing.T)
 	}
 }
 
-func envValue(env []corev1.EnvVar, name string) (string, bool) {
-	for _, e := range env {
-		if e.Name == name {
-			return e.Value, true
-		}
-	}
-	return "", false
-}
-
 // A node-local pod resolves no cluster name, so outside the mesh, where it has
 // no peer to find, it gets no peer Service to look up.
 func TestNodeLocalInstanceOutsideTheMeshDiscoversNoPeers(t *testing.T) {

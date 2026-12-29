@@ -160,3 +160,60 @@ func TestJobStartFields(t *testing.T) {
 		}
 	})
 }
+
+func TestCurlTimingFields(t *testing.T) {
+	write := func(t *testing.T, body string) string {
+		t.Helper()
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, firstPollTimingFile), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+
+	t.Run("reports each phase in seconds", func(t *testing.T) {
+		dir := write(t, "http=200 dns=5.0123 connect=5.031 tls=5.0902 ttfb=6.4 total=6.41\n")
+		want := []any{
+			"firstPollHTTP", "200",
+			"firstPollDNS", 5.012,
+			"firstPollConnect", 5.031,
+			"firstPollTLS", 5.09,
+			"firstPollTTFB", 6.4,
+			"firstPollTotal", 6.41,
+		}
+		if got := curlTimingFields(dir, firstPollTimingFile, "firstPoll"); !reflect.DeepEqual(got, want) {
+			t.Fatalf("fields = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("drops what the guest wrote wrong", func(t *testing.T) {
+		dir := write(t, "http=20x dns= connect=-1 tls=abc ttfb=0.2 total=1e9 extra=1\n")
+		want := []any{"firstPollTTFB", 0.2}
+		if got := curlTimingFields(dir, firstPollTimingFile, "firstPoll"); !reflect.DeepEqual(got, want) {
+			t.Fatalf("fields = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("nothing without the file", func(t *testing.T) {
+		if got := curlTimingFields(t.TempDir(), prewarmTimingFile, "prewarm"); got != nil {
+			t.Fatalf("fields = %v, want none", got)
+		}
+	})
+}
+
+func TestFirstPollTimingSettled(t *testing.T) {
+	now := time.Date(2026, 12, 21, 16, 16, 50, 0, time.UTC)
+
+	dir := t.TempDir()
+	writeBootMark(t, dir, bootFirstPollFile, now.Add(-2*time.Second))
+	if firstPollTimingSettled(dir, now) {
+		t.Fatal("logged the boot while the first poll was still in flight")
+	}
+	if !firstPollTimingSettled(dir, now.Add(firstPollTimingGrace)) {
+		t.Fatal("kept waiting for timings an older image never writes")
+	}
+	writeBootMark(t, dir, firstPollTimingFile, now)
+	if !firstPollTimingSettled(dir, now) {
+		t.Fatal("kept waiting after the timings arrived")
+	}
+}

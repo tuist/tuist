@@ -1,17 +1,17 @@
 ---
 {
-  "title": "Server",
-  "titleTemplate": ":title · Код · Участники · Tuist",
-  "description": "Внесите вклад в разработку Tuist Server."
+  "title": "Сервер",
+  "titleTemplate": ":title · Код · Контрибьюторы · Tuist",
+  "description": "Внесите вклад в разработку сервера Tuist."
 }
 ---
 # Сервер {#server}
 
-Исходный код: [github.com/tuist/tuist/tree/main/server](https://github.com/tuist/tuist/tree/main/server)
+Источник: [github.com/tuist/tuist/tree/main/server](https://github.com/tuist/tuist/tree/main/server)
 
-## Для чего это нужно {#what-it-is-for}
+## Назначение {#what-it-is-for}
 
-Сервер обеспечивает работу серверных функций Tuist, таких как аутентификация, управление аккаунтами и проектами, хранение кэша, аналитика, превью, реестр и интеграции (GitHub, Slack и SSO). Это приложение на Phoenix/Elixir с использованием Postgres и ClickHouse.
+Сервер обеспечивает работу серверной части Tuist: аутентификацию, управление аккаунтами и проектами, хранение кэша, аналитику, превью, реестр и интеграции (GitHub, Slack и SSO). Это приложение на Phoenix/Elixir с использованием Postgres и ClickHouse.
 
 ## Как внести вклад {#how-to-contribute}
 
@@ -34,14 +34,14 @@ mise run install
 mise run dev
 ```
 
-Откройте `http://localhost:8080` в браузере. В режиме разработки страница входа содержит кнопку **Войти как тестовый пользователь**, которая выполняет вход с заранее созданной учетной записью (`tuistrocks@tuist.dev` / `tuistrocks`).
+Откройте `http://localhost:8080` в браузере. В режиме разработки страница входа содержит **Войти как тестовый пользователь** кнопку для входа с готовой учетной записью (`tuistrocks@tuist.dev` / `tuistrocks`).
 
 > [!NOTE]
-> Разработчики из основной команды загружают секреты для разработки из 1Password через fnox — `mise run dev` оборачивает сервер в `fnox exec` (см. `server/fnox.toml`). Внешним контрибьюторам доступ к 1Password не нужен; сервер работает локально без него. Интеграции с OAuth, Stripe и другими сторонними сервисами будут отключены, но основной функционал будет работать.
+> Штатные разработчики загружают dev-секреты из 1Password через fnox - `mise run dev` оборачивает сервер в `fnox exec` (см. `server/fnox.toml`). Внешним контрибьюторам доступ к 1Password не нужен; сервер работает локально и без него. OAuth, Stripe и другие сторонние интеграции будут отключены, но основной функционал работает.
 
 ### Локальное тестирование Helm {#local-helm-testing}
 
-Вы можете развернуть полный стек на своей машине с помощью [kind](https://kind.sigs.k8s.io/) и включенных задач mise. При этом локально собираются образы Docker, создается кластер kind, устанавливается чарт и автоматически настраивается переадресация портов для всех сервисов:
+Вы можете развернуть полный стек на своей машине с помощью [kind](https://kind.sigs.k8s.io/) и включенных задач mise. Это собирает Docker-образы локально, создает кластер kind, устанавливает чарт и автоматически пробрасывает порты для всех сервисов:
 
 ```bash
 # Deploy everything (builds images from source)
@@ -57,9 +57,9 @@ mise run helm:status
 mise run helm:down
 ```
 
-**Требования:** `docker`, `kind`, `helm` и `kubectl`.
+**Предварительные требования:** `docker`, `kind`, `helm`, и `kubectl`.
 
 ### Тесты и форматирование {#tests-and-formatting}
 
 - Тесты: `mix test`
-- Форматирование: `mise run format`
+- Формат: `mise run format`

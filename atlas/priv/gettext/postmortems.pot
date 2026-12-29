@@ -191,7 +191,7 @@ msgstr ""
 msgid "Prev"
 msgstr ""
 
-#: lib/atlas_web/live/postmortem_live/form.ex:159
+#: lib/atlas_web/live/postmortem_live/form.ex:160
 #, elixir-autogen, elixir-format
 msgid "Publish"
 msgstr ""
@@ -225,7 +225,7 @@ msgstr ""
 msgid "Record the follow-up work this incident requires."
 msgstr ""
 
-#: lib/atlas_web/live/postmortem_live/form.ex:160
+#: lib/atlas_web/live/postmortem_live/form.ex:161
 #: lib/atlas_web/live/postmortem_live/show.ex:441
 #, elixir-autogen, elixir-format
 msgid "Save changes"
@@ -236,7 +236,7 @@ msgstr ""
 msgid "Search postmortems..."
 msgstr ""
 
-#: lib/atlas_web/live/postmortem_live/form.ex:181
+#: lib/atlas_web/live/postmortem_live/form.ex:182
 #, elixir-autogen, elixir-format
 msgid "Select domains"
 msgstr ""

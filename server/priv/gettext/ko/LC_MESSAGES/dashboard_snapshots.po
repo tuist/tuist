@@ -1,125 +1,103 @@
-## This file is a PO Template file.
-##
-## "msgid"s here are often extracted from source code.
-## Add new messages manually only if they're dynamic
-## messages that can't be statically extracted.
-##
-## Run "mix gettext.extract" to bring this file up to
-## date. Leave "msgstr"s empty as changing them here has no
-## effect: edit them in PO (.po) files instead.
+#  This file is a PO Template file.
 #
+#  "msgid"s here are often extracted from source code.
+#  Add new messages manually only if they're dynamic
+#  messages that can't be statically extracted.
+#
+#  Run "mix gettext.extract" to bring this file up to
+#  date. Leave "msgstr"s empty as changing them here has no
+#  effect: edit them in PO (.po) files instead.
 msgid ""
-msgstr "Language: ko\nMIME-Version: 1.0\nContent-Type: text/plain; charset=UTF-8\nContent-Transfer-Encoding: 8bit\nPlural-Forms: nplurals=1; plural=0;\n"
+msgstr ""
+"Language: ko\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:447
-#: lib/tuist_web/live/snapshot_build_live.ex:528
-#: lib/tuist_web/live/snapshot_history_live.ex:204
+#: lib/tuist_web/live/snapshot_build_live.ex:447 lib/tuist_web/live/snapshot_build_live.ex:528 lib/tuist_web/live/snapshot_history_live.ex:205
 #, elixir-autogen, elixir-format
 msgid "%{percentage}% of pixels changed"
-msgstr "%{percentage}%의 픽셀이 변경됨"
+msgstr "픽셀 %{percentage}% 변경됨"
 
 #: lib/tuist_web/live/snapshot_build_live.ex:452
 #, elixir-autogen, elixir-format
 msgid "%{percentage}% of pixels differ, within the %{threshold}% threshold"
-msgstr "임계값 %{threshold}% 이내에서 %{percentage}%의 픽셀이 다름"
+msgstr "픽셀 %{percentage}% 차이, 임계값 %{threshold}% 이내"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:838
+#: lib/tuist_web/live/snapshot_build_live.ex:871
 #, elixir-autogen, elixir-format
 msgid "Added"
 msgstr "추가됨"
 
-#: lib/tuist_web/live/snapshot_commit_live.ex:220
-#: lib/tuist_web/live/snapshot_commit_live.ex:226
-#: lib/tuist_web/live/snapshots_live.html.heex:217
-#: lib/tuist_web/live/snapshots_live.html.heex:223
-#: lib/tuist_web/live/snapshots_live.html.heex:235
-#: lib/tuist_web/live/snapshots_live.html.heex:247
+#: lib/tuist_web/live/snapshot_commit_live.ex:260 lib/tuist_web/live/snapshot_commit_live.ex:266 lib/tuist_web/live/snapshots_live.html.heex:208 lib/tuist_web/live/snapshots_live.html.heex:214 lib/tuist_web/live/snapshots_live.html.heex:224 lib/tuist_web/live/snapshots_live.html.heex:236
 #, elixir-autogen, elixir-format
 msgid "All"
 msgstr "전체"
 
-#: lib/tuist_web/live/snapshots_live.html.heex:109
+#: lib/tuist_web/live/snapshots_live.html.heex:100
 #, elixir-autogen, elixir-format
 msgid "Analytics"
 msgstr "분석"
 
-#: lib/tuist_web/live/snapshots_live.html.heex:97
+#: lib/tuist_web/live/snapshots_live.html.heex:88
 #, elixir-autogen, elixir-format
 msgid "Apply"
 msgstr "적용"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:213
-#: lib/tuist_web/live/snapshot_commit_live.ex:130
+#: lib/tuist_web/live/snapshot_build_live.ex:213 lib/tuist_web/live/snapshot_commit_live.ex:148
 #, elixir-autogen, elixir-format
 msgid "Approve changes"
-msgstr "변경 승인"
+msgstr "변경 사항 승인"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:758
-#: lib/tuist_web/live/snapshot_build_live.ex:873
+#: lib/tuist_web/live/snapshot_build_live.ex:775 lib/tuist_web/live/snapshot_build_live.ex:906
 #, elixir-autogen, elixir-format
 msgid "Approved"
 msgstr "승인됨"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:249
-#: lib/tuist_web/live/snapshot_build_live.ex:617
-#: lib/tuist_web/live/snapshot_build_live.ex:641
-#: lib/tuist_web/live/snapshot_build_live.ex:663
-#: lib/tuist_web/live/snapshot_build_live.ex:664
-#: lib/tuist_web/live/snapshot_build_live.ex:678
-#: lib/tuist_web/live/snapshot_build_live.ex:679
-#: lib/tuist_web/live/snapshot_build_live.ex:872
+#: lib/tuist_web/live/snapshot_build_live.ex:249 lib/tuist_web/live/snapshot_build_live.ex:617 lib/tuist_web/live/snapshot_build_live.ex:641 lib/tuist_web/live/snapshot_build_live.ex:667 lib/tuist_web/live/snapshot_build_live.ex:670 lib/tuist_web/live/snapshot_build_live.ex:690 lib/tuist_web/live/snapshot_build_live.ex:693 lib/tuist_web/live/snapshot_build_live.ex:905
 #, elixir-autogen, elixir-format
 msgid "Baseline"
 msgstr "기준선"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:240
-#: lib/tuist_web/live/snapshot_commit_live.ex:168
+#: lib/tuist_web/live/snapshot_build_live.ex:240 lib/tuist_web/live/snapshot_commit_live.ex:190
 #, elixir-autogen, elixir-format
 msgid "Branch"
 msgstr "브랜치"
 
-#: lib/tuist_web/live/snapshot_commit_live.ex:157
+#: lib/tuist_web/live/snapshot_commit_live.ex:179
 #, elixir-autogen, elixir-format
 msgid "CI"
 msgstr "CI"
 
-#: lib/tuist_web/live/snapshots_live.ex:214
+#: lib/tuist_web/live/snapshots_live.ex:215
 #, elixir-autogen, elixir-format
 msgid "CI signalled that every job of this commit reported its snapshots."
-msgstr "이 커밋의 모든 작업에서 스냅샷을 보고했다고 CI가 알렸습니다."
-
-#: lib/tuist_web/live/snapshots_live.html.heex:88
-#, elixir-autogen, elixir-format
-msgid "Cancel"
-msgstr "취소"
+msgstr "CI가 이 커밋의 모든 작업이 스냅샷을 보고했다고 알렸습니다."
 
 #: lib/tuist_web/live/snapshots_live.html.heex:4
 #, elixir-autogen, elixir-format
 msgid "Catch visual regressions on every pull request"
-msgstr "모든 풀 리퀘스트에서 시각적 회귀를 포착"
+msgstr "매 풀 리퀘스트에서 시각적 리그레이션 포착"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:837
+#: lib/tuist_web/live/snapshot_build_live.ex:870
 #, elixir-autogen, elixir-format
 msgid "Changed"
 msgstr "변경됨"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:244
-#: lib/tuist_web/live/snapshot_commit_live.ex:172
+#: lib/tuist_web/live/snapshot_build_live.ex:244 lib/tuist_web/live/snapshot_commit_live.ex:194
 #, elixir-autogen, elixir-format
 msgid "Commit SHA"
 msgstr "커밋 SHA"
 
-#: lib/tuist_web/live/snapshot_commit_live.ex:180
+#: lib/tuist_web/live/snapshot_commit_live.ex:219
 #, elixir-autogen, elixir-format
 msgid "Compared with"
 msgstr "비교 대상"
 
-#: lib/tuist_web/live/snapshots_live.ex:206
+#: lib/tuist_web/live/snapshots_live.ex:207
 #, elixir-autogen, elixir-format
 msgid "Complete"
 msgstr "완료"
 
-#: lib/tuist_web/live/snapshot_history_live.ex:154
+#: lib/tuist_web/live/snapshot_history_live.ex:155
 #, elixir-autogen, elixir-format
 msgid "Current"
 msgstr "현재"
@@ -127,27 +105,24 @@ msgstr "현재"
 #: lib/tuist_web/live/snapshots_live.html.heex:79
 #, elixir-autogen, elixir-format
 msgid "Custom"
-msgstr "사용자 지정"
+msgstr "사용자 정의"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:652
-#: lib/tuist_web/live/snapshot_build_live.ex:653
-#: lib/tuist_web/live/snapshot_build_live.ex:851
-#: lib/tuist_web/live/snapshot_history_live.ex:213
+#: lib/tuist_web/live/snapshot_build_live.ex:652 lib/tuist_web/live/snapshot_build_live.ex:655 lib/tuist_web/live/snapshot_build_live.ex:884 lib/tuist_web/live/snapshot_history_live.ex:214
 #, elixir-autogen, elixir-format
 msgid "Diff"
-msgstr "차이"
+msgstr "비교"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:870
+#: lib/tuist_web/live/snapshot_build_live.ex:903
 #, elixir-autogen, elixir-format
 msgid "Failed"
 msgstr "실패"
 
-#: lib/tuist_web/live/snapshot_history_live.ex:92
+#: lib/tuist_web/live/snapshot_history_live.ex:93
 #, elixir-autogen, elixir-format
 msgid "File"
 msgstr "파일"
 
-#: lib/tuist_web/live/snapshot_history_live.ex:96
+#: lib/tuist_web/live/snapshot_history_live.ex:97
 #, elixir-autogen, elixir-format
 msgid "Group"
 msgstr "그룹"
@@ -157,7 +132,7 @@ msgstr "그룹"
 msgid "Images"
 msgstr "이미지"
 
-#: lib/tuist_web/live/snapshots_live.ex:207
+#: lib/tuist_web/live/snapshots_live.ex:208
 #, elixir-autogen, elixir-format
 msgid "In progress"
 msgstr "진행 중"
@@ -182,30 +157,27 @@ msgstr "지난 30일"
 msgid "Last 7 days"
 msgstr "지난 7일"
 
-#: lib/tuist_web/live/snapshot_commit_live.ex:203
+#: lib/tuist_web/live/snapshot_commit_live.ex:243
 #, elixir-autogen, elixir-format
 msgid "Last uploaded"
 msgstr "마지막 업로드"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:875
+#: lib/tuist_web/live/snapshot_build_live.ex:908
 #, elixir-autogen, elixir-format
 msgid "Needs review"
 msgstr "검토 필요"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:623
-#: lib/tuist_web/live/snapshot_build_live.ex:642
-#: lib/tuist_web/live/snapshot_build_live.ex:667
-#: lib/tuist_web/live/snapshot_build_live.ex:668
+#: lib/tuist_web/live/snapshot_build_live.ex:623 lib/tuist_web/live/snapshot_build_live.ex:642 lib/tuist_web/live/snapshot_build_live.ex:675 lib/tuist_web/live/snapshot_build_live.ex:678
 #, elixir-autogen, elixir-format
 msgid "New"
-msgstr "새로 만들기"
+msgstr "신규"
 
 #: lib/tuist_web/live/snapshot_build_live.ex:637
 #, elixir-autogen, elixir-format
 msgid "New image opacity"
 msgstr "새 이미지 불투명도"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:871
+#: lib/tuist_web/live/snapshot_build_live.ex:904
 #, elixir-autogen, elixir-format
 msgid "No changes"
 msgstr "변경 사항 없음"
@@ -215,14 +187,12 @@ msgstr "변경 사항 없음"
 msgid "No images in this category."
 msgstr "이 카테고리에 이미지가 없습니다."
 
-#: lib/tuist_web/live/snapshots_live.html.heex:272
+#: lib/tuist_web/live/snapshots_live.html.heex:257
 #, elixir-autogen, elixir-format
 msgid "No snapshots match this search."
-msgstr "검색 조건에 맞는 스냅샷이 없습니다."
+msgstr "이 검색과 일치하는 스냅샷이 없습니다."
 
-#: lib/tuist_web/live/snapshot_build_live.ex:241
-#: lib/tuist_web/live/snapshot_build_live.ex:724
-#: lib/tuist_web/live/snapshot_commit_live.ex:169
+#: lib/tuist_web/live/snapshot_build_live.ex:241 lib/tuist_web/live/snapshot_build_live.ex:741 lib/tuist_web/live/snapshot_commit_live.ex:191
 #, elixir-autogen, elixir-format
 msgid "None"
 msgstr "없음"
@@ -235,47 +205,44 @@ msgstr "없음, 세트의 첫 번째 빌드"
 #: lib/tuist_web/live/snapshot_build_live.ex:463
 #, elixir-autogen, elixir-format
 msgid "Not rendered in this run; carried over from the baseline"
-msgstr "이번 실행에서 렌더링되지 않음; 베이스라인에서 이어짐"
+msgstr "이번 실행에서는 렌더링되지 않음. 기준선에서 이월됨"
 
-#: lib/tuist_web/live/snapshot_commit_live.ex:192
+#: lib/tuist_web/live/snapshot_commit_live.ex:231
 #, elixir-autogen, elixir-format
 msgid "Nothing, no earlier snapshots"
-msgstr "이전 스냅샷 없음"
+msgstr "없음, 이전 스냅샷이 없음"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:853
-#: lib/tuist_web/live/snapshot_history_live.ex:215
+#: lib/tuist_web/live/snapshot_build_live.ex:886 lib/tuist_web/live/snapshot_history_live.ex:216
 #, elixir-autogen, elixir-format
 msgid "Onion"
-msgstr "Onion"
+msgstr "어니언"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:869
+#: lib/tuist_web/live/snapshot_build_live.ex:902
 #, elixir-autogen, elixir-format
 msgid "Processing"
 msgstr "처리 중"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:721
+#: lib/tuist_web/live/snapshot_build_live.ex:738
 #, elixir-autogen, elixir-format
 msgid "Pull request"
 msgstr "풀 리퀘스트"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:222
-#: lib/tuist_web/live/snapshot_commit_live.ex:139
+#: lib/tuist_web/live/snapshot_build_live.ex:222 lib/tuist_web/live/snapshot_commit_live.ex:157
 #, elixir-autogen, elixir-format
 msgid "Reject changes"
 msgstr "변경 사항 거부"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:757
-#: lib/tuist_web/live/snapshot_build_live.ex:874
+#: lib/tuist_web/live/snapshot_build_live.ex:774 lib/tuist_web/live/snapshot_build_live.ex:907
 #, elixir-autogen, elixir-format
 msgid "Rejected"
 msgstr "거부됨"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:839
+#: lib/tuist_web/live/snapshot_build_live.ex:872
 #, elixir-autogen, elixir-format
 msgid "Removed"
 msgstr "제거됨"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:840
+#: lib/tuist_web/live/snapshot_build_live.ex:873
 #, elixir-autogen, elixir-format
 msgid "Renamed"
 msgstr "이름 변경됨"
@@ -288,52 +255,39 @@ msgstr "%{name}에서 이름 변경"
 #: lib/tuist_web/live/snapshot_build_live.ex:276
 #, elixir-autogen, elixir-format
 msgid "Same changes as %{commit}"
-msgstr "%{commit}와 동일한 변경 사항"
+msgstr "%{commit}과 동일한 변경 사항"
 
-#: lib/tuist_web/live/snapshot_history_live.ex:88
+#: lib/tuist_web/live/snapshot_history_live.ex:89
 #, elixir-autogen, elixir-format
 msgid "Set"
-msgstr "설정"
+msgstr "세트"
 
-#: lib/tuist_web/live/snapshot_commit_live.ex:221
-#: lib/tuist_web/live/snapshots_live.html.heex:218
+#: lib/tuist_web/live/snapshot_commit_live.ex:261 lib/tuist_web/live/snapshots_live.html.heex:209
 #, elixir-autogen, elixir-format
 msgid "Set:"
-msgstr "설정:"
+msgstr "세트:"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:850
-#: lib/tuist_web/live/snapshot_history_live.ex:212
+#: lib/tuist_web/live/snapshot_build_live.ex:883 lib/tuist_web/live/snapshot_history_live.ex:213
 #, elixir-autogen, elixir-format
 msgid "Side by side"
 msgstr "나란히 보기"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:841
+#: lib/tuist_web/live/snapshot_build_live.ex:874
 #, elixir-autogen, elixir-format
 msgid "Skipped"
 msgstr "건너뜀"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:48
-#: lib/tuist_web/live/snapshot_build_live.ex:201
-#: lib/tuist_web/live/snapshot_build_live.ex:290
-#: lib/tuist_web/live/snapshot_commit_live.ex:36
-#: lib/tuist_web/live/snapshot_commit_live.ex:118
-#: lib/tuist_web/live/snapshot_history_live.ex:39
-#: lib/tuist_web/live/snapshot_history_live.ex:71
-#: lib/tuist_web/live/snapshots_live.ex:28
-#: lib/tuist_web/live/snapshots_live.ex:29
-#: lib/tuist_web/live/snapshots_live.ex:157
-#: lib/tuist_web/live/snapshots_live.html.heex:202
+#: lib/tuist_web/live/snapshot_build_live.ex:48 lib/tuist_web/live/snapshot_build_live.ex:201 lib/tuist_web/live/snapshot_build_live.ex:290 lib/tuist_web/live/snapshot_commit_live.ex:36 lib/tuist_web/live/snapshot_commit_live.ex:136 lib/tuist_web/live/snapshot_history_live.ex:39 lib/tuist_web/live/snapshot_history_live.ex:71 lib/tuist_web/live/snapshots_live.ex:28 lib/tuist_web/live/snapshots_live.ex:29 lib/tuist_web/live/snapshots_live.ex:158 lib/tuist_web/live/snapshots_live.html.heex:193
 #, elixir-autogen, elixir-format
 msgid "Snapshots"
 msgstr "스냅샷"
 
-#: lib/tuist_web/live/snapshots_live.ex:179
+#: lib/tuist_web/live/snapshots_live.ex:180
 #, elixir-autogen, elixir-format
 msgid "Snapshots in the latest run on the default branch, summed over snapshot sets. These are the baselines pull requests are compared with."
-msgstr "기본 브랜치의 최신 실행에 있는 스냅샷으로, 스냅샷 세트별로 합산됩니다. 이는 풀 리퀘스트 비교의 기준이 되는 스냅샷입니다."
+msgstr "기본 브랜치의 최신 실행에서 스냅샷 세트를 합산한 스냅샷입니다. 풀 리퀘스트는 이 기준선과 비교됩니다."
 
-#: lib/tuist_web/live/snapshot_build_live.ex:236
-#: lib/tuist_web/live/snapshot_commit_live.ex:153
+#: lib/tuist_web/live/snapshot_build_live.ex:236 lib/tuist_web/live/snapshot_commit_live.ex:171
 #, elixir-autogen, elixir-format
 msgid "Status"
 msgstr "상태"
@@ -341,25 +295,24 @@ msgstr "상태"
 #: lib/tuist_web/live/snapshot_build_live.ex:404
 #, elixir-autogen, elixir-format
 msgid "Still being compared with the baseline."
-msgstr "기준선과 여전히 비교 중입니다."
+msgstr "아직 기준선과 비교 중입니다."
 
-#: lib/tuist_web/live/snapshot_history_live.ex:107
+#: lib/tuist_web/live/snapshot_history_live.ex:108
 #, elixir-autogen, elixir-format
 msgid "Tags"
 msgstr "태그"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:842
+#: lib/tuist_web/live/snapshot_build_live.ex:875
 #, elixir-autogen, elixir-format
 msgid "Unchanged"
 msgstr "변경 없음"
 
-#: lib/tuist_web/live/snapshots_live.ex:195
+#: lib/tuist_web/live/snapshots_live.ex:196
 #, elixir-autogen, elixir-format
 msgid "Unknown"
 msgstr "알 수 없음"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:852
-#: lib/tuist_web/live/snapshot_history_live.ex:214
+#: lib/tuist_web/live/snapshot_build_live.ex:885 lib/tuist_web/live/snapshot_history_live.ex:215
 #, elixir-autogen, elixir-format
 msgid "Wipe"
 msgstr "초기화"
@@ -367,17 +320,17 @@ msgstr "초기화"
 #: lib/tuist_web/live/snapshot_build_live.ex:636
 #, elixir-autogen, elixir-format
 msgid "Wipe position"
-msgstr "초기화 위치"
+msgstr "위치 초기화"
 
 #: lib/tuist_web/live/snapshots_live.ex:153
 #, elixir-autogen, elixir-format
 msgid "since last month"
 msgstr "지난달 이후"
 
-#: lib/tuist_web/live/snapshots_live.ex:152
+#: lib/tuist_web/live/snapshots_live.ex:152 lib/tuist_web/live/snapshots_live.ex:154
 #, elixir-autogen, elixir-format
 msgid "since last period"
-msgstr "이전 기간 이후"
+msgstr "지난 기간 이후"
 
 #: lib/tuist_web/live/snapshots_live.ex:150
 #, elixir-autogen, elixir-format
@@ -394,53 +347,52 @@ msgstr "작년 이후"
 msgid "since yesterday"
 msgstr "어제 이후"
 
-#: lib/tuist_web/live/snapshots_live.html.heex:265
+#: lib/tuist_web/live/snapshots_live.html.heex:250
 #, elixir-autogen, elixir-format
 msgid "%{count} of %{total}"
-msgstr "%{total}개 중 %{count}개"
+msgstr "%{total} 중 %{count}"
 
-#: lib/tuist_web/live/snapshots_live.ex:155
+#: lib/tuist_web/live/snapshots_live.ex:156
 #, elixir-autogen, elixir-format
 msgid "Snapshot runs"
 msgstr "스냅샷 실행"
 
-#: lib/tuist_web/live/snapshots_live.ex:165
+#: lib/tuist_web/live/snapshots_live.ex:166
 #, elixir-autogen, elixir-format
 msgid "Snapshot uploads from CI and local runs in the period. Each set, shard and rerun counts, so a sharded pull request counts once per shard."
-msgstr "해당 기간 동안 CI 및 로컬 실행에서 업로드된 스냅샷입니다. 각 세트, 샤드, 재실행이 모두 카운트되므로 샤딩된 풀 리퀘스트는 샤드당 한 번씩 카운트됩니다."
+msgstr "해당 기간 동안 CI 및 로컬 실행에서 업로드된 스냅샷입니다. 각 세트, 샤드, 재실행이 개별적으로 계산되므로 샤딩된 풀 리퀘스트는 샤드당 한 번씩 계산됩니다."
 
-#: lib/tuist_web/live/snapshots_live.ex:156
+#: lib/tuist_web/live/snapshots_live.ex:157
 #, elixir-autogen, elixir-format
 msgid "Visual changes"
-msgstr "시각적 변경 사항"
+msgstr "시각적 변경"
 
-#: lib/tuist_web/live/snapshots_live.ex:172
+#: lib/tuist_web/live/snapshots_live.ex:173
 #, elixir-autogen, elixir-format
 msgid "Commits in which at least one snapshot looked different from its baseline or was removed. It counts commits rather than runs because a commit pools its shards and reruns: one shard alone sees the images other shards rendered as removed. New snapshots alone don't count."
-msgstr "적어도 하나의 스냅샷이 기준 이미지와 다르거나 제거된 커밋입니다. 커밋은 샤드를 모으고 재실행하므로 실행 횟수가 아닌 커밋 수를 계산합니다. 단일 샤드만 다른 샤드가 렌더링한 이미지를 제거된 것으로 인식할 수 있습니다. 새 스냅샷만 있는 경우는 포함되지 않습니다."
+msgstr "하나 이상의 스냅샷이 기준선과 다르거나 제거된 커밋입니다. 커밋은 샤드와 재실행을 통합하므로 실행 횟수가 아닌 커밋 수를 계산합니다. 단일 샤드만 다른 샤드가 렌더링한 이미지를 제거된 것으로 인식할 수 있습니다. 새 스냅샷만으로는 포함되지 않습니다."
 
-#: lib/tuist_web/live/snapshot_build_live.ex:339
-#: lib/tuist_web/live/snapshots_live.html.heex:210
+#: lib/tuist_web/live/snapshot_build_live.ex:339 lib/tuist_web/live/snapshots_live.html.heex:201
 #, elixir-autogen, elixir-format
 msgid "Search snapshots..."
 msgstr "스냅샷 검색..."
 
-#: lib/tuist_web/live/snapshots_live.html.heex:236
+#: lib/tuist_web/live/snapshots_live.html.heex:225
 #, elixir-autogen, elixir-format
 msgid "Group:"
 msgstr "그룹:"
 
-#: lib/tuist_web/live/snapshot_history_live.ex:124
+#: lib/tuist_web/live/snapshot_history_live.ex:125
 #, elixir-autogen, elixir-format
 msgid "Timeline"
 msgstr "타임라인"
 
-#: lib/tuist_web/live/snapshot_history_live.ex:188
+#: lib/tuist_web/live/snapshot_history_live.ex:189
 #, elixir-autogen, elixir-format
 msgid "Show older versions"
 msgstr "이전 버전 표시"
 
-#: lib/tuist_web/live/snapshots_live.html.heex:241
+#: lib/tuist_web/live/snapshots_live.html.heex:230
 #, elixir-autogen, elixir-format
 msgid "Search groups..."
 msgstr "그룹 검색..."
@@ -453,24 +405,19 @@ msgstr "이미지 상태"
 #: lib/tuist_web/live/snapshot_build_live.ex:410
 #, elixir-autogen, elixir-format
 msgid "No images in this category match the search."
-msgstr "이 카테고리의 이미지가 검색어와 일치하지 않습니다."
+msgstr "이 카테고리에 검색과 일치하는 이미지가 없습니다."
 
-#: lib/tuist_web/live/snapshot_build_live.ex:371
-#: lib/tuist_web/live/snapshot_build_live.ex:373
-#: lib/tuist_web/live/snapshot_build_live.ex:420
-#: lib/tuist_web/live/snapshot_build_live.ex:589
+#: lib/tuist_web/live/snapshot_build_live.ex:371 lib/tuist_web/live/snapshot_build_live.ex:373 lib/tuist_web/live/snapshot_build_live.ex:420 lib/tuist_web/live/snapshot_build_live.ex:589
 #, elixir-autogen, elixir-format
 msgid "Ungrouped"
-msgstr "그룹화되지 않음"
+msgstr "그룹 없음"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:570
-#: lib/tuist_web/live/snapshot_build_live.ex:571
+#: lib/tuist_web/live/snapshot_build_live.ex:570 lib/tuist_web/live/snapshot_build_live.ex:571
 #, elixir-autogen, elixir-format
 msgid "Close full screen"
 msgstr "전체 화면 닫기"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:560
-#: lib/tuist_web/live/snapshot_build_live.ex:561
+#: lib/tuist_web/live/snapshot_build_live.ex:560 lib/tuist_web/live/snapshot_build_live.ex:561
 #, elixir-autogen, elixir-format
 msgid "Next image"
 msgstr "다음 이미지"
@@ -485,18 +432,17 @@ msgstr "%{name} 전체 화면으로 열기"
 msgid "Open full screen"
 msgstr "전체 화면으로 열기"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:549
-#: lib/tuist_web/live/snapshot_build_live.ex:550
+#: lib/tuist_web/live/snapshot_build_live.ex:549 lib/tuist_web/live/snapshot_build_live.ex:550
 #, elixir-autogen, elixir-format
 msgid "Previous image"
 msgstr "이전 이미지"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:766
+#: lib/tuist_web/live/snapshot_build_live.ex:783
 #, elixir-autogen, elixir-format
 msgid "Not reviewed"
 msgstr "검토되지 않음"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:765
+#: lib/tuist_web/live/snapshot_build_live.ex:782
 #, elixir-autogen, elixir-format
 msgid "Review"
 msgstr "검토"
@@ -509,29 +455,55 @@ msgstr "업로드됨"
 #: lib/tuist_web/live/snapshots_live.html.heex:7
 #, elixir-autogen, elixir-format
 msgid "Enable snapshots in the Tuist Gradle plugin, then run your tests in CI on %{branch} to set the baselines pull requests are compared with."
-msgstr "Tuist Gradle 플러그인에서 스냅샷을 활성화한 후, %{branch} 브랜치에서 CI로 테스트를 실행하여 PR 비교 기준이 되는 베이스라인을 설정하세요."
+msgstr "Tuist Gradle 플러그인에서 스냅샷을 활성화한 다음, %{branch}에서 CI로 테스트를 실행하여 풀 리퀘스트 비교에 사용될 베이스라인을 설정하세요."
 
 #: lib/tuist_web/live/snapshots_live.html.heex:41
 #, elixir-autogen, elixir-format
 msgid "Generated project? Run"
-msgstr "생성된 프로젝트인가요? 실행"
+msgstr "생성된 프로젝트인가요? 실행:"
 
 #: lib/tuist_web/live/snapshots_live.html.heex:45
 #, elixir-autogen, elixir-format
 msgid "Recording images another way? Upload them with"
-msgstr "다른 방식으로 이미지를 기록 중인가요? 다음으로 업로드하세요:"
+msgstr "다른 방식으로 이미지를 기록하나요? 다음으로 업로드:"
 
 #: lib/tuist_web/live/snapshots_live.html.heex:13
 #, elixir-autogen, elixir-format
 msgid "Turn your SwiftUI previews into snapshot tests with the tuist/snapshots library, then run your tests in CI on %{branch} to set the baselines pull requests are compared with."
-msgstr "tuist/snapshots 라이브러리를 사용해 SwiftUI 프리뷰를 스냅샷 테스트로 전환한 후, %{branch} 브랜치에서 CI로 테스트를 실행하여 PR 비교 기준이 되는 베이스라인을 설정하세요."
+msgstr "tuist/snapshots 라이브러리로 SwiftUI 프리뷰를 스냅샷 테스트로 전환한 다음, %{branch}에서 CI로 테스트를 실행하여 풀 리퀘스트 비교에 사용될 베이스라인을 설정하세요."
 
 #: lib/tuist_web/live/snapshots_live.html.heex:36
 #, elixir-autogen, elixir-format
 msgid "Turn them on in your build first:"
 msgstr "먼저 빌드에서 이를 활성화하세요:"
 
-#: lib/tuist_web/live/snapshots_live.ex:217
+#: lib/tuist_web/live/snapshots_live.ex:218
 #, elixir-autogen, elixir-format
 msgid "More sets or shards may still upload: CI hasn't signalled the commit complete, with `tuist coverage complete` or `./gradlew tuistCoverageComplete`."
-msgstr "CI가 `tuist coverage complete` 또는 `./gradlew tuistCoverageComplete`로 커밋 완료를 신호하지 않아 추가 세트나 샤드가 아직 업로드 중일 수 있습니다."
+msgstr "추가 세트나 샤드가 아직 업로드 중일 수 있습니다. CI가 `tuist coverage complete` 또는 `./gradlew tuistCoverageComplete`로 커밋 완료 신호를 보내지 않았습니다."
+
+#: lib/tuist_web/live/snapshot_commit_live.ex:120
+#, elixir-autogen, elixir-format
+msgid "%{count} screen changed in this commit"
+msgid_plural "%{count} screens changed in this commit"
+msgstr[0] "이 커밋에서 화면 %{count}개가 변경되었습니다"
+
+#: lib/tuist_web/live/snapshot_commit_live.ex:202
+#, elixir-autogen, elixir-format
+msgid "Amp thread"
+msgstr "Amp 스레드"
+
+#: lib/tuist_web/live/snapshot_commit_live.ex:175
+#, elixir-autogen, elixir-format
+msgid "Changes"
+msgstr "변경 사항"
+
+#: lib/tuist_web/live/snapshot_commit_live.ex:112
+#, elixir-autogen, elixir-format
+msgid "First snapshots"
+msgstr "첫 번째 스냅샷"
+
+#: lib/tuist_web/live/snapshot_commit_live.ex:117
+#, elixir-autogen, elixir-format
+msgid "No screens changed in this commit"
+msgstr "이 커밋에서 변경된 스크린이 없습니다"

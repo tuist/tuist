@@ -37,6 +37,7 @@ defmodule Tuist.Runners.Profile do
 
   alias Tuist.Accounts.Account
   alias Tuist.Environment
+  alias Tuist.Images.Image
 
   @name_format ~r/^[a-z][a-z0-9-]{0,31}$/
 
@@ -66,9 +67,10 @@ defmodule Tuist.Runners.Profile do
     # one, which run on Tahoe (`macos-26`).
     field :os_version, :string
     field :protected, :boolean, default: false
-    # Every branch of the repository saves. Forks and pull_request_target never
-    # have a writer branch, so they never do. When false, only the default
-    # branch, if enabled, and the branches below save.
+    # Every branch of the repository saves, a merge queue's included. Forks, also
+    # in a merge queue, and pull_request_target never have a writer branch, so
+    # they never do. When false, only the default branch, if enabled, and the
+    # branches below save.
     field :cache_writer_all_branches, :boolean, default: true
     field :cache_writer_default_branch, :boolean, default: true
     # Branches that save besides the default branch. nil when there are none.
@@ -77,6 +79,10 @@ defmodule Tuist.Runners.Profile do
     field :docker_cache, :boolean, default: true
 
     belongs_to :account, Account
+    # A Linux profile's jobs run this account image (`Tuist.Images`) instead
+    # of the OS release's Tuist runner image, on a pool of its own
+    # (`Catalog.pool_name/1`). NULL runs `os_version`.
+    belongs_to :account_image, Image, type: UUIDv7
 
     timestamps(type: :utc_datetime)
   end
@@ -124,7 +130,8 @@ defmodule Tuist.Runners.Profile do
         :cache_writer_default_branch,
         :cache_writer_branches,
         :cached_checkouts,
-        :docker_cache
+        :docker_cache,
+        :account_image_id
       ])
       |> validate_required([
         :account_id,
@@ -145,6 +152,7 @@ defmodule Tuist.Runners.Profile do
         message: "a profile with this name already exists in this account"
       )
       |> foreign_key_constraint(:account_id)
+      |> foreign_key_constraint(:account_image_id)
       |> validate_cache_writer_branches()
 
     case get_field(changeset, :platform) do
@@ -157,6 +165,10 @@ defmodule Tuist.Runners.Profile do
 
       :macos ->
         changeset
+        |> validate_change(:account_image_id, fn
+          :account_image_id, nil -> []
+          :account_image_id, _ -> [account_image_id: "is only available for Linux profiles"]
+        end)
         |> validate_required([:xcode_version])
         |> validate_shape(shapes)
         |> validate_xcode_version(xcode_versions)
@@ -221,17 +233,35 @@ defmodule Tuist.Runners.Profile do
   def valid_cache_writer_branch?(_branch), do: false
 
   @doc """
+  Whether the profile's policy lets a job save under its writer `branch`, nil
+  for a job that only reads.
+  """
+  def cache_writer?(%__MODULE__{} = profile, branch) do
+    (profile.cache_writer_all_branches and is_binary(branch)) or
+      cache_writer_branch?(profile.cache_writer_branches, branch)
+  end
+
+  @doc """
   Whether `branch` matches one of the cache writer patterns. `*` matches any
-  sequence of characters, including `/`.
+  sequence of characters, including `/`. A merge queue's branch only matches a
+  pattern that names the queue, such as `gh-readonly-queue/*`: its changes have
+  not merged and may never, so a broader pattern such as `*` does not cover it.
   """
   def cache_writer_branch?(patterns, branch) when is_list(patterns) and is_binary(branch) do
     Enum.any?(patterns, fn pattern ->
       source = pattern |> String.split("*") |> Enum.map_join(".*", &Regex.escape/1)
-      Regex.match?(Regex.compile!("\\A" <> source <> "\\z"), branch)
+
+      Regex.match?(Regex.compile!("\\A" <> source <> "\\z"), branch) and
+        (String.starts_with?(pattern, "gh-readonly-queue") or not merge_queue_branch?(branch))
     end)
   end
 
   def cache_writer_branch?(_patterns, _branch), do: false
+
+  @doc """
+  Whether `branch` is one GitHub creates for a merge queue entry.
+  """
+  def merge_queue_branch?(branch), do: is_binary(branch) and String.starts_with?(branch, "gh-readonly-queue/")
 
   defp validate_shape(changeset, catalog) do
     vcpus = get_field(changeset, :vcpus)

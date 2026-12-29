@@ -9,7 +9,7 @@ these schemas persist volume identities and per-job uses.
   from any node: hosts prefetch a custom HEAD (`prefetch_heads/4`, listed by
   `VolumePrefetch`) under the use that published it.
 - `Volume.paths` is what the host reported when publishing the saved head (nil
-  when unknown, as from an older agent); `sandbox_cache/2` ranks volumes by it
+  when unknown, as from an older agent); `sandbox_caches/2` ranks volumes by it
   the way the sandbox guest binds them, so keep the two in step.
 - `prefetch_heads/4` lists, for a macOS host of a class or a Linux host of a
   fleet (Linux job shapes share its nodes), first up to 32
@@ -23,7 +23,9 @@ these schemas persist volume identities and per-job uses.
   only from lineages their listing leaves out, which they also evict first. Each
   host gets only the repositories `VolumePlacement` places on it: every volume of
   an account's repository goes to the same hosts, half again as many as the
-  repository's jobs ran on at once over the week (rounded up) and at least two,
+  repository's jobs ran on at once over the week (rounded up; a job spans from
+  its first use to the later of its last use's end and the job's completion, so
+  a cold checkout ended at once still counts) and at least two,
   since holders also run other repositories' jobs; an account with no job on the
   fleet for four days gets only the two, so its copies elsewhere give way. Picked by rendezvous
   hashing weighted by advertised cache capacity, and the caps apply per host.
@@ -44,31 +46,44 @@ these schemas persist volume identities and per-job uses.
   names the volumes "Xcode cache" and "Module cache". There is no built-in
   per-account cache volume: HEADs, orphans and `runner-volume-masters` objects
   belong to custom volumes only.
-- `recent_job_volumes/3` predicts a queued job's custom volumes for dispatch
+- `recent_job_volume_ids/3` predicts a queued job's custom volumes for dispatch
   affinity and for the macOS Pod placement preferences in the scaling signals:
   the volumes jobs of the same repository, workflow name and job name attached
-  since a cutoff, each with the cache disk room a host reserves for it (what it
+  since a cutoff, and `[]` for a job of the repository that completed in that
+  time without attaching any; dispatch predicts a job with neither (a new or
+  renamed workflow or job) to attach every volume of the repository.
+  `volume_predictions/1` gives each live volume its saved head's generation and
+  the cache disk room a host reserves for it (what it
   is expected to write, as runner-cache's `Identity.ExpectedBytes` computes it
   from the capacity and the saved head's size, or the checkout growth
   reservation; keep the two in step). It starts from the account's
-  volumes so the uses `(volume_id, inserted_at)` index applies;
-  `VolumeAffinities` caches it per account and repository.
+  volumes so the uses `(volume_id, inserted_at)` index applies.
+  `VolumeAffinities` caches both per account and repository: the history,
+  which joins a week of uses to their jobs, for 15 minutes, and the volumes'
+  heads, which steering compares with what nodes hold, for one minute.
   `allocated_reserved_bytes/2` is the same room for the volumes running jobs
   already allocated, which `VolumeAffinities` subtracts from a host's advertised
   capacity so affinity never prefers a host that cannot fit a job's volumes.
 - A report's `mounted_generation` records the older saved generation a host
   mounted when the use's base was not local; only values below the base are kept.
-  Such uses may still publish (last publication wins). `older_copy?/1` drives the
-  "Older copy" dashboard badge and the API status description.
-- A cold report's `cold_reason` records why the host had no copy of a warm use's
-  volume (runner-cache's `Cold*` reasons: `downloading`, `not_on_host`,
-  `evicted_<eviction reason>`). Only a known reason on a `warm: false` report of
-  a use with a base is kept, and the first one stays. `cold_reason_description/1`
-  adds it to the API status description.
+  On custom volumes, completion discards such uses so a newer head is never
+  replaced by content built on an older copy. Docker and checkout uses are
+  exempt: Docker merges with the head and a checkout publishes the host's
+  master. `older_copy?/1` also drives the "Older copy" dashboard badge and the
+  API status description.
+- A cold report's `cold_reason` records why the use started empty: a use
+  without a base gets `no_saved_copy`, whatever the host says; otherwise the
+  host's reason (runner-cache's `Cold*` reasons: `downloading`, `not_on_host`,
+  `evicted_<eviction reason>`), kept only when known. A `deleted` report of a
+  use that never attached (a checkout the host could not give) keeps only an
+  explicit reason (`not_on_host`, `no_saved_copy` or `refused`) and leaves
+  `warm` unknown, since hosts end uses they served the same way. The first
+  reason stays. `cold_reason_description/1` adds it to the API status
+  description.
 - Increment generation under the volume row lock on deletion.
   Publication takes the same lock, so old clones cannot resurrect cleared data.
 - The live executed-job binding and `Identity` provider adapter determine scope
-  and trust for GitHub, Buildkite and GitLab. Never authorize from job variables.
+  and trust for GitHub, Buildkite, GitLab and Bitrise. Never authorize from job variables.
   Provider/instance/immutable scope join account/key/platform/architecture/UID in identity.
   PRs can read private clones; publication requires a successful eligible job
   and local fencing. Preserve legacy GitHub volume UUIDs when changing identity.
@@ -110,11 +125,20 @@ these schemas persist volume identities and per-job uses.
   A token that binds also stores its claims on the session
   (`execution_identity`, tied to the job it named), which `Identity.resolve/1`
   reads only while the account has the flag. It takes a
-  push, schedule or workflow_dispatch job's identity from them without reading
+  push, schedule, workflow_dispatch or merge_group job's identity from them without reading
   the run; only the default branch comes from GitHub's repository (cached for
   five minutes), or from the volumes' recorded `default_branch` when GitHub cannot
   answer. Only a `refs/heads/` ref saves as the default branch; a tag of the same
-  name never does. A pull request job still reads the run to tell a fork apart, and when
+  name never does. A merge_group job reports the repository as its own head even for
+  a fork's pull request, so `Identity.resolve/1` keeps the writer branch of a
+  `gh-readonly-queue/` ref only when the job's profile lets it save and after
+  reading, from GitHub, that every pull request
+  between the base branch and the ref comes from the repository (cached per ref for
+  an hour). Anything it cannot read, and any other provider's queue build, never saves.
+  `same_repository` stays true for such a job, so it is not enough to trust the
+  job's code: `cache_grant/1` and dispatch also call `Identity.verify_merge_queue/1`
+  before minting the cache-signing grant, whatever the job's profile or event, and
+  log each refusal with its run and reason. A pull request job still reads the run to tell a fork apart, and when
   GitHub cannot answer it attaches read-only (`same_repository` false, no writer
   branch), so its custom volumes and checkout still read and its Docker volume
   stays unavailable. A checkout needs a known default branch.
@@ -140,7 +164,8 @@ these schemas persist volume identities and per-job uses.
 - Allocation picks each use's capacity (`runner_cache_volume_uses.volume_bytes`).
   The host sends `requested_volume_bytes` (whole GB, 1 to 100; anything else is no
   request) and `max_volume_bytes` (absent: 32 GB). Each key has a default capacity
-  (`default_volume_bytes/1`): 30 GB for `tuist-xcode`, 20 GB for every other key.
+  (`default_volume_bytes/1`): 30 GB for `tuist-xcode` and keyed
+  `tuist-xcode-<key>` Xcode caches, 20 GB for every other key.
   With a saved head the capacity is the larger of the lineage capacity (the head
   use's `volume_bytes`, else the key default) and the request; without one it is
   the request or the key default. A capacity above the host maximum rolls back and
@@ -220,7 +245,7 @@ these schemas persist volume identities and per-job uses.
 - Allocation resolves execution binding and platform in one session query. Apply
   the platform rollout flag to that same result, including pending (425) sessions.
 
-- The writer policy is the job's runner profile, resolved from `requested_dispatch_label` (`runs-on`, the Buildkite queue or the GitLab tag), for every provider. A missing profile or a legacy pool label applies a new `%Profile{}`'s policy. On a profile, `cache_writer_all_branches` (default true) lets every job with a writer branch save (plus legacy `writer_default_branch` uses). When false, `cache_writer_default_branch` (default true) lets `trusted` jobs save, and `cache_writer_branches` (NULL when empty, served as []) adds branches: same-repository push/schedule/dispatch runs and verified PR heads match exact names or `*` patterns (`Profile.cache_writer_branch?/2`); push/dispatch head_branch may be a tag. Buildkite writer branches are webhook/schedule builds without a tag whose pull request repository, if any, is the pipeline's (`Buildkite.same_repository?/2`), captured with the identity; GitLab writer branches are push/schedule/web branch pipelines of the project (`Identity.gitlab_writer_branch/1`), plus merge request pipelines (`refs/merge-requests/N/{head,merge,train}`, source `merge_request_event`) whose merge request, read with the connection's optional `api_token`, has the project as both target and source; they write under the source branch. Without a token or on a failed lookup they stay read-only. Forks and pull_request_target never qualify. Lock the profile FOR SHARE before the volume at allocation and record `writer_profile_id`, `writer_branch` and `writer_default_branch`. Profile updates and deletes re-evaluate pending grants against the new policy (deletion falls back to a new profile's policy) and revoke under the volume locks in the profile row's transaction. Commit false always disables publication. Volumes record GitHub's `default_branch`. `runner_cache_volumes.writer_branches` is no longer read.
+- The writer policy is the job's runner profile, resolved from `requested_dispatch_label` (`runs-on`, the Buildkite queue or the GitLab tag), for every provider. A missing profile or a legacy pool label applies a new `%Profile{}`'s policy. On a profile, `cache_writer_all_branches` (default true) lets every job with a writer branch save (plus legacy `writer_default_branch` uses). When false, `cache_writer_default_branch` (default true) lets `trusted` jobs save, and `cache_writer_branches` (NULL when empty, served as []) adds branches: same-repository push/schedule/dispatch runs, merge_group runs without fork pull requests (under their `gh-readonly-queue/<base>/...` ref, never `trusted`; only a pattern that itself starts with `gh-readonly-queue` matches, `*` alone doesn't) and verified PR heads match exact names or `*` patterns (`Profile.cache_writer_branch?/2`); push/dispatch head_branch may be a tag. Buildkite writer branches are webhook/schedule builds without a tag whose pull request repository, if any, is the pipeline's (`Buildkite.same_repository?/2`), captured with the identity; GitLab writer branches are push/schedule/web branch pipelines of the project (`Identity.gitlab_writer_branch/1`), plus merge request pipelines (`refs/merge-requests/N/{head,merge,train}`, source `merge_request_event`) whose merge request, read with the connection's optional `api_token`, has the project as both target and source, and for a train, every merge request ahead of it too; they write under the source branch. Without a token or on a failed lookup they stay read-only. Forks and pull_request_target never qualify. Lock the profile FOR SHARE before the volume at allocation and record `writer_profile_id`, `writer_branch` and `writer_default_branch`. Profile updates and deletes re-evaluate pending grants against the new policy (deletion falls back to a new profile's policy) and revoke under the volume locks in the profile row's transaction. Commit false always disables publication. Volumes record GitHub's `default_branch`. `runner_cache_volumes.writer_branches` is no longer read.
 
 - There is no per-job save intent. Allocation ignores the `commit` field older agents still send; their explicit modes target the removed `authorize-commit` route and fail as unsupported before allocating. `runner_cache_volume_uses.commit_mode` is no longer read.
 
@@ -255,6 +280,16 @@ these schemas persist volume identities and per-job uses.
   the volume identity carries the session's platform, architecture and UID, so a
   repository has separate macOS and Linux checkout volumes, published and
   restored through the same `image/3` clauses.
+- API jobs (`provider: "api"`, not remote builds) get a checkout too, through
+  `Identity.resolve_checkout/1`, never `resolve/1`, so their identity reaches no
+  custom, Docker or BuildKit volume. It is scoped to the job's normalized
+  `repository_url` (provider `api`, instance its host, scope its SHA-256) and the
+  volume stores that URL as `clone_url`, which allocation and `prefetch_heads`
+  hand hosts. The caller's word decides trust: `trusted` only when `ref` is
+  `refs/heads/<default_branch>` as the job names it; a job without one reads the
+  volume's recorded default branch and never starts or moves the master. The job's
+  `cached_checkout` (default true) and its profile's `cached_checkouts` must both
+  allow it.
 
 - `docker` is a reserved key: `allocate/1` refuses it, and only
   `allocate_docker/1` (host agent, `/runners/cache-volumes/docker`) allocates it,
@@ -269,14 +304,33 @@ these schemas persist volume identities and per-job uses.
   (`/runners/cache-volumes/docker-seen`) inserts the row, with no use, when a job
   without a data root reports that it used Docker, and it binds through the open
   runner session whatever the job's status, since the report comes after the job.
-  Until then `allocate_docker/1` answers `{:error, :unseen}` (404). Publication
-  follows the profile's writer policy like any custom volume. A report for a
+  Until then `allocate_docker/1` answers `{:error, :unseen}` (404). Only `trusted`
+  (default-branch) jobs publish it, and only when their profile's writer policy
+  saves the default branch; every other job reads it. Never widen this to writer
+  branches: the job is root over the dockerd that writes the data root (it can
+  bind-mount `/var/lib/docker` into a container), so a job that publishes can
+  rewrite an image's layers under unchanged IDs and digests. A report for a
   `docker` use may carry `docker` (`images`, `build_cache_bytes`): the guest-written
   inventory is validated and stored on the use as `docker_images`, describes the
   volume page's Images tab on the dashboard (`Tuist.Runners.DockerCache`) and
   decides nothing. `reserved_bytes` for `docker` is the saved head plus 20 GB,
   runner-cache's `DockerGrowthBytes`. Docker and checkout storage is not billed:
   `Tuist.Runners.CacheVolumeBilling` leaves out `unbilled_keys/0`, every reserved key.
+- `buildkit` is a reserved key: only `allocate_image_build/1` (host agent,
+  `/runners/cache-volumes/image-build`) allocates it, for a Pod of a Dockerfile
+  build of `Tuist.Images.Builds` (`source-<build_id>-<suffix>`) while that image
+  is `building` with no source yet, on an account with `account_images`. One
+  volume per account (provider `tuist`, instance `account-images`, scope the
+  account ID, UID 0), which the build's VM mounts as root BuildKit's state
+  (runner-cache `MountGuest`). Every build may publish it, with no profile
+  policy: a build has no forks or branches, and every one comes from a member or
+  an account token, so poisoning it reaches only that account's own builds.
+  Publication waits for the build's outcome instead of a `JobCompletion`
+  (`build_outcome/2`): it succeeded once the image row with that build ID has a
+  `source` (the build pushed), whatever the conversion after it does; a failed,
+  deleted or retried build (no row with that build ID) discards the use. It is
+  never prefetched and never offered to sandboxes; it is unbilled like the other
+  reserved keys.
 - `image/3` with the `rebase` operation (Docker volumes only) moves a successful
   job's use that may still publish onto the lineage's current HEAD, named by
   `generation` and its `content_digest`, once its host reports the guest merged

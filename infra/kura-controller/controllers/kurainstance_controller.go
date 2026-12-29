@@ -106,6 +106,8 @@ const (
 	minPrimaryPodAge = 10 * time.Minute
 
 	sharedSecretsName                           = "kura-shared-secrets"
+	overridesConfigMapName                      = "kura-overrides"
+	overridesHashAnnotation                     = "kura.tuist.dev/overrides-hash"
 	otlpTracesEndpointEnvVar                    = "KURA_OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"
 	environmentEnvVar                           = "KURA_OTEL_DEPLOYMENT_ENVIRONMENT"
 	snapshotCacheMaxBytesEnvVar                 = "KURA_SNAPSHOT_CACHE_MAX_BYTES"
@@ -154,6 +156,12 @@ type KuraInstanceReconciler struct {
 	// reconciles; see reconcileEgressClassID.
 	egressClassMu sync.Mutex
 
+	// SecretRestartBudget caps how many instances a kura-shared-secrets change
+	// may restart at once; see paceSecretRestart. Zero paces nothing.
+	SecretRestartBudget int
+	restartBudgetMu     sync.Mutex
+	restartAdmitted     map[string]restartAdmission
+
 	// GRPCClusterIssuer, when non-empty, is the ClusterIssuer backing the
 	// per-instance public-host Certificate. It only applies to instances the
 	// shared wildcard in PublicTLSSecretName does not cover. The name is
@@ -169,6 +177,13 @@ type KuraInstanceReconciler struct {
 	OTLPTracesEndpoint string
 	Environment        string
 	PrivateReplication bool
+	// EgressAwarePrimary ends a primary handoff rollout on the pod whose box
+	// has the most egress headroom (primary_placement.go).
+	EgressAwarePrimary bool
+	// ManagedCredentials gives each pod a tenant-bound control-plane
+	// credential and no reference to kura-shared-secrets (managed_credential.go).
+	// Off until every server replica, rollback targets included, verifies them.
+	ManagedCredentials bool
 	// EgressTreeNodePools are the node pools infra/egress-tree-agent shapes.
 	// Pods scheduled there drop the Cilium egress-bandwidth annotation; see
 	// configurePodEgressBandwidth.
@@ -190,9 +205,16 @@ type KuraInstanceReconciler struct {
 	ConnectivityDiagnosticsInstances []string
 	ConnectivityDiagnosticsExpiresAt time.Time
 	ConnectivityDiagnosticsPrepare   bool
-	gatewayCacheMu                   sync.Mutex
-	gatewayCache                     map[string]gatewaySnapshot
-	clientDNSCache                   map[string]clientDNSObservation
+	// PeerDialPolicy is the KURA_PEER_DIAL_POLICY ("", audit or enforce)
+	// managed pods adopt on their next image change (TUIST-X8-06).
+	PeerDialPolicy string
+	// ServerCAConfigMap names the ConfigMap (key ca.crt) with the server's
+	// internal CA. Instances whose control-plane URL is https in the cluster
+	// mount it; empty leaves every instance on its system roots.
+	ServerCAConfigMap string
+	gatewayCacheMu    sync.Mutex
+	gatewayCache      map[string]gatewaySnapshot
+	clientDNSCache    map[string]clientDNSObservation
 
 	// podSamples holds the last-known /status/rollout report per pod, keyed
 	// by instance. It exists for the rollout-health aggregate: a pod that
@@ -268,18 +290,21 @@ func (tlsPeerPathProber) Probe(ctx context.Context, address string, serverName s
 }
 
 type runtimeStatus struct {
-	ConnectionIncarnation      string `json:"connection_incarnation"`
-	invalidObservation         bool
-	Ready                      bool   `json:"ready"`
-	State                      string `json:"state"`
-	RingMembers                int    `json:"ring_members"`
-	RingFingerprint            string `json:"ring_fingerprint"`
-	WriterLockOwned            bool   `json:"writer_lock_owned"`
-	Generation                 uint64 `json:"generation"`
-	BackfillingPeers           int64  `json:"backfill_backfilling_peers"`
-	MemoryPressureState        int64  `json:"memory_pressure_state"`
-	FDTimeoutCount             uint64 `json:"fd_timeout_count"`
-	PeerConnectionFailureCount uint64 `json:"peer_connection_failure_count"`
+	ConnectionIncarnation string `json:"connection_incarnation"`
+	// DemotedConnectionRetirement reports a release that serves
+	// /_internal/connections/retire-demoted.
+	DemotedConnectionRetirement bool `json:"demoted_connection_retirement"`
+	invalidObservation          bool
+	Ready                       bool   `json:"ready"`
+	State                       string `json:"state"`
+	RingMembers                 int    `json:"ring_members"`
+	RingFingerprint             string `json:"ring_fingerprint"`
+	WriterLockOwned             bool   `json:"writer_lock_owned"`
+	Generation                  uint64 `json:"generation"`
+	BackfillingPeers            int64  `json:"backfill_backfilling_peers"`
+	MemoryPressureState         int64  `json:"memory_pressure_state"`
+	FDTimeoutCount              uint64 `json:"fd_timeout_count"`
+	PeerConnectionFailureCount  uint64 `json:"peer_connection_failure_count"`
 	// BackfillInitialCycle reports whether a pod's initial peer catch-up has
 	// settled. Primary selection deliberately does NOT consume it (see
 	// primaryPodHealth): a rolling deploy has to promote a caught-up standby
@@ -601,9 +626,13 @@ func (r *KuraInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	if err := r.reconcileGRPCIngress(ctx, instance, pods, r.retainedRuntimeStatuses(instance, pods), primaryPod); err != nil {
 		return ctrl.Result{}, err
 	}
+	if err := r.markDemotedPrimary(ctx, instance, pods, primaryPod); err != nil {
+		return ctrl.Result{}, err
+	}
 	if err := r.reconcileService(ctx, instance, primaryPod); err != nil {
 		return ctrl.Result{}, err
 	}
+	demotionPending := r.retireDemotedPrimaryConnections(ctx, instance, pods, primaryPod, samples)
 	if err := r.reconcileGRPCService(ctx, instance, primaryPod); err != nil {
 		return ctrl.Result{}, err
 	}
@@ -762,8 +791,8 @@ func (r *KuraInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	instance.Status.ObservedImage = rollout.observedImage
 	instance.Status.ReadyReplicas = rollout.readyReplicas
 	instance.Status.Message = rollout.message
-	instance.Status.ImageHold = ""
-	if rollout.phase == "Pending" && instance.Spec.ReplicaSpreadTopologyKey != "" {
+	instance.Status.ImageHold = rollout.imageHold
+	if rollout.phase == "Pending" && rollout.imageHold == "" && instance.Spec.ReplicaSpreadTopologyKey != "" {
 		nodes := &corev1.NodeList{}
 		if err := r.List(ctx, nodes); err != nil {
 			return ctrl.Result{}, err
@@ -793,8 +822,9 @@ func (r *KuraInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Request
 
 	logger.Info("reconciled Kura instance", append([]any{"phase", rollout.phase, "readyReplicas", rollout.readyReplicas}, timings.logValues()...)...)
 	// A held rollout advances on runtime catch-up and endpoint changes, which
-	// raise no pod event, so it is polled rather than left to the resync.
-	if handoffRollout {
+	// raise no pod event, so it is polled rather than left to the resync. A
+	// demoted primary's retirement waits on the same endpoint change.
+	if handoffRollout || demotionPending {
 		return ctrl.Result{RequeueAfter: 3 * time.Second}, nil
 	}
 	return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
@@ -2414,6 +2444,7 @@ func (r *KuraInstanceReconciler) selectPrimaryPod(
 	// A held rollout replaces the routed primary last, and only after both
 	// roles have moved to an updated, caught-up replica.
 	sts := &appsv1.StatefulSet{}
+	var placement map[string]bool
 	switch err := r.Get(ctx, types.NamespacedName{Name: instance.Name, Namespace: instance.Namespace}, sts); {
 	case err == nil:
 		for name := range primaryHandoffDemotions(sts, pods) {
@@ -2422,10 +2453,14 @@ func (r *KuraInstanceReconciler) selectPrimaryPod(
 			}
 			evacuating[name] = true
 		}
+		placement = primaryPlacementDemotions(sts, pods)
 	case !apierrors.IsNotFound(err):
 		return "", nil, err
 	}
 	demoteEvacuatingPods(pods, health, caughtUp, evacuating)
+	// An egress placement moves only the primary, under the same caught-up
+	// gate, and never onto a pod evacuation just stepped off.
+	demoteEvacuatingPods(pods, health, caughtUp, placement)
 	return choosePrimaryPod(current, instance.Name, pods, health), evacuating, nil
 }
 
@@ -2825,7 +2860,8 @@ func (r *KuraInstanceReconciler) publishPeerRoles(
 // published as ReplicaMoveHeld and the rollout gate leaves the server out of
 // convergence instead of pausing the fleet at the wave deadline. The hold is
 // set only while no other hold applies, and cleared once the move proceeds or
-// the image is observed.
+// the image is observed. An operator's pause stops the resize here too, so
+// OperatorHold is published and withdrawn on this path as on a full pass.
 func (r *KuraInstanceReconciler) publishResizeStatus(
 	ctx context.Context,
 	instance *kurav1alpha1.KuraInstance,
@@ -2837,9 +2873,21 @@ func (r *KuraInstanceReconciler) publishResizeStatus(
 	reason, stalled := r.stalledMoves[key]
 	r.heldRebuildsMu.Unlock()
 
+	sts := &appsv1.StatefulSet{}
+	if err := r.Get(ctx, key, sts); err != nil && !apierrors.IsNotFound(err) {
+		return err
+	}
+
 	hold, message := instance.Status.ImageHold, instance.Status.Message
-	waiting := stalled && instance.Status.ObservedImage != instance.Spec.Image
+	if hold == imageHoldOperator {
+		hold = ""
+	}
+	imagePending := instance.Status.ObservedImage != instance.Spec.Image
+	waiting := stalled && imagePending
 	switch {
+	case imagePending && operatorImageHeld(sts):
+		hold = imageHoldOperator
+		message = fmt.Sprintf("Requested image %s waits on an operator's pause", instance.Spec.Image)
 	case waiting && (hold == "" || hold == imageHoldReplicaMoveHeld):
 		hold = imageHoldReplicaMoveHeld
 		message = fmt.Sprintf("Requested image %s waits on a held replica move (%s); a host in the pool needs room for the standby, or the spread must be dropped", instance.Spec.Image, reason)
@@ -3613,6 +3661,16 @@ func (r *KuraInstanceReconciler) applyStatefulSet(ctx context.Context, instance 
 	if err != nil {
 		return err
 	}
+	overrides, err := r.overridesEnv(ctx, instance.Namespace)
+	if err != nil {
+		return err
+	}
+	credentialsDigest := ""
+	if r.ManagedCredentials {
+		if credentialsDigest, err = r.reconcileManagedCredentials(ctx, instance); err != nil {
+			return err
+		}
+	}
 	_, err = controllerutil.CreateOrUpdate(ctx, r.Client, sts, func() error {
 		existingVolumeClaimTemplates := sts.Spec.VolumeClaimTemplates
 		tolerations := nodeLocalTolerations(instance, sts)
@@ -3640,11 +3698,19 @@ func (r *KuraInstanceReconciler) applyStatefulSet(ctx context.Context, instance 
 		}
 		previousTemplate := sts.Spec.Template.DeepCopy()
 		sts.Spec.Template = podTemplate(instance, r.OTLPTracesEndpoint, r.Environment, sharedSecretsResourceVersion, binPackCeiling, gatewayGRPC, fastProbes)
+		applyOverrides(&sts.Spec.Template, overrides)
+		applyManagedCredentials(&sts.Spec.Template, instance, credentialsDigest)
+		adoptCredentialsDigest(sts, previousTemplate)
+		if err := r.paceSecretRestart(ctx, instance, sts, previousTemplate); err != nil {
+			return err
+		}
 		setKuraDiskReservation(&sts.Spec.Template.Spec, instance, disk)
 		sts.Spec.Template.Spec.SchedulerName = schedulerName
 		sts.Spec.Template.Spec.Tolerations = tolerations
 		configurePodEgressBandwidth(instance, &sts.Spec.Template, previousTemplate, r.EgressTreeNodePools)
 		r.configureConnectivityDiagnostics(instance, &sts.Spec.Template, previousTemplate)
+		r.configurePeerDialPolicy(instance, &sts.Spec.Template, previousTemplate)
+		r.configureServerCA(instance, &sts.Spec.Template)
 		if err := r.configurePrivateReplication(ctx, instance, &sts.Spec.Template, previousTemplate); err != nil {
 			return err
 		}
@@ -3664,6 +3730,9 @@ func (r *KuraInstanceReconciler) applyStatefulSet(ctx context.Context, instance 
 		holdTemplateChangeForPrimaryHandoff(instance, sts)
 		return nil
 	})
+	if err != nil {
+		r.forgetSecretRestart(instance)
+	}
 	return err
 }
 
@@ -3842,7 +3911,9 @@ func (r *KuraInstanceReconciler) reconcileDataStorageResize(ctx context.Context,
 	templateClass, hasTemplate := templateStorageClass(sts)
 	sizeChanged := !templateSize.IsZero() && templateSize.Cmp(desired) != 0
 	classChanged := hasTemplate && desiredClass != "" && templateClass != desiredClass
-	if sizeChanged || classChanged {
+	// The recreated StatefulSet starts on the resize's hold, which would replace
+	// pods under an operator's pause, so a paused one keeps its claim template.
+	if (sizeChanged || classChanged) && !rolloutPausedByOperator(sts) {
 		log.FromContext(ctx).Info(
 			"re-templating Kura StatefulSet for a changed claim",
 			"fromSize", templateSize.String(), "toSize", desired.String(),
@@ -4763,11 +4834,64 @@ func (r *KuraInstanceReconciler) sharedSecretsResourceVersion(ctx context.Contex
 	return secret.ResourceVersion, nil
 }
 
+// overrideKeys are the only kura-overrides keys a Kura pod receives. The
+// ConfigMap is writable by anyone with ConfigMap write in the namespace, so an
+// open envFrom would let that write shadow kura-shared-secrets (signing and
+// grant keys, DSNs). Add a key here only if overriding it cannot widen access.
+var overrideKeys = map[string]bool{
+	"KURA_SENTRY_PULSE_TLS_OVERRIDE": true,
+}
+
+// overridesEnv returns the allow-listed keys of the operator-owned
+// kura-overrides ConfigMap in namespace, sorted by name; nil when there is no
+// ConfigMap or it holds none of them. Every other key is ignored.
+func (r *KuraInstanceReconciler) overridesEnv(ctx context.Context, namespace string) ([]corev1.EnvVar, error) {
+	configMap := &corev1.ConfigMap{}
+	if err := r.Get(ctx, types.NamespacedName{Name: overridesConfigMapName, Namespace: namespace}, configMap); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var env []corev1.EnvVar
+	for key, value := range configMap.Data {
+		if overrideKeys[key] {
+			env = append(env, corev1.EnvVar{Name: key, Value: value})
+		}
+	}
+	sort.Slice(env, func(i, j int) bool { return env[i].Name < env[j].Name })
+	return env, nil
+}
+
+// applyOverrides lets an operator set allow-listed Kura environment variables
+// without a deploy, from the kura-overrides ConfigMap, which nothing renders
+// and which the write tier can edit (unlike kura-shared-secrets). The values
+// are copied into env, which beats the Secret's envFrom, and their hash is a
+// template annotation, so a change to them rolls every instance in the
+// namespace. Without allow-listed keys the template is left as it was, so
+// neither shipping this controller nor writing other keys rolls a pod.
+func applyOverrides(template *corev1.PodTemplateSpec, overrides []corev1.EnvVar) {
+	if len(overrides) == 0 {
+		return
+	}
+	container := &template.Spec.Containers[0]
+	hash := sha256.New()
+	for _, variable := range overrides {
+		container.Env = append(container.Env, variable)
+		fmt.Fprintf(hash, "%s=%s\n", variable.Name, variable.Value)
+	}
+	if template.Annotations == nil {
+		template.Annotations = map[string]string{}
+	}
+	template.Annotations[overridesHashAnnotation] = fmt.Sprintf("%x", hash.Sum(nil))[:16]
+}
+
 type rolloutState struct {
 	phase         string
 	observedImage string
 	readyReplicas int32
 	message       string
+	imageHold     string
 }
 
 func (r *KuraInstanceReconciler) rolloutStatus(ctx context.Context, instance *kurav1alpha1.KuraInstance) (rolloutState, error) {
@@ -4819,10 +4943,15 @@ func rolloutStatusFromStatefulSet(instance *kurav1alpha1.KuraInstance, sts *apps
 		}
 	}
 
+	imageHold := ""
+	if operatorImageHeld(sts) {
+		imageHold = imageHoldOperator
+	}
 	return rolloutState{
 		phase:         "Pending",
 		observedImage: observedImage,
 		readyReplicas: readyReplicas,
+		imageHold:     imageHold,
 		message: fmt.Sprintf(
 			"%d/%d replicas ready, %d/%d updated, observedGeneration=%t, revisionsMatch=%t",
 			readyReplicas,
@@ -5969,6 +6098,13 @@ func (r *KuraInstanceReconciler) SetupWithManager(mgr ctrl.Manager) error {
 			handler.EnqueueRequestsFromMapFunc(r.kuraInstancesForSharedSecret),
 			builder.WithPredicates(predicate.NewPredicateFuncs(func(object client.Object) bool {
 				return object.GetName() == sharedSecretsName
+			})),
+		).
+		Watches(
+			&corev1.ConfigMap{},
+			handler.EnqueueRequestsFromMapFunc(r.kuraInstancesForSharedSecret),
+			builder.WithPredicates(predicate.NewPredicateFuncs(func(object client.Object) bool {
+				return object.GetName() == overridesConfigMapName
 			})),
 		).
 		Watches(

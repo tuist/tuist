@@ -106,23 +106,73 @@ defmodule Tuist.Runners.Bitrise.Client do
     end
   end
 
+  @doc """
+  A build's steps, in execution order, from Bitrise's step summary
+  (`GET /apps/:app/builds/:build/log/summary`). Each is a map with `:name`
+  (the step's title, else its library ID), Bitrise's `:status` and its
+  `:started_at`/`:finished_at`. Workflows run one after another
+  (`before_run`, the triggered workflow, `after_run`), so their steps are
+  concatenated in the order the summary lists them.
+  """
+  def get_build_steps(%Connection{} = connection, app_slug, build_slug) do
+    path = "/apps/#{URI.encode(app_slug)}/builds/#{URI.encode(build_slug)}/log/summary"
+
+    case request(connection, path) do
+      {:ok, %{"execution" => %{"workflows" => workflows}}} when is_list(workflows) ->
+        {:ok, Enum.flat_map(workflows, &workflow_steps/1)}
+
+      {:ok, body} when is_map(body) ->
+        {:ok, []}
+
+      {:ok, body} ->
+        {:error, {:unexpected_body, truncate(body)}}
+
+      {:error, _reason} = error ->
+        error
+    end
+  end
+
+  defp workflow_steps(%{"steps" => steps}) when is_list(steps) do
+    for step when is_map(step) <- steps do
+      %{
+        name: step_name(step),
+        status: Map.get(step, "status") || "",
+        started_at: parse_datetime(Map.get(step, "started_at")),
+        finished_at: parse_datetime(Map.get(step, "finished_at"))
+      }
+    end
+  end
+
+  defp workflow_steps(_workflow), do: []
+
+  defp step_name(step) do
+    Enum.find([Map.get(step, "title"), Map.get(step, "step_id")], "", &(is_binary(&1) and &1 != ""))
+  end
+
   defp normalize_build(build) do
     %{
       build_slug: Map.get(build, "slug"),
       app_slug: get_in(build, ["repository", "slug"]) || Map.get(build, "app_slug"),
       app_title: get_in(build, ["repository", "title"]) || "",
-      stack_identifier: Map.get(build, "stack_identifier") || "",
-      build_number: Map.get(build, "build_number") || 0,
+      stack_identifier: value(build, "stack_identifier", ""),
+      build_number: value(build, "build_number", 0),
       status: Map.get(build, "status"),
       abort_reason: Map.get(build, "abort_reason"),
-      branch: Map.get(build, "branch") || "",
-      commit_hash: Map.get(build, "commit_hash") || "",
-      triggered_workflow: Map.get(build, "triggered_workflow") || "",
+      branch: value(build, "branch", ""),
+      # A tag build carries its tag; others null. A pull request build carries
+      # its pull request's number; others 0.
+      tag: value(build, "tag", ""),
+      pull_request_id: value(build, "pull_request_id", 0),
+      commit_hash: value(build, "commit_hash", ""),
+      triggered_workflow: value(build, "triggered_workflow", ""),
       triggered_at: parse_datetime(Map.get(build, "triggered_at")),
       started_on_worker_at: parse_datetime(Map.get(build, "started_on_worker_at")),
       finished_at: parse_datetime(Map.get(build, "finished_at"))
     }
   end
+
+  # Bitrise sends null for an absent field.
+  defp value(build, key, default), do: Map.get(build, key) || default
 
   defp parse_datetime(value) when is_binary(value) do
     case DateTime.from_iso8601(value) do

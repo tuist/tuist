@@ -1,6 +1,6 @@
 defmodule Tuist.MCP.Components.Tools.ListTestCaseRuns do
   @moduledoc """
-  List test case runs, optionally filtered by test case or test run. The account_handle and project_handle can be extracted from a Tuist dashboard URL: https://tuist.dev/{account_handle}/{project_handle}.
+  List test case runs, optionally filtered by test case or test run.
   """
 
   use Tuist.MCP.Tool,
@@ -17,7 +17,7 @@ defmodule Tuist.MCP.Components.Tools.ListTestCaseRuns do
         },
         "project_handle" => %{
           "type" => "string",
-          "description" => "The project handle."
+          "description" => "Project segment of the dashboard path /{account_handle}/{project_handle}."
         },
         "test_case_id" => %{
           "type" => "string",
@@ -29,7 +29,7 @@ defmodule Tuist.MCP.Components.Tools.ListTestCaseRuns do
         },
         "flaky" => %{
           "type" => "boolean",
-          "description" => "When true, returns only flaky runs."
+          "description" => "Set true for executions marked flaky in that run, regardless of the test's current flag."
         },
         "page" => %{
           "type" => "integer",
@@ -50,14 +50,14 @@ defmodule Tuist.MCP.Components.Tools.ListTestCaseRuns do
           "items" => %{
             "type" => "object",
             "properties" => %{
-              "id" => %{"type" => "string"},
+              "id" => %{"type" => "string", "description" => "Execution ID for get_test_case_run."},
               "test_case_id" => %{"type" => ["string", "null"]},
               "test_run_id" => %{"type" => "string"},
               "name" => %{"type" => "string"},
               "module_name" => %{"type" => "string"},
               "suite_name" => %{"type" => "string"},
               "status" => %{"type" => "string"},
-              "duration" => %{"type" => "integer"},
+              "duration" => %{"type" => "integer", "description" => "Duration in milliseconds."},
               "is_ci" => %{"type" => "boolean"},
               "is_flaky" => %{"type" => "boolean"},
               "git_branch" => %{"type" => "string"},
@@ -95,7 +95,7 @@ defmodule Tuist.MCP.Components.Tools.ListTestCaseRuns do
   @impl EMCP.Tool
   def description,
     do:
-      "List test case runs, optionally filtered by test case or test run. The account_handle and project_handle can be extracted from a Tuist dashboard URL: #{Tuist.Environment.app_url()}/{account_handle}/{project_handle}."
+      "List execution IDs, outcomes and durations (ms). Filter by test_run_id and flaky for one run, or test_case_id for history. Flakiness can span runs. Report success as passed, never passed on retry without checking get_test_case_run repetitions."
 
   def execute(_conn, args, project) do
     page = MCPTool.page(args)

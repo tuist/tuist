@@ -32,6 +32,7 @@ import (
 	"github.com/tuist/tuist/infra/sandboxd/internal/checkout"
 	"github.com/tuist/tuist/infra/sandboxd/internal/direct"
 	"github.com/tuist/tuist/infra/sandboxd/internal/diskusage"
+	"github.com/tuist/tuist/infra/sandboxd/internal/egress"
 	"github.com/tuist/tuist/infra/sandboxd/internal/envfile"
 	"github.com/tuist/tuist/infra/sandboxd/internal/firecracker"
 	"github.com/tuist/tuist/infra/sandboxd/internal/hostinfo"
@@ -69,6 +70,12 @@ func main() {
 	dataDir := envOr("DATA_DIR", "/data/sandboxes")
 	templateName := envOr("TEMPLATE_NAME", "default")
 	templateTag := os.Getenv("TEMPLATE_TAG")
+	templateImageRepository := os.Getenv("TEMPLATE_IMAGE_REPOSITORY")
+	installables, err := template.ParseInstallables(os.Getenv("INSTALLABLE_TEMPLATES"))
+	if err != nil {
+		logger.Error("invalid INSTALLABLE_TEMPLATES", "error", err)
+		os.Exit(1)
+	}
 	firecrackerBin := envOr("FIRECRACKER_BIN", "/usr/local/bin/firecracker")
 	jailerBin := envOr("JAILER_BIN", "/usr/local/bin/jailer")
 	jailerEnabled := boolEnv(logger, "JAILER_ENABLED", true)
@@ -76,6 +83,7 @@ func main() {
 	metricsAddr := envOr("METRICS_ADDR", ":9470")
 	adminAddr := os.Getenv("ADMIN_ADDR")
 	directExecAddr := os.Getenv("DIRECT_EXEC_ADDR")
+	portRelayAddr := os.Getenv("PORT_RELAY_ADDR")
 	bootTimeout := durationEnv(logger, "BOOT_TIMEOUT", sandbox.DefaultBootTimeout)
 	templateBootTimeout := durationEnv(logger, "TEMPLATE_BOOT_TIMEOUT", template.DefaultBootTimeout)
 	shutdownTimeout := durationEnv(logger, "SHUTDOWN_TIMEOUT", 60*time.Second)
@@ -259,6 +267,7 @@ func main() {
 	}
 
 	netManager := network.NewManager(logger)
+	netManager.UIDBase = uidBase
 	netManager.PodInterface = os.Getenv("POD_INTERFACE")
 	netManager.DaemonOnlyTCPPorts = tcpPortsEnv(logger, "DAEMON_ONLY_TCP_PORTS")
 	// The single-port variable an older chart sets.
@@ -293,6 +302,19 @@ func main() {
 		logger.Error("unknown NETWORK_BACKEND", "backend", backend)
 		os.Exit(1)
 	}
+	// Restricted guests resolve through the daemon's DNS filter, which asks
+	// the Pod's resolvers for the names their policy allows.
+	traffic := &egress.Log{}
+	dnsFilter := &egress.Filter{Upstream: dns, Rules: netManager, Log: logger, Traffic: traffic}
+	netManager.DNSFilter = dnsFilter
+	netManager.Traffic = traffic
+	netManager.DNSFilterPort = intEnv(logger, "EGRESS_DNS_PORT", egress.DefaultPort)
+	go func() {
+		if err := dnsFilter.Serve(ctx, fmt.Sprintf("0.0.0.0:%d", netManager.DNSFilterPort)); err != nil {
+			logger.Error("egress DNS filter stopped", "error", err)
+			stop()
+		}
+	}()
 	if err := netManager.EnsurePodNAT(ctx); err != nil {
 		logger.Error("pod NAT setup", "error", err)
 		os.Exit(1)
@@ -317,18 +339,26 @@ func main() {
 	// drive. Changing it rebuilds those templates' shape snapshots; existing
 	// sandboxes keep how they were created.
 	toolsDrive := os.Getenv("TOOLS_DRIVE") == "true"
+	// Experimental too, with TOOLS_DRIVE: the drive is a read-only
+	// virtio-pmem device the guest mounts with DAX, for templates whose
+	// initramfs takes one. Changing it rebuilds those shape snapshots.
+	toolsPmem := toolsDrive && os.Getenv("TOOLS_PMEM") == "true"
+	// Remote execution only: template snapshots boot the guest agent in
+	// embedded executor mode. Changing it rebuilds the shape snapshots.
+	embeddedExecutor := os.Getenv("EMBEDDED_EXECUTOR") == "true"
 	store := &template.Store{Dir: filepath.Join(dataDir, "templates")}
-	if err := store.CleanPartialBuilds(fcVersion, templateWorkspaceGB, cacheDriveInTemplate, balloon, toolsDrive); err != nil {
+	if err := store.CleanPartialBuilds(fcVersion, templateWorkspaceGB, cacheDriveInTemplate, balloon, toolsDrive, toolsPmem, embeddedExecutor); err != nil {
 		logger.Error("cleaning partial template builds", "error", err)
 		os.Exit(1)
 	}
-	templates, err := store.List()
+	// A Pod on a freshly provisioned data filesystem can start before the
+	// template installer DaemonSet has seeded it. Exiting then crash-looped
+	// the daemon under the kubelet's back-off (11 production Pods, Dec 5-7).
+	waitCtx, stopWait := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	_, err = waitForTemplates(waitCtx, logger, store, templateWaitTimeout, templateWaitInterval)
+	stopWait()
 	if err != nil {
-		logger.Error("listing templates", "error", err)
-		os.Exit(1)
-	}
-	if len(templates) == 0 {
-		logger.Error("no templates under data dir; the init container must seed vmlinux and rootfs.ext4", "dir", store.Dir)
+		logger.Error("waiting for templates under data dir; the template installer must seed vmlinux and rootfs.ext4", "dir", store.Dir, "error", err)
 		os.Exit(1)
 	}
 	// With TEMPLATE_TAG set the daemon runs that tag until it restarts.
@@ -382,9 +412,11 @@ func main() {
 		JailBase: jailBase, FirecrackerBin: firecrackerBin, JailerBin: jailerBin, JailerEnabled: jailerEnabled,
 		UIDBase: uidBase, DNS: dns, FirecrackerVersion: fcVersion, WorkspaceGB: templateWorkspaceGB,
 		BootTimeout: templateBootTimeout, Log: logger, Events: events,
-		CacheDrive: cacheDriveInTemplate,
-		Balloon:    balloon,
-		ToolsDrive: toolsDrive,
+		CacheDrive:       cacheDriveInTemplate,
+		Balloon:          balloon,
+		ToolsDrive:       toolsDrive,
+		ToolsPmem:        toolsPmem,
+		EmbeddedExecutor: embeddedExecutor,
 		Observe: func(shape template.Shape, elapsed time.Duration, err error) {
 			if err == nil {
 				metrics.TemplateBuild.WithLabelValues(shape.String()).Observe(elapsed.Seconds())
@@ -433,20 +465,68 @@ func main() {
 			}
 		}()
 	}
+	// Templates other than the default can be installed on demand from this
+	// repository (OpInstallTemplate) instead of by the installer DaemonSet on
+	// every node.
+	// With ACCOUNT_IMAGES, also templates from converted account images
+	// (protocol.InstallTemplateArgs.Artifact).
+	var installer *template.Installer
+	accountImages := os.Getenv("ACCOUNT_IMAGES") == "true"
+	if (templateImageRepository != "" && len(installables) > 0) || accountImages {
+		installer = &template.Installer{
+			Store: store, StagingDir: filepath.Join(dataDir, "template-staging"),
+			HTTP: &http.Client{Transport: http.DefaultTransport}, Repository: templateImageRepository, Names: map[string]bool{},
+			AccountImages: accountImages,
+			Installed: func() {
+				if serverClient != nil {
+					serverClient.ReportNow()
+				}
+			},
+		}
+	}
+	for _, t := range installables {
+		if installer != nil {
+			installer.Names[t.Name] = true
+		}
+	}
 	manager := sandbox.New(sandbox.Config{
 		JailBase: jailBase, FirecrackerBin: firecrackerBin, JailerBin: jailerBin, JailerEnabled: jailerEnabled,
-		UIDBase: uidBase, DNS: dns, DefaultTemplate: templateName, DefaultTemplateTag: defaultTemplate.Tag, ToolsDrive: toolsDrive, BootTimeout: bootTimeout,
+		UIDBase: uidBase, DNS: dns, DefaultTemplate: templateName, DefaultTemplateTag: defaultTemplate.Tag, ToolsDrive: toolsDrive, ReportRootfsSource: executionSlots > 0, BootTimeout: bootTimeout,
 		AllowedShapes: allowedShapes,
 		SnapshotDir:   snapshotDir, FirecrackerVersion: fcVersion, SnapshotCompat: snapshotCompat,
 		// Cache images must share the data filesystem so attaching one is a reflink.
 		CacheImageDir: os.Getenv("CACHE_IMAGE_DIR"), CacheImagesBytes: int64(cacheImagesGiB) << 30,
 		CacheImagesTTL: durationEnv(logger, "CACHE_IMAGES_TTL", 24*time.Hour),
 		DiffSnapshots:  os.Getenv("DIFF_SNAPSHOTS") == "true",
+		UffdResumes:    os.Getenv("UFFD_RESUMES") == "true",
+		// 17 GiB, a median Orb archive, in about three minutes.
+		BackgroundArchiveBytesPerSecond: int64(intEnv(logger, "BACKGROUND_ARCHIVE_MIB_PER_SECOND", 100)) << 20,
 	}, sandbox.Deps{
 		Store: store, Builder: builder, Launcher: launcher, Network: netManager, Slots: slots, Agent: agent,
 		Metrics: metrics, Events: events, Log: logger,
-		Blobs: blobs, Checkouts: checkouts, Workspaces: workspaces, CacheImages: cacheImages, Cgroups: vmCgroups,
+		Blobs: blobs, Checkouts: checkouts, Workspaces: workspaces, CacheImages: cacheImages, Cgroups: vmCgroups, Installer: installer,
 	})
+	// installable names the on-demand templates at the default template's
+	// current tag, which their images share with a suffix.
+	templateDigests := &template.ImageDigests{
+		Path: filepath.Join(filepath.Dir(os.Getenv("SANDBOXD_CONFIG")), "template-digests"),
+		// In the staging directory, which provision-sandbox-filesystem.sh
+		// clears before it encrypts a node; it refuses files it does not know.
+		StatePath: filepath.Join(dataDir, "template-staging", "template-digests"),
+	}
+	installable := func() []protocol.InstallTemplateArgs {
+		if installer == nil {
+			return nil
+		}
+		tag := manager.DefaultTemplateTag()
+		out := make([]protocol.InstallTemplateArgs, 0, len(installables))
+		for _, t := range installables {
+			out = append(out, protocol.InstallTemplateArgs{
+				Name: t.Name, Tag: tag, Image: templateDigests.Pin(templateImageRepository, tag+t.TagSuffix), RootfsBytes: t.RootfsBytes,
+			})
+		}
+		return out
+	}
 	// The in-place updater waits for both to reach zero before it restarts
 	// the daemon: restores whose disks or memory still arrive pause. Daemons
 	// that served a warm restore's memory for its VM's whole life reported
@@ -503,7 +583,10 @@ func main() {
 				inUse[snap.TemplateTag] = true
 			}
 		}
-		removed, err := store.RemoveStaleTags(name, current, func(tag string) bool { return inUse[tag] })
+		// An on-demand install renames its tag into place before it names
+		// it in the current file.
+		installing := func(tag string) bool { return installer != nil && installer.Installing(name, tag) }
+		removed, err := store.RemoveStaleTags(name, current, func(tag string) bool { return inUse[tag] || installing(tag) })
 		if err != nil {
 			logger.Warn("removing stale template tags", "template", name, "removed", removed, "error", err)
 		} else if len(removed) > 0 {
@@ -517,7 +600,29 @@ func main() {
 	// (template.Store.Resolve), so its older tags serve only the sandboxes
 	// and disk snapshots that still record them. A template no installer
 	// manages (no current file) is left alone.
+	imagePruner := &template.AccountImagePruner{Store: store, Grace: accountImageGrace}
 	pruneOtherTemplates := func() {
+		removed, err := imagePruner.Prune(time.Now(), func(name, tag string) bool {
+			if installer != nil && installer.Installing(name, tag) {
+				return true
+			}
+			for _, sb := range manager.List() {
+				if sb.Template == name {
+					return true
+				}
+			}
+			for _, snap := range manager.DiskSnapshots() {
+				if snap.Template == name {
+					return true
+				}
+			}
+			return false
+		})
+		if err != nil {
+			logger.Warn("removing unused account images", "removed", removed, "error", err)
+		} else if len(removed) > 0 {
+			logger.Info("removed unused account images", "templates", removed)
+		}
 		templates, err := store.List()
 		if err != nil {
 			logger.Warn("listing templates", "error", err)
@@ -534,6 +639,20 @@ func main() {
 				logger.Warn("reading the current template tag", "template", tmpl.Name, "error", err)
 				continue
 			}
+			// An on-demand template whose tag the default has moved past is
+			// installed again by the next create that needs it, so every tag
+			// nothing on the node uses goes now: a node that stopped running
+			// the template gives its disk back.
+			if installer != nil && installer.Names[tmpl.Name] && current != "" && current != manager.DefaultTemplateTag() &&
+				!installer.Installing(tmpl.Name, current) {
+				pruneTemplateTags(tmpl.Name, manager.DefaultTemplateTag())
+				if _, err := store.Get(tmpl.Name, current); err != nil {
+					if err := store.ClearCurrent(tmpl.Name, current); err != nil {
+						logger.Warn("clearing a stale template's current tag", "template", tmpl.Name, "error", err)
+					}
+				}
+				continue
+			}
 			pruneTemplateTags(tmpl.Name, current)
 		}
 	}
@@ -545,6 +664,28 @@ func main() {
 	go prebuildTemplate(ctx, logger, builder, prebuild, memoryGrew, func() (template.Template, error) {
 		return store.Get(templateName, manager.DefaultTemplateTag())
 	})
+
+	disk := diskusage.Accounter{
+		DataDir: dataDir, TemplatesDir: store.Dir, SnapshotsDir: snapshotDir, JailDir: jailBase,
+		BlobCacheDir: filepath.Join(dataDir, "blobs"), CheckoutsDir: filepath.Join(dataDir, "checkouts"), CacheImagesDir: os.Getenv("CACHE_IMAGE_DIR"), HostDataDir: os.Getenv("HOST_DATA_DIR"), BudgetBytes: uint64(sandboxBudgetGiB) << 30, //nolint:gosec // Checked non-negative above.
+	}
+	diskReport := func() protocol.DiskReport {
+		report, err := disk.Report()
+		if err != nil {
+			logger.Warn("measuring disk usage", "error", err)
+		}
+		metrics.DiskSandboxesBytes.Set(float64(report.SandboxesBytes))
+		metrics.DiskAvailableBytes.Set(float64(report.AvailableBytes))
+		return report
+	}
+	// Measure before /metrics serves: the first report to the server comes
+	// a report interval after connecting, and until then every restart
+	// exported 0 bytes available (production, 2026-12-15). The hello's
+	// report walks the jails moments later; free space is one statfs.
+	if _, available, err := diskusage.Filesystem(dataDir); err == nil {
+		metrics.DiskAvailableBytes.Set(float64(available))
+	}
+	metrics.MemoryUsedBytes.Set(float64(hostinfo.MemoryUsed()))
 
 	mux := http.NewServeMux()
 	mux.Handle("/metrics", promhttp.HandlerFor(registry, promhttp.HandlerOpts{}))
@@ -573,7 +714,7 @@ func main() {
 	directExecEndpoint := ""
 	if directExecAddr != "" {
 		directExecEndpoint = "http://" + directExecAddr
-		directExecServer = &http.Server{Addr: directExecAddr, Handler: direct.NewHandler(manager.Claims()), ReadHeaderTimeout: 5 * time.Second}
+		directExecServer = &http.Server{Addr: directExecAddr, Handler: direct.NewHandler(manager.Claims(), manager), ReadHeaderTimeout: 5 * time.Second}
 		go func() {
 			logger.Info("direct exec claims listening", "addr", directExecAddr)
 			if err := directExecServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -583,17 +724,21 @@ func main() {
 		}()
 	}
 
-	disk := diskusage.Accounter{
-		DataDir: dataDir, TemplatesDir: store.Dir, SnapshotsDir: snapshotDir, JailDir: jailBase,
-		BlobCacheDir: filepath.Join(dataDir, "blobs"), CheckoutsDir: filepath.Join(dataDir, "checkouts"), CacheImagesDir: os.Getenv("CACHE_IMAGE_DIR"), BudgetBytes: uint64(sandboxBudgetGiB) << 30, //nolint:gosec // Checked non-negative above.
-	}
-	diskReport := func() protocol.DiskReport {
-		report, err := disk.Report()
+	if portRelayAddr != "" {
+		relay, err := net.Listen("tcp", portRelayAddr)
 		if err != nil {
-			logger.Warn("measuring disk usage", "error", err)
+			logger.Error("port relay", "error", err)
+			os.Exit(1)
 		}
-		return report
+		go func() {
+			logger.Info("port relay listening", "addr", portRelayAddr)
+			if err := direct.ServePortRelay(ctx, relay, manager, logger); err != nil {
+				logger.Error("port relay", "error", err)
+				os.Exit(1)
+			}
+		}()
 	}
+
 	// Each sandbox carries its jail's share of the disk report. The list is
 	// taken before the measurement, so a sandbox listed as paused was
 	// measured after its pause wrote its memory image.
@@ -612,20 +757,28 @@ func main() {
 	if serverURL != "" {
 		serverClient = server.New(server.Config{
 			URL: serverURL, NodeName: nodeName, TokenPath: tokenPath, Log: logger,
+			EgressLog: func() *protocol.EgressLog { return manager.EgressLog(traffic) },
 			Hello: func() protocol.Hello {
 				sandboxes := manager.List()
 				disk := diskReport()
 				return protocol.Hello{
 					ExecutionDeadlines:     true,
+					Egress:                 true,
+					EgressChanges:          true,
 					ExecutionSlots:         executionSlots,
 					DirectExecEndpoint:     directExecEndpoint,
+					PortRelayEndpoint:      portRelayAddr,
 					SnapshotCompat:         snapshotCompat,
 					LazyDisks:              true,
+					LazyDiskSnapshots:      true,
 					SealedArchives:         true,
+					MemorySnapshots:        true,
 					CPUGuarantees:          vmCgroups != nil,
 					CacheGrants:            cacheImages != nil,
 					CacheDriveInTemplate:   cacheDriveInTemplate,
 					CacheGrantsFromArchive: cacheImages != nil,
+					InstallableTemplates:   installable(),
+					AccountImages:          accountImages,
 					DefaultTemplate:        templateName,
 					DefaultTemplateTag:     manager.DefaultTemplateTag(),
 					DaemonVersion:          version, FirecrackerVersion: fcVersion, Capacity: hostinfo.Capacity(), Elastic: elastic, Disk: disk,
@@ -637,11 +790,11 @@ func main() {
 				sandboxes := manager.List()
 				report := diskReport()
 				metrics.MemoryUsedBytes.Set(float64(used))
-				metrics.DiskSandboxesBytes.Set(float64(report.SandboxesBytes))
-				metrics.DiskAvailableBytes.Set(float64(report.AvailableBytes))
 				metrics.ObserveVMs(sandboxes)
 				out := protocol.Report{Capacity: hostinfo.Capacity(), Sandboxes: withDisk(sandboxes, report), DiskSnapshots: manager.DiskSnapshots(), Memory: protocol.MemoryReport{UsedBytes: used}, Disk: report}
-				if followCurrent {
+				// Installs add templates between hellos.
+				out.InstallableTemplates = installable()
+				if followCurrent || installer != nil {
 					out.Templates = manager.Templates()
 					out.DefaultTemplate = templateName
 					out.DefaultTemplateTag = manager.DefaultTemplateTag()
@@ -657,7 +810,7 @@ func main() {
 			close(serverDone)
 		}()
 		lastLimit := capacity.MemoryBytes
-		go watchMemoryLimit(ctx, capacity.MemoryBytes, func(limit uint64) {
+		go watchCapacity(ctx, capacity, serverClient.ReportNow, func(limit uint64) {
 			metrics.MemoryBudgetBytes.Set(float64(limit))
 			logger.Info("memory limit changed", "memory_bytes", limit)
 			serverClient.ReportNow()
@@ -864,15 +1017,18 @@ func durationEnv(logger *slog.Logger, key string, fallback time.Duration) time.D
 	return parsed
 }
 
-// memoryLimitPollInterval is how often the daemon rereads its cgroup's
-// memory limit. The server resizes the Pod in place and waits for the new
-// limit to be reported before it places a guest into it.
-const memoryLimitPollInterval = 250 * time.Millisecond
+// capacityPollInterval is how often the daemon rereads its cgroup's
+// memory limit and the cores it may run on. The server resizes the Pod in
+// place and waits for the new limit to be reported before it places a guest
+// into it, and fits remote execution VMs in the reported cores, which grow
+// as the runners controller retires exclusive-CPU runners for a CPU growth.
+const capacityPollInterval = 250 * time.Millisecond
 
-// watchMemoryLimit calls changed whenever the cgroup's memory limit moves
-// away from the last value seen.
-func watchMemoryLimit(ctx context.Context, initial uint64, changed func(uint64)) {
-	ticker := time.NewTicker(memoryLimitPollInterval)
+// watchCapacity calls memoryChanged whenever the cgroup's memory limit
+// moves away from the last value seen, and cpusChanged whenever only the
+// count of cores does.
+func watchCapacity(ctx context.Context, initial protocol.Capacity, cpusChanged func(), memoryChanged func(uint64)) {
+	ticker := time.NewTicker(capacityPollInterval)
 	defer ticker.Stop()
 	last := initial
 	for {
@@ -880,10 +1036,14 @@ func watchMemoryLimit(ctx context.Context, initial uint64, changed func(uint64))
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if limit := hostinfo.Capacity().MemoryBytes; limit != last {
-				last = limit
-				changed(limit)
+			current := hostinfo.Capacity()
+			switch {
+			case current.MemoryBytes != last.MemoryBytes:
+				memoryChanged(current.MemoryBytes)
+			case current.CPUs != last.CPUs:
+				cpusChanged()
 			}
+			last = current
 		}
 	}
 }
@@ -926,6 +1086,10 @@ var (
 	templateFollowInterval = 30 * time.Second
 	templateRetryAfter     = 10 * time.Minute
 )
+
+// accountImageGrace is how long an account image stays on the node after
+// nothing on it last used it.
+const accountImageGrace = time.Hour
 
 // followTemplate moves the daemon's default template to the tag the
 // installer completed last. The prebuilt shapes are built first, so the

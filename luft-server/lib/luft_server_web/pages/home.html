@@ -4,107 +4,283 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Luft · A new way to work is in the air</title>
-    <meta name="description" content="Luft is an exploration of how organizations might work when people and AI build together. A shared workspace, imagined from the ground up." />
+    <meta name="description" content="Luft is German for air. It’s also a workspace where a company’s people and AI agents talk, decide, and make the tools they need. In private preview." />
     <meta property="og:title" content="Luft · A new way to work is in the air" />
-    <meta property="og:description" content="An exploration of how organizations might work when people and AI build together. Imagined from the ground up." />
-    <meta property="og:image" content="https://luft.work/brand/wind-wave.png" />
-    <meta name="theme-color" content="#ffffff" />
-    <meta name="color-scheme" content="light" />
+    <meta property="og:description" content="A workspace for a company’s people and AI agents, by Tuist." />
+    <meta property="og:image" content="https://luft.work/brand/share.png" />
+    <meta name="theme-color" content="#7cc8ff" />
     <link rel="icon" type="image/png" href="/brand/favicon.png" />
-    <link rel="apple-touch-icon" href="/brand/wind-wave.png" />
-    <link rel="preload" href="/brand/Caveat.ttf" as="font" type="font/ttf" crossorigin />
+    <link rel="apple-touch-icon" href="/brand/apple-touch-icon.png" />
+    <link rel="preload" href="/brand/LibreFranklin-Bold.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/brand/LibreFranklin-Regular.woff2" as="font" type="font/woff2" crossorigin />
     <style>
-      @font-face {
-        font-family: "Caveat";
-        src: url("/brand/Caveat.ttf") format("truetype");
-        font-weight: 400 700;
-        font-style: normal;
-        font-display: swap;
+      @font-face { font-family: "Libre Franklin"; font-weight: 400; src: url("/brand/LibreFranklin-Regular.woff2") format("woff2"); font-display: swap; }
+      @font-face { font-family: "Libre Franklin"; font-weight: 700; src: url("/brand/LibreFranklin-Bold.woff2") format("woff2"); font-display: swap; }
+      * { box-sizing: border-box; margin: 0; }
+      :root { color-scheme: only light; }
+      body { overflow: hidden; background: #7cc8ff; color: #060d1f; font: 400 18px/1.45 "Libre Franklin", Helvetica, Arial, sans-serif; -webkit-font-smoothing: antialiased; }
+      a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+      a:focus-visible, button:focus-visible { outline: 4px solid; outline-offset: 2px; }
+
+      /* --size is the letter's width; the breath's size and place follow from it,
+         so the logo is whole before the script runs, or without it. */
+      main { position: fixed; inset: 0; overflow: hidden; touch-action: pinch-zoom; --size: min(50vw, 84vh); --left: calc(95vw - var(--size)); --top: calc(105vh - var(--size) * .8226); }
+      svg { position: absolute; display: block; overflow: visible; }
+      #letter { left: var(--left); top: var(--top); width: var(--size); transform-origin: 50% 100%; }
+      #breath { z-index: 1; left: calc(var(--left) + var(--size) * .3695); top: calc(var(--top) - var(--size) * .1409); width: calc(var(--size) * .2491); fill: #fff; pointer-events: none; will-change: transform; }
+      #blow { position: absolute; z-index: 3; padding: 0; border: 0; border-radius: 40px; background: none; color: inherit; cursor: pointer; }
+
+      .name, .words { position: absolute; z-index: 2; left: 40px; }
+      .name { top: 32px; font-size: 26px; font-weight: 700; letter-spacing: -.02em; }
+      .words { bottom: 34px; width: min(31rem, 38vw); }
+      h1 { font-size: clamp(40px, 5.4vw, 92px); font-weight: 700; line-height: 1; letter-spacing: -.03em; white-space: nowrap; }
+      p { max-width: 27.5rem; margin-top: 1.1em; text-wrap: pretty; }
+      #where { display: inline-block; transform-origin: 0 100%; }
+      .fell #where { animation: drop .45s cubic-bezier(.3, 1.7, .5, 1); }
+      @keyframes drop { 0% { transform: translateY(-.7em) rotate(-7deg); } }
+
+      @media (max-width: 860px) {
+        main { --size: min(82vw, 40vh); --size: min(82vw, 40svh); --left: calc(50% - var(--size) / 2); --top: 18vh; --top: 18svh; }
+        body { font-size: 16px; }
+        .name, .words { left: 20px; }
+        .name { top: 22px; }
+        .words { bottom: 22px; width: calc(100% - 40px); }
+        h1 { font-size: clamp(38px, 11.4vw, 80px); }
+        p { margin-top: .7em; }
       }
-      :root {
-        color-scheme: light;
-        --paper: #ffffff;
-        --ink: #191919;
-        --muted: #696761;
-        --line: #e6e4df;
-        --hand: "Caveat", "Segoe Print", cursive;
-        --serif: "Iowan Old Style", "Palatino Linotype", "Book Antiqua", Palatino, Georgia, serif;
-        --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      @media (max-height: 560px) {
+        h1 { font-size: 34px; }
+        p { margin-top: .6em; font-size: 14px; }
       }
-      * { box-sizing: border-box; }
-      html { scroll-behavior: smooth; scroll-padding-top: 40px; }
-      body { margin: 0; background: var(--paper); color: var(--ink); -webkit-font-smoothing: antialiased; }
-      a { color: inherit; text-underline-offset: 5px; text-decoration-thickness: 1px; }
-      a:hover { text-decoration-style: dashed; }
-      a:focus-visible { outline: 2px solid var(--ink); outline-offset: 6px; }
-      .skip { position: absolute; top: -5rem; left: 24px; z-index: 2; padding: 12px; background: var(--paper); font-family: var(--sans); }
-      .skip:focus { top: 12px; }
-      .page { width: min(980px, calc(100% - 96px)); margin-inline: auto; }
-      header { display: flex; justify-content: space-between; align-items: center; padding-block: 32px; }
-      .wordmark { display: inline-flex; align-items: center; gap: 14px; font: 38px/1 var(--hand); text-decoration: none; }
-      .wordmark img { width: 56px; height: auto; }
-      .hero { padding: 70px 0 92px; text-align: center; }
-      .hero-mark { display: block; width: 160px; height: auto; margin: 0 auto 32px; }
-      h1 { margin: 0 0 28px; font: 400 clamp(58px, 6.6vw, 84px)/1.02 var(--hand); letter-spacing: -0.025em; }
-      .definition { margin: 0 0 28px; color: var(--muted); font: italic 15px/1.6 var(--serif); }
-      .intro { max-width: 420px; margin: 0 auto 28px; font: 18px/1.65 var(--serif); }
-      .read { display: inline-block; padding-block: 12px; font: 12px/1.5 var(--sans); }
-      .letter { width: min(100%, 610px); margin-inline: auto; padding-top: 46px; border-top: 1px solid var(--line); }
-      .dateline { margin: 0 0 30px; color: var(--muted); font: 11px/1.5 var(--sans); letter-spacing: 0.06em; }
-      h2 { margin: 0 0 28px; font: 400 43px/1.15 var(--hand); }
-      .letter p:not(.dateline):not(.signature):not(.postscript) { margin: 0 0 26px; font: 20px/1.75 var(--serif); }
-      .letter em { font-style: italic; }
-      .signature { margin: 44px 0 8px; font: 40px/1.2 var(--hand); }
-      .postscript { margin: 0; color: var(--muted); font: 12px/1.8 var(--sans); }
-      footer { display: flex; justify-content: space-between; gap: 24px; margin-top: 88px; padding-block: 28px; border-top: 1px solid var(--line); color: var(--muted); font: 11px/1.6 var(--sans); }
-      footer p { margin: 0; }
-      @media (max-width: 600px) {
-        .page { width: calc(100% - 48px); }
-        header { padding-block: 25px; }
-        .wordmark { gap: 9px; font-size: 34px; }
-        .wordmark img { width: 43px; }
-        .hero { padding: 56px 0 56px; }
-        .hero-mark { width: 130px; margin-bottom: 28px; }
-        h1 { font-size: clamp(45px, 11vw, 64px); }
-        .intro { max-width: 310px; font-size: 17px; }
-        .letter { padding-top: 32px; }
-        h2 { font-size: 37px; }
-        .letter p:not(.dateline):not(.signature):not(.postscript) { font-size: 18px; line-height: 1.75; }
-        .signature { font-size: 36px; }
-        footer { margin-top: 60px; }
-      }
-      @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
     </style>
   </head>
-  <body id="top">
-    <a class="skip" href="#main">Skip to content</a>
-    <div class="page">
-      <header>
-        <a class="wordmark" href="/" aria-label="Luft home"><img src="/brand/wind-wave.webp" alt="" width="160" height="50" />Luft</a>
-      </header>
-      <main id="main">
-        <section class="hero" aria-labelledby="hero-title">
-          <img class="hero-mark" src="/brand/wind-wave.webp" alt="" width="160" height="50" />
-          <p class="definition">Luft /lʊft/ · air</p>
-          <h1 id="hero-title">A new way to work<br />is in the air.</h1>
-          <p class="intro">An exploration of how organizations might work when people and AI build together.</p>
-          <a class="read" href="#letter">A note on starting from scratch <span aria-hidden="true">↓</span></a>
-        </section>
-        <article class="letter" id="letter" aria-labelledby="letter-title">
-          <p class="dateline">A WORKING THOUGHT, NOT A FINISHED ANSWER</p>
-          <h2 id="letter-title">What if we started with a blank page?</h2>
-          <p>We’re trying to fit a new kind of intelligence into systems built around human limits: how much one person can know, how quickly they can act, and how many things they can do at once.</p>
-          <p>Those limits shaped our tools and our organizations. We specialized, divided work into departments, and passed it from one person to the next. It made sense for the work we could do then.</p>
-          <p>Now, the cost of turning an idea into something real is falling. So is the time it takes. One person can attempt work that once needed a company. A small team can operate with a reach that used to belong to a much larger one.</p>
-          <p>If we carry the old structures into this new reality, we carry their constraints with them.</p>
-          <p>We want to start from the ground up. To explore how work could feel when we design for what people and AI can do together, rather than make intelligence fit the systems we already have.</p>
-          <p>We’re building Luft as a shared workspace for that exploration. People and AI agents work in conversations, connect their tools, and make decisions together.</p>
-          <p>Luft is <a href="https://tuist.dev">Tuist’s</a> take on how efficient organizations might operate in the future. We don’t have a finished answer. We’re making room to find one.</p>
-          <p class="signature">A little room to begin again.<br />Luft</p>
-          <p class="postscript">In private preview. Still taking shape.</p>
-        </article>
-      </main>
-      <footer><p>Luft · air, room, possibility.</p><a href="#top">Back to the beginning <span aria-hidden="true">↑</span></a></footer>
-    </div>
+  <body>
+    <main>
+      <div class="name">Luft</div>
+      <svg id="letter" viewBox="133.4 234.6 761.7 626.6" aria-hidden="true">
+        <defs>
+          <filter id="light" x="-20%" y="-20%" width="140%" height="160%" color-interpolation-filters="sRGB">
+            <feGaussianBlur in="SourceAlpha" stdDeviation="18"/>
+            <feOffset dy="18" result="s"/>
+            <feFlood flood-color="#0a2f86" flood-opacity="0.34"/>
+            <feComposite in2="s" operator="in" result="S"/>
+            <feOffset in="SourceAlpha" dy="9" result="ho"/>
+            <feGaussianBlur in="ho" stdDeviation="4.95" result="hb"/>
+            <feComposite in="SourceAlpha" in2="hb" operator="out" result="hc"/>
+            <feFlood flood-color="#ffffff" flood-opacity="0.9"/>
+            <feComposite in2="hc" operator="in" result="h"/>
+            <feOffset in="SourceAlpha" dy="-9" result="lo"/>
+            <feGaussianBlur in="lo" stdDeviation="4.95" result="lb"/>
+            <feComposite in="SourceAlpha" in2="lb" operator="out" result="lc"/>
+            <feFlood flood-color="#5d9be8" flood-opacity="0.45"/>
+            <feComposite in2="lc" operator="in" result="l"/>
+            <feMerge>
+            <feMergeNode in="S"/>
+            <feMergeNode in="SourceGraphic"/>
+            <feMergeNode in="l"/>
+            <feMergeNode in="h"/></feMerge>
+          </filter>
+          <linearGradient id="shade" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#fff" /><stop offset="1" stop-color="#dcecff" /></linearGradient>
+        </defs>
+        <g filter="url(#light)"><path fill="url(#shade)" d="M500.9 861.2C465.9 861.6 430.5 855.6 397.3 843.5C364.5 831.7 333.8 813.9 307.1 791.2C281.6 769.5 259.9 743.3 244.3 714.0C229.3 685.5 220.2 654.2 217.2 622.3C214.0 587.9 217.9 552.9 228.1 520.0C237.5 489.6 252.2 461.0 259.6 428.8C263.4 412.4 265.2 395.0 258.4 381.6C252.3 370.0 239.7 361.4 226.2 356.8C212.8 352.2 198.5 351.5 184.3 353.4C172.8 354.9 161.4 358.0 150.7 356.1C142.5 354.6 134.8 350.1 133.4 343.8C132.0 337.5 137.1 329.4 143.4 322.9C152.2 313.6 163.5 307.4 175.1 302.2C194.5 293.4 214.9 287.2 235.7 286.2C258.0 285.1 280.8 290.0 301.0 300.5C320.2 310.4 336.9 325.5 348.6 343.6C361.9 364.4 368.6 389.3 369.8 413.8C371.4 446.5 363.3 478.4 354.9 510.9C347.7 538.7 340.2 567.0 344.2 594.6C347.2 616.0 357.2 637.0 371.5 654.1C386.9 672.4 407.3 686.1 429.3 694.8C454.3 704.6 481.4 708.0 508.0 705.9C534.1 703.9 559.7 696.8 582.8 683.7C603.2 672.3 621.5 656.3 633.2 636.5C644.6 617.2 649.6 594.4 649.0 572.0C648.2 539.4 635.4 507.8 629.1 475.4C622.9 444.0 622.7 411.8 630.3 380.8C637.0 353.4 649.8 326.9 667.8 304.7C685.5 283.0 708.2 265.4 733.4 252.9C756.3 241.6 781.2 234.4 806.0 234.6C824.2 234.7 842.3 238.7 859.3 246.3C869.9 251.1 880.2 257.3 887.4 266.4C892.9 273.3 896.7 282.0 894.5 288.3C892.3 294.6 884.2 298.7 875.7 300.1C864.7 301.9 852.9 299.5 841.5 299.9C823.8 300.5 806.8 308.1 791.7 318.3C774.7 329.6 760.0 344.3 751.2 361.8C742.2 379.9 739.3 400.9 741.7 421.1C745.3 452.6 761.5 482.0 771.8 512.7C782.7 545.3 786.9 579.5 783.7 613.4C780.7 645.2 771.3 676.8 756.3 705.3C740.3 735.7 718.1 762.8 692.1 785.6C665.4 809.2 634.7 828.3 602.0 841.3C569.7 854.0 535.5 860.7 500.9 861.2Z" /></g>
+      </svg>
+      <!-- The breath turns inside the filter, so its light always comes from above. -->
+      <svg id="breath" viewBox="415.9 133.2 189.7 205.5" aria-hidden="true"><g filter="url(#light)"><path d="M513.0 338.7C499.3 339.5 485.4 335.7 472.6 329.5C458.0 322.3 444.9 311.9 435.7 299.0C426.8 286.6 421.5 271.7 418.5 256.6C415.6 242.0 414.8 227.0 417.2 212.4C419.1 200.4 423.0 188.6 429.5 178.3C437.6 165.4 449.8 155.1 463.4 147.2C476.7 139.4 491.4 134.0 506.3 133.2C520.1 132.6 534.1 135.9 547.1 141.4C561.3 147.5 574.5 156.3 584.3 168.0C592.4 177.8 598.3 189.7 601.7 202.0C605.9 216.8 606.7 232.4 604.5 247.5C602.5 261.8 597.8 275.8 590.3 288.1C581.3 303.0 568.1 315.4 553.0 324.7C540.6 332.3 527.0 337.9 513.0 338.7Z" /></g></svg>
+      <button id="blow" type="button" aria-label="Blow the balloon into the air" hidden></button>
+      <div class="words">
+        <h1 aria-label="A new way to work is in the air."><span aria-hidden="true">A new way<br />to work is<br /><span id="where">in the air.</span></span></h1>
+        <p>Luft is German for air. It’s also a workspace we’re building at <a href="https://tuist.dev">Tuist</a>, where a company’s people and AI agents talk, decide, and make the tools they need.</p>
+        <p>It’s in private preview.</p>
+      </div>
+    </main>
+    <script>
+      // The logo's breath is a balloon. The letter keeps it in the air; people can hit it.
+      if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        const $ = (id) => document.getElementById(id);
+        const letter = $("letter"), breath = $("breath"), button = $("blow"), where = $("where");
+        const outline = letter.querySelector("path"), ball = breath.querySelector("path"), box = letter.viewBox.baseVal;
+        const RATIO = breath.viewBox.baseVal.height / breath.viewBox.baseVal.width;
+        const SHAPE = Array.from({ length: 160 }, (_, i) => {
+          const p = outline.getPointAtLength((outline.getTotalLength() * i) / 160);
+          return [(p.x - box.x) / box.width, (p.y - box.y) / box.width];
+        });
+
+        let cup, radius, edge; // the letter's box, the balloon's radius, the letter's outline on screen
+        let x, y, vx = 0, vy = 0, turn = 0, spin = 0;
+        let squash = 0, squashSpeed = 0, puff = 0, puffSpeed = 0; // springs: the balloon's and the letter's give
+        let waiting = true, fallen = false, resting = 0, grounded = 0;
+        let pointer = null, previous = null, last = 0;
+
+        function layout() {
+          const before = cup;
+          letter.style.transform = "none";
+          cup = letter.getBoundingClientRect();
+          radius = breath.clientWidth / 2;
+          edge = SHAPE.map(([px, py]) => [cup.x + px * cup.width, cup.y + py * cup.width]);
+          const top = cup.y + cup.height * 0.45;
+          Object.assign(button.style, { left: `${cup.x + cup.width * 0.1}px`, top: `${top}px`, width: `${cup.width * 0.8}px`, height: `${Math.min(innerHeight, cup.bottom) - top}px` });
+          if (waiting) {
+            x = cup.x + cup.width * 0.494;
+            y = cup.y - cup.width * 0.006;
+          } else {
+            x = cup.x + ((x - before.x) * cup.width) / before.width;
+            y = Math.min(y, innerHeight - radius);
+          }
+        }
+
+        function say(onFloor) {
+          if (onFloor === fallen) return;
+          fallen = onFloor;
+          where.textContent = onFloor ? "on the floor." : "in the air.";
+          document.body.classList.toggle("fell", onFloor);
+        }
+
+        function blow() {
+          const center = cup.x + cup.width * 0.48, inside = Math.abs(x - center) < cup.width * 0.34;
+          waiting = false;
+          resting = grounded = 0;
+          puffSpeed = 3.2;
+          vy = -(inside ? 1.376 : 1.613) * innerHeight;
+          vx = inside ? (Math.random() - 0.5) * cup.width * 0.7 : (center - x) * 1.15;
+          spin = (Math.random() - 0.5) * 5;
+        }
+
+        function hit(from, to, h) {
+          const mx = (to.x - from.x) / h, my = (to.y - from.y) / h;
+          const dx = x - to.x, dy = y - to.y, distance = Math.hypot(dx, dy) || 1, reach = radius + (to.touch ? 26 : 14);
+          if (distance >= reach) return;
+          waiting = false;
+          resting = 0;
+          const nx = dx / distance, ny = dy / distance;
+          x = to.x + nx * reach;
+          y = to.y + ny * reach;
+          const closing = (vx - mx * 0.55) * nx + (vy - my * 0.55) * ny;
+          if (closing < 0) {
+            vx -= 1.7 * closing * nx;
+            vy -= 1.7 * closing * ny;
+            squashSpeed += 2;
+            spin += ((nx * my - ny * mx) / radius) * 0.3;
+          }
+          const speed = Math.hypot(vx, vy), limit = innerHeight * 1.9;
+          if (speed > limit) {
+            vx *= limit / speed;
+            vy *= limit / speed;
+          }
+        }
+
+        function bounceOffLetter() {
+          let nearest = Infinity, point, inside = false;
+          for (let i = 0, j = edge.length - 1; i < edge.length; j = i++) {
+            const [ax, ay] = edge[j], [bx, by] = edge[i], ex = bx - ax, ey = by - ay;
+            const t = Math.max(0, Math.min(1, ((x - ax) * ex + (y - ay) * ey) / (ex * ex + ey * ey || 1)));
+            const distance = Math.hypot(x - ax - ex * t, y - ay - ey * t);
+            if (distance < nearest) {
+              nearest = distance;
+              point = [ax + ex * t, ay + ey * t];
+            }
+            if (ay > y !== by > y && x < ((bx - ax) * (y - ay)) / (by - ay) + ax) inside = !inside;
+          }
+          if (nearest >= radius && !inside) return false;
+          const side = inside ? -1 : 1, nx = (side * (x - point[0])) / (nearest || 1), ny = (side * (y - point[1])) / (nearest || 1);
+          const depth = inside ? nearest + radius : radius - nearest;
+          x += nx * depth;
+          y += ny * depth;
+          const speed = vx * nx + vy * ny;
+          if (speed < 0) {
+            const bounce = speed < -60 ? 1.55 : 1;
+            vx -= bounce * speed * nx;
+            vy -= bounce * speed * ny;
+            squashSpeed += Math.min(4, -speed / 160);
+            if (speed < -90) puffSpeed += Math.min(1.6, -speed / 420);
+            spin = ((ny * vx - nx * vy) / radius) * 0.6;
+          }
+          return true;
+        }
+
+        function step(h) {
+          if (waiting) return;
+          const drag = Math.exp(-1.15 * h), floor = innerHeight - radius * RATIO, ceiling = radius * RATIO;
+          vy = (vy + innerHeight * 0.62 * h) * drag;
+          vx *= drag;
+          spin *= Math.exp(-0.6 * h);
+          x += vx * h;
+          y += vy * h;
+          turn += spin * h;
+          if (x < radius) { x = radius; vx = Math.abs(vx) * 0.7; }
+          if (x > innerWidth - radius) { x = innerWidth - radius; vx = -Math.abs(vx) * 0.7; }
+          if (y < ceiling) { y = ceiling; vy = Math.abs(vy) * 0.5; squashSpeed += 1; }
+
+          // Settled in the letter: blow it out. Balanced on a tip: tip it off.
+          const touching = bounceOffLetter();
+          resting = touching && Math.hypot(vx, vy) < innerHeight * 0.07 ? resting + h : Math.max(0, resting - h * 0.5);
+          if (resting > 0.45) {
+            if (y > cup.y - radius * 0.2) blow();
+            else { vx += (x < cup.x + cup.width * 0.48 ? 1 : -1) * cup.width * 0.35; vy -= 80; resting = 0; }
+          }
+
+          if (y >= floor) {
+            y = floor;
+            if (vy > 50) { squashSpeed += Math.min(4, vy / 160); vy *= -0.38; } else vy = 0;
+            vx *= Math.exp(-2 * h);
+            spin = vx / radius;
+            grounded += h;
+            if (grounded > 0.12) say(true);
+            if (grounded > 3.2) blow();
+          } else if (y < floor - radius * 1.3) {
+            grounded = 0;
+            say(false);
+          }
+        }
+
+        function draw(now) {
+          const bob = waiting ? Math.sin(now / 620) * cup.width * 0.012 : 0;
+          letter.style.transform = `scale(${1 + puff * 0.35}, ${1 - puff})`;
+          breath.style.transform = `translate(${x - radius}px, ${y - radius * RATIO + bob}px) scale(${1 + squash * 0.5}, ${1 - squash})`;
+          ball.setAttribute("transform", `rotate(${(turn * 180) / Math.PI} 510.7 235.9)`);
+        }
+
+        function frame(now) {
+          const dt = Math.min(0.033, (now - last) / 1000 || 0.016), steps = 4;
+          last = now;
+          const along = (t) => ({ x: previous.x + (pointer.x - previous.x) * t, y: previous.y + (pointer.y - previous.y) * t, touch: pointer.touch });
+          for (let i = 0; i < steps; i++) {
+            if (pointer && previous) hit(along(i / steps), along((i + 1) / steps), dt / steps);
+            step(dt / steps);
+          }
+          previous = pointer;
+          squashSpeed += (-squash * 420 - squashSpeed * 13) * dt;
+          squash = Math.max(-0.25, Math.min(0.25, squash + squashSpeed * dt));
+          puffSpeed += (-puff * 330 - puffSpeed * 11) * dt;
+          puff = Math.max(-0.12, Math.min(0.16, puff + puffSpeed * dt));
+          draw(now);
+          requestAnimationFrame(frame);
+        }
+
+        const track = (event) => { pointer = { x: event.clientX, y: event.clientY, touch: event.pointerType !== "mouse" }; };
+        const release = () => { pointer = previous = null; };
+        addEventListener("pointermove", track);
+        addEventListener("pointerdown", (event) => {
+          if (event.pointerType !== "mouse") { previous = null; track(event); }
+          if (Math.hypot(x - event.clientX, y - event.clientY) > radius * 1.5) return;
+          waiting = false;
+          resting = grounded = 0;
+          vy = -innerHeight * 1.15;
+          vx = ((x - event.clientX) / radius) * cup.width * 0.7;
+          squashSpeed += 3;
+        });
+        addEventListener("pointerup", (event) => { if (event.pointerType !== "mouse") release(); });
+        addEventListener("pointercancel", release);
+        document.documentElement.addEventListener("pointerleave", release);
+        button.addEventListener("click", blow);
+        addEventListener("resize", layout);
+
+        button.hidden = false;
+        layout();
+        // From here the script places the breath from the corner of the page.
+        breath.style.left = breath.style.top = "0";
+        requestAnimationFrame(frame);
+        setTimeout(() => { if (waiting) blow(); }, 1600);
+      }
+    </script>
   </body>
 </html>

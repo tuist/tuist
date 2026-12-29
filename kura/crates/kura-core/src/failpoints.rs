@@ -159,8 +159,10 @@ impl FailpointSet {
                 Ok(())
             }
             #[cfg(any(test, feature = "test-support"))]
-            FailpointAction::Pause { .. } => {
-                panic!("Pause is only supported by async failpoints");
+            FailpointAction::Pause { reached, resume } => {
+                reached.notify_one();
+                tokio::runtime::Handle::current().block_on(resume.notified());
+                Ok(())
             }
             FailpointAction::Error(message) => {
                 Err(format!("failpoint {}: {message}", name.as_str()))

@@ -534,12 +534,17 @@
         <.filter_dropdown
           id="entity-activity-filter"
           label={dgettext("dashboard_builds", "Filter")}
+          all_used_label={dgettext("dashboard_builds", "All filters in use")}
           available_filters={@available_filters}
           active_filters={@active_filters}
         />
       </div>
       <div :if={Enum.any?(@active_filters)} data-part="active-filters">
         <.active_filter :for={filter <- @active_filters} filter={filter} />
+        <.clear_filters
+          active_filters={@active_filters}
+          label={dgettext("dashboard_builds", "Clear filters")}
+        />
       </div>
       <.async_section :let={ready?} results={[@history]} chart_frame="small">
         <.skeleton_box :if={!ready?} width="100%" height="180px" />

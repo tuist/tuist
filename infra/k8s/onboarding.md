@@ -159,7 +159,7 @@ existing CNPG parent writes; it does not undo a switchover already requested.
 - Hetzner Cloud project `tuist-workloads` (separate from `tuist-mgmt`) with API access. Token in 1Password as `tuist-workloads`.
 - A Cloudflare account with an API token stored as `cloudflare-tuist-dns`. Local bootstrap reads it from the `Founders` vault.
 - The `cloudflare-tuist-dns` token must be able to edit DNS for `tuist.dev`, read `tuist.dev` zone metadata, manage zone Load Balancers, and manage account-level Load Balancing pools/monitors.
-- Per-env 1Password vault (`tuist-k8s-staging` / `tuist-k8s-canary` / `tuist-k8s-production` / `tuist-k8s-pentest`) holding the runtime secrets (`MASTER_KEY`, `TUIST_LICENSE_KEY` for pentest, `TUIST_LICENSE_CERTIFICATE_BASE64` for production, `PULSE_TOKEN` and `PULSE_S3_CREDENTIALS` for the environment's Pulse, `PDC_AGENT` for Grafana Cloud's tunnel) and a Service Account token scoped to the vault.
+- Per-env 1Password vault (`tuist-k8s-staging` / `tuist-k8s-canary` / `tuist-k8s-production` / `tuist-k8s-pentest`) holding the runtime secrets (`MASTER_KEY`, `TUIST_LICENSE_KEY` for pentest, `TUIST_LICENSE_CERTIFICATE_BASE64` for production, `PULSE_TOKEN` and `PULSE_S3_CREDENTIALS` for the environment's Pulse, `PDC_AGENT` for Grafana Cloud's tunnel) and, as item `ESO_SERVICE_ACCOUNT_TOKEN` (field `credential`), the token of a Service Account that can read only that vault. `tuist-k8s-pentest` keeps its token in `Founders` instead.
 - CLI tools installed via mise:
   ```bash
   mise use -g kubectl helm clusterctl talosctl
@@ -231,7 +231,7 @@ On success the script uploads the freshly-minted workload kubeconfig to the env'
 
 CI holds no credential for the cluster. Deploy jobs present a short-lived GitHub OIDC token that the API server trusts through the cluster's `githubActionsOIDC*` variables, and RBAC binds each workflow file to what it deploys. The design, the per-workflow grants and the rollout are in [`ci-deployers.md`](ci-deployers.md).
 
-1. In the Cluster CR (`clusters/workloads/<env>/cluster.yaml`), set `githubActionsOIDCAudience: tuist-k8s-<env>` and `githubActionsOIDCEnvironments: [server-k8s-<env>, eso-token-<env>]`, and `githubActionsOIDCRequireMain: false` only for staging. A new cluster can carry these from its first apply; on an existing one they roll the control plane.
+1. In the Cluster CR (`clusters/workloads/<env>/cluster.yaml`), set `githubActionsOIDCAudience: tuist-k8s-<env>` and `githubActionsOIDCEnvironments: [server-k8s-<env>]`, and `githubActionsOIDCRequireMain: false` only for staging. A new cluster can carry these from its first apply; on an existing one they roll the control plane.
 2. Apply the deployer RBAC with the admin kubeconfig:
 
    ```bash
@@ -242,7 +242,8 @@ CI holds no credential for the cluster. Deploy jobs present a short-lived GitHub
    ```
 
 3. Add the cluster's endpoint and CA to [`.github/actions/kube-oidc/clusters.json`](../../.github/actions/kube-oidc/clusters.json). Both are public: `kubectl -n kube-public get configmap cluster-info -o jsonpath='{.data.kubeconfig}'`.
-4. Create the `eso-token-<env>` GitHub environment (main only, required reviewers) holding `OP_SERVICE_ACCOUNT_TOKEN` for the env's ESO service account, used only by `eso-token-refresh.yml`. `server-k8s-<env>` needs no 1Password token.
+
+The `server-k8s-<env>` GitHub environment needs no 1Password token.
 
 ## 5b. CAPI workload kubeconfig (Mac-mini fleets only)
 
@@ -318,6 +319,37 @@ Both field labels are load-bearing: the ExternalSecret reads `TAILSCALE_DEVICE_R
 `tag:tuist-mgmt` is swept by no reaper, deliberately. It covers a single long-lived device that has never produced a duplicate, and reaping the mgmt cluster's tailnet identity is the one deletion that could cost you the access you would need to undo it.
 
 Each env ships with `dryRun: true`. Read one run's logs in Pulse (the `pulse-sql` source in Grafana), confirm the list is what you expect, then set `tailscaleDeviceReaper.dryRun: false` in that env's values file to arm it. A run that reports `0 of 0 in-scope device(s)` is the signature of a mistyped tag, not of a clean tailnet — the log line reports in-scope and tailnet-wide counts separately so the two are distinguishable.
+
+### Luft production vault
+
+Luft Server and Luft Git share the `luft` namespace and its `onepassword`
+SecretStore. Bootstrap it after ESO and the namespace exist, **before**
+deploying either chart. The application deployers cannot create stores.
+
+1. In `tuist-k8s-production-luft`, save a read-only service account token for
+   that vault alone as `ESO_SERVICE_ACCOUNT_TOKEN/credential`. If the token
+   is in `Founders/LUFT_PRODUCTION_ESO`, move and rename that item in
+   1Password. Never put the token in the shared production vault.
+2. Copy `LUFT_SERVER`, `LUFT_SERVER_CLUSTER_COOKIE`, `CHATGPT_OAUTH` and
+   `LUFT_GIT_S3` unchanged. Preserve the encryption keys and cookie. Keep
+   `LUFT_SERVER` in the Tuist vault too: Tuist reads its two OAuth fields.
+   Provision `LUFT_GIT_BACKUP_S3` only in the Luft vault before enabling backups.
+3. With the authorized production operator context selected, a person runs
+   `mise -C infra run k8s:bootstrap-luft-vault` from the repo root. It seeds
+   the token once and waits for the [store and token sync](mgmt/bootstrap/luft-onepassword.yaml).
+4. Deploy Luft Server and dispatch Luft Git Deployment. Check the store and refresh time:
+
+   ```bash
+   kubectl -n luft get externalsecrets -o 'custom-columns=NAME:.metadata.name,STORE:.spec.secretStoreRef.kind,REFRESH:.status.refreshTime,STATUS:.status.conditions[0].reason'
+   ```
+
+   Require `SecretStore`, a fresh sync and `SecretSynced` for every item.
+   Verify sign-in and Git access. Until then keep the original items and
+   shared store access so both charts can roll back.
+5. Only after both releases pass, reapply the [shared store](mgmt/bootstrap/onepassword-secretstore.yaml)
+   without `luft`. Check the other namespaces against live consumers first:
+   applying conditions to an unrestricted store affects the whole cluster.
+   Before deploying backups apply the updated [CI item policy](mgmt/ci-deployers.yaml).
 
 ## 5e. Durable server distribution cookies
 

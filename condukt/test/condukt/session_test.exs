@@ -219,7 +219,7 @@ defmodule Condukt.SessionTest do
       running = Task.async(fn -> Condukt.run(pid, "inspect", images: [Images.attachment()]) end)
       assert_receive {:preparer_waiting, worker}, 1000
       monitor = Process.monitor(worker)
-      assert :ok = Condukt.abort(pid)
+      assert {:ok, _} = Condukt.abort(pid)
       assert {:error, :aborted} = Task.await(running)
       assert_receive {:DOWN, ^monitor, :process, ^worker, _}, 1000
       assert Condukt.history(pid) == []
@@ -292,7 +292,7 @@ defmodule Condukt.SessionTest do
       killed_ref = Process.monitor(killed)
       finishing_ref = Process.monitor(finishing)
 
-      assert :ok = Condukt.abort(pid)
+      assert {:ok, _} = Condukt.abort(pid)
       assert Task.await(task) == {:error, :aborted}
 
       assert_receive {:DOWN, ^killed_ref, :process, ^killed, :shutdown}, 1_000
@@ -1572,7 +1572,7 @@ defmodule Condukt.SessionTest do
         on_exit(fn -> send(inference, :continue) end)
         inference_monitor = Process.monitor(inference)
         monitor = if worker, do: Process.monitor(worker)
-        assert :ok = apply(Condukt, cancellation, [pid])
+        assert apply(Condukt, cancellation, [pid]) in [:ok, {:ok, []}]
         assert {:ok, cancelled_result} = Task.yield(task, 500)
         # The provider request still blocked, so only the cancellation ends it.
         assert_receive {:DOWN, ^inference_monitor, :process, ^inference, :shutdown}, 1_000
@@ -1768,7 +1768,7 @@ defmodule Condukt.SessionTest do
         monitor = Process.monitor(worker)
         request = if mode == :run, do: :request, else: :stream_request
         assert_receive {LLMProvider, ^request, ^model_id, _, _}
-        assert Condukt.abort(pid) == :ok
+        assert {:ok, _} = Condukt.abort(pid)
         assert {:ok, result} = Task.yield(task, 500)
 
         case mode do
@@ -1822,7 +1822,7 @@ defmodule Condukt.SessionTest do
       prompt = String.duplicate("n", 2_000)
       task = Task.async(fn -> Condukt.run(pid, prompt) end)
       await_history(pid, &Enum.any?(&1, fn message -> message.content == prompt end))
-      assert :ok = Condukt.abort(pid)
+      assert {:ok, _} = Condukt.abort(pid)
       assert Task.await(task) == {:error, :aborted}
       assert Process.alive?(worker)
 
@@ -2228,6 +2228,47 @@ defmodule Condukt.SessionTest do
 
     assert for(%{role: :user, content: content} <- history, do: content) ==
              ["go", "use the short form", "then summarize"]
+
+    GenServer.stop(pid)
+  end
+
+  test "abort returns the steering and follow-ups it withdrew" do
+    test_pid = self()
+
+    tool =
+      Condukt.tool(
+        name: "slow",
+        description: "slow",
+        parameters: %{type: "object", properties: %{}},
+        call: fn _, _ ->
+          send(test_pid, {:tool_running, self()})
+          receive do: (:continue -> {:ok, "slow done"})
+        end
+      )
+
+    {model, _model_id} =
+      LLMProvider.model([
+        LLMProvider.response(
+          %ReqLLM.Message{role: :assistant, content: [], tool_calls: [ToolCall.new("call_1", "slow", "{}")]},
+          :tool_calls
+        )
+      ])
+
+    {:ok, pid} = ConfigAgent.start_link(model: model, tools: [tool], load_project_instructions: false)
+
+    task = Task.async(fn -> Condukt.run(pid, "go") end)
+    assert_receive {:tool_running, _tool_pid}
+    assert :ok = Condukt.follow_up(pid, "later")
+    assert :ok = Condukt.steer(pid, "now")
+    assert :ok = Condukt.steer(pid, "also now")
+
+    assert {:ok, withdrawn} = Condukt.abort(pid)
+    assert Task.await(task) == {:error, :aborted}
+
+    assert for(%{kind: kind, message: %Message{content: content}} <- withdrawn, do: {kind, content}) ==
+             [{:steer, "now"}, {:steer, "also now"}, {:follow_up, "later"}]
+
+    assert Condukt.abort(pid) == {:ok, []}
 
     GenServer.stop(pid)
   end

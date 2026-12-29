@@ -37,6 +37,18 @@ defmodule TuistWeb.OpsKuraMetricsControllerTest do
       assert response_content_type(conn, :text) =~ "text/plain"
     end
 
+    test "serves an operator on Tuist-hosted without a browser session", %{conn: conn} do
+      # API-token requests carry no browser session, so the Google Workspace
+      # session check of the browser `/ops` panel must not apply here.
+      stub(Tuist.Environment, :tuist_hosted?, fn -> true end)
+      stub(Accounts, :tuist_operator?, fn _ -> true end)
+      expect(Req, :get, fn _url, _opts -> {:ok, %Req.Response{status: 200, body: "ok\n"}} end)
+
+      conn = get(conn, "/api/ops/kura/pods/kura-acme-us-east-1-1/metrics")
+
+      assert response(conn, 200) == "ok\n"
+    end
+
     test "refuses a user who is not an operator", %{conn: conn} do
       stub(Accounts, :tuist_operator?, fn _ -> false end)
       reject(&Req.get/2)

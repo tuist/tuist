@@ -25,6 +25,8 @@ const (
 	RateLimitPhase      = "http_ratelimit"
 	CacheSettingsPhase  = "http_request_cache_settings"
 	CustomFirewallPhase = "http_request_firewall_custom"
+	// Transform Rules that modify request headers run in this phase.
+	RequestLateTransformPhase = "http_request_late_transform"
 
 	// RulesetKind for zone-scoped entrypoint rulesets.
 	rulesetKindZone = "zone"

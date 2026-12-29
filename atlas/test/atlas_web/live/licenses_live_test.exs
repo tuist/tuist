@@ -106,6 +106,26 @@ defmodule AtlasWeb.LicensesLiveTest do
     assert activity.interface == "dashboard"
   end
 
+  test "Members see licenses but cannot issue or extend them", %{conn: conn} do
+    {conn, _user} = log_in_user(conn, %{role: :member})
+    customer = insert_account!(%{name: "Acme Labs"})
+    license = insert_license!(customer, %{})
+
+    {:ok, view, _html} = live(conn, ~p"/commercial/sales/licenses")
+
+    assert has_element?(view, "#licenses-table", "Acme Labs")
+    refute has_element?(view, "#new-license-button")
+    refute has_element?(view, "#license-actions-#{license.id}")
+
+    later = license.expires_on |> Date.add(365) |> Date.to_iso8601()
+    render_submit(view, "create_license", %{"license" => %{"account_id" => customer.id, "expires_on" => later}})
+    render_click(view, "open_extend_license", %{"id" => license.id})
+    assert render_submit(view, "extend_license", %{"extension" => %{"expires_on" => later}}) =~ "admin:read"
+
+    assert [%License{} = unchanged] = Repo.all(License)
+    assert unchanged.expires_on == license.expires_on
+  end
+
   test "only offers customer and POC accounts in the create form", %{conn: conn} do
     {conn, _user} = log_in_user(conn, %{email: "license-options@example.com", role: :executive})
     customer = insert_account!(%{name: "Customer Option"})

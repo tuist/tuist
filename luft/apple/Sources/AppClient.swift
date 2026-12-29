@@ -20,7 +20,7 @@ struct AppProfile: Decodable, Equatable, Identifiable {
 
 struct AppNavigation: Decodable, Equatable {
     enum Tab: String, Decodable, Hashable {
-        case home, threads, lounges, dms, profile, ops
+        case home, threads, lounges, dms, profile
     }
 
     var tab: Tab = .home
@@ -32,6 +32,8 @@ struct AppNavigation: Decodable, Equatable {
     var compose: String?
     /// The open thread's snooze choices show over it (`/threads/{id}/snooze`), decided by the Rust core.
     var snooze = false
+    /// Profile offers to connect GitHub (`/profile/github`), decided by the Rust core.
+    var connect_github = false
     var path: String = "/home"
     var revision: UInt64 = 0
 }
@@ -48,6 +50,42 @@ struct AppAccount: Decodable, Equatable, Identifiable {
     let selected: Bool
 
     var id: String { "\(profile_id)/\(name)" }
+}
+
+/// A name and an icon the organization's people asked Luft for.
+struct AppPlugin: Equatable, Identifiable {
+    let id: String
+    let name: String
+    let symbol: String
+
+    init?(_ data: [String: Any]) {
+        guard let id = data["id"] as? String, let name = data["name"] as? String else { return nil }
+        self.id = id
+        self.name = name
+        symbol = Self.symbol(data["icon"] as? String)
+    }
+
+    /// The core only passes on icons from its own list.
+    static func symbol(_ icon: String?) -> String {
+        switch icon {
+        case "chart": "chart.bar"
+        case "calendar": "calendar"
+        case "chat": "bubble.left"
+        case "check": "checkmark.circle"
+        case "document": "doc.text"
+        case "folder": "folder"
+        case "globe": "globe"
+        case "heart": "heart"
+        case "lightbulb": "lightbulb"
+        case "money": "dollarsign.circle"
+        case "people": "person.2"
+        case "star": "star"
+        case "support": "lifepreserver"
+        case "tag": "tag"
+        case "wrench": "wrench"
+        default: "puzzlepiece.extension"
+        }
+    }
 }
 
 struct AppSessionView: Decodable, Equatable {
@@ -327,6 +365,8 @@ final class AppClient: NSObject, ASWebAuthenticationPresentationContextProviding
     private(set) var homeFailed = false
     private(set) var homeOnline = false
     var homeRefresh = 0
+    /// The selected organization's plugins, shown in the sidebar.
+    private(set) var plugins: [AppPlugin] = []
     @ObservationIgnored private var consumedHomeRefresh = 0
     @ObservationIgnored private let homeMonitor = NWPathMonitor()
     @ObservationIgnored private let host = NativeHost()
@@ -346,6 +386,7 @@ final class AppClient: NSObject, ASWebAuthenticationPresentationContextProviding
                 view = SettingsNavigationPreview.session
                 booted = true
                 await PushNotifications.shared.attach(self)
+                await navigateFromLaunchArguments()
                 return
             }
         #endif
@@ -361,7 +402,8 @@ final class AppClient: NSObject, ASWebAuthenticationPresentationContextProviding
             Task { @MainActor [weak self] in
                 self?.homeOnline = path.status == .satisfied
                 if path.status != .satisfied {
-                    self?.home = nil
+                    // Keep the last briefing, marked stale, while offline.
+                    self?.home?["stale"] = true
                     self?.homeFailed = true
                 }
             }
@@ -370,6 +412,10 @@ final class AppClient: NSObject, ASWebAuthenticationPresentationContextProviding
         // A notification tap that launched the app opens once the core is up.
         await PushNotifications.shared.attach(self)
         ThreadLiveActivity.shared.attach(self)
+        await navigateFromLaunchArguments()
+    }
+
+    private func navigateFromLaunchArguments() async {
         let arguments = ProcessInfo.processInfo.arguments
         if let index = arguments.firstIndex(of: "--navigate"), index + 1 < arguments.count {
             await perform("navigate", ["url": arguments[index + 1]])
@@ -406,9 +452,13 @@ final class AppClient: NSObject, ASWebAuthenticationPresentationContextProviding
                 throw AppClientError(message: "Production identity is unavailable in workspace preview")
             }
         #endif
-        // These GETs release the Rust client lock during HTTP. Each gets its own
-        // host: NativeHost's callback buffer must not be shared between calls.
-        let parallel = ["read", "cached", "prefetch", "threads", "thread", "home", "prefetch_threads"].contains(operation)
+        // These GETs, and everything a plugin does, release the Rust client lock during
+        // HTTP. Each gets its own host: NativeHost's callback buffer must not be shared
+        // between calls.
+        let parallel = [
+            "read", "cached", "prefetch", "threads", "thread", "home", "prefetch_threads",
+            "plugin", "plugin_page", "plugin_query", "plugin_act", "plugin_form",
+        ].contains(operation)
         if parallel, args["if_generation"] == nil { args["if_generation"] = view.generation }
         let request = try JSONSerialization.data(withJSONObject: ["operation": operation, "args": args])
         let host = parallel ? NativeHost() : host
@@ -443,6 +493,7 @@ final class AppClient: NSObject, ASWebAuthenticationPresentationContextProviding
                     home = nil
                     homeGeneration = nil
                     homeFailed = false
+                    plugins = []
                 }
                 view = next
             }
@@ -476,6 +527,14 @@ final class AppClient: NSObject, ASWebAuthenticationPresentationContextProviding
         let expected = view.generation
         var manual = homeRefresh != consumedHomeRefresh
         consumedHomeRefresh = homeRefresh
+        // The last briefing renders at once; the network answer replaces it.
+        if homeGeneration != expected, let cached = try? await call("cached", ["operation": "home", "args": [String: Any](), "if_generation": expected]),
+           !cached.isEmpty, expected == view.generation, homeGeneration != expected {
+            homeGeneration = expected
+            home = cached
+            homeFailed = !homeOnline
+        }
+        guard homeOnline else { return }
         while !Task.isCancelled {
             do {
                 let answer = try await call(manual ? "refresh_home" : "home", ["if_generation": expected])
@@ -487,21 +546,45 @@ final class AppClient: NSObject, ASWebAuthenticationPresentationContextProviding
                 try await Task.sleep(for: .seconds(answer["refresh_after_seconds"] as? Double ?? 60))
             } catch {
                 guard !Task.isCancelled, expected == view.generation else { return }
-                // A transient failure must not replace a still-valid briefing with a syncing screen.
-                // HomeView continues to enforce the core-supplied expiry at display time.
+                // The core already answers with the last briefing when it has one, so an error
+                // here means there is nothing to show yet.
                 homeFailed = true
                 try? await Task.sleep(for: .seconds(60))
             }
         }
     }
 
-    func signIn(server: String, provider: String) async {
+    /// Keeps the sidebar's plugins current while it shows. The core answers with the
+    /// last list while offline, so a failure keeps what is on screen.
+    func followPlugins() async {
+        let expected = view.generation
+        var operation = "cached"
+        while !Task.isCancelled {
+            let answer = try? await call(operation, [
+                "operation": "plugins", "args": [String: Any](), "if_generation": expected,
+            ])
+            guard !Task.isCancelled, expected == view.generation else { return }
+            if let rows = answer?["plugins"] as? [[String: Any]] {
+                let next = rows.compactMap(AppPlugin.init)
+                if next != plugins { plugins = next }
+            }
+            if operation == "read" {
+                try? await Task.sleep(for: .seconds(answer?["refresh_after_seconds"] as? Double ?? 15))
+            }
+            operation = "read"
+        }
+    }
+
+    /// Signs in in the browser. With `profileID`, connects `provider` to that saved
+    /// profile's account instead: for GitHub, the core asks Tuist to connect the
+    /// GitHub account without signing in, so the profile's session stays as it was.
+    func signIn(server: String, provider: String, profileID: String? = nil) async {
         guard !signingIn else { return }
         signingIn = true
         let attempt = UUID()
         browserAttempt = attempt
         do {
-            let data = try await call("begin_sign_in", ["server": server, "provider": provider])
+            let data = try await call("begin_sign_in", ["server": server, "provider": provider], profileID: profileID)
             guard browserAttempt == attempt, let text = data["url"] as? String, let url = URL(string: text) else {
                 throw AppClientError(message: String(localized: "Sign-in could not be started."))
             }

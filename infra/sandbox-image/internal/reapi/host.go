@@ -18,6 +18,11 @@ import (
 type HostBlobs interface {
 	// ReadBlob writes length bytes of the blob from offset to out.
 	ReadBlob(ctx context.Context, d *re.Digest, offset, length int64, out io.Writer) error
+	// Want lists the small inputs the action read in batches, so the node
+	// counts them for its inputs image and downloads the ones it lacks while
+	// the action runs, and the input tree's Directory digests, which the
+	// node materializes in the image once repeated. It is best effort.
+	Want(ctx context.Context, files, dirs []*re.Digest) error
 	// Seal ends the host's serving for this action. It runs before the
 	// command, so the build cannot read the project's CAS through the host.
 	Seal(ctx context.Context) error
@@ -49,6 +54,23 @@ func (c *CAS) readHost(ctx context.Context, d *re.Digest, out io.Writer) (err er
 		return status.Error(codes.DataLoss, "host blob digest mismatch")
 	}
 	return nil
+}
+
+// wantTimeout bounds the want request before the seal; it only warms the
+// node's cache, so the action never waits longer for it.
+const wantTimeout = time.Second
+
+// WantHost sends the host the small inputs read in batches; see
+// HostBlobs.Want. Failures are ignored.
+func (c *CAS) WantHost(ctx context.Context, files, dirs []*re.Digest) {
+	if c.Host == nil || c.hostFailed.Load() || len(files)+len(dirs) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, wantTimeout)
+	defer cancel()
+	started := time.Now()
+	err := c.Host.Want(ctx, files, dirs)
+	c.observeRead(casRead{rpc: "want", blobs: len(files) + len(dirs), took: time.Since(started), code: status.Code(err), peer: "host"})
 }
 
 // SealHost closes the host channel; see HostBlobs.Seal.

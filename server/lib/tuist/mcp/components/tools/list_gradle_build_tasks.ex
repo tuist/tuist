@@ -86,7 +86,7 @@ defmodule Tuist.MCP.Components.Tools.ListGradleBuildTasks do
   @impl EMCP.Tool
   def description,
     do:
-      "List tasks for a specific Gradle build run. The project is derived from the build run, so no account or project handle is needed. The build_run_id can also be a Tuist dashboard URL, e.g. #{Tuist.Environment.app_url()}/{account}/{project}/gradle/builds/{id}."
+      "Find slow or failed tasks in one Gradle build, longest duration first. Filter by outcome or cacheability. Includes reported task failure messages."
 
   def execute(conn, args) do
     build_run_id = MCPTool.resource_id(Map.get(args, "build_run_id"))

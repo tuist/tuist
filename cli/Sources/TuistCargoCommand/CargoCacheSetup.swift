@@ -2,8 +2,9 @@ import Crypto
 import FileSystem
 import Foundation
 import TuistCAS
+import TuistEnvironment
 import TuistServer
-#if os(Linux)
+#if os(Linux) || os(Windows)
     import TuistCoreCache
 #else
     import TuistCore
@@ -30,6 +31,27 @@ struct CargoCacheSetup {
     struct Session {
         let environment: [String: String]
         let refresh: Task<Void, Never>?
+        /// Whether the cache token was written to `TUIST_CARGO_CACHE_TOKEN_FILE`. Fetched while Cargo starts: the
+        /// remote connection waits for it, Cargo doesn't.
+        var token: Task<Bool, Never>?
+
+        /// Stops fetching and refreshing the token and waits until neither can write again. Both write into the
+        /// session directory, so a session calls this before removing it: a build can end before the token arrives,
+        /// and a write while the directory is removed fails the removal.
+        func close() async {
+            token?.cancel()
+            refresh?.cancel()
+            _ = await token?.value
+            await refresh?.value
+        }
+    }
+
+    static func protect(_ directory: URL) throws {
+        #if os(Windows)
+            try Environment.restrictAccess(to: directory.path)
+        #else
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+        #endif
     }
 
     func prepare(_ context: CargoExecutionContext, root: URL) async -> Session? {
@@ -48,7 +70,7 @@ struct CargoCacheSetup {
                 try? Data().write(to: URL(fileURLWithPath: pruned.pathString))
             }
             let cache = URL(fileURLWithPath: path.pathString)
-            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: cache.path)
+            try Self.protect(cache)
             var environment = context.environment.filter {
                 !$0.key.hasPrefix("TUIST_CARGO_CACHE_") && ![
                     "TUIST_CARGO_RECORDER", "TUIST_CARGO_SCRIPT", "TUIST_CARGO_NATIVE", "TUIST_CARGO_TARGET_DIR",
@@ -57,21 +79,29 @@ struct CargoCacheSetup {
             }
             environment["TUIST_CARGO_CACHE_DIR"] = cache.path
             var refresh: Task<Void, Never>?
+            var written: Task<Bool, Never>?
             do {
                 let endpoint = try await cacheURLStore.getCacheURL(
                     for: context.reporting.serverURL,
                     accountHandle: context.reporting.handle.split(separator: "/").first.map(String.init)
                 )
                 let service = getCacheTokenService
-                let token = try await service.getCacheToken(
-                    serverURL: context.reporting.serverURL, fullHandle: context.reporting.handle
-                )
                 let file = root.appendingPathComponent("cache-token")
-                try Self.writeToken(token.token, file: file)
+                let fetched = Task { () -> CacheToken? in
+                    guard let token = try? await service.getCacheToken(
+                        serverURL: context.reporting.serverURL, fullHandle: context.reporting.handle
+                    ), !Task.isCancelled, (try? Self.writeToken(token.token, file: file)) != nil else { return nil }
+                    return token
+                }
+                // Cancelling the session's task cancels the fetch, which runs on its own so the refresh can wait for it.
+                written = Task {
+                    await withTaskCancellationHandler { await fetched.value != nil } onCancel: { fetched.cancel() }
+                }
                 environment["TUIST_CARGO_CACHE_REMOTE_URL"] = endpoint.absoluteString
                 environment["TUIST_CARGO_CACHE_NAMESPACE"] = context.reporting.handle.lowercased()
                 environment["TUIST_CARGO_CACHE_TOKEN_FILE"] = file.path
                 refresh = Task {
+                    guard let token = await fetched.value else { return }
                     while !Task.isCancelled {
                         do {
                             try await Task.sleep(for: .seconds(max(1, min(60, token.expiresIn / 2))))
@@ -84,7 +114,7 @@ struct CargoCacheSetup {
                     }
                 }
             } catch {}
-            return Session(environment: environment, refresh: refresh)
+            return Session(environment: environment, refresh: refresh, token: written)
         } catch { return nil }
     }
 
@@ -110,7 +140,9 @@ struct CargoCacheSetup {
         }
         if readOnly { try? Data().write(to: marker, options: .atomic) }
         try Data(token.utf8).write(to: file, options: .atomic)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        #if !os(Windows)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        #endif
         if !readOnly { try? FileManager.default.removeItem(at: marker) }
     }
 }

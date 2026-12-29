@@ -239,6 +239,35 @@ defmodule Tuist.GitHub.Client do
     )
   end
 
+  @doc """
+  Creates or replaces the App's HTML artifact called `name` on a pull request,
+  shown in its Artifacts tab. GitHub offers this in public preview on
+  github.com only. The type has to be sent on every write: an omitted one
+  means Markdown, and an artifact can't change type.
+
+  See: https://docs.github.com/en/rest/pulls/artifacts
+  """
+  def put_pull_request_artifact(%{
+        repository_full_handle: repository_full_handle,
+        pull_request_number: pull_request_number,
+        name: name,
+        html: html,
+        installation: installation
+      }) do
+    api_url = installation_api_url(installation)
+    artifact = URI.encode(name, &URI.char_unreserved?/1)
+
+    github_request(&Req.put/1,
+      url: "#{api_url}/repos/#{repository_full_handle}/pulls/#{pull_request_number}/artifacts/#{artifact}",
+      installation: installation,
+      api_url: api_url,
+      json: %{type: "embedded_html", body: html},
+      # Finch fails HTTP/2 requests whose body is larger than the connection's
+      # flow-control window (64 KB on github.com), and a report is over 200 KB.
+      connect_options: [protocols: [:http1]]
+    )
+  end
+
   def get_source_archive_by_tag_and_repository_full_handle(%{
         repository_full_handle: repository_full_handle,
         tag: tag,
@@ -307,12 +336,26 @@ defmodule Tuist.GitHub.Client do
           {"Accept", "application/vnd.github.v3+json"},
           {"Authorization", "token #{token}"}
         ])
-        |> Keyword.merge(ssrf_opts)
+        |> put_transport_options(ssrf_opts)
         |> Keyword.merge(Retry.retry_options())
         |> Keyword.delete(:installation)
         |> Keyword.delete(:api_url)
 
       attrs_with_headers |> method.() |> handle_github_response(method, attrs)
+    end
+  end
+
+  # A request with its own connect options can't use the shared pool: Req
+  # refuses `:finch` and `:connect_options` together.
+  defp put_transport_options(attrs, ssrf_opts) do
+    case Keyword.get(attrs, :connect_options) do
+      nil ->
+        Keyword.merge(attrs, ssrf_opts)
+
+      connect_options ->
+        attrs
+        |> Keyword.merge(Keyword.delete(ssrf_opts, :finch))
+        |> Keyword.put(:connect_options, connect_options ++ Keyword.get(ssrf_opts, :connect_options, []))
     end
   end
 
@@ -337,8 +380,12 @@ defmodule Tuist.GitHub.Client do
     github_request(action, attrs)
   end
 
-  defp handle_github_response({:ok, %Req.Response{status: status, body: body}}, _action, _attrs) do
-    {:error, "Unexpected status code: #{status}. Body: #{JSON.encode!(body)}"}
+  defp handle_github_response({:ok, %Req.Response{status: status, body: body} = response}, _action, _attrs) do
+    if Retry.rate_limited?(response) do
+      {:error, "Rate limit exceeded: status #{status}. Body: #{JSON.encode!(body)}"}
+    else
+      {:error, "Unexpected status code: #{status}. Body: #{JSON.encode!(body)}"}
+    end
   end
 
   defp handle_github_response({:error, reason}, _action, _attrs) do
@@ -369,6 +416,52 @@ defmodule Tuist.GitHub.Client do
 
     github_request(&Req.get/1,
       url: url,
+      installation: installation,
+      api_url: api_url
+    )
+  end
+
+  @doc "The Git refs whose name starts with `prefix`, such as `heads/release/`, each with the object it points at."
+  def list_matching_refs(%{repository_full_handle: repository_full_handle, installation: installation, prefix: prefix}) do
+    api_url = installation_api_url(installation)
+
+    github_request(&Req.get/1,
+      url:
+        "#{api_url}/repos/#{repository_full_handle}/git/matching-refs/#{URI.encode(prefix, &(URI.char_unreserved?(&1) or &1 == ?/))}",
+      installation: installation,
+      api_url: api_url
+    )
+  end
+
+  @doc "The pull requests GitHub associates with a commit, open and closed."
+  def list_commit_pull_requests(%{repository_full_handle: repository_full_handle, installation: installation, sha: sha}) do
+    api_url = installation_api_url(installation)
+
+    github_request(&Req.get/1,
+      url: "#{api_url}/repos/#{repository_full_handle}/commits/#{sha}/pulls",
+      installation: installation,
+      api_url: api_url
+    )
+  end
+
+  @doc """
+  The files that differ between two commits, as GitHub's compare
+  (`base...head`) lists them: at most 300, each with its `patch` (the
+  unified diff's hunks), which GitHub leaves out of a file whose diff is too
+  large. Asks for one commit per page: the files come with the first page
+  whatever its size, and the commits aren't needed.
+  """
+  def compare_commits(%{
+        repository_full_handle: repository_full_handle,
+        installation: installation,
+        base: base,
+        head: head
+      }) do
+    api_url = installation_api_url(installation)
+
+    github_request(&Req.get/1,
+      url: "#{api_url}/repos/#{repository_full_handle}/compare/#{base}...#{head}",
+      params: [per_page: 1],
       installation: installation,
       api_url: api_url
     )
@@ -643,6 +736,42 @@ defmodule Tuist.GitHub.Client do
          for %{"id" => id, "status" => status} = job <- jobs, is_integer(id) do
            %{id: id, status: status, runner_name: Map.get(job, "runner_name"), job: job}
          end}
+
+      {:ok, _body} ->
+        {:error, :malformed}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  @doc """
+  The IDs of a repository's workflow runs GitHub has not finished, as a
+  `MapSet`. Only these can hold a job still waiting for a runner. Costs one
+  request per status, plus one per further 100 runs.
+
+  See: https://docs.github.com/en/rest/actions/workflow-runs#list-workflow-runs-for-a-repository
+  """
+  def list_active_workflow_run_ids(installation, repository_full_handle) when is_binary(repository_full_handle) do
+    Enum.reduce_while(["queued", "in_progress", "waiting"], {:ok, MapSet.new()}, fn status, {:ok, ids} ->
+      case list_workflow_run_ids(installation, repository_full_handle, status, 1, ids) do
+        {:ok, ids} -> {:cont, {:ok, ids}}
+        {:error, reason} -> {:halt, {:error, reason}}
+      end
+    end)
+  end
+
+  defp list_workflow_run_ids(installation, repository_full_handle, status, page, ids) do
+    api_url = installation_api_url(installation)
+    url = "#{api_url}/repos/#{repository_full_handle}/actions/runs?status=#{status}&per_page=100&page=#{page}"
+
+    case github_request(&Req.get/1, url: url, installation: installation, api_url: api_url) do
+      {:ok, %{"workflow_runs" => runs}} when is_list(runs) ->
+        ids = MapSet.union(ids, MapSet.new(runs, & &1["id"]))
+
+        if length(runs) == 100,
+          do: list_workflow_run_ids(installation, repository_full_handle, status, page + 1, ids),
+          else: {:ok, ids}
 
       {:ok, _body} ->
         {:error, :malformed}

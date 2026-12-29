@@ -27,7 +27,7 @@ defmodule TuistWeb.API.Schemas.Tests.TestImpact.Run do
       reason: %Schema{
         type: :string,
         description:
-          "Why coverage evidence wasn't applied: set on a fallback, and on a selection of nothing whose baseline wasn't confirmed. One of `diff_too_large`, `history_unknown`, `no_baseline`, `baseline_too_old`, `no_baseline_evidence`, `history_unavailable`, `diff_unavailable`, `tracked_file_changed`, or `dirty_checkout`."
+          "Why coverage evidence wasn't applied: set on a fallback, and on a selection of nothing whose baseline wasn't confirmed. An open set that may grow: a client treats a reason it doesn't know as any other fallback and runs every test. Today one of `diff_too_large`, `history_unknown`, `no_baseline`, `baseline_too_old`, `no_baseline_evidence`, `history_unavailable`, `diff_unavailable`, `commit_files_pending`, `commit_files_unavailable`, `tracked_file_changed`, `run_policy_all_tests` (the run policy runs every test), or, on runs recorded before dirty checkouts were selected, `dirty_checkout`."
       },
       matched_path: %Schema{
         type: :string,
@@ -57,6 +57,11 @@ defmodule TuistWeb.API.Schemas.Tests.TestImpact.Run do
           },
           selected: %Schema{type: :integer, description: "The tests that will run."}
         }
+      },
+      coverage_scope: %Schema{
+        type: :string,
+        description:
+          "The level at which the run collects coverage, from the project's branch rules: `test` (record what each test executed) or `run`. An open set that may grow: a client treats a value it doesn't know as absent and keeps its own scope. A scope the user set explicitly, such as `TUIST_TEST_COVERAGE_SCOPE`, wins on the client. Whether every test runs is the outcome: `fallback` (`run_policy_all_tests` when the rules run every test) or `selected`."
       },
       skipped_tests: %Schema{
         type: :array,

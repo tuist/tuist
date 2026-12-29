@@ -9,13 +9,16 @@ defmodule Tuist.Alerts.Workers.AlertWorker do
 
   alias Tuist.Alerts
   alias Tuist.Alerts.Alert
+  alias Tuist.Alerts.Cutover
   alias Tuist.Repo
   alias Tuist.Slack
 
   @impl Oban.Worker
   def perform(%Oban.Job{args: %{"alert_rule_id" => alert_rule_id}} = job) do
-    {:ok, alert_rule} = Alerts.get_alert_rule(alert_rule_id)
-    check_and_notify(alert_rule, last_attempt?(job))
+    case Alerts.get_alert_rule(alert_rule_id) do
+      {:ok, alert_rule} -> check_and_notify(alert_rule, last_attempt?(job))
+      {:error, :not_found} -> :ok
+    end
   end
 
   def perform(_job) do
@@ -32,22 +35,29 @@ defmodule Tuist.Alerts.Workers.AlertWorker do
 
   defp check_and_notify(alert_rule, last_attempt?) do
     alert_rule = Repo.preload(alert_rule, project: [account: :slack_installation])
+    latest = Alerts.get_latest_alert(alert_rule.id)
+    now = DateTime.utc_now(:second)
 
-    cond do
-      not Alerts.cooldown_elapsed?(alert_rule) ->
-        :ok
+    {decision, sample} =
+      cond do
+        not Alerts.cooldown_elapsed?(latest, now) ->
+          {:cooldown, :skipped}
 
-      not slack_configured?(alert_rule) ->
-        :ok
+        not slack_configured?(alert_rule) ->
+          {:slack_unavailable, :skipped}
 
-      true ->
-        case Alerts.evaluate(alert_rule) do
-          {:triggered, result} ->
-            notify(alert_rule, result, last_attempt?)
+        true ->
+          case Alerts.measure(alert_rule) do
+            :no_data -> {:no_data, :no_data}
+            {status, _} = sample -> {status, sample}
+          end
+      end
 
-          :ok ->
-            :ok
-        end
+    Cutover.shadow(alert_rule, latest, now, decision, sample)
+
+    case sample do
+      {:triggered, result} -> notify(alert_rule, result, last_attempt?)
+      _ -> :ok
     end
   end
 
@@ -61,24 +71,21 @@ defmodule Tuist.Alerts.Workers.AlertWorker do
     attrs = %{alert_rule_id: alert_rule.id, current_value: result.current, previous_value: result.previous}
     alert = struct(Alert, Map.merge(attrs, %{alert_rule: alert_rule, inserted_at: DateTime.utc_now(:second)}))
 
-    case Slack.send_alert(alert) do
-      :ok ->
-        {:ok, _alert} = Alerts.create_alert(attrs)
-        :ok
+    case delivery_result(Slack.send_alert(alert), last_attempt?) do
+      {:error, _} = retry ->
+        retry
 
-      {:error, reason} = error ->
-        if last_attempt? or permanent_failure?(reason) do
-          {:ok, _alert} = Alerts.create_alert(attrs)
-          {:discard, reason}
-        else
-          error
-        end
+      terminal ->
+        {:ok, _} = Alerts.create_alert(attrs)
+        terminal
     end
   end
 
-  defp permanent_failure?(:webhook_revoked), do: true
-  defp permanent_failure?({:bad_request, _status, _body, _request}), do: true
-  defp permanent_failure?(_reason), do: false
+  defp delivery_result(:ok, _), do: :ok
+  defp delivery_result({:error, reason}, true), do: {:discard, reason}
+  defp delivery_result({:error, :webhook_revoked}, _), do: {:discard, :webhook_revoked}
+  defp delivery_result({:error, {:bad_request, _, _, _} = reason}, _), do: {:discard, reason}
+  defp delivery_result({:error, _} = retry, _), do: retry
 
   # Jobs built by hand (tests, manual runs) carry no attempt counters.
   defp last_attempt?(%Oban.Job{attempt: attempt, max_attempts: max_attempts})

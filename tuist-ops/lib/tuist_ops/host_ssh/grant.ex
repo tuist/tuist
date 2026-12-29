@@ -14,6 +14,7 @@ defmodule TuistOps.HostSSH.Grant do
   alias TuistOps.JIT.Request
 
   @envs ~w(staging canary production)
+  @tiers ~w(diag operator)
   # A Kubernetes object name that is also a DNS label: the Machine, its
   # Node and its tailnet egress Service share it.
   @machine_format ~r/^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/
@@ -23,6 +24,7 @@ defmodule TuistOps.HostSSH.Grant do
     field :orb_thread_id, :string
     field :env, :string
     field :machine, :string
+    field :tier, :string, default: "diag"
     field :intent, :string
     field :atlas_approval_id, :string
     field :public_key_fingerprint, :string
@@ -40,6 +42,7 @@ defmodule TuistOps.HostSSH.Grant do
       :orb_thread_id,
       :env,
       :machine,
+      :tier,
       :intent,
       :atlas_approval_id,
       :public_key_fingerprint,
@@ -48,6 +51,7 @@ defmodule TuistOps.HostSSH.Grant do
       :expires_at
     ])
     |> validate_required([
+      :tier,
       :approver_email,
       :orb_thread_id,
       :env,
@@ -60,6 +64,7 @@ defmodule TuistOps.HostSSH.Grant do
       :expires_at
     ])
     |> validate_inclusion(:env, @envs)
+    |> validate_inclusion(:tier, @tiers)
     |> validate_format(:machine, @machine_format)
     |> validate_length(:intent, min: 5, max: 500)
     |> validate_change(:orb_thread_id, fn :orb_thread_id, id ->
@@ -69,4 +74,5 @@ defmodule TuistOps.HostSSH.Grant do
   end
 
   def envs, do: @envs
+  def tiers, do: @tiers
 end

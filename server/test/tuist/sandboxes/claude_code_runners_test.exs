@@ -186,6 +186,51 @@ defmodule Tuist.Sandboxes.ClaudeCodeRunnersTest do
     assert {:ok, :running} = ClaudeCodeRunners.spawn(agent_environment, @order)
   end
 
+  test "a Linux session whose residency lost its runner is started again", %{account: account} do
+    agent_environment =
+      agent_environment_fixture(account: account, kind: :claude_code, anthropic_environment_id: "ccpool_01lnx")
+
+    sandbox =
+      sandbox_fixture(
+        account: account,
+        agent_environment_id: agent_environment.id,
+        anthropic_session_id: "session_01abc",
+        node_name: "linux-a",
+        residency_work_id: "claude-code:order-0"
+      )
+
+    sandbox_id = sandbox.id
+
+    expect(Nodes, :call, fn "linux-a", "status", %{sandbox_id: ^sandbox_id}, _opts ->
+      {:ok, %{"state" => "running", "worker_running" => false}}
+    end)
+
+    stub(Capacity, :admissible?, fn _environment, "session_01abc", _opts -> false end)
+
+    assert {:error, :no_capacity} = ClaudeCodeRunners.spawn(agent_environment, @order)
+    assert %Sandbox{residency_work_id: nil} = Repo.reload(sandbox)
+  end
+
+  test "a Linux session whose runner is running answers that it is on the way", %{account: account} do
+    agent_environment =
+      agent_environment_fixture(account: account, kind: :claude_code, anthropic_environment_id: "ccpool_01lnx")
+
+    sandbox =
+      sandbox_fixture(
+        account: account,
+        agent_environment_id: agent_environment.id,
+        anthropic_session_id: "session_01abc",
+        node_name: "linux-a",
+        residency_work_id: "claude-code:order-0"
+      )
+
+    expect(Nodes, :call, fn "linux-a", "status", _args, _opts -> {:ok, %{"worker_running" => true}} end)
+    reject(&Capacity.admissible?/3)
+
+    assert {:ok, :running} = ClaudeCodeRunners.spawn(agent_environment, @order)
+    assert %Sandbox{residency_work_id: "claude-code:order-0"} = Repo.reload(sandbox)
+  end
+
   test "a session that does not fit is refused for the orchestrator to retry", %{agent_environment: agent_environment} do
     stub(Capacity, :admissible?, fn _environment, _session_id, _opts -> false end)
     reject(&Nodes.call/4)

@@ -4,8 +4,10 @@ import OpenAPIRuntime
 import Testing
 import TuistEnvironmentTesting
 
+import TestCoverageAttribution
 @testable import TuistHTTP
 
+@Suite(.coverageAttribution)
 struct RetryMiddlewareTests {
     @Test(arguments: [429, 503])
     func retries_unforwarded_cache_upload_with_intact_body(statusCode: Int) async throws {

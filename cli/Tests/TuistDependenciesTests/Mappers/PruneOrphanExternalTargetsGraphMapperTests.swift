@@ -5,8 +5,10 @@ import TuistCore
 import TuistTesting
 import XcodeGraph
 
+import TestCoverageAttribution
 @testable import TuistDependencies
 
+@Suite(.coverageAttribution)
 struct PruneOrphanExternalTargetsGraphMapperTests {
     @Test func map_when_external_targets_to_prune() async throws {
         let subject = PruneOrphanExternalTargetsGraphMapper()

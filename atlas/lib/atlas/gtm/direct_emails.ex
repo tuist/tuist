@@ -21,6 +21,7 @@ defmodule Atlas.GTM.DirectEmails do
   alias Atlas.Accounts.Account
   alias Atlas.Audit
   alias Atlas.GTM.Delivery
+  alias Atlas.GTM.Email
   alias Atlas.GTM.Workers.DeliverDirectEmail
   alias Atlas.Repo
 
@@ -55,8 +56,8 @@ defmodule Atlas.GTM.DirectEmails do
          {:ok, cc_emails} <- fetch_cc_emails(attrs, recipient_email),
          {:ok, subject} <- fetch_required(attrs, "subject"),
          {:ok, body_markdown} <- fetch_required(attrs, "body_markdown"),
-         {:ok, from_email} <- fetch_optional_email(attrs, "from_email"),
-         {:ok, reply_to_email} <- fetch_optional_email(attrs, "reply_to_email") do
+         {:ok, from_email} <- fetch_configured_address(attrs, "from_email"),
+         {:ok, reply_to_email} <- fetch_configured_address(attrs, "reply_to_email") do
       metadata =
         drop_blanks(%{
           "body_markdown" => body_markdown,
@@ -80,6 +81,15 @@ defmodule Atlas.GTM.DirectEmails do
         sender
       )
     end
+  end
+
+  @doc "Checks the sender and reply-to as `queue/2` does, before a person is asked to approve the email."
+  def validate_addresses(attrs) do
+    attrs = stringify_keys(attrs)
+
+    with {:ok, _from_email} <- fetch_configured_address(attrs, "from_email"),
+         {:ok, _reply_to_email} <- fetch_configured_address(attrs, "reply_to_email"),
+         do: :ok
   end
 
   @doc """
@@ -193,11 +203,13 @@ defmodule Atlas.GTM.DirectEmails do
     end
   end
 
-  defp fetch_optional_email(attrs, field) do
-    case trimmed(attrs[field]) do
-      nil -> {:ok, nil}
-      value -> validate_email(field, value)
-    end
+  defp fetch_configured_address(attrs, field) do
+    value = trimmed(attrs[field])
+    allowed = Email.configured_addresses()
+
+    if is_nil(value) or value in allowed,
+      do: {:ok, value},
+      else: {:error, {:invalid, field, "must be #{Enum.join(allowed, " or ")}"}}
   end
 
   defp fetch_cc_emails(attrs, recipient_email) do

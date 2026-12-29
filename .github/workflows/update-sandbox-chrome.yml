@@ -1,0 +1,117 @@
+# Opens a pull request that bumps the Chrome the sandbox image installs for
+# agent-browser (CHROME_VERSION and CHROME_SHA256 in
+# infra/sandbox-image/Dockerfile) when Google releases a new stable version, so
+# the pin does not hold back Chrome's security fixes.
+#
+# A person reviews and merges it: merging builds a template that deploys to
+# production sandboxes. Never enable auto-merge here. main requires no review,
+# so nothing else would stop the merge.
+#
+# Google publishes no SHA-256, so the first job computes it from the download.
+# That job holds no write token or App key; the second one, which does, handles
+# only the version and hash, both checked against a strict pattern.
+name: Update Sandbox Chrome
+
+on:
+  schedule:
+    - cron: "30 4 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: update-sandbox-chrome
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    name: Resolve stable Chrome
+    if: github.repository == 'tuist/tuist' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      changed: ${{ steps.resolve.outputs.changed }}
+      version: ${{ steps.resolve.outputs.version }}
+      sha256: ${{ steps.resolve.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Resolve and hash the stable version
+        id: resolve
+        run: |
+          set -euo pipefail
+          current=$(sed -n 's/^ARG CHROME_VERSION=//p' infra/sandbox-image/Dockerfile)
+          version=$(curl -fsSL --retry 3 --max-time 60 https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions-with-downloads.json \
+            | jq -er .channels.Stable.version)
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "Unexpected Chrome version" >&2; exit 1; fi
+          echo "Pinned $current, stable $version"
+          if [ "$version" = "$current" ]; then echo "changed=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          curl -fsSL --retry 3 --max-time 120 -o "$RUNNER_TEMP/chrome.zip" \
+            "https://storage.googleapis.com/chrome-for-testing-public/$version/linux64/chrome-linux64.zip"
+          sha256=$(sha256sum "$RUNNER_TEMP/chrome.zip" | cut -d' ' -f1)
+          {
+            echo "changed=true"
+            echo "version=$version"
+            echo "sha256=$sha256"
+          } >> "$GITHUB_OUTPUT"
+
+  pull-request:
+    name: Open pull request
+    needs: resolve
+    if: needs.resolve.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    # Main-only environment: the only place the Tuist Automation App key exists.
+    environment: github-automation
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Bump the pin
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
+          SHA256: ${{ needs.resolve.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ || ! "$SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "Unexpected version or hash" >&2; exit 1
+          fi
+          file=infra/sandbox-image/Dockerfile
+          sed -i -E -e "s|^ARG CHROME_VERSION=.*|ARG CHROME_VERSION=$VERSION|" \
+            -e "s|^ARG CHROME_SHA256=.*|ARG CHROME_SHA256=$SHA256|" "$file"
+          grep -qx "ARG CHROME_VERSION=$VERSION" "$file"
+          grep -qx "ARG CHROME_SHA256=$SHA256" "$file"
+      - name: Mint a GitHub App token
+        id: app-token
+        uses: ./.github/actions/github-app-token
+        with:
+          # The Tuist Automation App: a push with GITHUB_TOKEN would not start
+          # the checks that build the image. No package access.
+          private-key: ${{ secrets.TUIST_AUTOMATION_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Open pull request
+        uses: peter-evans/create-pull-request@c5a7806660adbe173f04e3e038b0ccdcd758773c # v6.1.0
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+          branch: automation/update-sandbox-chrome
+          delete-branch: true
+          commit-message: "chore(infra): update the sandbox image's Chrome to ${{ needs.resolve.outputs.version }}"
+          title: "chore(infra): update the sandbox image's Chrome to ${{ needs.resolve.outputs.version }}"
+          body: |
+            Google's stable Chrome for Testing is now `${{ needs.resolve.outputs.version }}`. This bumps the version and SHA-256 the sandbox image installs for agent-browser.
+
+            Stable releases usually carry security fixes, and sandboxes only get them once this is merged. Merging builds a new sandbox template and deploys it to canary, then production. Like any change to this Dockerfile, it stops saved repository disk snapshots from being reused, and remote-execution users with an older local setup must rerun `tuist bazel setup --remote-execution`. Check that Sandbox Template Image passed first: it builds the guest with this Chrome and checks its hash.
+
+            To check the hash yourself: `curl -fsSL https://storage.googleapis.com/chrome-for-testing-public/${{ needs.resolve.outputs.version }}/linux64/chrome-linux64.zip | sha256sum`
+
+            Opened by the `update-sandbox-chrome` workflow, which never merges it.
+          add-paths: infra/sandbox-image/Dockerfile
+          committer: "github-actions <github-actions@github.com>"
+          author: "github-actions <github-actions@github.com>"
+          reviewers: pepicrft

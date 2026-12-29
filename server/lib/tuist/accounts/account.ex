@@ -54,8 +54,11 @@ defmodule Tuist.Accounts.Account do
     field :current_month_cache_egress_megabytes, :integer
     field :current_month_cache_requests, :integer
     field :free_tier_reset_at, :utc_datetime
-    # See `Tuist.Accounts.account_credentials_revoked?/2`.
+    # See `Tuist.Accounts.credentials_revoked?/2`.
     field :credentials_revoked_at, :utc_datetime
+    # Set once a person deleted the organization on their account. See
+    # `Tuist.Accounts.organization_deleted?/1`.
+    field :organization_deleted_at, :utc_datetime
     field :region, Ecto.Enum, values: [all: 0, europe: 1, usa: 2], default: :all
     field :visibility, Ecto.Enum, values: [private: 0, public: 1], default: :private
 
@@ -73,6 +76,15 @@ defmodule Tuist.Accounts.Account do
     field :sandbox_vcpus_limit, :integer, default: 32
     field :sandbox_memory_gb_limit, :integer, default: 64
     field :sandbox_macos_vcpus_limit, :integer, default: 16
+    # How many cloud iOS simulators run at once (`Tuist.Sandboxes.Simulators`).
+    field :simulator_concurrency_limit, :integer, default: 4
+    # How many running sandboxes each member may hold, when the limit is on
+    # (`Tuist.Sandboxes.Concurrency`).
+    field :sandbox_member_limit_enabled, :boolean, default: false
+    field :sandbox_member_running_limit, :integer
+    # Whether only a plain sandbox's creator reaches inside it
+    # (`Tuist.Sandboxes.creator_access?/2`).
+    field :sandbox_creator_only_access, :boolean, default: false
     field :remote_execution_vcpus_limit, :integer, default: 16
     field :remote_execution_memory_gb_limit, :integer, default: 32
     field :runner_trial_started_at, :utc_datetime

@@ -96,9 +96,9 @@ func (r *PodLifecycleReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	pod := &corev1.Pod{}
 	if err := r.Get(ctx, req.NamespacedName, pod); err != nil {
 		if apierrors.IsNotFound(err) {
-			// Nothing to report: `reapRunner` closes the session
-			// before it issues the Delete, so a Pod that is already
-			// gone has already been accounted for. Drop the dedup
+			// Nothing to report: `reapRunner` closes a finished
+			// Pod's session before it issues the Delete, and an idle
+			// one has none. Drop the dedup
 			// entry so a re-created Pod with the same name (unlikely;
 			// names carry a random suffix) gets a fresh emission.
 			r.reported.Delete(req.NamespacedName.String())
@@ -179,7 +179,7 @@ func (r *PodLifecycleReconciler) endedAt(pod *corev1.Pod) time.Time {
 }
 
 // podEndedAt is the shared resolution, used by this reconciler on the
-// terminal transition and by `reapRunner` immediately before it deletes.
+// terminal transition and by `reapRunner` around its delete.
 func podEndedAt(pod *corev1.Pod, fallback time.Time) time.Time {
 	var latest time.Time
 	for _, cs := range pod.Status.ContainerStatuses {

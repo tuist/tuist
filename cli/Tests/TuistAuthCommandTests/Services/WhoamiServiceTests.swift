@@ -1,73 +1,81 @@
-#if os(macOS)
-    import Foundation
-    import Mockable
-    import TuistConfigLoader
-    import TuistCore
-    import TuistServer
-    import XCTest
+import Foundation
+import Mockable
+import TestCoverageAttribution
+import Testing
+import TuistConfigLoader
+import TuistEnvironmentTesting
+import TuistServer
 
-    @testable import TuistAuthCommand
-    @testable import TuistTesting
+@testable import TuistAuthCommand
 
-    final class WhoamiServiceTests: TuistUnitTestCase {
-        private var serverSessionController: MockServerSessionControlling!
-        private var subject: WhoamiService!
-        private var configLoader: MockConfigLoading!
-        private var serverEnvironmentService: MockServerEnvironmentServicing!
-        private var serverURL: URL!
-        private var output: [String] = []
+@Suite(.coverageAttribution)
+struct WhoamiServiceTests {
+    private let serverSessionController: MockServerSessionControlling
+    private let configLoader: MockConfigLoading
+    private let serverEnvironmentService: MockServerEnvironmentServicing
+    private let serverURL = URL(string: "https://test.tuist.dev")!
 
-        override func setUp() {
-            super.setUp()
-            serverSessionController = MockServerSessionControlling()
-            configLoader = MockConfigLoading()
-            serverURL = URL(string: "https://test.tuist.dev")!
-            serverEnvironmentService = MockServerEnvironmentServicing()
-            given(configLoader).loadConfig(path: .any).willReturn(.test(url: serverURL))
-            given(serverEnvironmentService).url(configServerURL: .value(serverURL)).willReturn(serverURL)
-            subject = WhoamiService(
-                serverSessionController: serverSessionController,
-                serverEnvironmentService: serverEnvironmentService,
-                configLoader: configLoader,
-                write: { [unowned self] in output.append($0) }
-            )
-        }
+    init() {
+        serverSessionController = MockServerSessionControlling()
+        configLoader = MockConfigLoading()
+        serverEnvironmentService = MockServerEnvironmentServicing()
+        given(configLoader).loadConfig(path: .any).willReturn(.test(url: serverURL))
+        given(serverEnvironmentService).url(configServerURL: .value(serverURL)).willReturn(serverURL)
+    }
 
-        override func tearDown() {
-            serverSessionController = nil
-            configLoader = nil
-            serverEnvironmentService = nil
-            serverURL = nil
-            subject = nil
-            super.tearDown()
-        }
+    @Test(.withMockedEnvironment())
+    func whoami_when_logged_in() async throws {
+        var output: [String] = []
+        let subject = WhoamiService(
+            serverSessionController: serverSessionController,
+            serverEnvironmentService: serverEnvironmentService,
+            configLoader: configLoader,
+            write: { output.append($0) }
+        )
+        given(serverSessionController)
+            .authenticatedHandle(serverURL: .value(serverURL))
+            .willReturn("tuist@tuist.dev")
 
-        func test_whoami_when_logged_in() async throws {
-            try await withMockedDependencies {
-                // Given
-                given(serverSessionController)
-                    .authenticatedHandle(serverURL: .value(serverURL))
-                    .willReturn("tuist@tuist.dev")
+        try await subject.run(directory: nil, serverURL: nil)
 
-                // When
-                try await subject.run(directory: nil, serverURL: nil)
+        #expect(output == ["tuist@tuist.dev"])
+    }
 
-                // Then
-                XCTAssertEqual(output, ["tuist@tuist.dev"])
-            }
-        }
+    @Test(.withMockedEnvironment())
+    func whoami_when_logged_in_json() async throws {
+        var output: [String] = []
+        let subject = WhoamiService(
+            serverSessionController: serverSessionController,
+            serverEnvironmentService: serverEnvironmentService,
+            configLoader: configLoader,
+            write: { output.append($0) }
+        )
+        given(serverSessionController)
+            .authenticatedHandle(serverURL: .value(serverURL))
+            .willReturn("tuist")
 
-        func test_whoami_when_logged_out() async throws {
-            try await withMockedDependencies {
-                // Given
-                given(serverSessionController)
-                    .authenticatedHandle(serverURL: .value(serverURL))
-                    .willThrow(ServerSessionControllerError.unauthenticated)
+        try await subject.run(directory: nil, serverURL: nil, json: true)
 
-                await XCTAssertThrowsSpecific(
-                    try await subject.run(directory: nil, serverURL: nil), ServerSessionControllerError.unauthenticated
-                )
-            }
+        #expect(output.count == 1)
+        let data = try #require(output.first?.data(using: .utf8))
+        let decoded = try #require(JSONSerialization.jsonObject(with: data) as? [String: String])
+        #expect(decoded == ["account": "tuist", "server_url": "https://test.tuist.dev"])
+    }
+
+    @Test(.withMockedEnvironment())
+    func whoami_when_logged_out() async throws {
+        let subject = WhoamiService(
+            serverSessionController: serverSessionController,
+            serverEnvironmentService: serverEnvironmentService,
+            configLoader: configLoader,
+            write: { _ in }
+        )
+        given(serverSessionController)
+            .authenticatedHandle(serverURL: .value(serverURL))
+            .willThrow(ServerSessionControllerError.unauthenticated)
+
+        await #expect(throws: ServerSessionControllerError.unauthenticated) {
+            try await subject.run(directory: nil, serverURL: nil)
         }
     }
-#endif
+}

@@ -40,6 +40,9 @@ on:
         required: true
         type: boolean
     outputs:
+      deployed:
+        description: Whether this run deployed production rather than yielding to a newer commit
+        value: ${{ jobs.production.outputs.deployed }}
       macos_line_probes:
         description: JSON array of the macOS catalog lines the deploy moved, for runner-image-line-probes.yml
         value: ${{ jobs.production.outputs.macos_line_probes }}
@@ -67,41 +70,19 @@ env:
   IMAGE_NAME: tuist/tuist
 
 jobs:
-  # Runs inside the stage's lock. Runs reach it in push order almost always,
-  # but a run whose builds were slower can arrive after a newer one; this
-  # keeps it from deploying an older commit over the newer one. A hotfix that
-  # overtook an older run is the usual case.
-  order:
-    name: Deploy only commits newer than the last
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+  # server-deployment.yml's guard job runs cascade-order-guard.sh here, inside
+  # the stage's lock. Runs reach it in push order almost always, but a run
+  # whose builds were slower can arrive after a newer one; the guard keeps it
+  # from deploying an older commit over the newer one, and `deployed` comes
+  # back false. A hotfix that overtook an older run is the usual case.
+  production:
+    # See server-canary-stage.yml: grant the callee's full permission union.
     permissions:
       actions: read
       contents: read
-    outputs:
-      proceed: ${{ steps.guard.outputs.proceed }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          ref: ${{ inputs.commit_sha }}
-          persist-credentials: false
-          sparse-checkout: .github/scripts
-      - id: guard
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          RUN_ID: ${{ github.run_id }}
-          HEAD_SHA: ${{ inputs.commit_sha }}
-        run: bash .github/scripts/cascade-order-guard.sh "Deploy to tuist"
-
-  production:
-    needs: order
-    if: needs.order.outputs.proceed == 'true'
-    # See server-canary-stage.yml: grant the callee's full permission union.
-    permissions:
-      contents: read
       packages: write
       id-token: write
+      attestations: write
     uses: ./.github/workflows/server-deployment.yml
     with:
       environment: production
@@ -116,7 +97,45 @@ jobs:
       install_platform: ${{ inputs.install_platform }}
       install_observability: ${{ inputs.install_observability }}
       install_tailscale_operator: ${{ inputs.install_tailscale_operator }}
+      order_guard: true
     secrets: inherit
+
+  # Pin the rollout stage in source. A new Worker version invalidates the
+  # previous server's HTML only after the production rollout succeeds.
+  marketing-cache:
+    needs: production
+    if: >-
+      github.repository == 'tuist/tuist' && github.ref == 'refs/heads/main' &&
+      needs.production.outputs.deployed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    environment: cloudflare
+    env:
+      MISE_AUTO_INSTALL: "0"
+      STAGE: full
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: ./.github/actions/mise-install
+        with:
+          install: "node aube npm:wrangler"
+          working-directory: status
+          cache: "false"
+      - name: Check marketing cache and render routes
+        run: |
+          node --test infra/marketing-cache/worker.test.mjs
+          node infra/flux/cloudflare-config/marketing-worker.mjs "$STAGE" > infra/marketing-cache/wrangler.json
+      - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
+        with:
+          version: 2.43.0
+      - name: Deploy marketing cache
+        working-directory: status
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+          CLOUDFLARE_API_TOKEN: op://tuist-cloudflare/Cloudflare/CLOUDFLARE_API_TOKEN
+          CLOUDFLARE_ACCOUNT_ID: op://tuist-cloudflare/Cloudflare/CLOUDFLARE_ACCOUNT_ID
+        run: op run -- mise exec -- wrangler deploy --config ../infra/marketing-cache/wrangler.json
 
   # Remote execution is its own Helm release. It runs after production so the
   # runners controller that recognises its workers is already deployed, and
@@ -125,9 +144,12 @@ jobs:
   remote-execution:
     name: Remote execution (production)
     needs: production
+    if: needs.production.outputs.deployed == 'true'
     permissions:
       contents: read
       packages: write
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/remote-execution-deployment.yml
     with:
       environment: production

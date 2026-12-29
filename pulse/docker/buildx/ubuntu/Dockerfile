@@ -1,5 +1,5 @@
 # Modified by Tuist; see pulse/FORK.md.
-FROM ubuntu:22.04 AS builder
+FROM ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f AS builder
 
 ARG CARGO_PROFILE
 ARG FEATURES
@@ -46,7 +46,7 @@ RUN --mount=target=. \
 
 # Export the binary to the clean image.
 # TODO(zyy17): Maybe should use the more secure container image.
-FROM ubuntu:22.04 AS base
+FROM ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f AS base
 
 ARG OUTPUT_DIR
 

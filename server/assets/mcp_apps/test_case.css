@@ -1,0 +1,11 @@
+@import "./base.css";
+
+.tuist-app [data-part="analytics-body"] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noora-spacing-6);
+}
+
+.tuist-app [data-part="action-error"]:empty {
+  display: none;
+}

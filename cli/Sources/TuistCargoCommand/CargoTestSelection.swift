@@ -106,7 +106,7 @@ struct CargoTestQuarantine {
 
 /// Cargo owns compilation, target runners, runtime environments and doctest execution.
 /// Only its package/target selection is changed; compiled products are never launched directly.
-struct CargoTestSelection {
+struct CargoTestSelection { // swiftlint:disable:this type_body_length
     struct Module {
         let name: String
         let arguments: [String]
@@ -170,7 +170,7 @@ struct CargoTestSelection {
         let targets = try await CargoTestTargets.read(context, arguments: arguments, requiresSinglePackage: requiresSinglePackage)
         let output = CargoTestOutput(printsStdout: false)
         try await runner.runWithOutputHandler(
-            arguments: ["/usr/bin/env", context.executable] + Self.listArguments(arguments),
+            arguments: CargoProcess.command(context.executable, environment: context.environment) + Self.listArguments(arguments),
             environment: context.environment, workingDirectory: context.directory,
             onIncompleteOutput: { output.discard() }, onOutput: { output.receive($0) }
         )
@@ -405,7 +405,8 @@ struct CargoTestSelection {
             // single tests it skipped.
             if let runID = shard.test_impact_run_id {
                 let skipped = (shard.skipped_tests ?? []).map { SkippedTest(module: $0.module, suite: $0.suite, name: $0.name) }
-                selection = skipped.isEmpty ? .fallback(runID: runID) : .selected(runID: runID, skippedTests: skipped)
+                selection = skipped.isEmpty ? .fallback(runID: runID, coverageScope: shard.coverage_scope)
+                    : .selected(runID: runID, skippedTests: skipped, coverageScope: shard.coverage_scope)
             }
         }
         var tested = context

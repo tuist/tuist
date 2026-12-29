@@ -2,6 +2,8 @@ package controllers
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -28,6 +30,7 @@ import (
 	tuistv1 "github.com/tuist/tuist/infra/runners-controller/api/v1alpha1"
 	"github.com/tuist/tuist/infra/runners-controller/internal/metrics"
 	"github.com/tuist/tuist/infra/runners-controller/internal/podtemplate"
+	"github.com/tuist/tuist/infra/runners-controller/internal/scaling"
 	"github.com/tuist/tuist/infra/runners-controller/internal/sessions"
 )
 
@@ -141,6 +144,17 @@ func TestIsStaleImage(t *testing.T) {
 	}
 }
 
+// The server switches a warm Pod's image before its runner starts, while the
+// Pod is still Pending; read as stale, it would be reaped with its job.
+func TestIsStaleImage_SwitchedToItsJobsImage(t *testing.T) {
+	pool := newPool("p", "ghcr.io/tuist/tuist-runner@sha256:new", 1)
+	pod := newRunnerPod("p-runner-x", "ghcr.io/acme/ci@sha256:job", corev1.PodPending, "p")
+	pod.Annotations = map[string]string{podtemplate.SwitchedImageAnnotation: "ghcr.io/acme/ci@sha256:job"}
+	if isStaleImage(pod, pool) {
+		t.Fatal("a Pod switched to its job's image must not be stale")
+	}
+}
+
 func TestIsStaleImage_EmptyContainers(t *testing.T) {
 	// Defensive: a Pod that somehow has no containers shouldn't be
 	// classified as stale (it isn't a runner Pod we'd want to delete).
@@ -206,6 +220,30 @@ func TestIsStaleExclusiveCPUs(t *testing.T) {
 	}
 }
 
+func TestIsStaleAgentImage(t *testing.T) {
+	pool := newLinuxKataPool("pool", 1, 1)
+	pod := warmLinuxRunnerPod("pod", "image", pool.Name, "")
+	if isStaleAgentImage(pod, pool) {
+		t.Fatal("a Pod without an agent is current for a pool without one")
+	}
+	pool.Spec.AgentImage = "agent@sha256:a"
+	if !isStaleAgentImage(pod, pool) {
+		t.Fatal("a Pod built before the pool gained an agent image should be stale")
+	}
+	pod.Annotations = map[string]string{podtemplate.AgentImageAnnotation: "agent@sha256:a"}
+	if isStaleAgentImage(pod, pool) {
+		t.Fatal("a Pod built with the pool's agent image should not be stale")
+	}
+	pool.Spec.AgentImage = "agent@sha256:b"
+	if !isStaleAgentImage(pod, pool) || !isStaleRunner(pod, pool) {
+		t.Fatal("a Pod built with an older agent image should be stale")
+	}
+	pool.Spec.AgentImage = ""
+	if !isStaleAgentImage(pod, pool) {
+		t.Fatal("a Pod with an agent should be stale once the pool drops it")
+	}
+}
+
 func TestPodPhaseReplicaCounts(t *testing.T) {
 	pending := newRunnerPod("p-pending", "img", corev1.PodPending, "p")
 	running := newRunnerPod("p-running", "img", corev1.PodRunning, "p")
@@ -240,6 +278,8 @@ func TestIsIdle(t *testing.T) {
 	}
 	owner := newRunnerPod("p-owner", "img", corev1.PodPending, "p")
 	owner.Labels["tuist.dev/runner-pool-owner"] = "acme"
+	committed := newRunnerPod("p-committed", "img", corev1.PodRunning, "p")
+	committed.Labels["tuist.dev/runner-account"] = "7"
 
 	cases := []struct {
 		name string
@@ -248,6 +288,7 @@ func TestIsIdle(t *testing.T) {
 	}{
 		{"warm, no label, no init status", newRunnerPod("p-warm", "img", corev1.PodPending, "p"), true},
 		{"owner label set", owner, false},
+		{"account label set, owner label never landed", committed, false},
 		// The poller exits the moment it stages a claim, so a
 		// terminated poller means "claimed" even without the
 		// best-effort owner label.
@@ -643,6 +684,44 @@ func TestReconcile_DrainsStaleMacOSPodOnlyAfterItsFirstPoll(t *testing.T) {
 		if drained := pod.Labels[drainEligibleLabel] == "true"; drained != wantDrained {
 			t.Errorf("%s drain-eligible = %v, want %v", name, drained, wantDrained)
 		}
+	}
+}
+
+// A warm sandbox VM never polls dispatch, so a drain-eligible label never
+// retires it: on 2026-12-15 the default image's warm pools kept a stale VM
+// for about six hours after a roll and creates booted cold. The roll reaps
+// it and creates a current one, even when an earlier controller labelled it.
+func TestReconcile_ReplacesStaleWarmSandboxPod(t *testing.T) {
+	scheme := mustScheme(t)
+	now := time.Date(2026, 12, 15, 9, 10, 0, 0, time.UTC)
+	pool := newPool("p", "ghcr.io/tuist/tuist-runner@sha256:new", 1)
+	pool.Spec.OS = "darwin"
+	t.Cleanup(func() { metrics.ClearRunnerPool(pool.Name) })
+	pool.Labels = map[string]string{podtemplate.MacosSandboxWarmLabel: "true"}
+	stale := newRunnerPod("p-runner-stale", "ghcr.io/tuist/tuist-runner@sha256:old", corev1.PodRunning, "p")
+	stale.Labels[drainEligibleLabel] = "true"
+	stale.Spec.NodeName = "mini-0"
+	stale.Spec.NodeSelector = map[string]string{"kubernetes.io/os": "darwin"}
+	startedAt := metav1.NewTime(now.Add(-4 * time.Hour))
+	stale.Status.StartTime = &startedAt
+
+	c := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(pool, stale).
+		WithStatusSubresource(&tuistv1.RunnerPool{}).
+		Build()
+
+	r := &RunnerPoolReconciler{Client: c, Scheme: scheme, DispatchURL: "http://dispatch", Now: func() time.Time { return now }}
+	if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: nn(pool.Namespace, pool.Name)}); err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+
+	pods := &corev1.PodList{}
+	if err := c.List(context.Background(), pods); err != nil {
+		t.Fatalf("list pods: %v", err)
+	}
+	if len(pods.Items) != 1 || pods.Items[0].Name == "p-runner-stale" || pods.Items[0].Spec.Containers[0].Image != pool.Spec.Image {
+		t.Fatalf("expected the stale warm pod replaced by one on the pool's image, got %v", podNames(pods.Items))
 	}
 }
 
@@ -1452,6 +1531,86 @@ func TestIdleReplicasExcludesWaitingLinuxPoller(t *testing.T) {
 	}
 }
 
+// An unplaced Pod counts as a start timeout only while a queued job waits for
+// it. Two jobs are queued and one is taken by the pool's placed idle runner,
+// so of three unplaceable Pods one stands for a job and two are warm spares:
+// on 2026-12-12 the 16 vCPU 64 GB pool reaped 144 such spares overnight with
+// no job waiting. All three are still reaped.
+func TestUnschedulableReapCountsOnlyPodsAQueuedJobWaitsFor(t *testing.T) {
+	scheme := mustScheme(t)
+	pool := newLinuxKataPool("linux-large", 4, 4)
+	metrics.ClearRunnerPool(pool.Name)
+	t.Cleanup(func() { metrics.ClearRunnerPool(pool.Name) })
+
+	placed := newRunnerPod("linux-large-runner-idle", pool.Spec.Image, corev1.PodPending, pool.Name)
+	placed.Spec.NodeName = "runner-node"
+	placed.Status.InitContainerStatuses = []corev1.ContainerStatus{
+		{Name: "dind", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}},
+		{Name: "poller", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}},
+	}
+	objs := []client.Object{pool, readyLinuxRunnerNode("runner-node", pool.Spec.FleetSelector), placed}
+	for _, name := range []string{"a", "b", "c"} {
+		objs = append(objs, unschedulableRunnerPod("linux-large-runner-"+name, pool.Name, time.Unix(1000, 0)))
+	}
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).WithStatusSubresource(&tuistv1.RunnerPool{}).Build()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		_ = json.NewEncoder(w).Encode(scaling.Signals{Queued: 2})
+	}))
+	t.Cleanup(server.Close)
+	token := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(token, []byte("test-token"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	signals := scaling.NewClient(server.URL)
+	signals.TokenPath = token
+
+	r := &RunnerPoolReconciler{
+		Client:        c,
+		Scheme:        scheme,
+		DispatchURL:   "http://dispatch",
+		SignalsClient: signals,
+		Now:           func() time.Time { return time.Unix(1000, 0).Add(time.Hour) },
+	}
+	if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: nn(pool.Namespace, pool.Name)}); err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+
+	for _, name := range []string{"a", "b", "c"} {
+		var pod corev1.Pod
+		err := c.Get(context.Background(), nn(pool.Namespace, "linux-large-runner-"+name), &pod)
+		if err == nil && pod.DeletionTimestamp.IsZero() {
+			t.Fatalf("unplaceable Pod %s was not reaped", name)
+		}
+	}
+	if got := podStartTimeouts(t, pool.Name, "unschedulable"); got != 1 {
+		t.Fatalf("unschedulable start timeouts = %v, want 1 (one queued job beyond the idle runner)", got)
+	}
+}
+
+func podStartTimeouts(t *testing.T, pool, reason string) float64 {
+	t.Helper()
+	families, err := ctrlmetrics.Registry.Gather()
+	if err != nil {
+		t.Fatalf("gather: %v", err)
+	}
+	for _, f := range families {
+		if f.GetName() != "tuist_runners_pool_pod_start_timeouts_total" {
+			continue
+		}
+		for _, m := range f.GetMetric() {
+			labels := map[string]string{}
+			for _, l := range m.GetLabel() {
+				labels[l.GetName()] = l.GetValue()
+			}
+			if labels["pool"] == pool && labels["reason"] == reason {
+				return m.GetCounter().GetValue()
+			}
+		}
+	}
+	return 0
+}
+
 func TestReconcileCapsLinuxKataProvisioningAcrossSiblingPools(t *testing.T) {
 	scheme := mustScheme(t)
 	poolA := newLinuxKataPool("linux-a", 8, 4)
@@ -1778,6 +1937,174 @@ func TestReapRunner_DeletesEvenWhenTheReportFails(t *testing.T) {
 	err := c.Get(context.Background(), nn("tuist-runners", "tuist-pod-unreportable"), remaining)
 	if !apierrors.IsNotFound(err) {
 		t.Errorf("Pod survived a failed report: err = %v", err)
+	}
+}
+
+// The server labels a Pod right after claiming a job for it, and the
+// controller's copy of the Pod can predate that label.
+func TestReapRunner_KeepsARunnerClaimedSinceItWasRead(t *testing.T) {
+	for name, reap := range map[string]func(*RunnerPoolReconciler, *corev1.Pod) error{
+		"scale-down": func(r *RunnerPoolReconciler, p *corev1.Pod) error { return r.reapAlivePod(context.Background(), p) },
+		"seat needed": func(r *RunnerPoolReconciler, p *corev1.Pod) error {
+			return r.retireIdleRunnerForSeat(context.Background(), p)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sc, rec, stop := newSessionRecorder(t)
+			defer stop()
+			scheme := mustScheme(t)
+			c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(newRunnerPod("claimed", "img", corev1.PodRunning, "p")).Build()
+			r := &RunnerPoolReconciler{Client: c, Scheme: scheme, SessionsClient: sc}
+
+			stale := &corev1.Pod{}
+			key := nn("tuist-runners", "claimed")
+			if err := c.Get(context.Background(), key, stale); err != nil {
+				t.Fatal(err)
+			}
+			claimed := stale.DeepCopy()
+			claimed.Labels["tuist.dev/runner-pool-owner"] = "acme"
+			if err := c.Update(context.Background(), claimed); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := reap(r, stale); !errors.Is(err, errRunnerClaimed) {
+				t.Fatalf("reap = %v, want errRunnerClaimed", err)
+			}
+			if err := c.Get(context.Background(), key, &corev1.Pod{}); err != nil {
+				t.Errorf("the claimed runner was deleted: %v", err)
+			}
+			// A stopped report would release the claim of the kept runner.
+			if got := len(rec.all()); got != 0 {
+				t.Errorf("got %d stopped reports, want 0", got)
+			}
+		})
+	}
+}
+
+// claimBeforeDelete labels a runner for a job in the instant before the
+// controller's first delete of it reaches the API server.
+func claimBeforeDelete(t *testing.T) interceptor.Funcs {
+	claimed := false
+	return interceptor.Funcs{Delete: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+		if _, ok := obj.(*corev1.Pod); ok && !claimed {
+			claimed = true
+			live := &corev1.Pod{}
+			if err := cl.Get(ctx, client.ObjectKeyFromObject(obj), live); err != nil {
+				t.Fatal(err)
+			}
+			live.Labels["tuist.dev/runner-pool-owner"] = "acme"
+			if err := cl.Update(ctx, live); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return cl.Delete(ctx, obj, opts...)
+	}}
+}
+
+func TestReconcile_ScaleDownCountsARunnerClaimedBeforeItsDelete(t *testing.T) {
+	scheme := mustScheme(t)
+	pool := newPool("p", "img", 0)
+	c := fake.NewClientBuilder().WithScheme(scheme).
+		WithObjects(pool, newRunnerPod("p-runner-a", "img", corev1.PodRunning, "p")).
+		WithStatusSubresource(&tuistv1.RunnerPool{}).
+		WithInterceptorFuncs(claimBeforeDelete(t)).Build()
+	r := &RunnerPoolReconciler{Client: c, Scheme: scheme, DispatchURL: "http://dispatch"}
+
+	if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: nn(pool.Namespace, pool.Name)}); err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+	if err := c.Get(context.Background(), nn("tuist-runners", "p-runner-a"), &corev1.Pod{}); err != nil {
+		t.Errorf("the claimed runner was deleted: %v", err)
+	}
+	got := &tuistv1.RunnerPool{}
+	if err := c.Get(context.Background(), nn(pool.Namespace, pool.Name), got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Status.ObservedReplicas != 1 {
+		t.Errorf("observed replicas = %d, want the kept runner counted", got.Status.ObservedReplicas)
+	}
+}
+
+// Releasing the finalizer lets garbage collection delete the pool's Pods.
+func TestReconcile_PoolDeleteWaitsForARunnerClaimedBeforeItsDelete(t *testing.T) {
+	scheme := mustScheme(t)
+	pool := newPool("p", "img", 1)
+	controllerutil.AddFinalizer(pool, runnerPoolFinalizer)
+	pool.DeletionTimestamp = ptr.To(metav1.Now())
+	c := fake.NewClientBuilder().WithScheme(scheme).
+		WithObjects(pool, newRunnerPod("p-runner-a", "img", corev1.PodRunning, "p")).
+		WithStatusSubresource(&tuistv1.RunnerPool{}).
+		WithInterceptorFuncs(claimBeforeDelete(t)).Build()
+	r := &RunnerPoolReconciler{Client: c, Scheme: scheme, DispatchURL: "http://dispatch"}
+
+	if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: nn(pool.Namespace, pool.Name)}); err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+	if err := c.Get(context.Background(), nn("tuist-runners", "p-runner-a"), &corev1.Pod{}); err != nil {
+		t.Errorf("the claimed runner was deleted: %v", err)
+	}
+	if err := c.Get(context.Background(), nn(pool.Namespace, pool.Name), &tuistv1.RunnerPool{}); err != nil {
+		t.Errorf("the pool was released while its runner has a job: %v", err)
+	}
+}
+
+// A delete with grace period 0 is two writes, so a label can land on a Pod
+// that is already going. The server hands that job back.
+func TestReapRunner_DeletesARunnerLabelledWhileTerminating(t *testing.T) {
+	scheme := mustScheme(t)
+	pod := newRunnerPod("going", "img", corev1.PodPending, "p")
+	pod.Finalizers = []string{"test/hold"}
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(pod).Build()
+	r := &RunnerPoolReconciler{Client: c, Scheme: scheme}
+	ctx := context.Background()
+	key := nn("tuist-runners", "going")
+
+	stale := &corev1.Pod{}
+	if err := c.Get(ctx, key, stale); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Delete(ctx, stale.DeepCopy()); err != nil {
+		t.Fatal(err)
+	}
+	going := &corev1.Pod{}
+	if err := c.Get(ctx, key, going); err != nil {
+		t.Fatal(err)
+	}
+	going.Labels["tuist.dev/runner-pool-owner"] = "acme"
+	if err := c.Update(ctx, going); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.retireIdleRunnerForSeat(ctx, stale); err != nil {
+		t.Errorf("retire = %v, want the terminating runner treated as gone", err)
+	}
+}
+
+func TestReapRunner_DeletesAnIdleRunnerWhoseStatusChanged(t *testing.T) {
+	sc, rec, stop := newSessionRecorder(t)
+	defer stop()
+	scheme := mustScheme(t)
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(newRunnerPod("beating", "img", corev1.PodRunning, "p")).Build()
+	r := &RunnerPoolReconciler{Client: c, Scheme: scheme, SessionsClient: sc}
+
+	stale := &corev1.Pod{}
+	key := nn("tuist-runners", "beating")
+	if err := c.Get(context.Background(), key, stale); err != nil {
+		t.Fatal(err)
+	}
+	beaten := stale.DeepCopy()
+	beaten.Annotations = map[string]string{guestHeartbeatStateAnnotation: "polling"}
+	if err := c.Update(context.Background(), beaten); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := r.reapRunner(context.Background(), stale); err != nil {
+		t.Fatalf("reapRunner: %v", err)
+	}
+	if err := c.Get(context.Background(), key, &corev1.Pod{}); !apierrors.IsNotFound(err) {
+		t.Errorf("idle runner survived a heartbeat write: err = %v", err)
+	}
+	if got := len(rec.all()); got != 1 {
+		t.Errorf("got %d stopped reports, want 1", got)
 	}
 }
 
@@ -2145,5 +2472,96 @@ func TestRunnerTerminationOutcome(t *testing.T) {
 		if got := runnerTerminationOutcome(tc.in); got != tc.want {
 			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
 		}
+	}
+}
+
+// A darwin runner takes one of its host's two VM slots, the same slot a
+// macOS sandbox reservation takes, so the scheduler cannot bind a runner
+// into a seat a sandbox holds. Linux runners are not Tart VMs.
+func TestCreateRunner_RequestsAMacosVMSlotForDarwinPools(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		pool *tuistv1.RunnerPool
+		want int64
+	}{
+		{"darwin", func() *tuistv1.RunnerPool { p := newPool("macos-vm-darwin", "img", 1); p.Spec.OS = "darwin"; return p }(), 1},
+		{"linux", newLinuxKataPool("macos-vm-linux", 1, 6), 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			scheme := mustScheme(t)
+			c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(tc.pool).WithStatusSubresource(&tuistv1.RunnerPool{}).Build()
+			r := &RunnerPoolReconciler{Client: c, Scheme: scheme, DispatchURL: "http://dispatch", DindImage: "dind", MacosVMResource: true}
+			if _, err := r.createRunner(context.Background(), tc.pool, 0, ""); err != nil {
+				t.Fatalf("createRunner: %v", err)
+			}
+			var pods corev1.PodList
+			if err := c.List(context.Background(), &pods); err != nil || len(pods.Items) != 1 {
+				t.Fatalf("pods = %d, err %v; want 1", len(pods.Items), err)
+			}
+			res := pods.Items[0].Spec.Containers[0].Resources
+			if got := res.Requests[podtemplate.MacosVMResource]; got.Value() != tc.want {
+				t.Errorf("request = %s VM slots, want %d", got.String(), tc.want)
+			}
+			if got := res.Limits[podtemplate.MacosVMResource]; got.Value() != tc.want {
+				t.Errorf("limit = %s VM slots, want %d", got.String(), tc.want)
+			}
+		})
+	}
+}
+
+// TestReconcile_RollsIdlePodsOntoTheDispatchTLSURL guards the move of warm
+// Linux Pods' sidecars to and from the internal API's TLS URL: the switch
+// going on, and internal-tls-cap rewriting the URL to plaintext, must
+// replace idle Pods, so none polls a TLS listener the server then stops.
+func TestReconcile_RollsIdlePodsOntoTheDispatchTLSURL(t *testing.T) {
+	const tlsURL = "https://server.tuist.svc.cluster.local/api/internal/runners/dispatch"
+	const capped = "http://server.tuist.svc.cluster.local:80/api/internal/runners/dispatch"
+	const ca = "tuist-tuist-server-internal-ca"
+	cases := []struct {
+		name               string
+		builtWith, current string
+		wantRolled         bool
+	}{
+		{"switch off, Pod without TLS", "", "", false},
+		{"switch on, Pod without TLS", "", tlsURL, true},
+		{"switch on, Pod on TLS", tlsURL, tlsURL, false},
+		{"capped to plaintext, Pod on TLS", tlsURL, capped, true},
+		{"switch off again, Pod on TLS", tlsURL, "", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			scheme := mustScheme(t)
+			pool := newLinuxKataPool("p", 1, 1)
+			pod, err := podtemplate.Build(pool, "p-runner-old", "p-runner-old", "http://dispatch", "http://internal-dispatch", "", "", "", "", "", "")
+			if err != nil {
+				t.Fatalf("build: %v", err)
+			}
+			podtemplate.WithDispatchTLS(pod, tc.builtWith, ca)
+			pod.Status.Phase = corev1.PodPending
+			pod.Status.InitContainerStatuses = []corev1.ContainerStatus{{Name: "poller", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}}
+			c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(pool, pod).WithStatusSubresource(&tuistv1.RunnerPool{}).Build()
+			r := &RunnerPoolReconciler{Client: c, Scheme: scheme, DispatchURL: "http://dispatch", DispatchInternalURL: "http://internal-dispatch"}
+			if tc.current != "" {
+				r.DispatchTLSURL, r.DispatchCAConfigMap = tc.current, ca
+			}
+			if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: nn(pool.Namespace, pool.Name)}); err != nil {
+				t.Fatalf("reconcile: %v", err)
+			}
+			pods := &corev1.PodList{}
+			if err := c.List(context.Background(), pods); err != nil {
+				t.Fatalf("list pods: %v", err)
+			}
+			rolled := true
+			for _, p := range pods.Items {
+				if p.Name == "p-runner-old" {
+					rolled = false
+				} else if got := p.Annotations[podtemplate.DispatchTLSAnnotation]; got != tc.current {
+					t.Errorf("replacement %s dispatch TLS URL = %q, want %q", p.Name, got, tc.current)
+				}
+			}
+			if rolled != tc.wantRolled {
+				t.Fatalf("idle Pod rolled = %v, want %v (pods %v)", rolled, tc.wantRolled, podNames(pods.Items))
+			}
+		})
 	}
 }

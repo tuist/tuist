@@ -126,6 +126,21 @@ public struct ManifestGraphLoader: ManifestGraphLoading {
         // Load Plugins
         let plugins = try await loadPlugins(at: path)
 
+        // Whether the package settings are needed is only known once the projects are loaded, but evaluating their
+        // manifest is slow enough to start it alongside them. An error only surfaces if the settings are needed.
+        // This is not an `async let` because leaving the scope would cancel it, and a manifest evaluation cancelled
+        // midway reads as an empty manifest, which would be cached as default settings.
+        let packagePath = try await manifestFilesLocator.locatePackageManifest(at: path)
+        let packageSettingsTask = packagePath.map { packagePath in
+            Task {
+                try await packageSettingsLoader.loadPackageSettings(
+                    at: packagePath.parentDirectory,
+                    with: plugins,
+                    disableSandbox: disableSandbox
+                )
+            }
+        }
+
         // Load Workspace
         var allManifests = try await recursiveManifestLoader.loadWorkspace(at: path, disableSandbox: disableSandbox)
         let isSPMProjectOnly = allManifests.projects.isEmpty
@@ -138,20 +153,14 @@ public struct ManifestGraphLoader: ManifestGraphLoading {
         var spmLintingIssues: [LintingIssue] = []
 
         // Load SPM graph only if is SPM Project only or the workspace is using external dependencies
-        if let packagePath = try await manifestFilesLocator.locatePackageManifest(at: path),
-           isSPMProjectOnly || hasExternalDependencies
-        {
+        if let packagePath, let packageSettingsTask, isSPMProjectOnly || hasExternalDependencies {
             let swiftPackageManagerArguments = config.project.generatedProject?.installOptions
                 .passthroughSwiftPackageManagerArguments ?? []
             swiftPackageManagerScratchDirectory = try await self.swiftPackageManagerScratchDirectory(
                 packagePath: packagePath.parentDirectory,
                 arguments: swiftPackageManagerArguments
             )
-            let loadedPackageSettings = try await packageSettingsLoader.loadPackageSettings(
-                at: packagePath.parentDirectory,
-                with: plugins,
-                disableSandbox: disableSandbox
-            )
+            let loadedPackageSettings = try await packageSettingsTask.value
 
             // Local packages become projects too, so they're merged before the package graph is planned: packages whose
             // products the projects' targets link can't vend SwiftPM's macOS-only prebuilts through them.

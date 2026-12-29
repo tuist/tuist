@@ -87,7 +87,12 @@ defmodule LuftServer.AISubscriptions.ChatGPT do
          refresh when is_binary(refresh) <- body["refresh_token"] || form[:refresh_token],
          true <- byte_size(access) in 1..65_536 and byte_size(refresh) in 1..65_536,
          {:ok, expires_at} <- expiry(body["expires_in"], access) do
-      {:ok, %{access_token: access, refresh_token: refresh, expires_at: expires_at}}
+      tokens = %{access_token: access, refresh_token: refresh, expires_at: expires_at}
+
+      case account(body["id_token"]) do
+        nil -> {:ok, tokens}
+        email -> {:ok, Map.put(tokens, :account, email)}
+      end
     else
       {:error, reason} -> {:error, reason}
       _ -> {:error, :invalid_provider_response}
@@ -112,6 +117,22 @@ defmodule LuftServer.AISubscriptions.ChatGPT do
   end
 
   defp expiry(_seconds, _token), do: {:error, :invalid_provider_response}
+
+  # The ChatGPT account's email from the ID token, shown so people can tell
+  # which account they connected. Like `exp` above, it came over the HTTPS
+  # token response and decides nothing, so its signature isn't checked.
+  defp account(id_token) when is_binary(id_token) do
+    with [_header, payload, _signature] <- String.split(id_token, ".", parts: 3),
+         {:ok, decoded} <- Base.url_decode64(payload, padding: false),
+         {:ok, %{"email" => email}} when is_binary(email) <- Jason.decode(decoded),
+         true <- byte_size(email) in 3..320 and String.contains?(email, "@") do
+      email
+    else
+      _ -> nil
+    end
+  end
+
+  defp account(_id_token), do: nil
 
   defp request(path, body_options) do
     options =

@@ -6,6 +6,13 @@ defmodule TuistWeb.DeviceCodeHTML do
 
   embed_templates "device_code_html/*"
 
+  @doc """
+  When the link-based sign-in of CLI 4.216 and earlier stops working: once
+  4.216.10 (November 20, 2026) leaves the 3-month support window documented at
+  https://docs.tuist.dev/en/cli/compatibility.
+  """
+  def link_sign_in_end_date, do: "February 22, 2027"
+
   attr :title, :string, required: true
   attr :subtitle, :string, required: true
   slot :inner_block

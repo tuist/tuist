@@ -1,0 +1,49 @@
+name: Elixir Dependency Audit
+
+# Checks every tracked mix.lock against OSV advisories, including git-pinned
+# dependencies, which `mix hex.audit` and OSV scanners skip. It runs on changes
+# to lockfiles and daily, so advisories published after a lockfile last
+# changed fail main, and notify-failure.yml sends the failure to the Amp CI
+# failure listener. Accept a finding
+# by adding it to .github/elixir-audit-ignore with a reason.
+
+on:
+  pull_request:
+    paths:
+      - "**/mix.lock"
+      - "**/mix.exs"
+      - ".github/elixir-audit-ignore"
+      - ".github/scripts/elixir-lock-audit*.py"
+      - ".github/workflows/elixir-dependency-audit.yml"
+  push:
+    branches: [main]
+    paths:
+      - "**/mix.lock"
+      - "**/mix.exs"
+      - ".github/elixir-audit-ignore"
+      - ".github/scripts/elixir-lock-audit*.py"
+      - ".github/workflows/elixir-dependency-audit.yml"
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: elixir-dependency-audit-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  audit:
+    name: Audit lockfiles
+    runs-on: tuist-linux
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test the audit
+        run: python3 -I .github/scripts/elixir-lock-audit.test.py
+      - name: Audit every mix.lock
+        run: python3 -I .github/scripts/elixir-lock-audit.py

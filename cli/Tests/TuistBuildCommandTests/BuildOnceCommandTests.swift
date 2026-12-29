@@ -1,7 +1,9 @@
 import ArgumentParser
+import TestCoverageAttribution
 import Testing
 @testable import TuistBuildCommand
 
+@Suite(.coverageAttribution)
 struct BuildOnceCommandTests {
     @Test(arguments: ["struo", "once"])
     func parsesListWithCanonicalNameAndLegacyAlias(name: String) throws {

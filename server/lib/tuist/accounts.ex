@@ -11,23 +11,40 @@ defmodule Tuist.Accounts do
   alias Tuist.Accounts.AccountToken
   alias Tuist.Accounts.AccountTokenProject
   alias Tuist.Accounts.AgentAuth
+  alias Tuist.Accounts.AgentRegistration
+  alias Tuist.Accounts.AmpWorkspaceConnection
   alias Tuist.Accounts.AmpWorkspaceConnections
+  alias Tuist.Accounts.AuthenticatedAccount
+  alias Tuist.Accounts.CredentialRevocation
   alias Tuist.Accounts.DeviceCode
   alias Tuist.Accounts.Invitation
   alias Tuist.Accounts.Oauth2Identity
   alias Tuist.Accounts.OIDCTrustPolicies
+  alias Tuist.Accounts.OIDCTrustPolicy
   alias Tuist.Accounts.Organization
+  alias Tuist.Accounts.OrganizationAIConnection
+  alias Tuist.Accounts.OrganizationRole
+  alias Tuist.Accounts.OrganizationRoleEvent
   alias Tuist.Accounts.Role
+  alias Tuist.Accounts.SSHKeyRequest
   alias Tuist.Accounts.SSOLoginDomainRecheck
   alias Tuist.Accounts.SSOLoginDomainTrust
   alias Tuist.Accounts.SSOLoginDomainVerification
   alias Tuist.Accounts.User
+  alias Tuist.Accounts.UserGitHubConnection
+  alias Tuist.Accounts.UserMFA
   alias Tuist.Accounts.UserNotifier
   alias Tuist.Accounts.UserRole
+  alias Tuist.Accounts.UserSSHKey
   alias Tuist.Accounts.UserToken
   alias Tuist.Accounts.Workers.DeleteAccountArtifactsWorker
+  alias Tuist.Accounts.Workers.DeleteAccountRunArtifactsWorker
   alias Tuist.Accounts.Workers.DeliverConfirmationInstructionsWorker
+  alias Tuist.Accounts.Workers.EvaluateSignupWorker
+  alias Tuist.Accounts.WorkloadAuthorizationGrants
   alias Tuist.Authentication.TokenVerificationCache
+  alias Tuist.Authorization
+  alias Tuist.Authorization.Permissions
   alias Tuist.Base64
   alias Tuist.Billing
   alias Tuist.Billing.UsagePricing
@@ -36,21 +53,32 @@ defmodule Tuist.Accounts do
   alias Tuist.Ecto.Utils
   alias Tuist.Environment
   alias Tuist.FeatureFlags
+  alias Tuist.Images.RegistryCleanupWorker
   alias Tuist.Kura
   alias Tuist.Kura.Demand
   alias Tuist.Kura.Identity
   alias Tuist.Kura.Origins
   alias Tuist.Kura.Registrations
+  alias Tuist.Kura.SelfHostedClient
   alias Tuist.Kura.StableEndpoint
   alias Tuist.Kura.Workers.ProvisionOnDemandWorker
   alias Tuist.Marketing.Attribution
+  alias Tuist.OnceEvents.Workers.DeleteDetailsWorker
   alias Tuist.RateLimit
   alias Tuist.Repo
   alias Tuist.Runners.Concurrency, as: RunnerConcurrency
   alias Tuist.Runners.GitLab.Cache, as: GitLabCache
   alias Tuist.Runners.Profiles, as: RunnerProfiles
+  alias Tuist.Runners.RemoteBuilds
+  alias Tuist.Sandboxes.AgentEnvironment
+  alias Tuist.Sandboxes.AmpIntegrations
   alias Tuist.Sandboxes.Archives, as: SandboxArchives
+  alias Tuist.Sandboxes.DevinIntegrations
+  alias Tuist.Sandboxes.ExposedPort
+  alias Tuist.Sandboxes.SimulatorArtifacts
   alias Tuist.ThreatIndicators
+  alias Tuist.VCS.GitHubAppInstallation
+  alias Tuist.Webhooks.WebhookEndpoint
 
   require Logger
 
@@ -78,13 +106,37 @@ defmodule Tuist.Accounts do
   ]
 
   defdelegate list_oidc_trust_policies(account), to: OIDCTrustPolicies, as: :list
-  defdelegate create_oidc_trust_policy(account, attrs), to: OIDCTrustPolicies, as: :create
-  defdelegate delete_oidc_trust_policy(account, policy_id), to: OIDCTrustPolicies, as: :delete
+  defdelegate create_oidc_trust_policy(account, attrs, actor \\ nil), to: OIDCTrustPolicies, as: :create
+  defdelegate delete_oidc_trust_policy(account, policy_id, actor \\ nil), to: OIDCTrustPolicies, as: :delete
   defdelegate oidc_trust_candidates(issuer, account_handle, claims), to: OIDCTrustPolicies, as: :candidates
   defdelegate oidc_account_by_grants(identity), to: OIDCTrustPolicies, as: :account_for_identity
+
+  defdelegate workload_authorization_grant_candidates(issuer, aud_tenant),
+    to: OIDCTrustPolicies,
+    as: :authorization_grant_candidates
+
+  defdelegate workload_authorization_grant?(assertion), to: WorkloadAuthorizationGrants, as: :authorization_grant?
+
+  defdelegate workload_authorization_grant_tenant(assertion),
+    to: WorkloadAuthorizationGrants,
+    as: :authorization_grant_tenant
+
+  defdelegate workload_authorization_grant_hints(assertion),
+    to: WorkloadAuthorizationGrants,
+    as: :authorization_grant_hints
+
+  defdelegate workload_authorization_grant_mcp_resource(), to: WorkloadAuthorizationGrants, as: :mcp_resource
+
+  defdelegate exchange_workload_authorization_grant(assertion, resource, scope),
+    to: WorkloadAuthorizationGrants,
+    as: :exchange
+
   defdelegate list_amp_workspace_connections(account), to: AmpWorkspaceConnections, as: :list
-  defdelegate create_amp_workspace_connection(account, attrs), to: AmpWorkspaceConnections, as: :create
-  defdelegate delete_amp_workspace_connection(account, connection_id), to: AmpWorkspaceConnections, as: :delete
+  defdelegate create_amp_workspace_connection(account, attrs, actor \\ nil), to: AmpWorkspaceConnections, as: :create
+
+  defdelegate delete_amp_workspace_connection(account, connection_id, actor \\ nil),
+    to: AmpWorkspaceConnections,
+    as: :delete
 
   defdelegate amp_workspace_account(workspace_id, project_id, account_handle),
     to: AmpWorkspaceConnections,
@@ -98,6 +150,7 @@ defmodule Tuist.Accounts do
   defdelegate agent_auth_service_jwks(), to: AgentAuth, as: :service_jwks
   defdelegate claimed_agent_registration_user(account_token_id), to: AgentAuth, as: :claimed_user_for_account_token
   defdelegate claimed_protocol_agent_user(registration_id), to: AgentAuth, as: :claimed_user_for_registration
+  defdelegate preclaim_anonymous_agent_credential?(subject), to: AgentAuth, as: :preclaim_anonymous_credential?
   defdelegate create_agent_registration(attrs), to: AgentAuth, as: :create_registration
   defdelegate create_protocol_agent_registration(attrs), to: AgentAuth, as: :create_protocol_registration
   defdelegate initiate_protocol_agent_claim(attrs), to: AgentAuth, as: :initiate_protocol_claim
@@ -129,7 +182,7 @@ defmodule Tuist.Accounts do
 
   def new_organizations_in_period(start_at, end_at) do
     Repo.all(
-      from(o in Organization,
+      from(o in team_organizations(),
         where: o.created_at >= ^start_at and o.created_at < ^end_at,
         order_by: [asc: o.created_at, asc: o.id],
         preload: [:account]
@@ -142,7 +195,7 @@ defmodule Tuist.Accounts do
       from(u in User,
         where: u.created_at >= ^start_at and u.created_at < ^end_at,
         order_by: [asc: u.created_at, asc: u.id],
-        preload: [:account]
+        preload: [:account, :signup_evaluation]
       )
     )
   end
@@ -168,7 +221,15 @@ defmodule Tuist.Accounts do
   end
 
   def get_organizations_count do
-    Repo.aggregate(Organization, :count, :id)
+    Repo.aggregate(team_organizations(), :count, :id)
+  end
+
+  @doc """
+  The organizations somebody created, without the one every person gets with
+  their account. Growth reports count these; people are counted as users.
+  """
+  def team_organizations do
+    from(o in Organization, join: a in Account, on: a.organization_id == o.id, where: is_nil(a.user_id))
   end
 
   @doc """
@@ -352,6 +413,17 @@ defmodule Tuist.Accounts do
   defp sso_enrolled_members_without_role(%Organization{id: organization_id} = organization) do
     enrollment_allowed? = sso_enrollment_predicate(organization)
 
+    from([u, oauth] in unassigned_sso_users(organization_id),
+      join: org in Organization,
+      on:
+        org.id == ^organization_id and oauth.provider_organization_id == org.sso_organization_id and
+          oauth.provider == org.sso_provider
+    )
+    |> Repo.all()
+    |> Enum.filter(&enrollment_allowed?.(&1.email))
+  end
+
+  defp unassigned_sso_users(organization_id) do
     stored_role_for_organization =
       from(ur in UserRole,
         join: r in Role,
@@ -366,17 +438,17 @@ defmodule Tuist.Accounts do
       as: :sso_user,
       join: oauth in Oauth2Identity,
       on: oauth.user_id == u.id,
-      join: org in Organization,
-      on:
-        org.id == ^organization_id and
-          oauth.provider_organization_id == org.sso_organization_id and
-          oauth.provider == org.sso_provider,
       where: not exists(stored_role_for_organization),
+      where:
+        not exists(
+          from(d in "organization_scim_deprovisions",
+            where: d.organization_id == ^organization_id and d.user_id == parent_as(:sso_user).id,
+            select: 1
+          )
+        ),
       distinct: u.id,
       select: u
     )
-    |> Repo.all()
-    |> Enum.filter(&enrollment_allowed?.(&1.email))
   end
 
   def get_device_code(code) do
@@ -385,8 +457,15 @@ defmodule Tuist.Accounts do
 
   @device_code_ttl_minutes 5
 
-  def device_code_expired?(%DeviceCode{created_at: created_at}) do
-    NaiveDateTime.before?(created_at, device_code_cutoff())
+  def device_code_state(nil), do: :missing
+
+  def device_code_state(%DeviceCode{} = code) do
+    cond do
+      NaiveDateTime.before?(code.created_at, device_code_cutoff()) -> :expired
+      !code.authenticated -> :pending
+      is_nil(code.user_id) -> :used
+      true -> :approved
+    end
   end
 
   @doc """
@@ -394,9 +473,18 @@ defmodule Tuist.Accounts do
   `user`. Codes issued with a user code (`create_device_authorization/0`) can
   only be approved by entering that code (`approve_device_code_by_user_code/3`),
   so a link alone cannot approve them.
+
+  Whoever wrote the link knows its code and can poll for it, so the approving
+  browser's IP becomes the code's `requester_ip` and only a poll from that IP
+  receives the tokens.
   """
-  def authenticate_device_code(code, %User{} = user, session \\ nil) do
-    approve_pending_device_code(from(d in DeviceCode, where: d.code == ^code and is_nil(d.user_code)), user, session)
+  def authenticate_device_code(code, %User{} = user, session \\ nil, approver_ip \\ nil) do
+    approve_pending_device_code(
+      from(d in DeviceCode, where: d.code == ^code and is_nil(d.user_code)),
+      user,
+      session,
+      requester_ip: approver_ip
+    )
   end
 
   @doc """
@@ -406,7 +494,8 @@ defmodule Tuist.Accounts do
   def approve_device_code_by_user_code(user_code, %User{} = user, session \\ nil) do
     # Bounds how many codes one account can try, so user codes can't be
     # guessed by submitting many of them.
-    with {:allow, _count} <- RateLimit.hit("device-code:user-code:#{user.id}", limit: 10, window: to_timeout(minute: 5)),
+    with {:allow, _count} <-
+           RateLimit.hit("device-code:user-code:#{user.id}", limit: 10, window: to_timeout(minute: 5)),
          user_code when is_binary(user_code) <- normalize_user_code(user_code) do
       approve_pending_device_code(from(d in DeviceCode, where: d.user_code == ^user_code), user, session)
     else
@@ -415,27 +504,45 @@ defmodule Tuist.Accounts do
     end
   end
 
+  @doc """
+  The device code waiting for approval under a user code, or nil, so a link
+  carrying a stale or made-up code doesn't offer a one-click approval, and the
+  page can tell who started it. It has a per-account limit of its own, so it
+  can't be used to guess codes, without spending the attempts approving needs:
+  a LiveView page checks once per mount, twice per visit.
+  """
+  def pending_device_code_by_user_code(user_code, %User{} = user) do
+    with {:allow, _count} <-
+           RateLimit.hit("device-code:user-code-lookup:#{user.id}", limit: 30, window: to_timeout(minute: 5)),
+         user_code when is_binary(user_code) <- normalize_user_code(user_code) do
+      Repo.get_by(pending_device_codes(DeviceCode), user_code: user_code)
+    else
+      _ -> nil
+    end
+  end
+
+  defp pending_device_codes(query) do
+    from(d in query, where: not coalesce(d.authenticated, false) and d.created_at >= ^device_code_cutoff())
+  end
+
   # The single conditional update means a code can only be approved once, so a
   # second approval (by the same or another user) cannot replace the account
   # the code signs in to.
-  defp approve_pending_device_code(query, user, session) do
-    query =
-      from(d in query,
-        where: not coalesce(d.authenticated, false) and d.created_at >= ^device_code_cutoff(),
-        select: d
-      )
-
+  defp approve_pending_device_code(query, user, session, extra_set \\ []) do
     # Approval is a credential: it lets the code's poll sign in as `user`.
     issue_user_credential(user, fn ->
+      query = from(d in pending_device_codes(query), select: d)
+
       case Repo.update_all(query,
-             set: [
-               authenticated: true,
-               user_id: user.id,
-               auth_provider: session && session.auth_provider,
-               auth_provider_organization_id: session && session.auth_provider_organization_id,
-               auth_organization_id: session && session.auth_organization_id,
-               updated_at: NaiveDateTime.utc_now()
-             ]
+             set:
+               [
+                 authenticated: true,
+                 user_id: user.id,
+                 auth_provider: session && session.auth_provider,
+                 auth_provider_organization_id: session && session.auth_provider_organization_id,
+                 auth_organization_id: session && session.auth_organization_id,
+                 updated_at: NaiveDateTime.utc_now()
+               ] ++ extra_set
            ) do
         {1, [device_code]} -> {:ok, device_code}
         {0, []} -> {:error, :not_pending}
@@ -451,18 +558,25 @@ defmodule Tuist.Accounts do
   @doc """
   Starts the standard device flow: issues a secret device code for the client
   to poll with and a short user code for the person to type in the browser.
+  `requester` holds the `:ip` and `:user_agent` of the request that started it.
   """
-  def create_device_authorization do
+  def create_device_authorization(requester \\ %{}) do
     device_code = 32 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
     user_code = random_user_code()
 
     %DeviceCode{}
-    |> DeviceCode.create_changeset(%{code: device_code, user_code: user_code, created_at: DateTime.utc_now()})
+    |> DeviceCode.create_changeset(%{
+      code: device_code,
+      user_code: user_code,
+      requester_ip: requester[:ip],
+      requester_user_agent: requester[:user_agent] && String.slice(requester[:user_agent], 0, 255),
+      created_at: DateTime.utc_now()
+    })
     |> Repo.insert()
     |> case do
       {:ok, device_code} -> {:ok, device_code}
       # A user code still held by an earlier code; draw another.
-      {:error, %Changeset{errors: [user_code: _]}} -> create_device_authorization()
+      {:error, %Changeset{errors: [user_code: _]}} -> create_device_authorization(requester)
     end
   end
 
@@ -498,8 +612,11 @@ defmodule Tuist.Accounts do
   deleted: a deleted code could be created again by opening the same link and
   approved a second time.
   """
-  def consume_device_code(%DeviceCode{id: id} = device_code) do
-    query = from(d in DeviceCode, where: d.id == ^id and d.authenticated == true and not is_nil(d.user_id))
+  def consume_device_code(%DeviceCode{authenticated: true, user_id: user_id} = code) when not is_nil(user_id) do
+    query =
+      from(d in DeviceCode,
+        where: d.id == ^code.id and d.authenticated and d.user_id == ^user_id and d.created_at >= ^device_code_cutoff()
+      )
 
     case Repo.update_all(query,
            set: [
@@ -511,13 +628,12 @@ defmodule Tuist.Accounts do
              updated_at: NaiveDateTime.utc_now()
            ]
          ) do
-      {1, _} -> {:ok, device_code}
-      {0, _} -> {:error, :already_used}
+      {1, _} -> {:ok, code}
+      {0, _} -> if device_code_state(code) == :expired, do: {:error, :expired}, else: {:error, :already_used}
     end
   end
 
-  def device_code_used?(%DeviceCode{authenticated: true, user_id: nil}), do: true
-  def device_code_used?(%DeviceCode{}), do: false
+  def consume_device_code(%DeviceCode{}), do: {:error, :already_used}
 
   defp device_code_cutoff do
     Tuist.Time.utc_now() |> DateTime.add(-@device_code_ttl_minutes, :minute) |> DateTime.to_naive()
@@ -575,12 +691,56 @@ defmodule Tuist.Accounts do
             :oauth2_encrypted_client_secret
           )
 
-        organization
-        |> sso_configuration_changeset(sso_attrs)
-        |> Repo.update()
+        Multi.new()
+        |> Multi.update(:organization, sso_configuration_changeset(organization, sso_attrs))
+        |> Multi.run(:unlink_claimed_issuer, fn _repo, %{organization: updated_organization} ->
+          unlink_identities_of_claimed_issuer(organization, updated_organization)
+        end)
+        |> Repo.transaction()
+        |> case do
+          {:ok, %{organization: updated_organization}} -> {:ok, updated_organization}
+          {:error, :organization, changeset, _changes} -> {:error, changeset}
+        end
 
       {:error, :not_found} = error ->
         error
+    end
+  end
+
+  # Okta and custom OAuth2 identities are keyed on the issuer label the
+  # organization chose, which names no endpoint it must control. The unique
+  # index keeps one organization on a label at a time, but once an organization
+  # moves to another label, turns SSO off or is deleted, any organization can
+  # save the label with its own endpoints, and every identity linked under it
+  # would sign in through that organization's provider for its members.
+  #
+  # So when an organization takes a label, the identities under it that it
+  # could not have linked itself are removed. It keeps those whose email is on
+  # its trusted domain, which it could link by email anyway: that is what
+  # enrolls users who signed in through the issuer before it was configured.
+  # Members whose identity is removed link again through the confirmation a
+  # signed-in member gives, and accounts its SCIM created that never signed in
+  # link on sign-in.
+  defp unlink_identities_of_claimed_issuer(%Organization{} = before, %Organization{} = organization) do
+    provider = organization.sso_provider
+    issuer = organization.sso_organization_id
+
+    if provider in [:okta, :oauth2] and is_binary(issuer) and
+         {before.sso_provider, before.sso_organization_id} != {provider, issuer} do
+      untrusted_ids =
+        from(i in Oauth2Identity,
+          join: u in assoc(i, :user),
+          where: i.provider == ^provider and i.provider_organization_id == ^issuer,
+          select: {i.id, u.email}
+        )
+        |> Repo.all()
+        |> Enum.reject(fn {_id, email} -> sso_identity_linking_allowed?(organization, email) end)
+        |> Enum.map(&elem(&1, 0))
+
+      {count, _} = Repo.delete_all(from(i in Oauth2Identity, where: i.id in ^untrusted_ids))
+      {:ok, count}
+    else
+      {:ok, 0}
     end
   end
 
@@ -723,6 +883,9 @@ defmodule Tuist.Accounts do
 
     Multi.new()
     |> Multi.update(:organization, sso_configuration_changeset(organization, attrs))
+    |> Multi.run(:unlink_claimed_issuer, fn _repo, %{organization: updated_organization} ->
+      unlink_identities_of_claimed_issuer(organization, updated_organization)
+    end)
     |> Multi.run(:assign_sso_users, fn _repo, %{organization: updated_organization} ->
       if sso_newly_enabled?(
            organization.sso_provider,
@@ -815,6 +978,9 @@ defmodule Tuist.Accounts do
         created_at: created_at
       })
     )
+    |> Multi.run(:unlink_claimed_issuer, fn _repo, %{organization: organization} ->
+      unlink_identities_of_claimed_issuer(%Organization{}, organization)
+    end)
     |> Multi.run(:account, fn repo, %{organization: %{id: organization_id}} ->
       repo.insert(
         Account.create_changeset(%Account{}, %{
@@ -858,40 +1024,257 @@ defmodule Tuist.Accounts do
         })
       )
     end)
+    |> Multi.run(:organization_roles, fn repo, %{organization: %{id: organization_id}} ->
+      {count, _} = repo.insert_all(OrganizationRole, OrganizationRole.preset_entries(organization_id))
+      {:ok, count}
+    end)
+    |> Multi.run(:role_event, fn _repo, %{organization: organization} ->
+      {:ok,
+       insert_role_event!(organization, :member_added,
+         member_user_id: user_id,
+         role: "admin",
+         actor: %User{id: user_id},
+         source: :organization_created
+       )}
+    end)
   end
 
+  @doc """
+  Turns a personal account into an organization its owner administers.
+
+  The account row stays linked to its owner (`user_id`) and gains the
+  organization, so its ID, handle, projects, tokens, subscription and storage
+  are untouched, and the owner's sign-ins and attribution, which resolve
+  through `user.account`, keep working. The owner administers it until it is
+  deleted (`delete_organization!/1`), which leaves them their sign-in.
+  """
+  def convert_personal_account_to_organization(%Account{id: account_id}) do
+    Repo.transaction(fn ->
+      case Repo.one(from(a in Account, where: a.id == ^account_id, lock: "FOR UPDATE")) do
+        %Account{organization_id: nil, organization_deleted_at: nil, user_id: user_id} = account
+        when not is_nil(user_id) ->
+          organization = Repo.insert!(%Organization{created_at: account.created_at})
+          Repo.insert_all(OrganizationRole, OrganizationRole.preset_entries(organization.id))
+          account = account |> Changeset.change(organization_id: organization.id) |> Repo.update!()
+          :ok = add_user_to_organization(%User{id: user_id}, organization, role: :admin)
+          account
+
+        %Account{} ->
+          Repo.rollback(:not_personal_account)
+
+        nil ->
+          Repo.rollback(:not_found)
+      end
+    end)
+  end
+
+  @doc """
+  Deletes the user and their account. When the account is also an organization
+  (`convert_personal_account_to_organization/1`), the organization goes with
+  it, so this refuses with `{:error, :organization_has_members}` while other
+  people belong to it.
+  """
   def delete_user(%User{} = user) do
     account = get_account_from_user(user)
-    destroy_account_kura_servers(account)
+    organization = account.organization_id && Repo.get!(Organization, account.organization_id)
 
-    {:ok, _} =
-      result =
-      Multi.new()
-      |> Oban.insert(:delete_account_artifacts, DeleteAccountArtifactsWorker.new_cleanup(account))
-      |> Multi.run(:delete_command_events, fn _repo, _changes ->
-        CommandEvents.delete_account_events(account.id)
-        {:ok, :deleted}
-      end)
-      |> Multi.delete(:delete_account, account)
-      |> Multi.delete(:delete_user, user)
-      |> Repo.transaction()
-
-    purge_account_storage(account)
-    result
+    if organization_shared?(organization, user) do
+      {:error, :organization_has_members}
+    else
+      delete_user(user, account, organization)
+    end
   end
 
+  @doc """
+  Whether anyone other than the user belongs to the organization.
+  """
+  def organization_shared?(nil, _user), do: false
+
+  def organization_shared?(organization, user) do
+    Enum.any?(get_organization_members(organization), &(&1.id != user.id))
+  end
+
+  defp delete_user(user, account, organization) do
+    destroy_account_kura_servers(account)
+
+    Multi.new()
+    # Someone may have joined since the first check. Joining writes a role event
+    # that references the organization, so it waits for this lock and then fails.
+    |> Multi.run(:sole_member, fn _repo, _changes ->
+      if organization, do: lock_organization(organization)
+      if organization_shared?(organization, user), do: {:error, :organization_has_members}, else: {:ok, true}
+    end)
+    |> Oban.insert(:delete_account_artifacts, DeleteAccountArtifactsWorker.new_cleanup(account))
+    |> Oban.insert(:delete_once_details, fn _ -> DeleteDetailsWorker.for_account(account.id) end)
+    |> Oban.insert_all(:cancel_subscriptions, fn _ -> Billing.cancellation_jobs(account) end)
+    |> Multi.run(:delete_registry_images, fn repo, _changes ->
+      RegistryCleanupWorker.enqueue_for_account(repo, account)
+    end)
+    |> Multi.run(:delete_command_events, fn _repo, _changes ->
+      CommandEvents.delete_account_events(account.id)
+      {:ok, :deleted}
+    end)
+    |> Oban.insert_all(:delete_run_artifacts, fn _ ->
+      account |> lock_account() |> DeleteAccountRunArtifactsWorker.new_cleanups()
+    end)
+    |> Multi.delete(:delete_account, account)
+    |> Multi.delete(:delete_user, user)
+    |> delete_owned_organization(organization)
+    |> Repo.transaction()
+    |> case do
+      {:error, :sole_member, :organization_has_members, _changes} ->
+        {:error, :organization_has_members}
+
+      result ->
+        {:ok, _} = result
+        purge_account_storage(account)
+        result
+    end
+  end
+
+  defp delete_owned_organization(multi, nil), do: multi
+
+  defp delete_owned_organization(multi, organization) do
+    multi
+    |> Multi.run(:mark_provisioned_users, fn _repo, _changes -> {:ok, mark_provisioned_users(organization)} end)
+    |> Multi.delete(:delete_organization, organization)
+  end
+
+  @doc """
+  Deletes the organization with its account and everything the account owns.
+  A person whose account it is keeps their sign-in, username and authorship
+  (`organization_deleted?/1`).
+  """
   def delete_organization!(%Organization{} = organization) do
     account = get_account_from_organization(organization)
+
     destroy_account_kura_servers(account)
 
     {:ok, %{delete_organization: deleted}} =
       Multi.new()
       |> Oban.insert(:delete_account_artifacts, DeleteAccountArtifactsWorker.new_cleanup(account))
+      |> Oban.insert(:delete_once_details, fn _ -> DeleteDetailsWorker.for_account(account.id) end)
+      |> Oban.insert_all(:cancel_subscriptions, fn _ -> Billing.cancellation_jobs(account) end)
+      |> Multi.run(:delete_registry_images, fn repo, _changes ->
+        RegistryCleanupWorker.enqueue_for_account(repo, account)
+      end)
+      |> Multi.run(:mark_provisioned_users, fn _repo, _changes -> {:ok, mark_provisioned_users(organization)} end)
+      |> Multi.run(:locked_account, fn _repo, _changes -> {:ok, lock_account(account)} end)
+      |> Multi.run(:authorship, fn _repo, _changes ->
+        {:ok, if(user?(account), do: detach_authorship(account), else: [])}
+      end)
+      |> Multi.run(:reserved_handles, fn _repo, _changes -> {:ok, reserved_handles(account)} end)
+      |> Oban.insert_all(:delete_run_artifacts, &DeleteAccountRunArtifactsWorker.new_cleanups(&1.locked_account))
       |> Multi.delete(:delete_organization, organization)
+      |> Multi.run(:identity, fn _repo, changes ->
+        {:ok,
+         if(user?(account), do: restore_identity(changes.locked_account, changes.authorship, changes.reserved_handles))}
+      end)
       |> Repo.transaction()
 
     purge_account_storage(account)
     deleted
+  end
+
+  # Read again under the lock, so a rename or a credential revocation that
+  # committed since is not undone when the row is put back. Its person is locked
+  # first, the order a revocation takes.
+  defp lock_account(%Account{id: account_id, user_id: user_id}) do
+    if user_id, do: Repo.one!(from(u in User, where: u.id == ^user_id, lock: "FOR UPDATE", select: u.id))
+    Repo.one!(from(a in Account, where: a.id == ^account_id, lock: "FOR UPDATE"))
+  end
+
+  defp lock_organization(%Organization{id: organization_id}) do
+    Repo.one(from(o in Organization, where: o.id == ^organization_id, lock: "FOR UPDATE"))
+  end
+
+  # What a person made in other accounts, by the account that made it. Deleting
+  # the row would delete or clear these, so they are set aside while it goes.
+  @authorship [
+    {"previews", :created_by_account_id},
+    {"account_tokens", :created_by_account_id},
+    {"artifact_publications", :created_by_account_id},
+    {"snapshot_commits", :approved_by_account_id},
+    {"snapshot_commits", :rejected_by_account_id},
+    {"snapshot_builds", :approved_by_account_id},
+    {"snapshot_builds", :rejected_by_account_id}
+  ]
+
+  defp detach_authorship(%Account{id: account_id}) do
+    for {table, column} <- @authorship do
+      {_count, ids} =
+        Repo.update_all(from(r in table, where: field(r, ^column) == ^account_id, select: r.id), set: [{column, nil}])
+
+      {table, column, ids}
+    end
+  end
+
+  defp reserved_handles(%Account{id: account_id}) do
+    Repo.all(
+      from(r in "account_handle_reservations",
+        where: r.account_id == ^account_id,
+        select: %{
+          name: r.name,
+          account_id: r.account_id,
+          inserted_at: r.inserted_at,
+          client_url_expires_at: r.client_url_expires_at
+        }
+      )
+    )
+  end
+
+  # The organization took the account row and everything it owned. The person
+  # keeps the row's ID and handle: "ran by" history, the tokens apps hold for
+  # them, and their username refer to it. Cleanup of the deleted organization
+  # still runs by this ID, so the row never owns anything again.
+  defp restore_identity(%Account{} = account, authorship, reserved_handles) do
+    identity =
+      Repo.insert!(%Account{
+        id: account.id,
+        name: account.name,
+        user_id: account.user_id,
+        billing_email: account.billing_email,
+        created_at: account.created_at,
+        credentials_revoked_at: account.credentials_revoked_at,
+        organization_deleted_at: DateTime.utc_now(:second)
+      })
+
+    # Inserting the row reserves its current handle. The retired ones stay
+    # reserved too, so nobody can take over links to the person's old name.
+    Repo.insert_all("account_handle_reservations", reserved_handles, on_conflict: :nothing)
+
+    for {table, column, ids} <- authorship do
+      Repo.update_all(from(r in table, where: r.id in ^ids), set: [{column, account.id}])
+    end
+
+    identity
+  end
+
+  # Deleting the organization clears `provisioned_by_organization_id` on the
+  # accounts its SCIM created, but not what it could set up on them, so the
+  # unclaimed ones are marked until their address is proved
+  # (`unclaimed_scim_account?/1`). Members on its trusted login domain keep
+  # their access, as while it existed. The row lock makes a concurrent SCIM
+  # create finish first or fail.
+  defp mark_provisioned_users(%Organization{id: organization_id} = organization) do
+    organization = lock_organization(organization)
+
+    unproven =
+      from(u in User, where: u.provisioned_by_organization_id == ^organization_id and is_nil(u.email_verified_at))
+
+    untrusted =
+      if organization && SSOLoginDomainTrust.trusted?(organization) do
+        domain = organization.sso_login_domain
+        # A rename may have marked one, which only the organization's trust offset.
+        trusted = from(u in unproven, where: fragment("split_part(?, '@', 2)", u.email) == ^domain)
+        Repo.update_all(trusted, set: [scim_address_unproven: false])
+        from(u in unproven, where: fragment("split_part(?, '@', 2)", u.email) != ^domain)
+      else
+        unproven
+      end
+
+    claimed = from(i in Oauth2Identity, where: i.provider in [:github, :google, :apple], select: i.user_id)
+    Repo.update_all(from(u in untrusted, where: u.id not in subquery(claimed)), set: [scim_address_unproven: true])
   end
 
   def find_or_create_user_from_oauth2(
@@ -933,7 +1316,8 @@ defmodule Tuist.Accounts do
           provider: provider,
           id_in_provider: id_in_provider,
           email: email,
-          provider_organization_id: provider_organization_id
+          provider_organization_id: provider_organization_id,
+          organization_id: Keyword.get(opts, :sso_organization_id)
         },
         opts
       )
@@ -953,7 +1337,7 @@ defmodule Tuist.Accounts do
 
         user
 
-      {:error, :email_not_proven} = error ->
+      {:error, reason} = error when reason in [:email_not_proven, :sso_issuer_released] ->
         error
     end
   end
@@ -966,32 +1350,70 @@ defmodule Tuist.Accounts do
   `issue_user_credential/2`: a link can't outlive a mailbox proof that ends the
   account's organization identities, and returns
   `{:error, :credentials_revoked}` once one did.
+
+  An Okta or custom OAuth 2.0 identity also takes the `:organization_id` whose
+  single sign-on the user signed in through, and returns
+  `{:error, :sso_issuer_released}` unless that organization still holds the
+  issuer (`:provider_organization_id`).
   """
   def link_oauth_identity_to_user(%User{id: user_id} = user, attrs) do
     issue_user_credential(user, fn ->
-      # A savepoint keeps a duplicate from aborting the transaction, so the
-      # identity a concurrent sign-in linked can be looked up instead.
-      case Repo.insert(oauth2_identity_changeset(user, attrs), mode: :savepoint) do
-        {:ok, oauth_identity} ->
-          assign_sso_user_to_organization(user, attrs.provider, attrs[:provider_organization_id])
-          {:ok, oauth_identity}
-
-        {:error, %Changeset{}} = error ->
-          case get_oauth2_identity(
-                 attrs.provider,
-                 attrs.id_in_provider,
-                 attrs[:provider_organization_id]
-               ) do
-            {:ok, %Oauth2Identity{user_id: ^user_id} = oauth_identity} ->
-              assign_sso_user_to_organization(user, attrs.provider, attrs[:provider_organization_id])
-              {:ok, oauth_identity}
-
-            _ ->
-              error
-          end
+      with :ok <- hold_sso_issuer(attrs) do
+        insert_oauth_identity(user, user_id, attrs)
       end
     end)
   end
+
+  defp insert_oauth_identity(user, user_id, attrs) do
+    # A savepoint keeps a duplicate from aborting the transaction, so the
+    # identity a concurrent sign-in linked can be looked up instead.
+    case Repo.insert(oauth2_identity_changeset(user, attrs), mode: :savepoint) do
+      {:ok, oauth_identity} ->
+        assign_sso_user_to_organization(user, attrs.provider, attrs[:provider_organization_id])
+        {:ok, oauth_identity}
+
+      {:error, %Changeset{}} = error ->
+        case get_oauth2_identity(
+               attrs.provider,
+               attrs.id_in_provider,
+               attrs[:provider_organization_id]
+             ) do
+          {:ok, %Oauth2Identity{user_id: ^user_id} = oauth_identity} ->
+            assign_sso_user_to_organization(user, attrs.provider, attrs[:provider_organization_id])
+            {:ok, oauth_identity}
+
+          _ ->
+            error
+        end
+    end
+  end
+
+  # Okta and custom OAuth 2.0 identities are keyed on the issuer label the
+  # organization saved, which any other organization can save once this one
+  # moves to another label, turns SSO off or is deleted. A sign-in that started
+  # through the organization can finish after that, so the link must still be
+  # the organization's to make: it takes the organization's row lock and
+  # requires the organization to hold the label. A release then waits for the
+  # link to commit, and the claim that follows unlinks it like any other
+  # identity under the label (`unlink_identities_of_claimed_issuer/2`).
+  defp hold_sso_issuer(%{provider: provider} = attrs) when provider in [:okta, :oauth2] do
+    organization_id = attrs[:organization_id]
+    issuer = attrs[:provider_organization_id]
+
+    held? =
+      not is_nil(organization_id) and is_binary(issuer) and
+        Repo.one(
+          from(o in Organization,
+            where: o.id == ^organization_id and o.sso_provider == ^provider and o.sso_organization_id == ^issuer,
+            select: o.id,
+            lock: "FOR SHARE"
+          )
+        ) != nil
+
+    if held?, do: :ok, else: {:error, :sso_issuer_released}
+  end
+
+  defp hold_sso_issuer(_attrs), do: :ok
 
   @doc """
   Links an OAuth identity to the existing user whose email the provider
@@ -1016,7 +1438,9 @@ defmodule Tuist.Accounts do
   (`record_mailbox_proof/1`), which on an account that could become an
   operator ends the credentials set up before it. Returns
   `{:error, :email_changed}` when the account's address changed since `user`
-  was read.
+  was read, or, for a custom provider and an account SCIM created, when its
+  password did: the caller trusted the provider for the account as it read it,
+  and an owner who claimed the account meanwhile changed or cleared the password.
   """
   def link_oauth_identity_by_email(%User{} = user, attrs) do
     result =
@@ -1025,17 +1449,20 @@ defmodule Tuist.Accounts do
         # one sees the account confirmed and links without claiming it again,
         # so it cannot void the session the earlier one just issued. It also
         # keeps a SCIM rename from landing between the email match and the link.
+        # The issuer is held first, in the order an organization's update takes
+        # its row and then its members', so the two cannot deadlock.
+        with {:error, reason} <- hold_sso_issuer(attrs), do: Repo.rollback(reason)
         locked = Repo.one!(from(u in User, where: u.id == ^user.id, lock: "FOR UPDATE"))
 
         cond do
-          locked.email != user.email ->
+          locked.email != user.email or claimed_since_read?(locked, user, attrs.provider) ->
             Repo.rollback(:email_changed)
 
           not is_nil(locked.confirmed_at) and not email_proven_for_provider_link?(locked, attrs.provider) ->
             Repo.rollback(:email_not_proven)
 
           true ->
-            {:ok, locked} = prove_mailbox_by_link(locked, attrs.provider)
+            {:ok, locked} = prove_mailbox_by_link(locked, attrs)
 
             case link_oauth_identity_to_user(locked, attrs) do
               {:ok, oauth_identity} -> oauth_identity
@@ -1048,13 +1475,18 @@ defmodule Tuist.Accounts do
     result
   end
 
+  defp claimed_since_read?(locked, user, provider) do
+    provider in [:okta, :oauth2] and not is_nil(locked.provisioned_by_organization_id) and
+      locked.encrypted_password != user.encrypted_password
+  end
+
   # A global provider's sign-in proves the address. Any provider's sign-in
   # claims an unconfirmed account, whose email nobody proved, without
   # recording a proof.
-  defp prove_mailbox_by_link(user, provider) do
+  defp prove_mailbox_by_link(user, %{provider: provider} = attrs) do
     cond do
-      instance_email_provider?(provider) -> record_mailbox_proof(user)
-      is_nil(user.confirmed_at) -> prove_mailbox(user, false)
+      instance_email_provider?(provider) -> prove_mailbox(user, records_mailbox_proof?(user), attrs)
+      is_nil(user.confirmed_at) -> prove_mailbox(user, false, attrs)
       true -> {:ok, user}
     end
   end
@@ -1101,10 +1533,14 @@ defmodule Tuist.Accounts do
   end
 
   def get_oauth2_identity(provider, id_in_provider, provider_organization_id) do
+    # One query, so the user is as it was while the identity was linked: a
+    # sign-in with it is refused once a mailbox proof revoked the identity.
     query =
       from(o in Oauth2Identity,
+        join: u in assoc(o, :user),
+        left_join: a in assoc(u, :account),
         where: o.provider == ^provider and o.id_in_provider == ^to_string(id_in_provider),
-        preload: [user: [:account]]
+        preload: [user: {u, account: a}]
       )
 
     query =
@@ -1149,7 +1585,8 @@ defmodule Tuist.Accounts do
     oauth2_attrs = %{
       provider: String.to_existing_atom(oauth_data["provider"]),
       id_in_provider: oauth_data["uid"],
-      provider_organization_id: oauth_data["provider_organization_id"]
+      provider_organization_id: oauth_data["provider_organization_id"],
+      organization_id: oauth_data["sso_organization_id"]
     }
 
     case create_user(oauth_data["email"],
@@ -1173,6 +1610,19 @@ defmodule Tuist.Accounts do
     end
   end
 
+  @doc """
+  Has Stripe Radar score the sign-up of `user` in the background
+  (`Tuist.Accounts.Workers.EvaluateSignupWorker`). `client` holds the browser's
+  `radar_session` or, when it gave none, the `session_error` that says why with
+  the `ip` and `user_agent` to score instead.
+  """
+  def evaluate_signup(%User{id: user_id}, client) do
+    client
+    |> Map.put(:user_id, user_id)
+    |> EvaluateSignupWorker.new()
+    |> Oban.insert()
+  end
+
   def find_oauth2_identity(%{user: %{id: user_id}, provider: provider}, opts \\ []) do
     provider_organization_id = Keyword.get(opts, :provider_organization_id)
 
@@ -1188,7 +1638,8 @@ defmodule Tuist.Accounts do
   end
 
   @doc """
-  Creates a user with the given attributes and its associated account.
+  Creates a user with the given attributes and their account, an organization
+  they administer (`convert_personal_account_to_organization/1`).
   """
   # New users get no legacy CLI token: CLI sign-ins, account tokens and OIDC
   # replace it, and it was never shown to anyone. `token:` sets one, for tests
@@ -1238,6 +1689,9 @@ defmodule Tuist.Accounts do
       |> Multi.run(:default_macos_runner_profile, fn _repo, %{account: account} ->
         RunnerProfiles.create_default_macos_for_account(account)
       end)
+      |> Multi.run(:organization, fn _repo, %{account: account} ->
+        convert_personal_account_to_organization(account)
+      end)
       |> insert_signup_attribution(Keyword.get(opts, :attribution))
 
     user_account =
@@ -1245,6 +1699,9 @@ defmodule Tuist.Accounts do
         Repo.transaction(multi)
       else
         multi
+        |> Multi.run(:sso_issuer, fn _repo, _changes ->
+          with :ok <- hold_sso_issuer(oauth2_identity), do: {:ok, nil}
+        end)
         |> Multi.run(:oauth2_identity, fn repo, %{user: %{id: user_id}} ->
           repo.insert(
             Oauth2Identity.create_changeset(%Oauth2Identity{}, %{
@@ -1262,12 +1719,16 @@ defmodule Tuist.Accounts do
       {:ok, %{user: user}} ->
         user = Repo.preload(user, :account)
         Tuist.Analytics.user_create(user)
+        Attribution.record_signup(Keyword.get(opts, :attribution))
         flag_threat_indicators(user.account, user.email)
 
         {:ok, user}
 
       {:error, :account, :account_handle_taken, _} ->
         {:error, :account_handle_taken}
+
+      {:error, :sso_issuer, reason, _} ->
+        {:error, reason}
 
       {:error, :account, %Changeset{} = changeset, _} ->
         {:error, Utils.errors_on(changeset)}
@@ -1417,26 +1878,20 @@ defmodule Tuist.Accounts do
     )
   end
 
-  defp create_oauth2_identity(%{
-         provider: provider,
-         id_in_provider: id_in_provider,
-         email: email,
-         provider_organization_id: provider_organization_id
-       }) do
+  defp create_oauth2_identity(%{provider: provider, email: email} = attrs) do
+    identity_attrs = Map.take(attrs, [:provider, :id_in_provider, :provider_organization_id, :organization_id])
+
     case get_user_by_email(email) do
       {:ok, user} ->
-        case link_oauth_identity_by_email(user, %{
-               provider: provider,
-               id_in_provider: id_in_provider,
-               provider_organization_id: provider_organization_id
-             }) do
+        case link_oauth_identity_by_email(user, identity_attrs) do
           {:ok, oauth2_identity} -> {:ok, oauth2_identity}
-          {:error, :email_not_proven} = error -> error
+          {:error, reason} = error when reason in [:email_not_proven, :sso_issuer_released] -> error
         end
 
       {:error, :not_found} ->
-        user = create_oauth2_user(email, provider, id_in_provider, provider_organization_id)
-        {:ok, find_oauth2_identity(%{user: user, provider: provider})}
+        with %User{} = user <- create_oauth2_user(email, identity_attrs) do
+          {:ok, find_oauth2_identity(%{user: user, provider: provider})}
+        end
     end
   end
 
@@ -1444,12 +1899,8 @@ defmodule Tuist.Accounts do
     if instance_email_provider?(provider), do: DateTime.truncate(DateTime.utc_now(), :second)
   end
 
-  defp create_oauth2_user(email, provider, id_in_provider, provider_organization_id) do
-    oauth2_attrs = %{
-      provider: provider,
-      id_in_provider: to_string(id_in_provider),
-      provider_organization_id: provider_organization_id
-    }
+  defp create_oauth2_user(email, %{provider: provider} = identity_attrs) do
+    oauth2_attrs = Map.update!(identity_attrs, :id_in_provider, &to_string/1)
 
     # The provider has already verified the email, so an OAuth sign-in is itself
     # proof of ownership. Confirming keeps these accounts out of the email
@@ -1464,18 +1915,21 @@ defmodule Tuist.Accounts do
       {:ok, user} ->
         user
 
+      {:error, :sso_issuer_released} = error ->
+        error
+
       {:error, %{name: _name_error}} ->
         # If name has an error (reserved, taken, etc), retry with a random suffix
-        {:ok, user} =
-          create_user(email,
-            password: generate_random_string(16),
-            confirmed_at: NaiveDateTime.utc_now(),
-            suffix: "-#{:rand.uniform(9999)}",
-            oauth2_identity: oauth2_attrs,
-            email_verified_at: oauth_email_verified_at(provider)
-          )
-
-        user
+        case create_user(email,
+               password: generate_random_string(16),
+               confirmed_at: NaiveDateTime.utc_now(),
+               suffix: "-#{:rand.uniform(9999)}",
+               oauth2_identity: oauth2_attrs,
+               email_verified_at: oauth_email_verified_at(provider)
+             ) do
+          {:ok, user} -> user
+          {:error, :sso_issuer_released} = error -> error
+        end
 
       error ->
         raise "Unexpected result from create_user/2 while creating OAuth2 user: #{inspect(error)}"
@@ -1488,12 +1942,12 @@ defmodule Tuist.Accounts do
 
     if organization &&
          (not is_nil(get_user_role_in_organization(user, organization)) ||
-            sso_automatic_enrollment_allowed?(organization, user.email)) do
+            sso_automatically_enrolls?(organization, user)) do
       # The organization's configured enrollment role, `user` unless it was
       # changed. It only applies to members with no role row yet:
       # `add_user_to_organization/3` is a no-op once a role exists, so a role an
       # admin set by hand survives the member's next login.
-      add_user_to_organization(user, organization, role: sso_enrollment_role(organization))
+      add_user_to_organization(user, organization, role: sso_enrollment_role(organization), automatic: true)
     end
   end
 
@@ -1510,14 +1964,8 @@ defmodule Tuist.Accounts do
   """
   def find_unassigned_sso_users(organization, provider, provider_organization_id) do
     Repo.all(
-      from(u in User,
-        join: oi in assoc(u, :oauth2_identities),
-        left_join: ur in assoc(u, :user_roles),
-        left_join: r in Role,
-        on: ur.role_id == r.id,
+      from([_user, oi] in unassigned_sso_users(organization.id),
         where: oi.provider == ^provider and oi.provider_organization_id == ^provider_organization_id,
-        where: is_nil(r.id) or r.resource_type != "Organization" or r.resource_id != ^organization.id,
-        distinct: u.id,
         preload: [:oauth2_identities]
       )
     )
@@ -1539,7 +1987,7 @@ defmodule Tuist.Accounts do
     role = sso_enrollment_role(organization)
 
     Enum.each(users, fn user ->
-      add_user_to_organization(user, organization, role: role)
+      add_user_to_organization(user, organization, role: role, automatic: true)
     end)
 
     length(users)
@@ -1619,14 +2067,8 @@ defmodule Tuist.Accounts do
 
   defp owns_account_or_holds_organization_role?(user, %{id: account_id}, roles) do
     case get_account_by_id(account_id, preload: [:organization]) do
-      {:ok, %Account{organization: nil} = account} ->
-        owns_account?(user, account)
-
-      {:ok, %Account{organization: organization} = account} ->
-        owns_account?(user, account) or holds_any_organization_role?(user, organization, roles)
-
-      {:error, :not_found} ->
-        false
+      {:ok, account} -> owns_account_or_holds_organization_role?(user, account, roles)
+      {:error, :not_found} -> false
     end
   end
 
@@ -1639,20 +2081,16 @@ defmodule Tuist.Accounts do
   end
 
   defp owns_account?(user, account) do
-    account.user_id == user.id
+    account.user_id == user.id and not organization_deleted?(account)
   end
 
   def add_user_to_organization(%User{id: user_id}, %Organization{id: organization_id}, opts \\ []) do
     role = Keyword.get(opts, :role, :user)
-
-    query =
-      from(u in UserRole,
-        join: r in Role,
-        on: u.role_id == r.id,
-        where:
-          u.user_id == ^user_id and r.resource_type == "Organization" and
-            r.resource_id == ^organization_id
-      )
+    # Automatic enrollment never admits someone the organization's SCIM
+    # deprovisioned. Checked under the lock, so a deprovisioning that commits
+    # first wins over a sign-in already past its own check.
+    automatic? = Keyword.get(opts, :automatic, false)
+    source = Keyword.get(opts, :source, if(automatic?, do: :sso, else: :system))
 
     {:ok, added?} =
       Repo.transaction(fn ->
@@ -1660,18 +2098,33 @@ defmodule Tuist.Accounts do
         # invitations and SSO, before checking whether the grant exists.
         Repo.query!("SELECT pg_advisory_xact_lock($1::integer, $2::integer)", [user_id, organization_id])
 
-        if Repo.exists?(query) do
-          false
-        else
-          role =
-            Repo.insert!(%Role{
-              name: Atom.to_string(role),
-              resource_type: "Organization",
-              resource_id: organization_id
-            })
+        cond do
+          Repo.exists?(membership_query(user_id, organization_id)) ->
+            false
 
-          Repo.insert!(%UserRole{user_id: user_id, role_id: role.id})
-          true
+          automatic? and Repo.exists?(scim_deprovision_query(organization_id, user_id)) ->
+            false
+
+          true ->
+            role =
+              Repo.insert!(%Role{
+                name: Atom.to_string(role),
+                resource_type: "Organization",
+                resource_id: organization_id
+              })
+
+            Repo.insert!(%UserRole{user_id: user_id, role_id: role.id})
+            # An explicit grant supersedes an earlier SCIM deprovisioning.
+            Repo.delete_all(scim_deprovision_query(organization_id, user_id))
+
+            insert_role_event!(%Organization{id: organization_id}, :member_added,
+              member_user_id: user_id,
+              role: role.name,
+              actor: Keyword.get(opts, :actor),
+              source: source
+            )
+
+            true
         end
       end)
 
@@ -1694,75 +2147,224 @@ defmodule Tuist.Accounts do
     )
   end
 
-  def remove_user_from_organization(%User{id: user_id} = user, %Organization{id: organization_id} = organization) do
-    query =
-      from(u in UserRole,
-        join: r in Role,
-        on: u.role_id == r.id,
-        where:
-          u.user_id == ^user_id and r.resource_type == "Organization" and
-            r.resource_id == ^organization_id,
-        select: %{user_role: u, role: r}
-      )
+  @doc """
+  Ends the user's membership in the organization.
 
-    result = Repo.one(query)
+  Refuses with `{:error, :account_owner}` when the organization is the user's
+  own account, and `{:error, :last_admin}` when the user is its only admin, so the
+  organization keeps someone who can manage it. SCIM passes
+  `enforce_last_admin: false`, since the identity provider stays authoritative
+  over who else belongs to the organization, and `unlink_sso_identity: false` to
+  keep the organization's SSO identity linked. `:actor` and `:source`
+  attribute the audit entry. The invitations the user sent for the organization
+  are deleted, so they can't return through one.
 
-    if result do
-      {:ok, _} =
-        Multi.new()
-        |> Multi.delete(:user_role, result.user_role)
-        |> Multi.delete(:role, result.role)
-        |> Repo.transaction()
+  Removing a current admin is refused with `{:error, :admin_required}` unless
+  `:may_change_admins` is true. Callers acting for someone pass whether that
+  person has admin authority (`:admin_role_assign`); SCIM and Tuist itself pass
+  true.
+  """
+  def remove_user_from_organization(
+        %User{id: user_id} = user,
+        %Organization{id: organization_id} = organization,
+        opts \\ []
+      ) do
+    result =
+      Repo.transaction(fn ->
+        if Keyword.get(opts, :enforce_last_admin, true), do: hold_organization(organization_id)
+        hold_member(user_id)
+        # Before the role, in the order `accept_held_invitation/1` takes them.
+        Repo.delete_all(from(i in Invitation, where: i.inviter_id == ^user_id and i.organization_id == ^organization_id))
+
+        case Repo.one(from([u, r] in membership_query(user_id, organization_id), select: %{user_role: u, role: r})) do
+          nil ->
+            :ok
+
+          %{user_role: user_role, role: role} ->
+            ensure_role_can_end!(user_id, organization_id, role.name, opts)
+
+            Repo.delete!(user_role)
+            Repo.delete!(role)
+
+            insert_role_event!(organization, :member_removed,
+              member_user_id: user_id,
+              previous_role: role.name,
+              actor: Keyword.get(opts, :actor),
+              source: Keyword.get(opts, :source, :system)
+            )
+        end
+      end)
+
+    with {:ok, _} <- result do
+      if Keyword.get(opts, :unlink_sso_identity, true), do: unlink_sso_identity(user, organization)
+      :ok
     end
+  end
 
-    # If user belongs to SSO organization, delete the user entirely after removing their role
+  defp unlink_sso_identity(%User{id: user_id} = user, %Organization{} = organization) do
+    # An SSO identity keeps an account a member through automatic enrollment,
+    # so removing the member unlinks the organization's identity, until the
+    # member signs in through it again. The account itself stays: a Google
+    # organization enrols every account with an identity in its Workspace
+    # domain, including accounts that existed before it claimed the domain, so
+    # nothing shows the organization owns them.
     if belongs_to_sso_organization?(user, organization) do
-      delete_user(user)
+      Repo.delete_all(
+        from(i in Oauth2Identity,
+          where:
+            i.user_id == ^user_id and i.provider == ^organization.sso_provider and
+              i.provider_organization_id == ^organization.sso_organization_id
+        )
+      )
     end
+  end
 
-    :ok
+  # Taken before the role row, in the order an owner's claim of the account
+  # takes them (`end_provisioned_membership/2`), so the two can't deadlock and
+  # the role is read as the claim left it.
+  defp hold_member(user_id), do: Repo.one(from(u in User, where: u.id == ^user_id, select: u.id, lock: "FOR SHARE"))
+
+  defp membership_query(user_id, organization_id) do
+    from(u in UserRole,
+      join: r in Role,
+      on: u.role_id == r.id,
+      where: u.user_id == ^user_id and r.resource_type == "Organization" and r.resource_id == ^organization_id
+    )
+  end
+
+  # Of two admins demoting or removing each other at once, the second waits
+  # here, then `last_admin?/1` counts what the first committed. Taken before
+  # the member's row, in the order a sign-in that links an identity takes them
+  # (`link_oauth_identity_by_email/2`), so the two can't deadlock.
+  defp hold_organization(organization_id) do
+    Repo.one(from(o in Organization, where: o.id == ^organization_id, select: o.id, lock: "FOR NO KEY UPDATE"))
+  end
+
+  # Rolls back when the member has to keep the role they hold. Callers that
+  # enforce the last admin hold the organization's row (`hold_organization/1`).
+  defp ensure_role_can_end!(user_id, organization_id, role_name, opts) do
+    admin? = role_name == "admin"
+    enforce_last_admin? = Keyword.get(opts, :enforce_last_admin, true)
+
+    cond do
+      admin? and not Keyword.get(opts, :may_change_admins, false) -> Repo.rollback(:admin_required)
+      account_owner?(%User{id: user_id}, %Organization{id: organization_id}) -> Repo.rollback(:account_owner)
+      enforce_last_admin? and admin? and last_admin?(organization_id) -> Repo.rollback(:last_admin)
+      true -> :ok
+    end
+  end
+
+  @doc """
+  Whether the organization is the user's own account, which they always
+  administer whatever role they hold.
+  """
+  def account_owner?(%User{id: user_id}, %Organization{id: organization_id}) do
+    Repo.exists?(from(a in Account, where: a.user_id == ^user_id and a.organization_id == ^organization_id))
+  end
+
+  @doc """
+  Whether the user may change how members of the organization sign in. When the
+  organization is a person's own account, only they may: they can't leave it, so
+  another admin could otherwise lock them out of their own account.
+  """
+  def can_manage_sso?(%User{id: user_id}, %Organization{id: organization_id}) do
+    not Repo.exists?(from(a in Account, where: a.organization_id == ^organization_id and a.user_id != ^user_id))
+  end
+
+  # Whether the organization has at most one admin. Callers hold its row
+  # (`hold_organization/1`).
+  defp last_admin?(organization_id) do
+    Repo.aggregate(
+      from(r in Role,
+        join: u in UserRole,
+        on: u.role_id == r.id,
+        where: r.resource_type == "Organization" and r.resource_id == ^organization_id and r.name == "admin"
+      ),
+      :count
+    ) <= 1
+  end
+
+  defp insert_role_event!(%Organization{id: organization_id}, event_type, attrs) do
+    actor_user_id =
+      case Keyword.get(attrs, :actor) do
+        %User{id: id} -> id
+        _ -> nil
+      end
+
+    Repo.insert!(%OrganizationRoleEvent{
+      organization_id: organization_id,
+      event_type: event_type,
+      source: Keyword.get(attrs, :source, :system),
+      actor_user_id: actor_user_id,
+      member_user_id: Keyword.get(attrs, :member_user_id),
+      previous_role: Keyword.get(attrs, :previous_role),
+      role: Keyword.get(attrs, :role),
+      permissions_added: Keyword.get(attrs, :permissions_added),
+      permissions_removed: Keyword.get(attrs, :permissions_removed)
+    })
   end
 
   def get_user_role_in_organization(%User{id: user_id}, %Organization{id: organization_id}) do
-    query =
-      from(u in UserRole,
-        join: r in Role,
-        on: u.role_id == r.id,
-        where:
-          u.user_id == ^user_id and r.resource_type == "Organization" and
-            r.resource_id == ^organization_id,
-        select: r
-      )
-
-    Repo.one(query)
+    Repo.one(from([_u, r] in membership_query(user_id, organization_id), select: r))
   end
 
-  def update_user_role_in_organization(%User{id: user_id}, %Organization{id: organization_id}, role) do
-    query =
-      from(u in UserRole,
-        join: r in Role,
-        on: u.role_id == r.id,
-        where:
-          u.user_id == ^user_id and r.resource_type == "Organization" and
-            r.resource_id == ^organization_id,
-        select: r
-      )
+  @doc """
+  Changes the user's role in the organization.
 
-    case Repo.one(query) do
-      nil ->
-        {:error, :not_found}
+  Refuses with `{:error, :account_owner}` when the organization is the user's
+  own account, and `{:error, :last_admin}` when that would leave the organization
+  without an admin; SCIM passes `enforce_last_admin: false`, as for
+  `remove_user_from_organization/3`. `:actor`, `:source` and `:may_change_admins`
+  work as they do there.
+  """
+  def update_user_role_in_organization(
+        %User{id: user_id} = user,
+        %Organization{id: organization_id} = organization,
+        role,
+        opts \\ []
+      ) do
+    new_name = Atom.to_string(role)
 
-      user_role ->
-        with {:ok, _} = result <-
-               user_role
-               |> Changeset.change(name: Atom.to_string(role))
-               |> Repo.update() do
-          broadcast_organization_memberships_changed(user_id)
-          result
+    result =
+      Repo.transaction(fn ->
+        if Keyword.get(opts, :enforce_last_admin, true), do: hold_organization(organization_id)
+        hold_member(user_id)
+
+        case get_user_role_in_organization(user, organization) do
+          nil ->
+            Repo.rollback(:not_found)
+
+          %Role{name: ^new_name} = current ->
+            current
+
+          %Role{name: previous_name} = current ->
+            ensure_role_can_end!(user_id, organization_id, previous_name, opts)
+
+            updated = current |> Changeset.change(name: new_name) |> Repo.update!()
+
+            insert_role_event!(organization, :member_role_changed,
+              member_user_id: user_id,
+              previous_role: previous_name,
+              role: new_name,
+              actor: Keyword.get(opts, :actor),
+              source: Keyword.get(opts, :source, :system)
+            )
+
+            updated
         end
+      end)
+
+    with {:ok, _} <- result do
+      broadcast_organization_memberships_changed(user_id)
+      result
     end
   end
 
+  @doc """
+  The organizations the user belongs to with their accounts. The one that is the
+  user's own account comes last, so callers that default to the first one pick a
+  team's.
+  """
   def get_user_organization_accounts(%User{id: user_id}) do
     query =
       from(u in UserRole,
@@ -1780,7 +2382,7 @@ defmodule Tuist.Accounts do
         }
       )
 
-    Repo.all(query)
+    query |> Repo.all() |> Enum.sort_by(&(&1.account.user_id == user_id))
   end
 
   def list_organization_invitations(%Organization{id: organization_id}, opts \\ []) do
@@ -1809,118 +2411,86 @@ defmodule Tuist.Accounts do
     {invitations, total_count}
   end
 
-  def invite_user_to_organization(
-        email,
-        %{inviter: %User{id: user_id} = inviter, to: %Organization{id: organization_id} = organization, url: url_fun},
-        opts \\ []
-      )
-      when is_function(url_fun, 1) do
-    account = get_account_from_organization(organization)
-    token = Keyword.get(opts, :token, Tuist.Tokens.generate_token(16))
-    role = opts |> Keyword.get(:role, :user) |> to_string()
-
-    invitation =
-      %Invitation{}
-      |> Invitation.create_changeset(%{
-        token: token,
-        invitee_email: email,
-        inviter_id: user_id,
-        organization_id: organization_id,
-        role: role
-      })
-      # A duplicate must fail before it spends email quota.
-      |> Changeset.unsafe_validate_unique([:invitee_email, :organization_id], Repo)
-      |> limit_invitation_email(email, user_id, organization_id)
-      |> Repo.insert()
-
-    if match?({:ok, _invitation}, invitation) and Environment.mail_configured?() do
-      UserNotifier.deliver_invitation(email, %{
-        inviter: inviter,
-        to: %{organization: organization, account: account},
-        url: url_fun.(token)
-      })
+  def invite_user_to_organization(email, %{url: url} = attrs, opts \\ []) when is_function(url, 1) do
+    with {:ok, invitation} <- insert_invitation(Repo, email, attrs, opts) do
+      send_invitation_emails([invitation], attrs)
+      {:ok, invitation}
     end
-
-    invitation
   end
 
+  defp insert_invitation(repo, email, %{inviter: %User{id: user_id}, to: %Organization{id: organization_id}}, opts) do
+    %Invitation{}
+    |> Invitation.create_changeset(%{
+      token: Keyword.get_lazy(opts, :token, fn -> Tuist.Tokens.generate_token(16) end),
+      invitee_email: email,
+      inviter_id: user_id,
+      organization_id: organization_id,
+      role: to_string(Keyword.get(opts, :role, :user))
+    })
+    # A duplicate must fail before it spends email quota.
+    |> Changeset.unsafe_validate_unique([:invitee_email, :organization_id], repo)
+    |> limit_invitation_email(email, user_id, organization_id)
+    |> repo.insert()
+  end
+
+  @doc """
+  Sends the invitation again with a new token. `inviter`, who resends it,
+  becomes its inviter, who has to be allowed to send it when it is accepted.
+  """
   def resend_invitation(%Invitation{} = invitation, %{url: url_fun, inviter: %User{} = inviter}, opts \\ [])
       when is_function(url_fun, 1) do
     token = Keyword.get(opts, :token, Tuist.Tokens.generate_token(16))
-    invitation = Repo.preload(invitation, [:inviter, :organization])
-    account = get_account_from_organization(invitation.organization)
+    invitation = Repo.preload(invitation, :organization)
 
-    result =
+    changeset =
       invitation
-      |> Invitation.resend_changeset(%{token: token})
+      |> Changeset.optimistic_lock(:token, fn _ -> token end)
+      |> Invitation.resend_changeset(%{token: token, inviter_id: inviter.id})
       |> limit_invitation_email(invitation.invitee_email, inviter.id, invitation.organization_id)
-      |> Repo.update()
 
-    if match?({:ok, _invitation}, result) and Environment.mail_configured?() do
-      UserNotifier.deliver_invitation(invitation.invitee_email, %{
-        inviter: invitation.inviter,
-        to: %{organization: invitation.organization, account: account},
-        url: url_fun.(token)
-      })
+    # The new inviter's row before the invitation's, as in `accept_held_invitation/1`.
+    result =
+      Repo.transact(fn ->
+        hold_member(inviter.id)
+        Repo.update(changeset, stale_error_field: :token)
+      end)
+
+    with {:ok, resent} <- result do
+      send_invitation_emails([resent], %{inviter: inviter, to: invitation.organization, url: url_fun})
+      {:ok, resent}
     end
-
-    result
   end
 
   def invitation_expired?(%Invitation{} = invitation), do: Invitation.expired?(invitation)
 
-  def invite_users_to_organization(
-        emails,
-        %{inviter: %User{id: user_id} = inviter, to: %Organization{id: organization_id} = organization, url: url_fun},
-        opts \\ []
-      ) do
-    account = get_account_from_organization(organization)
-    role = opts |> Keyword.get(:role, :user) |> to_string()
+  def invite_users_to_organization(emails, attrs, opts \\ []) do
+    opts = Keyword.take(opts, [:role])
 
     multi =
-      Enum.reduce(emails, Multi.new(), fn email, multi_acc ->
-        token = Tuist.Tokens.generate_token(16)
-
-        invitation_changeset =
-          Invitation.create_changeset(%Invitation{}, %{
-            token: token,
-            invitee_email: email,
-            inviter_id: user_id,
-            organization_id: organization_id,
-            role: role
-          })
-
-        Multi.run(multi_acc, {:invitation, email}, fn repo, _changes ->
-          invitation_changeset
-          |> Changeset.unsafe_validate_unique([:invitee_email, :organization_id], repo)
-          |> limit_invitation_email(email, user_id, organization_id)
-          |> repo.insert()
+      Enum.reduce(Enum.uniq(emails), Multi.new(), fn email, multi ->
+        Multi.run(multi, {:invitation, email}, fn repo, _changes ->
+          insert_invitation(repo, email, attrs, opts)
         end)
       end)
 
-    case Repo.transaction(multi) do
-      {:ok, results} ->
-        if Environment.mail_configured?() do
-          send_invitation_emails(results, inviter, organization, account, url_fun)
-        end
-
-        {:ok, results}
-
-      {:error, _failed_operation_key, _failed_value, _changes_so_far} = error ->
-        error
+    with {:ok, results} <- Repo.transaction(multi) do
+      send_invitation_emails(Map.values(results), attrs)
+      {:ok, results}
     end
   end
 
-  defp send_invitation_emails(results, inviter, organization, account, url_fun) do
-    Enum.each(results, fn {{:invitation, email}, invitation} ->
-      token = invitation.token
+  defp send_invitation_emails(invitations, %{inviter: inviter, to: organization, url: url_fun}) do
+    if Environment.mail_configured?() do
+      to = %{organization: organization, account: get_account_from_organization(organization)}
 
-      UserNotifier.deliver_invitation(email, %{
-        inviter: inviter,
-        to: %{organization: organization, account: account},
-        url: url_fun.(token)
-      })
-    end)
+      Enum.each(invitations, fn invitation ->
+        UserNotifier.deliver_invitation(invitation.invitee_email, %{
+          inviter: inviter,
+          to: to,
+          url: url_fun.(invitation.token)
+        })
+      end)
+    end
   end
 
   # Quotas live outside invitation rows, so cancelling does not refund them, and
@@ -1955,48 +2525,92 @@ defmodule Tuist.Accounts do
     end
   end
 
-  def accept_invitation(%{
-        invitation: %Invitation{} = invitation,
-        invitee: %User{} = invitee,
-        organization: %Organization{} = organization
-      }) do
-    case Repo.get(Invitation, invitation.id) do
-      nil ->
-        {:error, :not_found}
+  @doc """
+  Adds `invitee` to the organization and deletes the invitation.
 
-      %Invitation{token: token} when token != invitation.token ->
-        {:error, :not_found}
-
-      %Invitation{} = invitation ->
-        if Invitation.expired?(invitation) do
-          {:error, :expired}
-        else
-          add_user_to_organization(invitee, organization, role: String.to_existing_atom(invitation.role))
-          Repo.delete(invitation)
-        end
+  Returns `{:error, :credentials_revoked}` when the owner of the invitee's
+  address claimed the account since `invitee` was read, so that whoever held
+  the account before can't accept for them, and
+  `{:error, :inviter_not_authorized}` when its inviter could no longer send it:
+  they left the organization, or their role doesn't allow inviting people or,
+  for an admin invitation, making someone an admin.
+  """
+  def accept_invitation(%{invitee: %User{} = invitee} = attrs) do
+    with {:ok, _} = accepted <- issue_account_access(invitee, fn -> accept_held_invitation(attrs) end) do
+      # The grant's own broadcast went out before this committed.
+      broadcast_organization_memberships_changed(invitee.id)
+      accepted
     end
   end
 
+  def decline_invitation(%{invitee: %User{} = invitee} = attrs) do
+    issue_account_access(invitee, fn ->
+      with {:ok, invitation} <- held_invitation(invitation_query(attrs)) do
+        Repo.delete(invitation)
+      end
+    end)
+  end
+
+  defp invitation_query(%{
+         invitation: %Invitation{} = invitation,
+         invitee: %User{} = invitee,
+         organization: %Organization{} = organization
+       }) do
+    mailbox = from(u in User, where: u.id == ^invitee.id, select: u.email)
+
+    from(i in Invitation,
+      where: i.id == ^invitation.id and i.token == ^invitation.token and i.organization_id == ^organization.id,
+      where: i.invitee_email in subquery(mailbox)
+    )
+  end
+
+  defp held_invitation(query), do: invitation_result(Repo.one(from(i in query, lock: "FOR UPDATE")))
+
+  defp accept_held_invitation(%{invitee: invitee, organization: organization} = attrs) do
+    query = invitation_query(attrs)
+
+    # The inviter, then the invitation, then the inviter's role: the order an
+    # account claim takes them (`revoke_unproven_credentials/3`), so the two
+    # can't deadlock. A resend in between changes the token, which is refused.
+    if inviter_id = Repo.one(from(i in query, select: i.inviter_id)), do: hold_member(inviter_id)
+
+    with {:ok, invitation} <- held_invitation(query) do
+      inviter = %User{id: invitation.inviter_id}
+
+      if inviter_authorized?(inviter, invitation.role, organization) do
+        add_user_to_organization(invitee, organization,
+          role: String.to_existing_atom(invitation.role),
+          actor: inviter,
+          source: :invitation
+        )
+
+        Repo.delete(invitation)
+      else
+        {:error, :inviter_not_authorized}
+      end
+    end
+  end
+
+  # Whether the inviter may still send an invitation for the role. Share-locks
+  # their membership first, so a demotion or removal under way commits before
+  # this reads it, and a later one waits for the caller's transaction.
+  defp inviter_authorized?(%User{id: user_id} = inviter, role, %Organization{id: organization_id} = organization) do
+    Repo.all(from([_u, r] in membership_query(user_id, organization_id), select: r.id, lock: "FOR SHARE"))
+    account = %{get_account_from_organization(organization) | organization: organization}
+
+    Authorization.authorize(:invitation_create, inviter, account) == :ok and
+      (role != "admin" or Authorization.authorize(:admin_role_assign, inviter, account) == :ok)
+  end
+
   def delete_invitation(%{invitation: %Invitation{} = invitation}) do
-    Repo.delete(invitation)
+    invitation |> Changeset.optimistic_lock(:token, & &1) |> Repo.delete(stale_error_field: :token)
   end
 
-  def get_invitation_by_token(token, %User{} = invitee) do
-    invitation =
-      Invitation
-      |> Repo.get_by(token: token, invitee_email: invitee.email)
-      |> Repo.preload(inviter: :account)
+  def get_invitation_by_token(token, %User{} = invitee), do: lookup_invitation(token: token, invitee_email: invitee.email)
+  def get_invitation_by_token(token), do: lookup_invitation(token: token)
 
-    invitation_result(invitation)
-  end
-
-  def get_invitation_by_token(token) do
-    invitation =
-      Invitation
-      |> Repo.get_by(token: token)
-      |> Repo.preload(inviter: :account)
-
-    invitation_result(invitation)
+  defp lookup_invitation(filters) do
+    Invitation |> Repo.get_by(filters) |> Repo.preload(inviter: :account) |> invitation_result()
   end
 
   defp invitation_result(nil), do: {:error, :not_found}
@@ -2215,6 +2829,22 @@ defmodule Tuist.Accounts do
   def tuist_operator?(_), do: false
 
   @doc """
+  Whether a `tuist_operator?/1` user's browser `session` may open the internal
+  `/ops` panel. On Tuist-hosted it must itself have been signed in through the
+  operator domain's Google Workspace (the hosted-domain claim of that sign-in):
+  the account having a Workspace identity proves only that some earlier session
+  did, so a password, passkey or other provider session does not qualify.
+  """
+  def operator_session?(session) do
+    Environment.dev?() or not Environment.tuist_hosted?() or google_workspace_session?(session)
+  end
+
+  defp google_workspace_session?(%UserToken{auth_provider: "google", auth_provider_organization_id: domain})
+       when is_binary(domain), do: domain == Environment.operator_email_domain()
+
+  defp google_workspace_session?(_session), do: false
+
+  @doc """
   Whether `email` belongs to the operator email domain. Holding such an address
   is one of the conditions of `tuist_operator?/1`, so code that lets a third
   party set a user's email must not assign one.
@@ -2323,7 +2953,7 @@ defmodule Tuist.Accounts do
     organization.sso_automatic_enrollment and sso_default_role(organization) == name and
       not holds_any_stored_organization_role?(user, organization) and
       belongs_to_sso_organization?(user, organization) and
-      sso_automatic_enrollment_allowed?(organization, user.email)
+      sso_automatically_enrolls?(organization, user)
   end
 
   defp holds_any_stored_organization_role?(%User{organization_roles: roles}, %Organization{id: organization_id})
@@ -2332,21 +2962,85 @@ defmodule Tuist.Accounts do
   end
 
   defp holds_any_stored_organization_role?(%User{id: user_id}, %Organization{id: organization_id}) do
-    Repo.exists?(
-      from(u in UserRole,
-        join: r in Role,
-        on: u.role_id == r.id,
-        where:
-          u.user_id == ^user_id and r.resource_type == "Organization" and
-            r.resource_id == ^organization_id
-      )
-    )
+    Repo.exists?(membership_query(user_id, organization_id))
   end
 
   @doc """
   The role names an organization membership can hold.
   """
   defdelegate organization_role_names(), to: Role, as: :names
+
+  # A role row's permissions, or NULL when they equal its preset's defaults,
+  # so a user in thousands of organizations decodes only the roles an admin
+  # edited. Rows store their keys sorted (`OrganizationRole` keeps them so), so
+  # an ordered comparison suffices; a row stored in another order is decoded,
+  # which is slower but still correct. Callers treat NULL as the defaults, as
+  # they treat a missing row.
+  defmacrop edited_permissions(name, permissions) do
+    quote do
+      fragment(
+        "CASE ? WHEN 'admin' THEN NULLIF(?, ?::text[]) WHEN 'user' THEN NULLIF(?, ?::text[]) WHEN 'viewer' THEN NULLIF(?, ?::text[]) END",
+        unquote(name),
+        unquote(permissions),
+        type(^Enum.sort(Permissions.for_preset(:admin)), {:array, :string}),
+        unquote(permissions),
+        type(^Enum.sort(Permissions.for_preset(:user)), {:array, :string}),
+        unquote(permissions),
+        type(^Enum.sort(Permissions.for_preset(:viewer)), {:array, :string})
+      )
+    end
+  end
+
+  @doc """
+  The organization's role rows, Admin first, then User and Viewer. Seeds the
+  three preset rows for an organization created before roles had rows.
+  """
+  def organization_roles(%Organization{id: organization_id}) do
+    query = from(o in OrganizationRole, where: o.organization_id == ^organization_id)
+
+    if not Repo.exists?(query) do
+      Repo.insert_all(OrganizationRole, OrganizationRole.preset_entries(organization_id), on_conflict: :nothing)
+    end
+
+    query |> Repo.all() |> Enum.sort_by(&Enum.find_index([:admin, :user, :viewer], fn p -> p == &1.preset end))
+  end
+
+  @doc """
+  Changes what a role grants. See `OrganizationRole.update_changeset/2`.
+
+  Records the permissions added and removed in the audit log, attributed to
+  `:actor` and `:source`. The row is locked and read again first, so two admins
+  saving at once each record the change they made.
+  """
+  def update_organization_role(%OrganizationRole{id: id}, attrs, opts \\ []) do
+    Repo.transaction(fn ->
+      role = Repo.one!(from(o in OrganizationRole, where: o.id == ^id, lock: "FOR UPDATE", preload: :organization))
+
+      case role |> OrganizationRole.update_changeset(attrs) |> Repo.update() do
+        {:ok, updated} ->
+          record_permissions_change!(role.organization, role, updated.permissions, opts)
+          updated
+
+        {:error, changeset} ->
+          Repo.rollback(changeset)
+      end
+    end)
+  end
+
+  defp record_permissions_change!(organization, %OrganizationRole{} = role, permissions, opts) do
+    added = permissions -- role.permissions
+    removed = role.permissions -- permissions
+
+    if added != [] or removed != [] do
+      insert_role_event!(organization, :role_permissions_changed,
+        role: Atom.to_string(role.preset),
+        permissions_added: added,
+        permissions_removed: removed,
+        actor: Keyword.get(opts, :actor),
+        source: Keyword.get(opts, :source, :system)
+      )
+    end
+  end
 
   @doc """
   Resolves every organization role the user holds in one query and attaches it
@@ -2357,17 +3051,87 @@ defmodule Tuist.Accounts do
   cache grants scale with the number of projects an account owns.
   """
   def put_organization_roles(%User{id: user_id} = user) do
-    roles =
-      from(u in UserRole,
-        join: r in Role,
-        on: u.role_id == r.id,
-        where: u.user_id == ^user_id and r.resource_type == "Organization",
-        select: {r.resource_id, r.name}
+    rows =
+      Repo.all(
+        from(u in UserRole,
+          join: r in Role,
+          on: u.role_id == r.id,
+          left_join: o in OrganizationRole,
+          on: o.organization_id == r.resource_id and type(o.preset, :string) == r.name,
+          where: u.user_id == ^user_id and r.resource_type == "Organization",
+          select: {r.resource_id, r.name, edited_permissions(r.name, o.permissions)}
+        )
       )
-      |> Repo.all()
-      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
 
-    %{user | organization_roles: roles}
+    %{
+      user
+      | organization_roles: Enum.group_by(rows, &elem(&1, 0), &elem(&1, 1)),
+        organization_role_permissions:
+          Map.new(rows, fn {organization_id, name, permissions} -> {{organization_id, name}, permissions} end)
+    }
+  end
+
+  @doc """
+  The role the user holds in the organization, as `{name, permissions}`, or
+  `nil` when they hold none. `name` is `"admin"`, `"user"` or `"viewer"`, and
+  `permissions` the keys the organization's row for that role grants, or `nil`
+  when the organization has no row for it.
+
+  A stored role wins; without one, SSO automatic enrollment may resolve the
+  organization's default role, as `organization_user?/2` and
+  `organization_viewer?/2` do. Answers from `put_organization_roles/1` when the
+  user carries it, and otherwise with a single query (two for an SSO-enrolled
+  member). `Tuist.Authorization.Access` is the only caller that turns this into
+  decisions.
+  """
+  def organization_role(%User{} = user, %Organization{} = organization) do
+    case stored_organization_roles(user, organization) do
+      [] ->
+        case sso_enrollment_role_name(user, organization) do
+          nil -> nil
+          name -> {name, organization_role_permissions(organization, name)}
+        end
+
+      roles ->
+        name = Enum.find(Role.names_by_precedence(), &List.keymember?(roles, &1, 0))
+        List.keyfind(roles, name, 0)
+    end
+  end
+
+  defp stored_organization_roles(
+         %User{organization_roles: roles, organization_role_permissions: permissions},
+         %Organization{id: organization_id}
+       )
+       when is_map(roles) and is_map(permissions) do
+    roles
+    |> Map.get(organization_id, [])
+    |> Enum.map(&{&1, Map.get(permissions, {organization_id, &1})})
+  end
+
+  defp stored_organization_roles(%User{id: user_id}, %Organization{id: organization_id}) do
+    Repo.all(
+      from([_u, r] in membership_query(user_id, organization_id),
+        left_join: o in OrganizationRole,
+        on: o.organization_id == r.resource_id and type(o.preset, :string) == r.name,
+        select: {r.name, edited_permissions(r.name, o.permissions)}
+      )
+    )
+  end
+
+  defp organization_role_permissions(%Organization{id: organization_id}, name) do
+    Repo.one(
+      from(o in OrganizationRole,
+        where: o.organization_id == ^organization_id and type(o.preset, :string) == ^name,
+        select: o.permissions
+      )
+    )
+  end
+
+  defp sso_enrollment_role_name(%User{} = user, %Organization{} = organization) do
+    if organization.sso_automatic_enrollment and belongs_to_sso_organization?(user, organization) and
+         sso_automatically_enrolls?(organization, user) do
+      sso_default_role(organization)
+    end
   end
 
   defp holds_organization_role?(%User{organization_roles: roles}, %Organization{id: organization_id}, name)
@@ -2376,15 +3140,7 @@ defmodule Tuist.Accounts do
   end
 
   defp holds_organization_role?(%User{id: user_id}, %Organization{id: organization_id}, name) do
-    Repo.exists?(
-      from(u in UserRole,
-        join: r in Role,
-        on: u.role_id == r.id,
-        where:
-          u.user_id == ^user_id and r.name == ^name and r.resource_type == "Organization" and
-            r.resource_id == ^organization_id
-      )
-    )
+    Repo.exists?(from([_u, r] in membership_query(user_id, organization_id), where: r.name == ^name))
   end
 
   def get_invitation_by_id(id) do
@@ -2568,9 +3324,9 @@ defmodule Tuist.Accounts do
   @doc """
   Runs `fun`, which issues a credential for `user` and returns `{:ok, _}` or
   `{:error, _}`, while the account's row is share-locked and still has the
-  password `user` was read with. Returns what `fun` returns, or
-  `{:error, :credentials_revoked}` without running it when the password changed
-  since. `fun` should also check again, under the lock, any evidence it issues
+  password and revocation timestamp `user` was read with. Returns what `fun`
+  returns, or `{:error, :credentials_revoked}` without running it when either
+  changed. `fun` should also check again, under the lock, any evidence it issues
   against, such as a device code or refresh token.
 
   A mailbox proof or reset that revokes the account's credentials changes its
@@ -2579,22 +3335,55 @@ defmodule Tuist.Accounts do
   credential commits first and the revocation, which waits for the lock,
   revokes it.
   """
-  def issue_user_credential(%User{id: user_id, encrypted_password: encrypted_password}, fun) do
+  def issue_user_credential(%User{} = user, fun) do
     {:ok, result} =
       Repo.transaction(fn ->
-        locked =
-          Repo.one(
-            from(u in User,
-              where: u.id == ^user_id and u.encrypted_password == ^encrypted_password,
-              select: u.id,
-              lock: "FOR SHARE"
-            )
-          )
-
-        if locked, do: fun.(), else: {:error, :credentials_revoked}
+        if hold_user_credentials(user), do: fun.(), else: {:error, :credentials_revoked}
       end)
 
     result
+  end
+
+  @doc """
+  Runs `fun`, which gives something other than the user standing access to an
+  account, such as an account token or a trust policy, for `subject`, as
+  `issue_user_credential/2` does. An error `fun` returns also rolls back, so
+  `fun` may write in transactions of its own and fail on a constraint.
+  """
+  def issue_account_access(%AuthenticatedAccount{issued_by: %User{} = user}, fun), do: issue_account_access(user, fun)
+
+  # An account token, such as one an agent registration was given. Revoking it
+  # deletes its row, which waits for this lock.
+  def issue_account_access(%AuthenticatedAccount{account: account, token_id: token_id}, fun) when not is_nil(token_id) do
+    query = from(t in AccountToken, where: t.id == ^token_id and t.account_id == ^account.id, lock: "FOR SHARE")
+
+    issue_while_held(fn -> account_token_state(Repo.one(query)) == :active end, fun)
+  end
+
+  # A short-lived credential without a user or a row of its own.
+  def issue_account_access(%AuthenticatedAccount{}, fun), do: fun.()
+
+  def issue_account_access(%User{} = user, fun), do: issue_while_held(fn -> hold_user_credentials(user) end, fun)
+
+  defp issue_while_held(hold, fun) do
+    Repo.transact(fn ->
+      if hold.(), do: fun.(), else: {:error, :credentials_revoked}
+    end)
+  end
+
+  # Bulk revocation leaves the password unchanged. Compare the locked row
+  # with the credentials the request authenticated against.
+  defp hold_user_credentials(%User{} = user) do
+    current =
+      Repo.one(
+        from(u in User,
+          where: u.id == ^user.id and u.encrypted_password == ^user.encrypted_password,
+          select: {u.id, u.credentials_revoked_at},
+          lock: "FOR SHARE"
+        )
+      )
+
+    current == {user.id, user.credentials_revoked_at}
   end
 
   @doc """
@@ -2644,7 +3433,7 @@ defmodule Tuist.Accounts do
       Repo.one(
         from session in UserToken.valid_session_query(token),
           join: user in assoc(session, :user),
-          left_join: factor in Tuist.Accounts.UserMFA,
+          left_join: factor in UserMFA,
           on: factor.user_id == user.id,
           where: user.active,
           where: is_nil(factor.confirmed_at) or session.mfa_verified_at >= factor.confirmed_at,
@@ -2757,56 +3546,115 @@ defmodule Tuist.Accounts do
   provider or entering a one-time code, and confirms the account.
 
   The first proof clears a password nobody proved the mailbox for, and ends the
-  sessions, CLI credentials and passkeys set up with it: on an unconfirmed
-  account, or, on a self-hosted instance, on an account in the operator domain
-  without proof, since such an instance may have confirmed sign-ups
-  automatically. Those came from whoever registered the address, who may not
-  own it.
+  sessions, CLI credentials, passkeys and other access set up before it: on an
+  unconfirmed account, on an account an organization's SCIM created for an
+  address outside its trusted login domain, or, on a self-hosted instance, on
+  an account in the operator domain without proof, since such an instance may
+  have confirmed sign-ups automatically. Those came from whoever registered
+  the address, who may not own it.
+
+  On the account SCIM created, that proof also ends the membership in the
+  organization that created it, which the owner never agreed to. It stays when
+  the proof is a sign-in through the organization's own Google Workspace, and
+  while the user is its only member.
 
   The proof applies only while the account still has the address it proved;
   if the address changed meanwhile, nothing is recorded.
   """
   def record_mailbox_proof(%User{} = user), do: prove_mailbox(user, records_mailbox_proof?(user))
 
+  @doc """
+  Records a mailbox proof (`record_mailbox_proof/1`) made by a sign-in through
+  an identity the account already had. Someone SCIM renamed, whose provider now
+  reports the new address, is still the person who set the account up, so they
+  keep what they set up.
+  """
+  def record_returning_mailbox_proof(%User{} = user), do: record_mailbox_proof(%{user | scim_address_unproven: false})
+
   # Confirms `user` on a proof of its address, ending the credentials nobody
-  # proved it for, and records the proof when `record?`.
-  defp prove_mailbox(%User{confirmed_at: confirmed_at, email_verified_at: verified_at} = user, record?)
+  # proved it for, and records the proof when `record?`. `identity` is the one
+  # whose sign-in proved it, if any.
+  defp prove_mailbox(user, record?, identity \\ %{})
+
+  defp prove_mailbox(%User{confirmed_at: confirmed_at, email_verified_at: verified_at} = user, record?, identity)
        when is_nil(confirmed_at) or is_nil(verified_at) do
+    unclaimed? = unclaimed_scim_account?(user)
+
     proof =
-      [confirmed_at: confirmed_at || NaiveDateTime.truncate(NaiveDateTime.utc_now(), :second)] ++
-        if(record?,
+      [
+        confirmed_at: confirmed_at || NaiveDateTime.truncate(NaiveDateTime.utc_now(), :second),
+        scim_address_unproven: false
+      ] ++
+        if(record? or unclaimed?,
           do: [email_verified_at: verified_at || DateTime.truncate(DateTime.utc_now(), :second)],
           else: []
         )
 
     query = from(u in User, where: u.id == ^user.id and u.email == ^user.email)
 
-    if unproven_password?(user) do
+    if unclaimed? or unproven_password?(user) do
       # A reset that proved the address meanwhile set a password worth keeping.
       write_mailbox_proof(
         user,
         from(u in query, where: is_nil(u.email_verified_at)),
-        proof ++ [encrypted_password: ""],
-        fn ->
-          live_socket_ids = revoke_unproven_credentials(user)
-          # Revocation covers whole seconds, and the owner's credentials are
-          # issued right after this proof, often in the same second. Issuance
-          # against the unproven account is already refused under the lock, so
-          # marking the previous second only spares a stateless access token
-          # issued earlier in this one.
-          Repo.update_all(from(u in User, where: u.id == ^user.id),
-            set: [credentials_revoked_at: DateTime.add(DateTime.truncate(DateTime.utc_now(), :second), -1)]
-          )
-
-          live_socket_ids
+        proof ++ [encrypted_password: User.unset_password_hash()],
+        fn updated ->
+          ids = revoke_unproven_credentials(user, unclaimed?, identity)
+          # The owner's new credentials are issued in this same second. The lock
+          # rejects stale issuers, so keep the previous second as the JWT cutoff.
+          cutoff = advance_user_cutoff(user, DateTime.add(DateTime.utc_now(:second), -1))
+          {%{updated | credentials_revoked_at: cutoff}, ids}
         end
       )
     else
-      write_mailbox_proof(user, query, proof, fn -> [] end)
+      write_mailbox_proof(user, query, proof, fn updated -> {updated, []} end)
     end
   end
 
-  defp prove_mailbox(%User{} = user, _record?), do: {:ok, user}
+  defp prove_mailbox(%User{} = user, _record?, _identity), do: {:ok, user}
+
+  # Ends the membership in the organization whose SCIM created `user`, whose
+  # owner just claimed the account. Whoever could sign in to it before could
+  # also accept an invitation, so how the membership was granted doesn't
+  # matter. Callers checked `unclaimed_scim_account?/1`, which leaves out an
+  # organization trusted for the address, and hold the user row, which SCIM
+  # locks before it adds a member.
+  #
+  # An organization keeps its only member, or nobody could reach it. Being its
+  # only admin isn't enough: SCIM can demote the others to hold on to a user,
+  # and can name another admin. Automatic
+  # enrollment may add the user back when they sign in through the
+  # organization's provider themselves, so this leaves no deprovisioning marker.
+  defp end_provisioned_membership(%User{provisioned_by_organization_id: nil}, _identity), do: :ok
+
+  defp end_provisioned_membership(%User{provisioned_by_organization_id: organization_id} = user, identity) do
+    with %Organization{} = organization <- Repo.get(Organization, organization_id),
+         false <- issued_by_organization?(identity, organization),
+         true <- other_members?(user, organization) do
+      remove_user_from_organization(user, organization,
+        enforce_last_admin: false,
+        may_change_admins: true,
+        actor: user,
+        source: :account_claim
+      )
+    end
+
+    :ok
+  end
+
+  defp other_members?(%User{id: user_id}, %Organization{id: organization_id}) do
+    Repo.exists?(
+      from(u in UserRole,
+        join: r in Role,
+        on: u.role_id == r.id,
+        where: u.user_id != ^user_id and r.resource_type == "Organization" and r.resource_id == ^organization_id
+      )
+    )
+  end
+
+  defp issued_by_organization?(identity, %Organization{sso_provider: provider, sso_organization_id: issuer}) do
+    is_binary(issuer) and {identity[:provider], identity[:provider_organization_id]} == {provider, issuer}
+  end
 
   defp unproven_password?(%User{email_verified_at: nil, confirmed_at: nil}), do: true
 
@@ -2819,6 +3667,43 @@ defmodule Tuist.Accounts do
 
   defp unproven_password?(_user), do: false
 
+  # SCIM creates accounts confirmed, for any address the organization names,
+  # and lets the organization's provider sign in to them. Until someone proves
+  # the address, whatever the account holds may be the organization's rather
+  # than the owner's. An organization trusted for the address's domain already
+  # speaks for it, so its members keep what they set up.
+  #
+  # A password (only a reset sets one) or an identity at an instance provider
+  # (linked only by the address) shows that the owner claimed the account
+  # before proofs were recorded, so what it holds since may be the owner's.
+  # An identity shows nothing once SCIM renamed the account, since it was
+  # linked by the earlier address. SCIM can't rename one with a password.
+  #
+  # Where this holds, the proof is recorded on self-hosted instances too, or
+  # every later proof would end the owner's own credentials again. That keeps
+  # to the rule of `records_mailbox_proof?/1`: this proof ends the credentials
+  # set up before it.
+  defp unclaimed_scim_account?(%User{email_verified_at: nil} = user) do
+    (not is_nil(user.provisioned_by_organization_id) or user.scim_address_unproven) and
+      not provisioned_by_trusted_organization?(user) and
+      not User.password_set?(user) and
+      (user.scim_address_unproven or
+         not Repo.exists?(
+           from(i in Oauth2Identity, where: i.user_id == ^user.id and i.provider in [:github, :google, :apple])
+         ))
+  end
+
+  defp unclaimed_scim_account?(_user), do: false
+
+  defp provisioned_by_trusted_organization?(%User{provisioned_by_organization_id: nil}), do: false
+
+  defp provisioned_by_trusted_organization?(%User{provisioned_by_organization_id: organization_id, email: email}) do
+    case Repo.get(Organization, organization_id) do
+      %Organization{} = organization -> SSOLoginDomainTrust.trusted_for_email?(organization, email)
+      nil -> false
+    end
+  end
+
   # On a self-hosted instance the proof is recorded only for an address in the
   # operator domain, where it grants operator access, so the proof that grants
   # it is always the one that ends the credentials set up before it. Recorded
@@ -2828,28 +3713,159 @@ defmodule Tuist.Accounts do
     do: Environment.tuist_hosted?() or (Environment.operator_email_domain_configured?() and operator_domain_email?(email))
 
   # Browser sessions, API credentials (see `revoke_user_api_credentials/1`),
-  # passkeys and organization sign-in identities set up while the password
-  # was unproven are as unproven as the password, so they end with it.
+  # passkeys, SSH keys, organization sign-in identities and access granted to
+  # the personal account while the password was unproven are as unproven as
+  # the password, so they end with it. What issues a credential for a
+  # signed-in user does it under the user row lock, checking the sign-in again
+  # (`issue_user_credential/2`, `issue_account_access/2`,
+  # `Tuist.Accounts.UserMFA.lock_user/1`), so a request already under way can't add one afterwards.
+  # On an unclaimed SCIM account, the membership in the organization that
+  # created it ends too, unless `identity` is that organization's own.
   # Returns the live socket ids of the ended browser sessions to disconnect.
-  defp revoke_unproven_credentials(%User{id: user_id} = user) do
-    session_tokens = Repo.all(UserToken.by_user_and_contexts_query(user, ["session"]))
-    Repo.delete_all(UserToken.by_user_and_contexts_query(user, :all))
-    revoke_user_api_credentials(user)
-    # A passkey signs in on its own. An authenticator app is only a second
-    # factor, so one set up meanwhile can't sign anyone in and stays.
+  defp revoke_unproven_credentials(%User{id: user_id} = user, unclaimed_scim_account?, identity \\ %{}) do
+    if unclaimed_scim_account?, do: end_provisioned_membership(user, identity)
+    live_socket_ids = revoke_stored_credentials(user)
+    # A passkey signs in on its own.
     Repo.delete_all(from(p in Tuist.Accounts.UserPasskey, where: p.user_id == ^user_id))
     # So does an identity at an organization's own provider, which a signed-in
     # user can link without the provider asserting this address. Identities at
-    # instance providers are linked only by the address, so they are the owner's.
-    Repo.delete_all(from(i in Oauth2Identity, where: i.user_id == ^user_id and i.provider in [:okta, :oauth2]))
-    Enum.map(session_tokens, &UserToken.live_socket_id/1)
+    # instance providers are linked only by the address, so they are the owner's,
+    # unless SCIM changed the address since.
+    identities = from(i in Oauth2Identity, where: i.user_id == ^user_id)
+
+    Repo.delete_all(
+      if(user.scim_address_unproven, do: identities, else: from(i in identities, where: i.provider in [:okta, :oauth2]))
+    )
+
+    # An authenticator app signs nobody in, but every sign-in asks for it, so
+    # one the organization set up would lock the owner out. An account that
+    # could become a self-hosted operator keeps its app: it may be the
+    # operator's own, which control of the mailbox alone must not remove.
+    if unclaimed_scim_account? and (Environment.tuist_hosted?() or not records_mailbox_proof?(user)) do
+      Repo.delete_all(from(f in UserMFA, where: f.user_id == ^user_id))
+    end
+
+    # A GitHub connection made meanwhile is as unproven as the session that made it.
+    Repo.delete_all(from(c in UserGitHubConnection, where: c.user_id == ^user_id))
+    # An SSH key signs in to `ssh tuist.run`, and an approved request adds one.
+    Repo.delete_all(from(r in SSHKeyRequest, where: r.user_id == ^user_id))
+    Repo.delete_all(from(k in UserSSHKey, where: k.user_id == ^user_id))
+    # A claimed agent registration keeps minting tokens for the account.
+    Repo.update_all(from(r in AgentRegistration, where: r.claimed_by_user_id == ^user_id and r.status == :claimed),
+      set: [status: :revoked, revoked_at: DateTime.truncate(DateTime.utc_now(), :second)]
+    )
+
+    revoke_personal_account_access(user)
+    live_socket_ids
+  end
+
+  defp revoke_personal_account_access(%User{id: user_id} = user) do
+    account = Account |> Repo.get_by(user_id: user_id) |> Repo.preload(:organization)
+
+    if account do
+      if account.organization, do: revoke_organization_access(account.organization, user)
+
+      # The second before, for the reason `prove_mailbox/2` gives: an agent
+      # claim issues the owner's account token right after the proof.
+      revoked_at = DateTime.add(DateTime.truncate(DateTime.utc_now(), :second), -1)
+      CredentialRevocation.revoke_account_credentials(account.id, revoked_at)
+
+      # A repository linked through one of the installations exchanges its CI
+      # identity for account tokens, and the runner connections run its jobs
+      # here. A cache endpoint serves the owner's builds artifacts.
+      for schema <- [
+            OIDCTrustPolicy,
+            AmpWorkspaceConnection,
+            SelfHostedClient,
+            WebhookEndpoint,
+            AccountCacheEndpoint,
+            GitHubAppInstallation,
+            Tuist.Origin.Installation,
+            Tuist.Entire.Installation,
+            Tuist.Runners.Buildkite.Installation,
+            Tuist.Runners.Bitrise.Connection
+          ] do
+        Repo.delete_all(from(row in schema, where: row.account_id == ^account.id))
+      end
+
+      # The poller hands back the jobs waiting on a disabled connection, then
+      # deletes it. Connecting the same instance before that reuses the row, and
+      # keeps an API token the form leaves blank.
+      Repo.update_all(from(c in Tuist.Runners.GitLab.Connection, where: c.account_id == ^account.id),
+        set: [enabled: false, api_token: nil]
+      )
+
+      # Sessions of these exchange their provider's identity for account access.
+      # Sandboxes refer to them, so they are disabled rather than deleted; the
+      # owner can connect their own. A repository setup holds no credential.
+      {:ok, _} = DevinIntegrations.revoke(account.id)
+      {:ok, _} = AmpIntegrations.revoke(account.id)
+
+      Repo.update_all(
+        from(e in AgentEnvironment, where: e.account_id == ^account.id and e.kind != :repository_setup),
+        set: [enabled: false]
+      )
+
+      # A sandbox port's access token is bound to its viewer, who stays the
+      # same user, so only a new generation ends it.
+      Repo.update_all(
+        from(p in ExposedPort, join: s in assoc(p, :sandbox), where: s.account_id == ^account.id),
+        inc: [token_generation: 1]
+      )
+    end
+  end
+
+  # Whoever held the account before its owner proved the address could let others
+  # into its organization, or make its sign-in depend on a provider they control.
+  # The audit entries name the owner, whose claim ends that access.
+  defp revoke_organization_access(%Organization{id: organization_id} = organization, owner) do
+    attribution = [actor: owner, source: :account_claim]
+    Repo.delete_all(from(i in Invitation, where: i.organization_id == ^organization_id))
+
+    for member <- get_organization_members(organization), member.id != owner.id do
+      opts = [enforce_last_admin: false, may_change_admins: true] ++ attribution
+      :ok = remove_user_from_organization(member, organization, opts)
+    end
+
+    Repo.update_all(from(o in Organization, where: o.id == ^organization_id),
+      set: [
+        sso_provider: nil,
+        sso_organization_id: nil,
+        sso_enforced: false,
+        sso_login_domain: nil,
+        sso_login_domain_verification_token: nil,
+        sso_login_domain_verified_at: nil,
+        sso_login_domain_last_verified_at: nil,
+        sso_automatic_enrollment: false,
+        sso_default_role: "user",
+        oauth2_client_id: nil,
+        oauth2_client_authentication_method: :client_secret_basic,
+        oauth2_encrypted_client_secret: nil,
+        oauth2_authorize_url: nil,
+        oauth2_token_url: nil,
+        oauth2_user_info_url: nil
+      ]
+    )
+
+    # An admin decides what the other roles allow, so those return to the defaults.
+    defaults = OrganizationRole.preset_entries(organization_id)
+    {_, replaced} = Repo.delete_all(from(r in OrganizationRole, where: r.organization_id == ^organization_id, select: r))
+    Repo.insert_all(OrganizationRole, defaults)
+
+    for role <- replaced do
+      %{permissions: permissions} = Enum.find(defaults, &(&1.preset == role.preset))
+      record_permissions_change!(organization, role, permissions, attribution)
+    end
+
+    # Agents send code to these providers. Models and routes go with them.
+    Repo.delete_all(from(c in OrganizationAIConnection, where: c.organization_id == ^organization_id))
   end
 
   defp write_mailbox_proof(user, query, changes, on_write) do
     result =
       Repo.transaction(fn ->
         case Repo.update_all(query, set: changes) do
-          {1, _} -> {struct(user, changes), on_write.()}
+          {1, _} -> on_write.(struct(user, changes))
           {0, _} -> {user, []}
         end
       end)
@@ -2894,25 +3910,22 @@ defmodule Tuist.Accounts do
   and the token is deleted.
   """
   def confirm_user(token) do
-    with {:ok, query} <- UserToken.verify_email_token_query(token, "confirm"),
-         %User{} = user <- Repo.one(query),
-         {:ok, %{user: user}} <- Repo.transaction(confirm_user_multi(user)) do
-      {:ok, user}
-    else
-      _ -> :error
-    end
-  end
+    result =
+      Repo.transact(fn ->
+        user = lock_email_token_user(token, "confirm")
+        changeset = User.confirm_changeset(user)
 
-  defp confirm_user_multi(user) do
-    Multi.new()
-    |> Multi.update(
-      :user,
-      if(records_mailbox_proof?(user),
-        do: User.confirm_changeset(user),
-        else: Changeset.delete_change(User.confirm_changeset(user), :email_verified_at)
-      )
-    )
-    |> Multi.delete_all(:tokens, UserToken.by_user_and_contexts_query(user, ["confirm"]))
+        changeset =
+          if records_mailbox_proof?(user), do: changeset, else: Changeset.delete_change(changeset, :email_verified_at)
+
+        Repo.delete_all(UserToken.by_user_and_contexts_query(user, ["confirm"]))
+        Repo.update(changeset)
+      end)
+
+    case result do
+      {:ok, user} -> {:ok, user}
+      {:error, _} -> :error
+    end
   end
 
   ## Reset password
@@ -2975,13 +3988,20 @@ defmodule Tuist.Accounts do
       nil
 
   """
-  def get_user_by_reset_password_token(token) do
-    with {:ok, query} <- UserToken.verify_email_token_query(token, "reset_password"),
-         %User{} = user <- Repo.one(query) do
-      user
-    else
-      _ -> nil
+  def get_user_by_reset_password_token(token), do: email_token_user(token, "reset_password")
+
+  defp email_token_user(token, context) do
+    case UserToken.verify_email_token_query(token, context) do
+      {:ok, query} -> Repo.one(query)
+      :error -> nil
     end
+  end
+
+  defp lock_email_token_user(token, context) do
+    user = email_token_user(token, context) || Repo.rollback(:invalid_token)
+    Repo.one(from(u in User, where: u.id == ^user.id, lock: "FOR UPDATE")) || Repo.rollback(:invalid_token)
+    # The link may have expired, been consumed or changed mailbox while we waited.
+    email_token_user(token, context) || Repo.rollback(:invalid_token)
   end
 
   @doc """
@@ -2998,45 +4018,48 @@ defmodule Tuist.Accounts do
   """
   def reset_user_password(token, attrs) when is_binary(token) do
     Repo.transaction(fn ->
-      user = get_user_by_reset_password_token(token) || Repo.rollback(:invalid_token)
-      Repo.one(from(u in User, where: u.id == ^user.id, lock: "FOR UPDATE")) || Repo.rollback(:invalid_token)
-      # Rebuild the expiry query after waiting for the lock. A token may have
-      # expired, been replaced or consumed while this request was waiting.
-      user = get_user_by_reset_password_token(token) || Repo.rollback(:invalid_token)
-      unproven_password? = unproven_password?(user)
+      user = lock_email_token_user(token, "reset_password")
+      unclaimed? = unclaimed_scim_account?(user)
+      unproven? = unclaimed? or unproven_password?(user)
 
-      # The link proves the mailbox, so it confirms the account too.
-      changeset =
-        user
-        |> User.password_changeset(attrs)
-        |> Changeset.put_change(
-          :confirmed_at,
-          user.confirmed_at || NaiveDateTime.truncate(NaiveDateTime.utc_now(), :second)
-        )
+      changeset = reset_password_changeset(user, attrs, unclaimed? or records_mailbox_proof?(user))
 
-      changeset =
-        if records_mailbox_proof?(user),
-          do: Changeset.put_change(changeset, :email_verified_at, DateTime.truncate(DateTime.utc_now(), :second)),
-          else: changeset
-
-      user =
+      updated_user =
         case Repo.update(changeset) do
           {:ok, user} -> user
           {:error, changeset} -> Repo.rollback(changeset)
         end
 
       revoked_session_live_socket_ids =
-        if unproven_password? do
-          revoke_unproven_credentials(user)
+        if unproven? do
+          revoke_unproven_credentials(user, unclaimed?)
         else
-          session_tokens = Repo.all(UserToken.by_user_and_contexts_query(user, ["session"]))
-          Repo.delete_all(UserToken.by_user_and_contexts_query(user, :all))
-          revoke_user_api_credentials(user)
-          Enum.map(session_tokens, &UserToken.live_socket_id/1)
+          revoke_stored_credentials(user)
         end
 
-      %{user: user, revoked_session_live_socket_ids: revoked_session_live_socket_ids}
+      cutoff = advance_user_cutoff(user, DateTime.utc_now(:second))
+
+      %{
+        user: %{updated_user | credentials_revoked_at: cutoff},
+        revoked_session_live_socket_ids: revoked_session_live_socket_ids
+      }
     end)
+  end
+
+  # The link proves the mailbox, so it confirms the account too.
+  defp reset_password_changeset(user, attrs, record_proof?) do
+    changeset =
+      user
+      |> User.password_changeset(attrs)
+      |> Changeset.put_change(
+        :confirmed_at,
+        user.confirmed_at || NaiveDateTime.truncate(NaiveDateTime.utc_now(), :second)
+      )
+      |> Changeset.put_change(:scim_address_unproven, false)
+
+    if record_proof?,
+      do: Changeset.put_change(changeset, :email_verified_at, DateTime.truncate(DateTime.utc_now(), :second)),
+      else: changeset
   end
 
   @doc """
@@ -3051,13 +4074,26 @@ defmodule Tuist.Accounts do
   ID as `sub`, which can equal a user ID, so they are excluded by their `type`
   claim. Callers hold the user row lock.
   """
-  def revoke_user_api_credentials(%User{id: id}) do
-    now = DateTime.utc_now()
-    sub = to_string(id)
+  def revoke_user_api_credentials(%User{} = user) do
+    advance_user_cutoff(user, DateTime.utc_now(:second))
+    revoke_stored_api_credentials(user)
+  end
 
-    Repo.update_all(from(u in User, where: u.id == ^id),
-      set: [credentials_revoked_at: DateTime.truncate(now, :second)]
-    )
+  defp advance_user_cutoff(user, at) do
+    query = from(u in User, where: u.id == ^user.id, select: u.credentials_revoked_at)
+    {1, [cutoff]} = CredentialRevocation.advance_cutoff(query, at)
+    cutoff
+  end
+
+  defp revoke_stored_credentials(user) do
+    session_tokens = Repo.all(UserToken.by_user_and_contexts_query(user, ["session"]))
+    Repo.delete_all(UserToken.by_user_and_contexts_query(user, :all))
+    revoke_stored_api_credentials(user)
+    Enum.map(session_tokens, &UserToken.live_socket_id/1)
+  end
+
+  defp revoke_stored_api_credentials(%User{id: id}) do
+    sub = to_string(id)
 
     Repo.delete_all(
       from(t in "guardian_tokens",
@@ -3065,42 +4101,21 @@ defmodule Tuist.Accounts do
       )
     )
 
-    Repo.update_all(
-      from(t in Boruta.Ecto.Token,
-        where: t.sub == ^sub and (is_nil(t.revoked_at) or is_nil(t.refresh_token_revoked_at))
-      ),
-      set: [revoked_at: now, refresh_token_revoked_at: now]
-    )
-
+    CredentialRevocation.revoke_oauth_tokens(from(t in Boruta.Ecto.Token, where: t.sub == ^sub), DateTime.utc_now())
     Repo.delete_all(from(d in DeviceCode, where: d.user_id == ^id))
     :ok
   end
 
   @doc """
-  Whether `claims` were authenticated at or before the user's last credential
+  Whether `claims` were authenticated at or before the user or account's last credential
   revocation. Refreshed tokens carry the `auth_time` of the token they replace,
   so refreshing cannot move a credential past a revocation.
   """
-  def credentials_revoked?(%User{credentials_revoked_at: nil}, _claims), do: false
+  def credentials_revoked?(%{credentials_revoked_at: nil}, _claims), do: false
 
-  def credentials_revoked?(%User{credentials_revoked_at: revoked_at}, claims) do
+  def credentials_revoked?(%{credentials_revoked_at: revoked_at}, claims) do
     case Map.get(claims, "auth_time") || Map.get(claims, "iat") do
       authenticated_at when is_integer(authenticated_at) -> authenticated_at <= DateTime.to_unix(revoked_at)
-      _ -> true
-    end
-  end
-
-  @doc """
-  Whether account `claims` (OIDC exchanges, agent and OAuth tokens) were issued
-  at or before the account's last bulk credential revocation (see
-  `Tuist.Accounts.CredentialRevocation`). These tokens are not stored, so this
-  is what revokes them.
-  """
-  def account_credentials_revoked?(%Account{credentials_revoked_at: nil}, _claims), do: false
-
-  def account_credentials_revoked?(%Account{credentials_revoked_at: revoked_at}, claims) do
-    case Map.get(claims, "auth_time") || Map.get(claims, "iat") do
-      issued_at when is_integer(issued_at) -> issued_at <= DateTime.to_unix(revoked_at)
       _ -> true
     end
   end
@@ -3139,6 +4154,8 @@ defmodule Tuist.Accounts do
     preload = Keyword.get(opts, :preload, [])
     token_hash = Base64.encode(:crypto.strong_rand_bytes(20))
 
+    # The bcrypt hash stays alongside the digest so that a rollback to a
+    # release that only knows bcrypt still verifies this token.
     encrypted_token_hash =
       Bcrypt.hash_pwd_salt(token_hash <> Environment.secret_key_password())
 
@@ -3153,6 +4170,7 @@ defmodule Tuist.Accounts do
         account_id: account.id,
         created_by_account_id: created_by_account && created_by_account.id,
         encrypted_token_hash: encrypted_token_hash,
+        token_digest: account_token_digest(token_hash),
         scopes: scopes,
         name: name,
         expires_at: expires_at,
@@ -3193,40 +4211,43 @@ defmodule Tuist.Accounts do
   """
   def account_token(full_token, opts \\ []) do
     preload = Keyword.get(opts, :preload, []) ++ [:account_token_projects]
-    full_token_components = String.split(full_token, "_")
 
-    if length(full_token_components) == 3 do
-      [_audience, token_id, token_hash] = full_token_components
-
-      with {:ok, _} <- UUIDv7.cast(token_id),
-           token when not is_nil(token) <-
-             from(t in AccountToken, where: t.id == ^token_id)
-             |> Repo.one()
-             |> Repo.preload(preload),
-           false <- account_token_expired?(token),
-           :ok <- reject_inactive_account_token_users(token),
-           true <- verify_pass(token, token_hash) do
-        {:ok, token}
-      else
-        nil -> {:error, :not_found}
-        true -> {:error, :expired}
-        {:error, :inactive_user} -> {:error, :inactive_user}
-        _ -> {:error, :invalid_token}
-      end
+    with [_audience, token_id, token_hash] <- String.split(full_token, "_"),
+         {:ok, _} <- UUIDv7.cast(token_id),
+         token = AccountToken |> Repo.get(token_id) |> Repo.preload(preload),
+         :active <- account_token_state(token),
+         true <- verify_pass(token, token_hash) do
+      {:ok, token}
     else
-      {:error, :invalid_token}
+      state when state in [:not_found, :expired, :inactive_user] -> {:error, state}
+      _ -> {:error, :invalid_token}
     end
   end
 
-  defp reject_inactive_account_token_users(%AccountToken{} = token) do
-    token = Repo.preload(token, account: :user, created_by_account: :user)
+  defp account_token_state(nil), do: :not_found
 
-    if account_user_inactive?(token.account) or account_user_inactive?(token.created_by_account) do
-      {:error, :inactive_user}
+  defp account_token_state(%AccountToken{} = token) do
+    if account_token_expired?(token) do
+      :expired
     else
-      :ok
+      token = Repo.preload(token, account: :user, created_by_account: :user)
+
+      if account_owner_inactive?(token.account) or account_user_inactive?(token.created_by_account),
+        do: :inactive_user,
+        else: :active
     end
   end
+
+  @doc """
+  Whether the account's tokens stopped working because its person was
+  deactivated. An organization other people belong to keeps its tokens.
+  Expects `account.user` to be preloaded.
+  """
+  def account_owner_inactive?(%Account{user: %User{active: false} = user, organization_id: organization_id}) do
+    is_nil(organization_id) or not organization_shared?(%Organization{id: organization_id}, user)
+  end
+
+  def account_owner_inactive?(_account), do: false
 
   defp account_user_inactive?(%Account{user: %User{active: false}}), do: true
   defp account_user_inactive?(_account), do: false
@@ -3288,7 +4309,7 @@ defmodule Tuist.Accounts do
   Deletes (revokes) an account token.
   """
   def delete_account_token(%AccountToken{} = token) do
-    Repo.delete(token)
+    Repo.delete(token, allow_stale: true)
   end
 
   @doc """
@@ -3300,13 +4321,33 @@ defmodule Tuist.Accounts do
     DateTime.compare(expires_at, DateTime.utc_now()) != :gt
   end
 
-  # Bcrypt does CPU-intensive operations and it can easily slow-down requests when
-  # there are bursts of requests coming through the API.
-  defp verify_pass(token, token_hash) do
-    TokenVerificationCache.verify_pass(
-      token_hash <> Environment.secret_key_password(),
-      token.encrypted_token_hash
-    )
+  # The secret is 20 random bytes, so a keyed SHA-256 digest resists guessing
+  # as well as bcrypt does and takes microseconds instead of the 0.3 s or more
+  # bcrypt costs a server pod on every cache miss. A token created before
+  # digests existed is checked with bcrypt once and gets its digest then.
+  defp verify_pass(%AccountToken{token_digest: digest}, token_hash) when is_binary(digest) do
+    Plug.Crypto.secure_compare(account_token_digest(token_hash), digest)
+  end
+
+  defp verify_pass(%AccountToken{} = token, token_hash) do
+    verified =
+      TokenVerificationCache.verify_pass(
+        token_hash <> Environment.secret_key_password(),
+        token.encrypted_token_hash
+      )
+
+    if verified do
+      Repo.update_all(from(t in AccountToken, where: t.id == ^token.id and is_nil(t.token_digest)),
+        set: [token_digest: account_token_digest(token_hash)]
+      )
+    end
+
+    verified
+  end
+
+  defp account_token_digest(token_hash) do
+    key = :crypto.mac(:hmac, :sha256, Environment.secret_key_password(), "tuist account token")
+    :crypto.mac(:hmac, :sha256, key, token_hash)
   end
 
   def avatar_color(%Account{name: name}) do
@@ -3497,6 +4538,35 @@ defmodule Tuist.Accounts do
     SSOLoginDomainTrust.trusted_for_email?(organization, email)
   end
 
+  @doc """
+  Whether automatic enrollment admits `user` to `organization`: it allows
+  their email, and the organization's SCIM provisioning hasn't deprovisioned
+  them since an explicit grant last added them.
+  """
+  def sso_automatically_enrolls?(%Organization{} = organization, %User{} = user) do
+    sso_automatic_enrollment_allowed?(organization, user.email) and
+      not Repo.exists?(scim_deprovision_query(organization.id, user.id))
+  end
+
+  @doc """
+  Records that `organization`'s SCIM provisioning deprovisioned `user`, so
+  automatic enrollment skips them until an explicit grant adds them back.
+  """
+  def record_scim_deprovision(%User{id: user_id}, %Organization{id: organization_id}) do
+    Repo.insert_all("organization_scim_deprovisions", [%{organization_id: organization_id, user_id: user_id}],
+      on_conflict: :nothing
+    )
+
+    :ok
+  end
+
+  defp scim_deprovision_query(organization_id, user_id) do
+    from(d in "organization_scim_deprovisions",
+      where: d.organization_id == ^organization_id and d.user_id == ^user_id,
+      select: 1
+    )
+  end
+
   defp sso_enrollment_predicate(%Organization{sso_automatic_enrollment: false}), do: fn _email -> false end
   defp sso_enrollment_predicate(%Organization{sso_provider: :google}), do: fn _email -> true end
 
@@ -3573,61 +4643,56 @@ defmodule Tuist.Accounts do
       :ok
   end
 
+  # The rows have cascaded away and handle-based sweeps cannot find these
+  # account-ID prefixes. Attempt each purge even if another store is down.
   defp purge_account_storage(account) do
-    purge_account_cache_masters(account)
-    purge_account_gitlab_caches(account)
-    purge_account_sandbox_archives(account)
-  end
+    purges = [
+      volume_masters: fn ->
+        Tuist.Storage.delete_all_objects(Tuist.Runners.volume_master_object_prefix(account.id), account)
+      end,
+      actions_cache: fn -> Tuist.Runners.ActionsCache.purge_account(account) end,
+      gitlab_cache: fn -> Tuist.Storage.delete_all_objects(GitLabCache.account_prefix(account), account) end,
+      sandbox_archives: fn -> SandboxArchives.purge_account(account) end,
+      simulator_artifacts: fn -> SimulatorArtifacts.purge_account(account) end,
+      remote_build_sources: fn -> Tuist.Storage.delete_all_objects(RemoteBuilds.source_prefix(account.id), account) end,
+      saved_simulators: fn ->
+        Tuist.Storage.delete_all_objects(Tuist.Sandboxes.Simulators.saved_prefix(account.id), account)
+      end
+    ]
 
-  # The runner cache-volume master archive is customer-derived build cache
-  # stored under an account_id-keyed prefix, outside the account-handle
-  # namespace that handle-based artifact retention sweeps — so nothing else
-  # removes it. Delete it explicitly on account deletion so it doesn't outlive
-  # the account. Best-effort: a storage failure must never fail the deletion.
-  defp purge_account_cache_masters(account) do
-    Tuist.Storage.delete_all_objects(Tuist.Runners.volume_master_object_prefix(account.id), account)
-    Tuist.Runners.ActionsCache.purge_account(account)
-    :ok
-  rescue
-    e ->
-      Logger.warning(
-        "failed to purge runner cache-volume masters on account deletion (account_id=#{account.id}): #{Exception.message(e)}"
-      )
-
-      :ok
-  end
-
-  # Archived Amp Orbs keep their disks under an account_id-keyed prefix, in
-  # the account's storage or an in-rack store, and their rows cascade with
-  # the account, so nothing else would find them.
-  # Best-effort, like the cache-master purge.
-  defp purge_account_sandbox_archives(account) do
-    SandboxArchives.purge_account(account)
-  rescue
-    e ->
-      Logger.warning(
-        "failed to purge sandbox archives on account deletion (account_id=#{account.id}): #{Exception.message(e)}"
-      )
-
-      :ok
-  end
-
-  # Retention would expire these once the account ID no longer resolves, but
-  # not before the window passes. Best-effort, like the cache-master purge.
-  defp purge_account_gitlab_caches(account) do
-    Tuist.Storage.delete_all_objects(GitLabCache.account_prefix(account), account)
-    :ok
-  rescue
-    e ->
-      Logger.warning(
-        "failed to purge GitLab cache archives on account deletion (account_id=#{account.id}): #{Exception.message(e)}"
-      )
-
-      :ok
+    Enum.each(purges, fn {family, purge} ->
+      try do
+        purge.()
+      rescue
+        e ->
+          Logger.warning(
+            "failed to purge #{family} on account deletion (account_id=#{account.id}): #{inspect(e.__struct__)}"
+          )
+      end
+    end)
   end
 
   def organization?(account), do: !is_nil(account.organization_id)
   def user?(account), do: !is_nil(account.user_id)
+
+  @doc """
+  Whether a person deleted the organization on their account. What is left is
+  their username and authorship: nobody holds a permission on it, so nothing
+  can be created there, and only the person's own settings open for it.
+  """
+  def organization_deleted?(%Account{organization_deleted_at: deleted_at}), do: not is_nil(deleted_at)
+
+  @doc """
+  The account a user lands on: their own, or the first organization they belong
+  to once they deleted theirs. Nil when they belong to none.
+  """
+  def home_account(%User{account: %Account{} = account} = user) do
+    if organization_deleted?(account) do
+      user |> get_user_organization_accounts() |> Enum.map(& &1.account) |> List.first()
+    else
+      account
+    end
+  end
 
   @doc """
   Lists all account cache endpoints for the given account and cache technology.

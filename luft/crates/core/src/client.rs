@@ -8,12 +8,12 @@ use tuist_oauth::{LUFT_CLIENT_ID, Pkce, Provider, authorization_url, endpoint};
 use url::Url;
 use web_time::{SystemTime, UNIX_EPOCH};
 
+use crate::request::{BUSY, NOT_FOUND, Result, Transport, is_uuid, segment, successful, text};
 use crate::store::{self, OFFLINE, Store};
-use crate::threads::{Threads, Transport};
+use crate::threads::Threads;
 use crate::updates;
 
 const CALLBACK: &str = "luft://oauth-callback";
-pub(crate) type Result<T> = std::result::Result<T, &'static str>;
 
 /// Called synchronously, on the caller's background thread, never reentrantly.
 /// Errors are deliberately opaque; host/server text must not leak credentials.
@@ -58,6 +58,11 @@ struct Attempt {
     server: Url,
     client_id: String,
     pkce: Pkce,
+    /// Connecting a provider to a saved profile: the identity that must come back.
+    identity: Option<String>,
+    /// Connecting GitHub to this profile (its ID): the callback carries a
+    /// short-lived code Tuist saves the connection for, not a sign-in.
+    github_connection: Option<String>,
 }
 
 struct RecordContext {
@@ -68,8 +73,6 @@ struct RecordContext {
     module: String,
 }
 
-mod releases;
-pub use releases::ReleaseReviews;
 mod reads;
 mod resources;
 
@@ -81,7 +84,6 @@ pub struct MobileClient {
     record_workspace: crate::workspace::Workspace,
     record_context: Option<RecordContext>,
     resources: resources::Resources,
-    releases: releases::Releases,
     vault: Vault,
     loaded: bool,
     dirty: bool,
@@ -159,6 +161,15 @@ impl MobileClient {
                 Err(error) => self.read_error(error),
             };
         }
+        if let Some(call) = self.prepare_plugin(input, host) {
+            return match call {
+                Ok(call) => {
+                    let result = call.execute(host);
+                    self.finish_plugin(call, result, host)
+                }
+                Err(error) => self.read_error(error),
+            };
+        }
         let result = self.run(input, host).and_then(|data| {
             if let Some(profile) = self.vault.profiles.iter().find(|p| {
                 Some(&p.id) == self.vault.active_profile_id.as_ref()
@@ -192,7 +203,7 @@ impl MobileClient {
             .collect();
         let mut response = json!({"view":{
             "profiles":profiles, "accounts":self.accounts(),
-            "active_profile_id":self.vault.active_profile_id,
+            "active_profile_id":self.active().ok().map(|index| &self.vault.profiles[index].id),
             "generation":self.vault.generation,
             "navigation":self.navigation,
         },"data":data});
@@ -328,21 +339,28 @@ impl MobileClient {
                 };
                 let server = server_url(&self.vault.profiles[index].server)?;
                 let handle = self.account(index).to_owned();
-                crate::home::call(
+                let now = now()?;
+                let answer = crate::home::call(
                     &server,
                     &handle,
                     op == "refresh_home",
-                    now()?,
+                    now,
                     &mut Authorized {
                         client: self,
                         index,
                         host,
                     },
-                )
+                );
+                // A refused session signs out meanwhile; never touch another profile's store.
+                if args["if_generation"].as_u64() != Some(self.vault.generation) {
+                    return answer;
+                }
+                match self.store(index, host) {
+                    Ok(store) => crate::home::remember(store, &handle, answer, now),
+                    Err(_) => answer,
+                }
             }
             "projects" => self.projects(host),
-            op @ ("releases" | "release_open" | "release_approve" | "release_merge"
-            | "release_activate" | "release_close") => self.release_operation(op, args, host),
             op @ ("record_open" | "record_query" | "record_action" | "record_retry"
             | "record_refresh" | "record_close") => self.record_operation(op, args, host),
             op if op.starts_with("native_record_") => self.native_record_operation(op, args, host),
@@ -466,8 +484,12 @@ impl MobileClient {
                 // A thread syncs from the revision the store has, so the
                 // server sends only what changed since; without a store it
                 // reloads on each change, as before.
-                let sync = match self.store(index, host) {
-                    Ok(store) if is_uuid(id) => Some(store.revision(id)?),
+                // Only a thread has a stored revision. `inbox` and
+                // `ai_subscriptions` must not open a store: there is one open
+                // store, so opening another profile's closes the active one
+                // and supersedes its in-flight reads.
+                let sync = match is_uuid(id).then(|| self.store(index, host)) {
+                    Some(Ok(store)) => Some(store.revision(id)?),
                     _ => None,
                 };
                 self.live
@@ -550,20 +572,26 @@ impl MobileClient {
                 result
             }
             // Local only, so edges can call it on every keystroke: the stored
-            // inbox and the lounges `lounges` last loaded for this generation.
+            // inbox and plugins, and the lounges `lounges` last loaded for this generation.
             "palette" => {
                 let index = self.active()?;
                 let account = self.account(index).to_string();
-                let threads = self.store(index, host)?.inbox(&account)?;
+                let store = self.store(index, host)?;
+                let threads = store.inbox(&account)?;
+                let plugins = store.plugins(&account)?.unwrap_or(Value::Null);
                 let lounges = match &self.palette_lounges {
                     Some((generation, lounges)) if *generation == self.vault.generation => lounges,
                     _ => &Value::Null,
                 };
                 Ok(crate::palette::palette(
                     args.get("query").and_then(Value::as_str).unwrap_or(""),
+                    args.get("kind").and_then(Value::as_str),
                     &args["labels"],
-                    &threads,
-                    lounges,
+                    &crate::palette::Sources {
+                        threads: &threads,
+                        lounges,
+                        plugins: &plugins,
+                    },
                 ))
             }
             "presence" => {
@@ -590,7 +618,6 @@ impl MobileClient {
                 )
             }
             "presence_disconnect" => {
-                self.releases = Default::default();
                 self.presence.disconnect(&mut HostSocket { host });
                 Ok(Value::Null)
             }
@@ -665,7 +692,24 @@ impl MobileClient {
             | "start_chatgpt_login"
             | "poll_chatgpt_login"
             | "cancel_chatgpt_login"
-            | "disconnect_ai_subscription") => self.ai_subscriptions(op, args, host),
+            | "rename_ai_subscription"
+            | "disconnect_ai_subscription"
+            | "model_routing"
+            | "set_model_route") => self.ai_subscriptions(op, args, host),
+            op @ ("github_connection" | "disconnect_github") => {
+                let index = self.profile(args)?;
+                let server = server_url(&self.vault.profiles[index].server)?;
+                let url = endpoint(&server, "api/me/github-connection");
+                let method = if op == "github_connection" {
+                    "GET"
+                } else {
+                    "DELETE"
+                };
+                match self.send(index, method, url, None, host)? {
+                    (404, _) => Err("GitHub connections are not available on this server."),
+                    response => successful(response),
+                }
+            }
             op @ ("mcp_servers"
             | "add_mcp_server"
             | "remove_mcp_server"
@@ -880,11 +924,7 @@ impl MobileClient {
         {
             return Err("The owner must authorize future messages with their current sign-in");
         }
-        if matches!(
-            op,
-            "start_thread" | "send_message" | "answer_question" | "ship_prompt"
-        ) && args.get("request_id").is_none()
-        {
+        if crate::threads::keyed_write(op) && args.get("request_id").is_none() {
             let server = server_url(&self.vault.profiles[index].server)?;
             args["request_id"] = json!(self.threads.request_key(&server, &account, op, &args)?);
         }
@@ -921,10 +961,7 @@ impl MobileClient {
             (Ok(view), _) => {
                 // Polls must not forget a lost answer's retry key while the
                 // person is still looking at the pending question.
-                if matches!(
-                    op,
-                    "start_thread" | "send_message" | "answer_question" | "ship_prompt"
-                ) {
+                if crate::threads::keyed_write(op) {
                     self.threads.settle();
                 }
                 Ok(view)
@@ -933,10 +970,7 @@ impl MobileClient {
             // disk, a database from a newer build) mustn't turn that into an error.
             (Err(error), Ok(mut data)) => {
                 log(host, &format!("store: {error}"));
-                if matches!(
-                    op,
-                    "start_thread" | "send_message" | "answer_question" | "ship_prompt"
-                ) {
+                if crate::threads::keyed_write(op) {
                     self.threads.settle();
                 }
                 data["freshness"] = json!({"state": "live"});
@@ -1050,7 +1084,6 @@ impl MobileClient {
         self.prefetch.cancel();
         self.record_context = None;
         self.record_workspace = Default::default();
-        self.releases = Default::default();
         if resources::owner(&self.vault).is_some()
             && resources::owner(&self.vault) == resources::owner(&candidate)
         {
@@ -1162,7 +1195,15 @@ impl MobileClient {
 
     fn begin(&mut self, args: &Value, host: &mut dyn Host) -> Result<Value> {
         self.attempt = None;
-        let server = server_url(text(args, "server")?)?;
+        // With a profile, this connects the provider to that profile's account
+        // (Tuist links the provider's identity on sign-in) instead of adding one.
+        let (server, identity) = match args.get("profile_id") {
+            Some(_) => {
+                let profile = &self.vault.profiles[self.profile(args)?];
+                (server_url(&profile.server)?, Some(profile.identity.clone()))
+            }
+            None => (server_url(text(args, "server")?)?, None),
+        };
         let provider = match args
             .get("provider")
             .and_then(Value::as_str)
@@ -1174,6 +1215,9 @@ impl MobileClient {
             "apple" => Provider::Apple,
             _ => return Err("Unknown provider"),
         };
+        if identity.is_some() && matches!(provider, Provider::GitHub) {
+            return self.begin_github_connection(args, server, host);
+        }
         // Luft is a first-party app with the same client on every server that
         // has it. Servers from before it would fail in the browser, so ask first.
         let discovery = http(
@@ -1202,8 +1246,68 @@ impl MobileClient {
             server,
             client_id,
             pkce,
+            identity,
+            github_connection: None,
         });
         Ok(json!({"url":url.as_str(), "callback_scheme":"luft"}))
+    }
+
+    /// Connects a GitHub account to the profile's Tuist user, which can be the
+    /// GitHub account another Tuist user signs in with: Tuist keeps the
+    /// connection apart from sign-in identities, so it never looks an account
+    /// up by email or creates one. The profile's session starts it with this
+    /// attempt's PKCE challenge, so only this app can finish it.
+    fn begin_github_connection(
+        &mut self,
+        args: &Value,
+        server: Url,
+        host: &mut dyn Host,
+    ) -> Result<Value> {
+        let index = self.profile(args)?;
+        let pkce = Pkce::generate();
+        let body = json!({"code_challenge": pkce.challenge, "redirect_uri": CALLBACK, "state": pkce.state});
+        let attempts = endpoint(&server, "api/me/github-connection/attempts");
+        let data = successful(self.send(index, "POST", attempts, Some(body), host)?)?;
+        let url = data["url"]
+            .as_str()
+            .and_then(|url| Url::parse(url).ok())
+            .filter(|url| url.scheme() == "https" || server.scheme() == "http")
+            .ok_or("GitHub connection unavailable")?;
+        self.attempt = Some(Attempt {
+            server,
+            client_id: String::new(),
+            pkce,
+            identity: None,
+            github_connection: Some(self.vault.profiles[index].id.clone()),
+        });
+        Ok(json!({"url":url.as_str(), "callback_scheme":"luft"}))
+    }
+
+    fn finish_github_connection(
+        &mut self,
+        profile: &str,
+        code: &str,
+        verifier: &str,
+        host: &mut dyn Host,
+    ) -> Result<Value> {
+        let index = self
+            .vault
+            .profiles
+            .iter()
+            .position(|p| p.id == profile)
+            .ok_or("Unknown profile")?;
+        let server = server_url(&self.vault.profiles[index].server)?;
+        let body = json!({"code": code, "code_verifier": verifier});
+        match self.send(
+            index,
+            "POST",
+            endpoint(&server, "api/me/github-connection"),
+            Some(body),
+            host,
+        )? {
+            (422, _) => Err(GITHUB_CONNECTION_EXPIRED),
+            response => successful(response).map(|github| json!({"github": github})),
+        }
     }
 
     fn finish(&mut self, args: &Value, host: &mut dyn Host) -> Result<Value> {
@@ -1232,6 +1336,9 @@ impl MobileClient {
             return Err("Sign-in response rejected");
         }
         let code = unique("code")?;
+        if let Some(profile) = &attempt.github_connection {
+            return self.finish_github_connection(profile, &code, &attempt.pkce.verifier, host);
+        }
         let body = form(&[
             ("grant_type", "authorization_code"),
             ("code", &code),
@@ -1247,6 +1354,14 @@ impl MobileClient {
             Some(body),
         )?)?;
         let (identity, handle, email) = identify(&access)?;
+        if attempt
+            .identity
+            .as_ref()
+            .is_some_and(|expected| *expected != identity)
+        {
+            // Never add or switch to another account while connecting one.
+            return Err(CONNECTED_OTHER_ACCOUNT);
+        }
         let mut next = self.vault.clone();
         let server = attempt.server.to_string();
         let existing = next.profiles.iter().position(|p| {
@@ -1276,7 +1391,10 @@ impl MobileClient {
             push_installation: old.as_ref().and_then(|p| p.push_installation.clone()),
             push_enabled: old.as_ref().is_some_and(|p| p.push_enabled),
         });
-        next.active_profile_id = Some(id);
+        // Connecting a provider to a saved profile leaves the active one as it was.
+        if attempt.identity.is_none() {
+            next.active_profile_id = Some(id);
+        }
         self.commit(next, host)?;
         Ok(Value::Null)
     }
@@ -1302,25 +1420,37 @@ impl MobileClient {
             json!({"Content-Type":"application/x-www-form-urlencoded"}),
             Some(body),
         )?;
+        let status = response.0;
         match token_pair(response) {
             Ok((access, refresh)) => {
-                let valid_identity = Claims::parse(&access)
-                    .is_ok_and(|claims| claims.identity().as_deref() == Some(&p.identity));
-                self.vault.profiles[index].access = access;
-                self.vault.profiles[index].refresh = refresh;
-                self.vault.profiles[index].rejected = !valid_identity;
-                // The spent pair must never return, even if native persistence fails.
+                let rejection = match Claims::parse(&access) {
+                    Ok(claims) if claims.identity().as_deref() == Some(&p.identity) => None,
+                    Ok(_) => Some("identity_mismatch"),
+                    Err(_) => Some("invalid_access_token"),
+                };
+                if let Some(reason) = rejection {
+                    self.reject_session(index, reason, host);
+                } else {
+                    self.vault.profiles[index].access = access;
+                    self.vault.profiles[index].refresh = refresh;
+                }
+                // Never reuse the spent pair, even if native persistence fails.
                 self.dirty = true;
                 write(host, &self.vault)?;
                 self.dirty = false;
-                if valid_identity {
+                if rejection.is_none() {
                     Ok(())
                 } else {
                     Err("Credentials rejected")
                 }
             }
             Err("Credentials rejected") => {
-                self.vault.profiles[index].rejected = true;
+                let reason = match status {
+                    400 => "invalid_grant",
+                    401 => "unauthorized",
+                    _ => "incomplete_token_response",
+                };
+                self.reject_session(index, reason, host);
                 self.dirty = true;
                 write(host, &self.vault)?;
                 self.dirty = false;
@@ -1328,6 +1458,16 @@ impl MobileClient {
             }
             Err(error) => Err(error),
         }
+    }
+
+    fn reject_session(&mut self, index: usize, reason: &str, host: &mut dyn Host) {
+        let profile = &mut self.vault.profiles[index];
+        profile.rejected = true;
+        if self.vault.active_profile_id.as_ref() == Some(&profile.id) {
+            // Older in-flight results must not restore the signed-in workspace.
+            self.vault.generation += 1;
+        }
+        log(host, &format!("session: refresh rejected reason={reason}"));
     }
 
     fn api(&mut self, index: usize, method: &str, url: Url, host: &mut dyn Host) -> Result<Value> {
@@ -1470,12 +1610,18 @@ impl MobileClient {
         }
     }
 
-    /// The person's AI subscriptions (`crate::ai_subscriptions`) with the
-    /// selected settings profile's session (the active one by default).
+    /// The person's AI subscriptions (`crate::ai_subscriptions`) and model
+    /// routing (`crate::model_routing`) with the selected settings profile's
+    /// session (the active one by default).
     fn ai_subscriptions(&mut self, op: &str, args: &Value, host: &mut dyn Host) -> Result<Value> {
         let index = self.profile(args)?;
         let server = server_url(&self.vault.profiles[index].server)?;
-        crate::ai_subscriptions::call(
+        let call = if op.contains("model_rout") {
+            crate::model_routing::call
+        } else {
+            crate::ai_subscriptions::call
+        };
+        call(
             &server,
             op,
             args,
@@ -2101,22 +2247,12 @@ fn http(
     Ok((status, data))
 }
 
-pub(crate) const NOT_FOUND: &str = "Resource not found or server unsupported";
 const UNSUPPORTED_SERVER: &str =
     "This server doesn't support signing in from Luft; ask your administrator to update it";
-const BUSY: &str = "The thread is busy; try again when it finishes";
-const REFUSED: &str = "The server refused the request";
 const RUNNER_NEEDS_NETWORK: &str = "Connect to the internet to start a thread on a runner";
-pub(crate) fn successful((status, data): (u64, Value)) -> Result<Value> {
-    match status {
-        200..=299 => Ok(data),
-        400 | 422 => Err(REFUSED),
-        401 | 403 => Err("Access denied"),
-        404 => Err(NOT_FOUND),
-        409 => Err(BUSY),
-        _ => Err("Server request failed"),
-    }
-}
+const CONNECTED_OTHER_ACCOUNT: &str =
+    "Connecting returned a different account. Your Luft session was not replaced.";
+const GITHUB_CONNECTION_EXPIRED: &str = "This GitHub connection expired. Connect GitHub again.";
 
 /// Whether a queued write that failed with `error` may succeed later, so the
 /// flush stops and keeps it, rather than marking it failed. Only answers that
@@ -2159,30 +2295,6 @@ fn form(pairs: &[(&str, &str)]) -> String {
     url::form_urlencoded::Serializer::new(String::new())
         .extend_pairs(pairs.iter().copied())
         .finish()
-}
-pub(crate) fn text<'a>(v: &'a Value, key: &str) -> Result<&'a str> {
-    v.get(key)
-        .and_then(Value::as_str)
-        .filter(|v| !v.trim().is_empty())
-        .ok_or("Missing required argument")
-}
-/// A lowercase hyphenated UUID, as the server's installation IDs are.
-pub(crate) fn is_uuid(v: &str) -> bool {
-    v.len() == 36
-        && v.bytes().enumerate().all(|(i, b)| {
-            if [8, 13, 18, 23].contains(&i) {
-                b == b'-'
-            } else {
-                b.is_ascii_digit() || (b'a'..=b'f').contains(&b)
-            }
-        })
-}
-pub(crate) fn segment(v: &str) -> bool {
-    !v.is_empty()
-        && v != "."
-        && v != ".."
-        && v.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
 }
 
 fn validate_filters(data: &Value, args: &Value) -> Result<()> {

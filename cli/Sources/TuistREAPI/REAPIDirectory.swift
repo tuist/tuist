@@ -133,9 +133,10 @@ public enum REAPIDirectory {
     }
 
     private static func validateLink(_ target: String, at path: URL, root: URL) throws {
-        let resolved = path.deletingLastPathComponent().appendingPathComponent(target).standardizedFileURL.path
+        // Lexical on both sides: standardizedFileURL drops /private only from paths that exist, and a target may not exist yet.
+        let resolved = path.deletingLastPathComponent().appendingPathComponent(target).standardized.path
         guard !target.hasPrefix("/"), !target.contains("\0"),
-              resolved.hasPrefix(root.standardizedFileURL.path + "/")
+              resolved.hasPrefix(root.standardized.path + "/")
         else { throw REAPICacheError.invalidTree }
     }
 }

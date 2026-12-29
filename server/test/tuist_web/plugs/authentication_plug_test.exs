@@ -165,10 +165,8 @@ defmodule TuistWeb.AuthenticationPlugTest do
           scopes: ["project:cache:read"]
         })
 
-      expect(Bcrypt, :verify_pass, 1, fn _secret, stored_hash ->
-        assert stored_hash == token.encrypted_token_hash
-        true
-      end)
+      # Checked against the token's digest, never bcrypt.
+      reject(&Bcrypt.verify_pass/2)
 
       conn =
         :get
@@ -220,7 +218,9 @@ defmodule TuistWeb.AuthenticationPlugTest do
         Mimic.call_original(Tuist.Authentication, :authenticated_subject_snapshot, [token])
       end)
 
-      expect(Bcrypt, :verify_pass, length(credentials), fn _secret, _stored_hash -> true end)
+      # Account tokens are checked against their digest, so only the project
+      # tokens reach bcrypt.
+      expect(Bcrypt, :verify_pass, 10, fn _secret, _stored_hash -> true end)
       opts = AuthenticationPlug.init(:load_authenticated_subject)
 
       for _ <- 1..20, {value, expected_subject} <- credentials do

@@ -152,11 +152,35 @@ defmodule Tuist.Runners.CacheVolumesDockerTest do
            ) == 0
   end
 
-  test "a pull request from the repository reads the data root but its profile decides publication", %{
+  # The job is root over the daemon that writes the data root, so a branch that
+  # saved one could rewrite the layers default-branch jobs run under unchanged
+  # digests.
+  test "only the default branch publishes the data root, even when the profile lets branches save", %{
+    account: account,
     job: job,
     params: params
   } do
     assert :ok = CacheVolumes.mark_docker_seen(params)
+
+    profile =
+      Repo.insert!(%Profile{
+        account_id: account.id,
+        name: "branch-writers",
+        platform: :linux,
+        vcpus: 2,
+        memory_gb: 8,
+        cache_writer_all_branches: false,
+        cache_writer_default_branch: true,
+        cache_writer_branches: ["feature"]
+      })
+
+    WorkflowJob
+    |> Repo.get!(job.workflow_job_id)
+    |> Ecto.Changeset.change(requested_dispatch_label: Profile.dispatch_label(profile))
+    |> Repo.update!()
+
+    stub_run(job, %{"head_branch" => "feature", "event" => "push"})
+    assert {:ok, %{can_publish: false}} = CacheVolumes.allocate_docker(%{params | "pod_uid" => "push"})
 
     stub_run(job, %{
       "head_branch" => "feature",
@@ -164,7 +188,13 @@ defmodule Tuist.Runners.CacheVolumesDockerTest do
       "pull_requests" => [%{"head" => %{"repo" => %{"id" => 123}, "ref" => "feature"}}]
     })
 
-    assert {:ok, %{can_publish: true}} = CacheVolumes.allocate_docker(params)
+    assert {:ok, %{can_publish: false}} = CacheVolumes.allocate_docker(%{params | "pod_uid" => "pr"})
+
+    stub_run(job, %{"head_branch" => "main", "event" => "push"})
+    assert {:ok, %{can_publish: true}} = CacheVolumes.allocate_docker(%{params | "pod_uid" => "main"})
+
+    profile |> Ecto.Changeset.change(cache_writer_default_branch: false) |> Repo.update!()
+    assert {:ok, %{can_publish: false}} = CacheVolumes.allocate_docker(%{params | "pod_uid" => "main-off"})
   end
 
   test "the runner profile turns the Docker cache off", %{account: account, job: job, params: params} do
@@ -305,6 +335,28 @@ defmodule Tuist.Runners.CacheVolumesDockerTest do
 
       assert {:ok, %{generation: 1}} = rebase(docker.id, 1, content)
       assert %{base_generation: 1} = Repo.get!(Usage, docker.id)
+    end
+
+    test "a successful job's data root still seals after another job saved, so its host can merge it", %{
+      docker: docker,
+      job: job
+    } do
+      complete(job)
+
+      assert {:ok, %{action: "seal"}} = CacheVolumes.report("linux-node", docker.id, report(%{}))
+    end
+
+    test "a data root that mounted an older copy still seals", %{
+      docker: docker,
+      content: content,
+      job: job
+    } do
+      complete(job)
+      assert {:ok, %{generation: 1}} = rebase(docker.id, 1, content)
+      Repo.update_all(from(u in Usage, where: u.id == ^docker.id), set: [mounted_generation: 0])
+      assert CacheVolumes.older_copy?(Repo.get!(Usage, docker.id))
+
+      assert {:ok, %{action: "seal"}} = CacheVolumes.report("linux-node", docker.id, report(%{}))
     end
 
     test "refuses anything but the current head of a successful job", %{docker: docker, content: content, job: job} do

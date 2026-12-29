@@ -52,8 +52,7 @@ defmodule Tuist.Kura.Workers.SeedProjectCacheDemandWorker do
   """
   use Oban.Worker,
     queue: :default,
-    max_attempts: 3,
-    unique: [keys: [:account_id], period: 300, states: :incomplete]
+    max_attempts: 3
 
   import Ecto.Query
 

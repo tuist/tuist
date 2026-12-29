@@ -13,9 +13,12 @@ defmodule Tuist.RemoteExecution do
   alias Tuist.FeatureFlags
   alias Tuist.KeyValueStore
   alias Tuist.Kura
+  alias Tuist.Kura.Workers.ComputePlacementWorker
   alias Tuist.OAuth.Introspection
   alias Tuist.Projects
   alias Tuist.Projects.Project
+  alias Tuist.RemoteExecution.Limits
+  alias Tuist.RemoteExecution.MacosScheduler
   alias Tuist.RemoteExecution.Scheduler
   alias Tuist.RemoteExecution.Settings
   alias Tuist.RemoteExecution.TaskSizes
@@ -65,24 +68,42 @@ defmodule Tuist.RemoteExecution do
   deployment has nothing to run it on: no execution worker with a ready
   template, or no Linux cache for the account. The image is the one the
   workers report, the CAS is the account's Linux runner cache and the
-  executor endpoint is the server's configuration.
+  executor endpoint is the server's configuration. `:darwin` settings
+  (`MacosScheduler`) need no Linux worker and have no image, and reach
+  that cache through its public alias, without which they are unavailable.
   """
-  def available_settings(account_id) do
+  def available_settings(account_id, platform \\ :linux) do
     with %Account{} = account <- Repo.get(Account, account_id),
          true <- FeatureFlags.bazel_remote_execution_enabled?(account),
-         concurrency when concurrency > 0 <-
-           Settings.max_concurrency(account.remote_execution_vcpus_limit, account.remote_execution_memory_gb_limit),
-         {:image, image_tag} when is_binary(image_tag) <- {:image, Capacity.execution_image_tag()},
+         limits = Limits.effective(account),
+         concurrency when concurrency > 0 <- Settings.max_concurrency(limits.vcpus, limits.memory_gb),
+         # macOS VMs boot Xcode bundles, not the Linux execution image.
+         {:image, image_tag} when is_binary(image_tag) or platform == :darwin <-
+           {:image, if(platform == :linux, do: Capacity.execution_image_tag())},
          cache_url when is_binary(cache_url) <- Kura.runner_cache_endpoint_url(account, :linux),
-         cas_endpoint when is_binary(cas_endpoint) <- cas_endpoint(cache_url) do
+         cas_endpoint when is_binary(cas_endpoint) <- cas_endpoint(cache_url),
+         client_cas_endpoint = account |> Kura.public_cache_endpoint_url(cache_url) |> cas_endpoint(),
+         # A Mac is outside the cluster, so its VMs read the same instance
+         # through the public alias the client uploads to.
+         executor_cas_endpoint when is_binary(executor_cas_endpoint) <-
+           if(platform == :darwin, do: client_cas_endpoint, else: cas_endpoint) do
+      rootfs_image = Capacity.execution_rootfs_source(image_tag)
+
+      setup_image =
+        if rootfs_image && FeatureFlags.remote_execution_rootfs_pin_enabled?(account),
+          do: rootfs_image,
+          else: image_tag
+
       {:ok,
        %Settings{
-         vcpus: account.remote_execution_vcpus_limit,
-         memory_gb: account.remote_execution_memory_gb_limit,
+         vcpus: limits.vcpus,
+         memory_gb: limits.memory_gb,
          max_concurrency: concurrency,
          image_tag: image_tag,
-         cas_endpoint: cas_endpoint,
-         client_cas_endpoint: account |> Kura.public_cache_endpoint_url(cache_url) |> cas_endpoint(),
+         rootfs_image: rootfs_image,
+         setup_image: setup_image,
+         cas_endpoint: executor_cas_endpoint,
+         client_cas_endpoint: client_cas_endpoint,
          executor_endpoint: Environment.remote_execution_endpoint(),
          burst: FeatureFlags.remote_execution_task_sizing_enabled?(account)
        }}
@@ -92,6 +113,23 @@ defmodule Tuist.RemoteExecution do
       {:image, nil} -> {:error, :no_execution_image}
       _ -> {:error, :unavailable}
     end
+  end
+
+  @doc """
+  Asks for the account's cache to be placed beside the Linux compute
+  (`Tuist.Kura.Workers.ComputePlacementWorker`) when it asks for remote
+  execution, at most once an hour per account: the hourly placement sweep
+  only sees an account once it has run remote actions.
+  """
+  def place_near_compute(account_id) do
+    if Environment.tuist_hosted?() do
+      KeyValueStore.get_or_update([__MODULE__, :place_near_compute, account_id], [ttl: to_timeout(hour: 1)], fn ->
+        {:ok, _job} = %{"account_id" => account_id} |> ComputePlacementWorker.new() |> Oban.insert()
+        :ok
+      end)
+    end
+
+    :ok
   end
 
   # Kura serves gRPC on the same port as HTTP. Both routes must address the
@@ -154,6 +192,42 @@ defmodule Tuist.RemoteExecution do
   """
   def submit(project, params, opts \\ [])
 
+  # A macOS action (`platform: darwin`, which the gateway sets from the
+  # action's OSFamily) runs in the project's shared macOS VMs
+  # (`MacosScheduler`), at the size it asks for and on the Xcode it names.
+  def submit(project, %{"platform" => "darwin"} = params, opts) do
+    cond do
+      not valid_macos_request?(params) ->
+        {:error, :invalid_request}
+
+      not FeatureFlags.macos_remote_execution_enabled?(project.account) ->
+        {:error, :macos_unavailable}
+
+      true ->
+        xcode_version = params["xcode_version"]
+        {template, vm_xcode} = MacosScheduler.template(xcode_version)
+
+        attrs = %{
+          project_id: project.id,
+          account_name: project.account.name,
+          project_name: project.name,
+          hash: params["hash"],
+          size: params["size"],
+          skip_cache: Map.get(params, "skip_cache", false),
+          inputs: params["inputs"],
+          memory_gb: Map.get(params, "memory_gb", Settings.default_memory_gb()),
+          xcode_version: xcode_version,
+          template: template,
+          vm_xcode: vm_xcode,
+          invocation_id: label(params["invocation_id"], 256),
+          mnemonic: label(params["mnemonic"], 128),
+          target: label(params["target"], 1_024)
+        }
+
+        with :ok <- admit(project), do: MacosScheduler.submit(project.account_id, attrs, wait(opts))
+    end
+  end
+
   def submit(project, %{"hash" => hash, "size" => size} = params, opts)
       when is_binary(hash) and is_integer(size) and size >= 0 and size <= 4_194_304 do
     skip_cache = Map.get(params, "skip_cache", false)
@@ -198,14 +272,30 @@ defmodule Tuist.RemoteExecution do
 
   defp valid_inputs?(inputs), do: is_nil(inputs) or (is_binary(inputs) and byte_size(inputs) <= @max_inputs_bytes)
 
+  defp valid_macos_request?(%{"hash" => hash, "size" => size} = params)
+       when is_binary(hash) and is_integer(size) and size >= 0 and size <= 4_194_304 do
+    Regex.match?(~r/^[a-f0-9]{64}$/, hash) and is_boolean(Map.get(params, "skip_cache", false)) and
+      Map.get(params, "memory_gb", Settings.default_memory_gb()) in Settings.memory_sizes_gb() and
+      valid_inputs?(params["inputs"]) and valid_xcode_version?(params["xcode_version"])
+  end
+
+  defp valid_macos_request?(_params), do: false
+
+  defp valid_xcode_version?(nil), do: true
+  defp valid_xcode_version?(version), do: is_binary(version) and version =~ ~r/^[0-9][0-9.]{0,15}$/
+
   @doc """
   Returns the operation once its state differs from `after_state`, it
   completes, or `:wait` elapses. Operations of a lost scheduler are not found.
   """
   def await(project, id, after_state, opts \\ []) do
     case Ecto.UUID.cast(id) do
-      {:ok, id} -> Scheduler.await(project.account_id, project.id, id, after_state, wait(opts))
-      :error -> {:error, :not_found}
+      {:ok, id} ->
+        with {:error, :not_found} <- Scheduler.await(project.account_id, project.id, id, after_state, wait(opts)),
+             do: MacosScheduler.await(project.account_id, project.id, id, after_state, wait(opts))
+
+      :error ->
+        {:error, :not_found}
     end
   end
 
@@ -242,9 +332,11 @@ defmodule Tuist.RemoteExecution do
   when the scheduler does not answer.
   """
   def activity(%Project{} = project) do
-    with {:ok, actions} <- Scheduler.activity(project.account_id, project.id) do
+    with {:ok, linux} <- Scheduler.activity(project.account_id, project.id),
+         {:ok, macos} <- MacosScheduler.activity(project.account_id, project.id) do
       actions =
-        actions
+        linux
+        |> Enum.concat(macos)
         |> Enum.map(&Map.put(&1, :vcpus, Settings.shape(&1.memory_gb).vcpus))
         |> Enum.sort_by(&{&1.state != "running", DateTime.to_unix(&1.since, :millisecond)})
 

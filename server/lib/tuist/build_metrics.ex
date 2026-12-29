@@ -132,12 +132,11 @@ defmodule Tuist.BuildMetrics do
   end
 
   # Use the same classification as Grafana, exposing a virtual column before
-  # database filtering, ordering and pagination. No category is stored on a run.
+  # database filtering, ordering and pagination. Struo stores action evidence on the run.
   defmacro with_failure_category(query, system, project_id) do
     if system == "once" do
       expression = once_failure_category_sql(view: "failures")
-      expression = String.replace(expression, "once_runs.id", "?")
-      expression = String.replace(expression, "{project_id:Int64}", "?")
+      expression = String.replace(expression, "action_failure_category", "?")
       expression = String.replace(expression, "failed_test_cases", "?")
       expression = "CASE WHEN ? = 'finalized' AND ? <> 0 AND coalesce(?, '') = '' THEN " <> expression <> " ELSE '' END"
 
@@ -153,11 +152,8 @@ defmodule Tuist.BuildMetrics do
                   b.finalization,
                   b.exit_status,
                   b.cancellation_reason,
-                  b.id,
-                  b.project_id,
-                  b.failed_test_cases,
-                  b.id,
-                  b.project_id
+                  b.action_failure_category,
+                  b.failed_test_cases
                 )
             }
           )
@@ -283,13 +279,7 @@ defmodule Tuist.BuildMetrics do
   defp once_failure_category_sql(opts) do
     if Keyword.get(opts, :view) in ["failures", "recent_failures", "listing"] do
       """
-      CASE WHEN EXISTS (SELECT 1 FROM once_actions a WHERE a.once_run_id = once_runs.id
-          AND a.project_id = {project_id:Int64} AND a.result = 'infrastructure_error')
-        THEN 'infrastructure_tooling'
-        WHEN failed_test_cases > 0 OR EXISTS (SELECT 1 FROM once_actions a
-          WHERE a.once_run_id = once_runs.id AND a.project_id = {project_id:Int64}
-            AND a.result = 'failed' AND a.capability IN ('compile', 'link', 'test', 'lint', 'check'))
-        THEN 'verification' ELSE 'unknown' END
+      coalesce(action_failure_category, CASE WHEN failed_test_cases > 0 THEN 'verification' ELSE 'unknown' END)
       """
     else
       "'unknown'"

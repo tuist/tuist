@@ -1,8 +1,8 @@
 ---
 {
   "title": "Xcode",
-  "titleTemplate": ":title · Снимки · Возможности · Руководства · Tuist",
-  "description": "Делайте снимки каждого предварительного просмотра SwiftUI в проекте Xcode и просматривайте изменения в Tuist."
+  "titleTemplate": ":title · Snapshots · Features · Guides · Tuist",
+  "description": "Делайте снимки всех превью SwiftUI в проекте Xcode и просматривайте изменения в Tuist."
 }
 ---
 # Снимки Xcode {#xcode-snapshots}
@@ -10,17 +10,17 @@
 > [!IMPORTANT]
 > **Требования**
 >
-> - Функция снимков включена для вашей учетной записи. Сейчас доступ предоставляется только по приглашению: [свяжитесь с нами](mailto:contact@tuist.dev) или напишите нам в [Slack-сообществе](https://slack.tuist.dev), чтобы запросить доступ.
-> - Проект <.localized_link href="/guides/get-started/existing-xcode-project">подключен к Tuist</.localized_link>.
-> - Для рендеринга превью требуется iOS 17 или macOS 14.
+> - Снимки включены для вашей учетной записи. Сейчас доступ предоставляется только по приглашению: [свяжитесь с нами](mailto:contact@tuist.dev) или напишите нам в [сообщество Discord](https://discord.gg/VDX5Tq8x99) чтобы запросить доступ.
+> - Проект <.localized_link href="/guides/get-started/existing-xcode-project">подключенный к Tuist</.localized_link>.
+> - iOS 17 или macOS 14 для отрисовки превью.
 
-Библиотека [tuist/snapshots](https://github.com/tuist/snapshots) преобразует каждое SwiftUI-превью в вашем приложении в изображение, поэтому вам не нужно писать тесты снимков вручную. `tuist xcodebuild test` загружает изображения после запуска, а Tuist сравнивает их с <.localized_link href="/guides/features/snapshots#how-it-works">базовой версией</.localized_link>.
+Библиотека [tuist/snapshots](https://github.com/tuist/snapshots) отрисовывает каждое превью SwiftUI в вашем приложении в изображение, чтобы вам не приходилось писать снимочные тесты вручную. `tuist xcodebuild test` загружает изображения после прогона, и Tuist сравнивает их с <.localized_link href="/guides/features/snapshots#how-it-works">эталонными снимками</.localized_link>.
 
 ## Настройка {#set-up}
 
 1. В Xcode добавьте пакет `https://github.com/tuist/snapshots`, начиная с версии `0.1.0`.
-2. Создайте цель для модульных тестов, размещаемую вашим приложением, например `AppSnapshotTests`, и подключите к ней продукт пакета `TuistSnapshotsTesting`.
-3. Добавьте класс тестов в эту цель. Каждое превью становится отдельным тестом:
+2. Создайте таргет модульных тестов, размещенный в вашем приложении, например `AppSnapshotTests`, и подключите к нему продукт `TuistSnapshotsTesting` из пакета.
+3. Добавьте тестовый класс в этот таргет. Каждое превью становится отдельным тестом:
 
 ```swift
 import TuistSnapshotsTesting
@@ -28,16 +28,16 @@ import TuistSnapshotsTesting
 final class PreviewSnapshotTests: PreviewSnapshotTestCase {}
 ```
 
-4. Добавьте схему, которая запускает эту цель, например `AppSnapshots`. Схема задает имя набора снимков.
+4. Добавьте схему, запускающую этот таргет, например `AppSnapshots`. Схема задает имя набору снимков.
 
 ## Запуск {#run}
 
-Запускайте тесты через `tuist xcodebuild test`, всегда на одном и том же симуляторе, потому что на другом устройстве изображения будут иметь другой размер:
+Запускайте тесты с помощью `tuist xcodebuild test` всегда на одном и том же симуляторе, так как другое устройство отрисовывает изображения другого размера:
 
 ```bash
 tuist xcodebuild test -scheme AppSnapshots -destination 'platform=iOS Simulator,name=iPhone 17'
 ```
 
-В CI изображения, отрендеренные тестами, загружаются после запуска, и команда завершается ошибкой, если они изменились и никто не утвердил изменения. Локальные запуски ничего не загружают, так как это привело бы к загрузке незакоммиченных изменений.
+В CI изображения, созданные тестами, загружаются после прогона, и команда завершается с ошибкой, если они изменились, а изменения никто не одобрил. Локальные прогоны ничего не загружают, так как иначе они бы загружали незакоммиченные изменения.
 
 <!-- @snippet: ./_previews-library -->

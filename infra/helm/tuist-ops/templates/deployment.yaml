@@ -59,6 +59,11 @@ spec:
                 secretKeyRef:
                   name: {{ $pgSecret }}
                   key: uri
+            {{- if .Values.postgresql.clientTLS }}
+            # TLS to the database, verified against CNPG's CA (runtime.exs).
+            - name: DATABASE_SSL_CA_CERT_FILE
+              value: /var/run/secrets/postgresql-ca/ca.crt
+            {{- end }}
             {{- if .Values.pomerium.audience }}
             - name: POMERIUM_AUDIENCE
               value: {{ .Values.pomerium.audience | quote }}
@@ -93,6 +98,17 @@ spec:
             - name: PROJECT_ACCESS_RETURN_TO_ALLOWLIST
               value: {{ join "," . | quote }}
             {{- end }}
+            # Operator-owned switches in a ConfigMap the chart never renders,
+            # so turning one off is `kubectl edit` plus a rollout restart, and
+            # a deploy leaves it as it is. Read by key, never with envFrom:
+            # this pod holds the grant signing and host SSH CA keys, and the
+            # write tier, which may not exec here, can still write ConfigMaps.
+            - name: PROJECT_ACCESS_KEY_ID
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "tuist-ops.fullname" . }}-overrides
+                  key: PROJECT_ACCESS_KEY_ID
+                  optional: true
           envFrom:
             - secretRef:
                 name: {{ include "tuist-ops.runtimeSecretName" . }}
@@ -119,3 +135,19 @@ spec:
             failureThreshold: {{ .Values.probes.liveness.failureThreshold }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
+          {{- if .Values.postgresql.clientTLS }}
+          volumeMounts:
+            - name: postgresql-ca
+              mountPath: /var/run/secrets/postgresql-ca
+              readOnly: true
+          {{- end }}
+      {{- if .Values.postgresql.clientTLS }}
+      volumes:
+        # Only ca.crt from CNPG's `<cluster>-ca` Secret, never ca.key.
+        - name: postgresql-ca
+          secret:
+            secretName: {{ include "tuist-ops.pgClusterName" . }}-ca
+            items:
+              - key: ca.crt
+                path: ca.crt
+      {{- end }}

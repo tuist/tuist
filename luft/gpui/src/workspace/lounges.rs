@@ -15,7 +15,7 @@ use tuist_session::Session;
 
 use super::socket::WebSocket;
 use super::threads::Http;
-use crate::components::{Button, Variant, chat_message, composer, presence_dot};
+use crate::components::{Button, Markdown, Variant, chat_message, composer, presence_dot};
 use crate::input::{Submitted, TextInput};
 use crate::theme::Theme;
 
@@ -23,10 +23,8 @@ use crate::theme::Theme;
 /// failed organization lookup retries, and presence catches up.
 const POLL: Duration = Duration::from_secs(3);
 
-/// Which organization Lounges and DMs show, whether the window is in front,
-/// and who in that organization has Luft open. The desktop account
-/// menu selects profiles, not organizations, so both panels share this
-/// choice: the person's first organization, until they pick another.
+/// The application's personal or organization workspace, window activity,
+/// and presence. Every conversation panel follows this one selection.
 pub struct Scope {
     session: Arc<Session>,
     handle: Option<String>,
@@ -34,6 +32,7 @@ pub struct Scope {
     selected: Option<String>,
     loaded: bool,
     error: Option<SharedString>,
+    preference_write: Option<Task<()>>,
     /// The lookup in flight, or the pause before retrying a failed one.
     task: Option<Task<()>>,
     /// The window is active: only then do panels poll and mark messages
@@ -80,6 +79,7 @@ impl Scope {
             selected: None,
             loaded: false,
             error: None,
+            preference_write: None,
             task: None,
             active: window.is_window_active(),
             online: None,
@@ -113,24 +113,28 @@ impl Scope {
 
     /// Looks the organizations up, unless they are known or a lookup is
     /// pending. A failed lookup retries after a pause while the window is
-    /// active, or right away from Refresh.
+    /// active, or right away from an error's Retry action.
     fn load(&mut self, cx: &mut Context<Self>) {
         if self.loaded || self.task.is_some() {
             return;
         }
         let session = self.session.clone();
-        let work = cx
-            .background_executor()
-            .spawn(async move { organizations(session.server(), &mut Http { session: &session }) });
+        let work = cx.background_executor().spawn(async move {
+            let names = organizations(session.server(), &mut Http { session: &session })?;
+            let saved = session
+                .selected_organization()
+                .map_err(|_| "Could not restore the last workspace")?;
+            Ok::<_, &'static str>((names, saved))
+        });
         self.task = Some(cx.spawn(async move |this, cx| {
             let result = work.await;
             let failed = this
                 .update(cx, |this, cx| {
                     let failed = match result {
-                        Ok(names) => {
+                        Ok((names, saved)) => {
                             this.loaded = true;
                             this.error = None;
-                            this.selected = names.first().cloned();
+                            this.selected = saved.filter(|name| names.contains(name));
                             this.organizations = names;
                             this.watch(cx);
                             false
@@ -230,6 +234,51 @@ impl Scope {
         self.selected.clone()
     }
 
+    pub fn organizations(&self) -> &[String] {
+        &self.organizations
+    }
+
+    pub fn select_organization(&mut self, organization: Option<String>, cx: &mut Context<Self>) {
+        if organization == self.selected
+            || organization
+                .as_ref()
+                .is_some_and(|name| !self.organizations.contains(name))
+        {
+            return;
+        }
+        self.watching = None;
+        self.online = None;
+        self.presence.wanted.store(false, Ordering::SeqCst);
+        let presence = self.presence.clone();
+        self.selected = organization;
+        let session = self.session.clone();
+        let selected = self.selected.clone();
+        let previous = self.preference_write.take();
+        self.preference_write = Some(cx.background_executor().spawn(async move {
+            if let Some(previous) = previous {
+                previous.await;
+            }
+            if let Err(error) = session.select_organization(selected.as_deref()) {
+                eprintln!("Could not save the selected workspace: {error}");
+            }
+        }));
+        // Leave the old organization's presence before joining another.
+        self.watching = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .spawn(async move { presence.disconnect() })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.watching = None;
+                this.watch(cx);
+            });
+        }));
+        cx.notify();
+    }
+
+    pub fn handle(&self) -> Option<String> {
+        self.selected.clone().or_else(|| self.handle.clone())
+    }
+
     /// The account the core's lounge operations run in, and whether it is an
     /// organization. Without one, the core explains that lounges need one.
     fn account(&self) -> Option<(String, bool)> {
@@ -315,12 +364,11 @@ pub struct LoungesPanel {
     reason: Option<String>,
     loaded: bool,
     open: Option<Value>,
+    pending: Option<Value>,
     /// The highest position this panel has marked read.
     read: u64,
     error: Option<SharedString>,
     busy: bool,
-    /// New lounge, or New message's people picker, is showing.
-    composing: bool,
     people: Option<Vec<Value>>,
     chosen: Vec<u64>,
     /// The form that created a conversation is gone; focus its composer
@@ -332,6 +380,7 @@ pub struct LoungesPanel {
     scroll: ScrollHandle,
     task: Option<Task<()>>,
     refresh: Option<Task<()>>,
+    list_refresh: Option<Task<()>>,
     poll: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -346,7 +395,7 @@ impl LoungesPanel {
     ) -> Self {
         let name = cx.new(|cx| TextInput::new("Name, for example releases", cx));
         let topic = cx.new(|cx| TextInput::new("Topic (optional)", cx));
-        let reply = cx.new(|cx| TextInput::new("Message", cx));
+        let reply = cx.new(|cx| TextInput::named("Message", "Write a message…", cx).embedded());
         let subscriptions = vec![
             cx.observe(&navigation, |this, _, cx| this.sync(cx)),
             cx.observe(&scope, |this, _, cx| {
@@ -356,6 +405,7 @@ impl LoungesPanel {
             cx.subscribe(&name, |this, _, _: &Submitted, cx| this.create(cx)),
             cx.subscribe(&topic, |this, _, _: &Submitted, cx| this.create(cx)),
             cx.subscribe(&reply, |this, _, _: &Submitted, cx| this.send(cx)),
+            cx.observe(&reply, |_, _, cx| cx.notify()),
         ];
         let mut panel = Self {
             tab,
@@ -370,10 +420,10 @@ impl LoungesPanel {
             reason: None,
             loaded: false,
             open: None,
+            pending: None,
             read: 0,
             error: None,
             busy: false,
-            composing: false,
             people: None,
             chosen: Vec::new(),
             focus_reply: false,
@@ -383,19 +433,12 @@ impl LoungesPanel {
             scroll: ScrollHandle::new(),
             task: None,
             refresh: None,
+            list_refresh: None,
             poll: None,
             _subscriptions: subscriptions,
         };
         panel.sync(cx);
         panel
-    }
-
-    fn noun(&self) -> &'static str {
-        if self.tab == Tab::Lounges {
-            "Lounges"
-        } else {
-            "DMs"
-        }
     }
 
     fn route(&self, cx: &Context<Self>) -> Option<String> {
@@ -407,8 +450,8 @@ impl LoungesPanel {
         }
     }
 
-    /// Follows navigation, the chosen organization and window activation:
-    /// loads what became visible, and stops polling what is hidden.
+    /// Follows the visible conversation and the sidebar's lists. Hidden
+    /// conversations are never polled or marked read.
     fn sync(&mut self, cx: &mut Context<Self>) {
         let navigation = self.navigation.read(cx);
         let scope = self.scope.read(cx);
@@ -420,21 +463,32 @@ impl LoungesPanel {
             return;
         }
         let account = scope.account().map(|(handle, _)| handle);
+        let active = scope.active;
         let id = self.route(cx);
         let appeared = visible && !self.visible;
         self.visible = visible;
         let switched = account != self.account;
         if switched {
+            self.task = None;
+            self.refresh = None;
+            self.busy = false;
+            self.list_refresh = None;
+            self.poll = None;
             self.account = account;
             self.list.clear();
             self.loaded = false;
             self.open = None;
-            self.composing = false;
+            self.pending = None;
             self.people = None;
         }
         if !visible {
-            self.poll = None;
             self.refresh = None;
+            if !active {
+                self.poll = None;
+                self.list_refresh = None;
+            } else if self.poll.is_none() && self.list_refresh.is_none() {
+                self.request("lounges", json!({}), true, cx);
+            }
             return;
         }
         if !appeared && !switched && id == self.route_id {
@@ -442,12 +496,16 @@ impl LoungesPanel {
         }
         if self.open.as_ref().and_then(|h| h["id"].as_str()) != id.as_deref() {
             self.open = None;
+            self.pending = None;
             self.read = 0;
             self.reply
                 .update(cx, |input, cx| input.set_value(String::new(), cx));
         }
         self.route_id = id.clone();
         self.poll = None;
+        if id.is_some() && self.list_refresh.is_none() {
+            self.request("lounges", json!({}), true, cx);
+        }
         match id {
             Some(id) => self.request("lounge", json!({ "id": id }), false, cx),
             None => self.request("lounges", json!({}), false, cx),
@@ -457,32 +515,6 @@ impl LoungesPanel {
     fn navigate(&mut self, destination: Destination, cx: &mut Context<Self>) {
         self.navigation.update(cx, |nav, cx| {
             nav.navigate(Route::Luft(destination));
-            cx.notify();
-        });
-    }
-
-    fn open_conversation(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.navigate(Destination::Conversation(self.tab.id(), id), cx);
-        // The row that opened it is gone; the composer is where to continue.
-        window.focus(&self.reply.focus_handle(cx), cx);
-    }
-
-    /// Choosing another organization closes both tabs' conversations, which
-    /// belong to the previous one, and stays on this tab.
-    fn choose(&mut self, organization: String, cx: &mut Context<Self>) {
-        let other = if self.tab == Tab::Lounges {
-            Tab::Dms
-        } else {
-            Tab::Lounges
-        };
-        self.navigation.update(cx, |nav, cx| {
-            for tab in [other, self.tab] {
-                nav.navigate(Route::Luft(Destination::List(tab.id())));
-            }
-            cx.notify();
-        });
-        self.scope.update(cx, |scope, cx| {
-            scope.selected = Some(organization);
             cx.notify();
         });
     }
@@ -530,6 +562,9 @@ impl LoungesPanel {
         let task = cx.spawn(async move |this, cx| {
             let result = work.await;
             let _ = this.update(cx, |this, cx| {
+                if operation == "lounges" {
+                    this.list_refresh = None;
+                }
                 if !quiet {
                     this.busy = false;
                 }
@@ -540,7 +575,9 @@ impl LoungesPanel {
                 cx.notify();
             });
         });
-        if quiet {
+        if operation == "lounges" {
+            self.list_refresh = Some(task);
+        } else if quiet {
             self.refresh = Some(task);
         } else {
             self.task = Some(task);
@@ -571,6 +608,9 @@ impl LoungesPanel {
         };
         match operation {
             "lounges" => {
+                if !self.loaded {
+                    self.error = None;
+                }
                 self.loaded = true;
                 self.reason = (data["available"] == false)
                     .then(|| data["reason"].as_str().unwrap_or("disabled").to_owned());
@@ -580,9 +620,7 @@ impl LoungesPanel {
                     "directs"
                 };
                 self.list = data[key].as_array().cloned().unwrap_or_default();
-                if self.route_id.is_none() {
-                    self.schedule(cx);
-                }
+                self.schedule(cx);
             }
             "lounge_people" => {
                 self.people = Some(data["people"].as_array().cloned().unwrap_or_default());
@@ -591,7 +629,6 @@ impl LoungesPanel {
                 for input in [&self.name, &self.topic] {
                     input.update(cx, |input, cx| input.set_value(String::new(), cx));
                 }
-                self.composing = false;
                 self.chosen.clear();
                 // Creating a conversation is not permission to replace a
                 // destination selected while the request was in flight.
@@ -610,8 +647,7 @@ impl LoungesPanel {
                     return;
                 }
                 if operation == "send_lounge_message" {
-                    self.reply
-                        .update(cx, |input, cx| input.set_value(String::new(), cx));
+                    self.pending = None;
                 }
                 self.show(data, cx);
             }
@@ -666,34 +702,42 @@ impl LoungesPanel {
             .detach();
     }
 
-    /// Rereads the visible conversation, or the visible list, after a pause.
+    /// Keeps sidebar lists fresh while active, plus only the open conversation.
     fn schedule(&mut self, cx: &mut Context<Self>) {
-        if !self.visible {
+        if !self.scope.read(cx).active {
             return;
         }
         let route = self.route_id.clone();
         self.poll = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(POLL).await;
             let _ = this.update(cx, |this, cx| {
-                if !this.visible || this.route_id != route {
+                if !this.scope.read(cx).active {
                     return;
                 }
                 if this.busy {
                     return this.schedule(cx);
                 }
-                match route {
-                    Some(id) => this.request("lounge", json!({ "id": id }), true, cx),
-                    None => this.request("lounges", json!({}), true, cx),
+                if this.list_refresh.is_none() {
+                    this.request("lounges", json!({}), true, cx);
+                }
+                if this.visible
+                    && this.route_id == route
+                    && let Some(id) = route
+                {
+                    this.request("lounge", json!({ "id": id }), true, cx);
                 }
             });
         }));
     }
 
-    fn compose(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.composing = true;
+    pub(super) fn compose(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open = None;
+        self.route_id = None;
         self.error = None;
         if self.tab == Tab::Lounges {
-            window.focus(&self.name.focus_handle(cx), cx);
+            if self.loaded && self.reason.is_none() {
+                window.focus(&self.name.focus_handle(cx), cx);
+            }
         } else {
             self.chosen.clear();
             self.request("lounge_people", json!({}), false, cx);
@@ -702,15 +746,18 @@ impl LoungesPanel {
     }
 
     fn cancel(&mut self, cx: &mut Context<Self>) {
-        self.composing = false;
         self.chosen.clear();
+        self.navigation.update(cx, |navigation, cx| {
+            navigation.select(Tab::Home);
+            cx.notify();
+        });
         cx.notify();
     }
 
     fn create(&mut self, cx: &mut Context<Self>) {
         let name = self.name.read(cx).value().trim().to_owned();
         let topic = self.topic.read(cx).value().trim().to_owned();
-        if !self.busy && self.composing && !name.is_empty() {
+        if !self.busy && self.route_id.is_none() && !name.is_empty() {
             let args = json!({ "name": name, "topic": topic });
             self.request("create_lounge", args, false, cx);
         }
@@ -728,45 +775,17 @@ impl LoungesPanel {
         let Some(id) = self.open.as_ref().and_then(|h| h["id"].as_str()) else {
             return;
         };
-        if !self.busy && !content.is_empty() {
-            let args = json!({ "id": id, "content": content });
+        if !self.busy && self.pending.is_none() && !content.is_empty() {
+            let pending = tuist_app_core::compose::compose(&json!({"submission":{
+                "id":id, "content":content,
+            }}));
+            let args = pending["args"].clone();
+            self.pending = Some(pending);
+            self.reply
+                .update(cx, |input, cx| input.set_value(String::new(), cx));
+            self.scroll.scroll_to_bottom();
             self.request("send_lounge_message", args, false, cx);
         }
-    }
-
-    /// The organization these conversations belong to, with a choice when
-    /// the person has several.
-    fn organizations(&self, theme: Theme, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let scope = self.scope.read(cx);
-        let selected = scope.selected.clone();
-        let names = scope.organizations.clone();
-        let mut row = div().flex().flex_wrap().items_center().gap_2();
-        if names.len() > 1 {
-            row = row.child(div().text_color(theme.text_muted).child("Organization"));
-            for name in names {
-                let current = selected.as_deref() == Some(name.as_str());
-                let choice = name.clone();
-                row = row.child(
-                    Button::new(
-                        SharedString::from(format!("{}-organization-{name}", self.tab.id())),
-                        name,
-                        if current {
-                            Variant::Primary
-                        } else {
-                            Variant::Secondary
-                        },
-                    )
-                    .enabled(!self.busy && !current)
-                    .render(
-                        Some(&self.scroll),
-                        window,
-                        cx,
-                        move |this, _, cx| this.choose(choice.clone(), cx),
-                    ),
-                );
-            }
-        }
-        row
     }
 
     fn unavailable(&self, reason: &str) -> gpui::Text {
@@ -900,185 +919,98 @@ impl LoungesPanel {
             .child(div().flex().gap_2().child(start).child(cancel))
     }
 
-    fn inbox(&self, theme: Theme, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let available = self.reason.is_none() && self.loaded;
-        let (new_label, about) = if self.tab == Tab::Lounges {
-            (
-                "New lounge",
-                "Lounges are your organization's long-lived conversations. Every member reads and writes them.",
-            )
-        } else {
-            (
-                "New message",
-                "Direct conversations between you and up to seven people in your organization.",
-            )
-        };
-        let new = Button::new(
-            SharedString::from(format!("new-{}", self.tab.id())),
-            new_label,
-            Variant::Primary,
-        )
-        .enabled(!self.busy && available && !self.composing)
-        .render(Some(&self.scroll), window, cx, |this, window, cx| {
-            this.compose(window, cx)
-        });
-        let refresh = Button::new(
-            SharedString::from(format!("refresh-{}", self.tab.id())),
-            "Refresh",
-            Variant::Secondary,
-        )
-        .enabled(!self.busy)
-        .render(Some(&self.scroll), window, cx, |this, _, cx| {
-            if this.scope.read(cx).loaded {
-                this.request("lounges", json!({}), false, cx)
-            } else {
-                this.scope.update(cx, |scope, cx| scope.retry(cx));
-            }
-        });
-        let scope = self.scope.read(cx);
-        // A direct conversation shows whether anyone else in it is online.
-        let online: Vec<bool> = self
-            .list
-            .iter()
-            .map(|lounge| {
-                lounge["members"]
-                    .as_array()
-                    .is_some_and(|members| members.iter().any(|p| scope.online(p)))
-            })
-            .collect();
+    pub(super) fn sidebar(
+        &self,
+        scroll: &ScrollHandle,
+        theme: Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let selected = self.route(cx);
+        let navigation = self.navigation.read(cx);
+        let active = navigation.tab == self.tab && navigation.preview.is_none();
         let mut rows = Vec::new();
-        for (lounge, online) in self.list.iter().zip(online) {
+        for lounge in &self.list {
             let Some(id) = lounge["id"].as_str().map(str::to_owned) else {
                 continue;
             };
             let title = lounge["title"].as_str().unwrap_or_default().to_owned();
             let unread = lounge["unread"].as_u64().unwrap_or_default();
-            let online_id = format!("{}-{id}-online", self.tab.id());
-            let last = &lounge["last_message"];
-            let preview = match (last["author"]["handle"].as_str(), last["body"].as_str()) {
-                (Some(author), Some(body)) => {
-                    let body = body.lines().next().unwrap_or_default();
-                    if last["mine"] == true {
-                        format!("You: {body}")
-                    } else {
-                        format!("{author}: {body}")
-                    }
-                }
-                (None, Some(body)) => body.lines().next().unwrap_or_default().to_owned(),
-                _ => lounge["topic"].as_str().unwrap_or_default().to_owned(),
-            };
+            let current = active && selected.as_deref() == Some(id.as_str());
+            let selector = format!("sidebar-{}-{id}", self.tab.id());
+            let tab = self.tab.id();
             rows.push(
-                Button::new(
-                    SharedString::from(format!("{}-{id}", self.tab.id())),
-                    title,
-                    Variant::Ghost,
-                )
-                .enabled(!self.busy)
-                .render(Some(&self.scroll), window, cx, move |this, window, cx| {
-                    this.open_conversation(id.clone(), window, cx)
-                })
-                .when(unread > 0, |row| {
-                    row.font_weight(FontWeight::SEMIBOLD)
-                        .aria_description(format!("{unread} unread"))
-                })
-                .relative()
-                .w_full()
-                .min_h(px(52.))
-                .flex_col()
-                .items_start()
-                .justify_center()
-                .gap_0p5()
-                .when(self.tab == Tab::Dms, |row| row.pl_6())
-                .pr_12()
-                .border_b_1()
-                .border_color(theme.border)
-                .rounded_none()
-                .child(
-                    div()
-                        .w_full()
-                        .truncate()
-                        .text_xs()
-                        .font_weight(FontWeight::NORMAL)
-                        .text_color(theme.text_muted)
-                        .child(preview),
-                )
-                .when(online, |row| row.child(dot(online_id)))
-                .when(unread > 0, |row| {
-                    row.child(
-                        div()
-                            .absolute()
-                            .right_3()
-                            .top(px(18.))
-                            .px_1p5()
-                            .rounded_full()
-                            .bg(theme.accent)
-                            .text_color(theme.accent_foreground)
-                            .text_xs()
-                            .child(unread.to_string()),
-                    )
-                }),
+                Button::new(SharedString::from(selector.clone()), "", Variant::Ghost)
+                    .render(Some(scroll), window, cx, move |this, _, cx| {
+                        this.navigate(Destination::Conversation(tab, id.clone()), cx)
+                    })
+                    .debug_selector(move || selector.clone())
+                    .aria_label(if unread > 0 {
+                        format!("{title}, {unread} unread messages")
+                    } else {
+                        title.clone()
+                    })
+                    .text_size(crate::theme::SIDEBAR_FONT_SIZE)
+                    .text_color(theme.text)
+                    .when(current, |row| {
+                        row.bg(theme.accent.opacity(0.08))
+                            .font_weight(FontWeight::MEDIUM)
+                            .aria_description("Current conversation")
+                    })
+                    .when(unread > 0, |row| row.font_weight(FontWeight::SEMIBOLD))
+                    .h_7()
+                    .px_1p5()
+                    .gap_0()
+                    .cursor_default()
+                    .min_w_0()
+                    .child(div().min_w_0().flex_1().truncate().child(title)),
             );
         }
-        let empty = available && self.list.is_empty();
+        div().flex().flex_col().flex_none().children(rows)
+    }
+
+    fn creation(&self, theme: Theme, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let available = self.reason.is_none() && self.loaded;
         let scope = self.scope.read(cx);
         let scope_error = scope.error.clone();
-        let subject = scope.selected.clone();
         div()
             .flex()
             .flex_col()
-            .gap_4()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_4()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_color(theme.text_muted)
-                            .whitespace_normal()
-                            .child(gpui::text!(match subject {
-                                Some(organization) => format!("{about} In {organization}."),
-                                None => about.to_owned(),
-                            })),
-                    )
-                    .child(div().flex().flex_none().gap_2().child(refresh).child(new)),
-            )
-            .child(self.organizations(theme, window, cx))
-            .when_some(scope_error, |column, error| {
+            .gap_3()
+            .when_some(scope_error.clone(), |column, error| {
                 column.child(
                     div()
                         .text_color(theme.error)
                         .child(gpui::text!(error.to_string())),
                 )
             })
+            .when(self.error.is_some() || scope_error.is_some(), |column| {
+                column.child(
+                    Button::new(
+                        SharedString::from(format!("retry-{}", self.tab.id())),
+                        "Retry",
+                        Variant::Secondary,
+                    )
+                    .enabled(!self.busy)
+                    .render(Some(&self.scroll), window, cx, |this, _, cx| {
+                        if this.scope.read(cx).loaded {
+                            this.request("lounges", json!({}), false, cx);
+                        } else {
+                            this.scope.update(cx, |scope, cx| scope.retry(cx));
+                        }
+                    }),
+                )
+            })
             .when_some(self.reason.clone(), |column, reason| {
                 column.child(self.unavailable(&reason))
             })
-            .when(self.composing && available, |column| {
+            .when(available && self.route_id.is_none(), |column| {
                 column.child(if self.tab == Tab::Lounges {
                     self.lounge_form(theme, window, cx)
                 } else {
                     self.people_form(theme, window, cx)
                 })
             })
-            .when(empty && !self.composing, |column| {
-                column.child(
-                    div()
-                        .py_16()
-                        .flex()
-                        .justify_center()
-                        .text_color(theme.text_muted)
-                        .child(gpui::text!(if self.tab == Tab::Lounges {
-                            "No lounges yet. Start one for your team."
-                        } else {
-                            "No direct messages yet."
-                        })),
-                )
-            })
-            .child(div().flex().flex_col().children(rows))
     }
 
     fn conversation(&self, lounge: &Value, theme: Theme, cx: &Context<Self>) -> Div {
@@ -1111,20 +1043,15 @@ impl LoungesPanel {
                     author,
                     scope.online(&item["author"]),
                     time(item["inserted_at"].as_str().unwrap_or_default()),
-                    item["body"].as_str().unwrap_or_default().to_owned(),
+                    Markdown::new(item["body"].as_str().unwrap_or_default().to_owned(), theme)
+                        .scroll(&self.scroll),
                     theme,
                 )
             }))
     }
 
-    /// A bar above an open conversation: back to the list, its title and topic.
-    fn conversation_header(
-        &self,
-        lounge: &Value,
-        theme: Theme,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Div {
+    /// The selected conversation's title and topic; navigation stays in the sidebar.
+    fn conversation_header(&self, lounge: &Value, theme: Theme, cx: &Context<Self>) -> Div {
         let title = lounge["title"].as_str().unwrap_or_default().to_owned();
         let topic = lounge["topic"].as_str().unwrap_or_default().to_owned();
         // A direct conversation is titled by its other members, each with
@@ -1139,14 +1066,6 @@ impl LoungesPanel {
                 Some((id, handle.to_owned(), scope.online(p)))
             })
             .collect();
-        let back = Button::new(
-            SharedString::from(format!("close-{}", self.tab.id())),
-            format!("← {}", self.noun()),
-            Variant::Ghost,
-        )
-        .render(None, window, cx, |this, _, cx| {
-            this.navigate(Destination::List(this.tab.id()), cx)
-        });
         div()
             .flex_none()
             .flex()
@@ -1156,7 +1075,6 @@ impl LoungesPanel {
             .px_3()
             .border_b_1()
             .border_color(theme.border)
-            .child(back.text_color(theme.accent))
             .when(members.is_empty(), |bar| {
                 bar.child(
                     div()
@@ -1209,15 +1127,19 @@ impl Render for LoungesPanel {
                     "Send",
                     Variant::Primary,
                 )
-                .enabled(!self.busy)
+                .enabled(
+                    !self.busy
+                        && self.pending.is_none()
+                        && !self.reply.read(cx).value().trim().is_empty(),
+                )
                 .render(None, window, cx, |this, _, cx| this.send(cx));
                 (
                     self.conversation(lounge, theme, cx),
-                    Some(self.conversation_header(lounge, theme, window, cx)),
-                    Some(composer(&self.reply, send, theme)),
+                    Some(self.conversation_header(lounge, theme, cx)),
+                    Some(composer(&self.reply, None, send, theme, window, cx)),
                 )
             }
-            None => (self.inbox(theme, window, cx), None, None),
+            None => (self.creation(theme, window, cx), None, None),
         };
         div()
             .id(self.tab.id())
@@ -1240,8 +1162,8 @@ impl Render for LoungesPanel {
                             .w_full()
                             .max_w(px(760.))
                             .mx_auto()
-                            .px_6()
-                            .py_6()
+                            .px_4()
+                            .py_3()
                             .when_some(self.error.clone(), |column, error| {
                                 column.child(
                                     div()
@@ -1250,16 +1172,333 @@ impl Render for LoungesPanel {
                                         .child(gpui::text!(error.to_string())),
                                 )
                             })
+                            .child(body)
+                            .when_some(self.pending.clone(), |column, pending| {
+                                column
+                                    .child(chat_message(
+                                        "outgoing-message",
+                                        self.scope
+                                            .read(cx)
+                                            .handle
+                                            .clone()
+                                            .unwrap_or_else(|| "You".into()),
+                                        false,
+                                        if self.error.is_some() {
+                                            "Not sent"
+                                        } else {
+                                            "Sending…"
+                                        }
+                                        .into(),
+                                        Markdown::new(
+                                            pending["message"]["body"]
+                                                .as_str()
+                                                .unwrap_or_default()
+                                                .to_owned(),
+                                            theme,
+                                        )
+                                        .scroll(&self.scroll),
+                                        theme,
+                                    ))
+                                    .when(self.error.is_some(), |column| {
+                                        column.child(
+                                            div().pl(px(44.)).child(
+                                                Button::new(
+                                                    "retry-lounge-message",
+                                                    "Retry sending message",
+                                                    Variant::Secondary,
+                                                )
+                                                .enabled(!self.busy)
+                                                .render(
+                                                    Some(&self.scroll),
+                                                    window,
+                                                    cx,
+                                                    |this, _, cx| {
+                                                        if let Some(pending) = &this.pending {
+                                                            this.request(
+                                                                "send_lounge_message",
+                                                                pending["args"].clone(),
+                                                                false,
+                                                                cx,
+                                                            );
+                                                        }
+                                                    },
+                                                ),
+                                            ),
+                                        )
+                                    })
+                            })
                             .when(loading, |column| {
                                 column.child(
                                     div()
                                         .text_color(theme.text_muted)
                                         .child(gpui::text!("Loading…")),
                                 )
-                            })
-                            .child(body),
+                            }),
                     ),
             )
             .children(composer)
+    }
+}
+
+#[cfg(all(test, debug_assertions))]
+mod tests {
+    use super::*;
+    use gpui::{TestAppContext, VisualTestContext, size};
+    use tuist_credentials::Directories;
+    use tuist_session::{Account, Accounts};
+
+    fn draw(cx: &mut VisualTestContext) {
+        cx.run_until_parked();
+        for _ in 0..2 {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        }
+    }
+
+    #[gpui::test]
+    fn workspace_switch_applies_globally_and_clears_old_conversations(cx: &mut TestAppContext) {
+        let directory = tempfile::tempdir().unwrap();
+        let accounts = Accounts::new(Directories {
+            config: directory.path().join("config"),
+            state: directory.path().join("state"),
+            data: directory.path().join("data"),
+        });
+        let session = Arc::new(
+            accounts
+                .current_session(url::Url::parse("https://example.test").unwrap())
+                .unwrap(),
+        );
+        let navigation = cx.new(|_| Navigation::default());
+        let (workspace, cx) = cx.add_window_view(|window, cx| {
+            super::super::Workspace::new(
+                Account {
+                    id: "person".into(),
+                    handle: Some("person".into()),
+                    email: None,
+                },
+                "https://example.test".into(),
+                session,
+                navigation.clone(),
+                window,
+                cx,
+            )
+        });
+        workspace.update(cx, |workspace, cx| {
+            workspace.scope.update(cx, |scope, cx| {
+                scope.loaded = true;
+                scope.organizations = vec!["first-team".into(), "second-team".into()];
+                scope.selected = Some("first-team".into());
+                cx.notify();
+            });
+        });
+        navigation.update(cx, |navigation, cx| {
+            for (tab, id) in [
+                ("threads", "old-thread"),
+                ("lounges", "old-lounge"),
+                ("dms", "old-dm"),
+            ] {
+                navigation.navigate(Route::Luft(Destination::Conversation(tab, id.into())));
+            }
+            cx.notify();
+        });
+        cx.simulate_resize(size(px(640.), px(400.)));
+        draw(cx);
+        workspace.update(cx, |workspace, cx| {
+            for (panel, key, id) in [
+                (&workspace.lounges, "lounges", "old-lounge"),
+                (&workspace.dms, "directs", "old-dm"),
+            ] {
+                panel.update(cx, |panel, cx| {
+                    panel.finish(
+                        "lounges",
+                        Ok(json!({"available": true,
+                            key: [{"id": id, "title": "Team conversation", "unread": 2}]
+                        })),
+                        true,
+                        0,
+                        cx,
+                    );
+                    cx.notify();
+                });
+            }
+        });
+        navigation.update(cx, |navigation, cx| {
+            navigation.select(Tab::Home);
+            cx.notify();
+        });
+        draw(cx);
+        for (tab, selector, id) in [
+            (Tab::Lounges, "sidebar-lounges-old-lounge", "old-lounge"),
+            (Tab::Dms, "sidebar-dms-old-dm", "old-dm"),
+        ] {
+            let row = cx.debug_bounds(selector).unwrap();
+            cx.simulate_click(row.center(), gpui::Modifiers::none());
+            draw(cx);
+            navigation.read_with(cx, |navigation, _| {
+                assert_eq!(navigation.tab, tab);
+                assert_eq!(
+                    if tab == Tab::Lounges {
+                        navigation.luft.lounge_id.as_deref()
+                    } else {
+                        navigation.luft.dm_id.as_deref()
+                    },
+                    Some(id)
+                );
+            });
+        }
+        let switcher = cx.debug_bounds("workspace-switcher").unwrap();
+        let header = cx.debug_bounds("workspace-switcher-header").unwrap();
+        assert_eq!(header.left(), px(0.));
+        let sidebar = cx.debug_bounds("primary-navigation").unwrap();
+        assert_eq!(header.right(), sidebar.right() - px(1.));
+        assert!(switcher.left() > header.left() && switcher.right() < header.right());
+        let home = cx.debug_bounds("navigation-Home").unwrap();
+        assert!(home.top() >= header.bottom());
+        cx.simulate_click(switcher.center(), gpui::Modifiers::none());
+        draw(cx);
+        assert_eq!(cx.debug_bounds("navigation-Home").unwrap(), home);
+        let menu = cx.debug_bounds("workspace-menu").unwrap();
+        assert!(menu.top() >= switcher.bottom());
+        assert!(menu.left() >= px(0.) && menu.right() <= px(640.));
+        let choice = cx.debug_bounds("sidebar-organization-second-team").unwrap();
+        assert!(choice.right() <= menu.right() && choice.bottom() <= px(400.));
+        cx.simulate_keystrokes("end up enter");
+        cx.simulate_event(gpui::KeyUpEvent {
+            keystroke: gpui::Keystroke::parse("enter").unwrap(),
+        });
+        draw(cx);
+        assert!(cx.debug_bounds("workspace-menu").is_none());
+        assert!(cx.debug_bounds("sidebar-lounges-old-lounge").is_none());
+        assert!(cx.debug_bounds("sidebar-dms-old-dm").is_none());
+        navigation.read_with(cx, |navigation, _| {
+            assert_eq!(navigation.tab, Tab::Dms);
+            assert!(navigation.luft.thread_id.is_none());
+            assert!(navigation.luft.lounge_id.is_none());
+            assert!(navigation.luft.dm_id.is_none());
+        });
+        workspace.read_with(cx, |workspace, cx| {
+            assert_eq!(
+                workspace.scope.read(cx).organization().as_deref(),
+                Some("second-team")
+            );
+            assert_eq!(
+                workspace.threads.read(cx).account_handle().as_deref(),
+                Some("second-team")
+            );
+            for panel in [&workspace.lounges, &workspace.dms] {
+                assert_eq!(panel.read(cx).account.as_deref(), Some("second-team"));
+                assert!(panel.read(cx).open.is_none());
+            }
+        });
+        // Returning to the personal workspace also applies to Threads, and
+        // the switcher is available outside the two organization inboxes.
+        navigation.update(cx, |navigation, cx| {
+            navigation.select(Tab::Home);
+            cx.notify();
+        });
+        draw(cx);
+        let switcher = cx.debug_bounds("workspace-switcher").unwrap();
+        cx.simulate_click(switcher.center(), gpui::Modifiers::none());
+        draw(cx);
+        let personal = cx.debug_bounds("sidebar-organization-personal").unwrap();
+        cx.simulate_click(personal.center(), gpui::Modifiers::none());
+        draw(cx);
+        workspace.read_with(cx, |workspace, cx| {
+            assert_eq!(workspace.scope.read(cx).organization(), None);
+            assert_eq!(
+                workspace.threads.read(cx).account_handle().as_deref(),
+                Some("person")
+            );
+            assert_eq!(workspace.navigation.read(cx).tab, Tab::Home);
+        });
+        // A long membership list stays inside a compact window and scrolls
+        // keyboard selection into view, without moving navigation.
+        workspace.update(cx, |workspace, cx| {
+            workspace.scope.update(cx, |scope, cx| {
+                scope.organizations.extend((0..20).map(|index| {
+                    format!("platform-infrastructure-and-developer-experience-{index}")
+                }));
+                cx.notify();
+            });
+        });
+        draw(cx);
+        let home = cx.debug_bounds("navigation-Home").unwrap();
+        cx.simulate_click(switcher.center(), gpui::Modifiers::none());
+        draw(cx);
+        cx.simulate_keystrokes("end up");
+        draw(cx);
+        let last = cx
+            .debug_bounds(
+                "sidebar-organization-platform-infrastructure-and-developer-experience-19",
+            )
+            .unwrap();
+        let menu = cx.debug_bounds("workspace-menu").unwrap();
+        assert!(last.top() >= menu.top() && last.bottom() <= menu.bottom());
+        assert!(menu.bottom() <= px(400.));
+        assert_eq!(cx.debug_bounds("navigation-Home").unwrap(), home);
+        cx.simulate_keystrokes("escape");
+        draw(cx);
+        assert!(cx.debug_bounds("workspace-menu").is_none());
+        let trigger_focus =
+            workspace.read_with(cx, |workspace, _| workspace.switcher_focus.clone());
+        cx.update(|window, _| assert!(trigger_focus.is_focused(window)));
+        cx.simulate_keystrokes("down");
+        draw(cx);
+        cx.simulate_click(gpui::point(px(500.), px(100.)), gpui::Modifiers::none());
+        draw(cx);
+        assert!(cx.debug_bounds("workspace-menu").is_none());
+        cx.simulate_click(switcher.center(), gpui::Modifiers::none());
+        draw(cx);
+        cx.simulate_click(switcher.center(), gpui::Modifiers::none());
+        draw(cx);
+        assert!(cx.debug_bounds("workspace-menu").is_none());
+        cx.simulate_keystrokes("down");
+        draw(cx);
+        cx.simulate_keystrokes("tab");
+        draw(cx);
+        assert!(cx.debug_bounds("workspace-menu").is_none());
+        let home_focus = workspace.read_with(cx, |workspace, _| {
+            workspace.destination_focus[Tab::Home as usize].clone()
+        });
+        cx.update(|window, _| assert!(home_focus.is_focused(window)));
+        // Organization settings are a browsing context, not a workspace switch.
+        let (_, settings_cx) = cx.add_window_view(|window, cx| {
+            super::super::settings::SettingsWindow::new(workspace.clone(), window, cx)
+        });
+        settings_cx.simulate_resize(size(px(640.), px(400.)));
+        draw(settings_cx);
+        settings_cx.simulate_keystrokes("right"); // App -> Account
+        draw(settings_cx);
+        assert!(settings_cx.debug_bounds("settings-section-2").is_some());
+        settings_cx.simulate_keystrokes("right"); // Account -> Organizations
+        draw(settings_cx);
+        let selected_tab = workspace.read_with(settings_cx, |workspace, _| {
+            workspace.settings_tab_focus[2].clone()
+        });
+        // A failed background prompt load must not steal focus from the tab.
+        settings_cx.update(|window, _| assert!(selected_tab.is_focused(window)));
+        // Tab leaves the tab list; Shift-Tab returns to the selected tab,
+        // not whichever tab happened to be selected on the first render.
+        settings_cx.update(|window, cx| window.focus_next(cx));
+        draw(settings_cx);
+        settings_cx.update(|window, cx| window.focus_prev(cx));
+        draw(settings_cx);
+        settings_cx.update(|window, _| assert!(selected_tab.is_focused(window)));
+        let choice = settings_cx
+            .debug_bounds("settings-org-second-team")
+            .unwrap();
+        settings_cx.simulate_click(choice.center(), gpui::Modifiers::none());
+        draw(settings_cx);
+        workspace.read_with(settings_cx, |workspace, cx| {
+            assert_eq!(
+                workspace.settings_organization.as_deref(),
+                Some("second-team")
+            );
+            assert_eq!(workspace.scope.read(cx).organization(), None);
+            assert_eq!(
+                workspace.threads.read(cx).account_handle().as_deref(),
+                Some("person")
+            );
+            assert_eq!(workspace.navigation.read(cx).tab, Tab::Home);
+        });
     }
 }

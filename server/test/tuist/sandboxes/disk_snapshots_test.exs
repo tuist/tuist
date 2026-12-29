@@ -195,6 +195,8 @@ defmodule Tuist.Sandboxes.DiskSnapshotsTest do
           template_tag: "sha-new"
         )
 
+      expect(Nodes, :call, fn "node-a", "status", _args, _opts -> {:ok, %{"state" => "paused"}} end)
+
       expect(Nodes, :call, fn "node-a", "save_disks", %{sandbox_id: id}, _opts when id == sandbox.id ->
         {:ok, %{"duration_ms" => 3}}
       end)
@@ -263,6 +265,58 @@ defmodule Tuist.Sandboxes.DiskSnapshotsTest do
 
     assert Enum.sort(Enum.map(all_enqueued(worker: DeleteArchiveCopyWorker), & &1.args["id"])) ==
              Enum.sort([old.id, in_rack.id])
+  end
+
+  test "delete_expired/0 keeps a user snapshot until its expiry, however long it went unused" do
+    soon = DateTime.add(DateTime.utc_now(), 3600)
+    unused = backdate(disk_snapshot_fixture(node_name: "node-a", expires_at: soon), :last_used_at, 10 * 24 * 3600)
+    expired = disk_snapshot_fixture(node_name: "node-a", expires_at: DateTime.add(DateTime.utc_now(), -60))
+
+    expect(Nodes, :call, fn "node-a", "delete_disks", %{snapshot_id: id}, _opts when id == expired.id -> {:ok, %{}} end)
+
+    DiskSnapshots.delete_expired()
+
+    assert Repo.reload(unused)
+    refute Repo.reload(expired)
+  end
+
+  describe "recover_stalled_builds/1" do
+    defp executing_build_job(build, opts) do
+      attempted_at = DateTime.add(DateTime.utc_now(), -Keyword.fetch!(opts, :started_ago), :second)
+
+      Repo.insert!(%Oban.Job{
+        worker: "Tuist.Sandboxes.Workers.BuildRepositorySnapshotWorker",
+        queue: "default",
+        args: %{"disk_snapshot_id" => build.id},
+        state: "executing",
+        attempt: Keyword.get(opts, :attempt, 1),
+        max_attempts: 3,
+        attempted_at: attempted_at
+      })
+    end
+
+    test "requeues a step that stopped beating and leaves a beating one alone" do
+      stalled = backdate(disk_snapshot_fixture(state: :building), :updated_at, 10 * 60)
+      stalled_job = executing_build_job(stalled, started_ago: 10 * 60)
+      beating = disk_snapshot_fixture(state: :building)
+      beating_job = executing_build_job(beating, started_ago: 10 * 60)
+
+      assert DiskSnapshots.recover_stalled_builds() == 1
+
+      assert %{state: "available"} = Repo.reload!(stalled_job)
+      assert %{state: :building} = Repo.reload!(stalled)
+      assert %{state: "executing"} = Repo.reload!(beating_job)
+    end
+
+    test "fails the build when its last attempt stalled" do
+      build = backdate(disk_snapshot_fixture(state: :building), :updated_at, 10 * 60)
+      job = executing_build_job(build, started_ago: 10 * 60, attempt: 3)
+
+      assert DiskSnapshots.recover_stalled_builds() == 1
+
+      assert %{state: "discarded"} = Repo.reload!(job)
+      assert %{state: :failed} = Repo.reload!(build)
+    end
   end
 
   describe "delete/1" do
@@ -358,6 +412,24 @@ defmodule Tuist.Sandboxes.DiskSnapshotsTest do
       stub(Environment, :sandbox_archive_disk_high_water_percent, fn -> 85 end)
       stub(Storage, :generate_download_url, fn "snapshot-key", _actor, _opts -> "https://s3/snapshot" end)
       :ok
+    end
+
+    test "copies an archive with lazy disks only to nodes that restore them" do
+      snapshot =
+        popular_snapshot(archive_tail: %{"tail_offset" => 700, "tail_sha256" => "tail", "lazy_disks" => true})
+
+      stub(Nodes, :connected_nodes, fn ->
+        [copy_node("node-a"), copy_node("node-b"), Map.put(copy_node("node-c"), :lazy_disk_snapshots, true)]
+      end)
+
+      expect(Nodes, :call, fn "node-c", "copy_disks", args, _opts ->
+        assert %{tail_offset: 700, lazy_disks: true} = args.from_archive
+        {:ok, %{"duration_ms" => 1_000}}
+      end)
+
+      DiskSnapshots.copy(snapshot)
+
+      assert copied_nodes(snapshot) == ["node-c"]
     end
 
     test "copies a popular snapshot to a node that stays under the high-water mark with it" do

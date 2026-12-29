@@ -15,6 +15,7 @@ defmodule TuistWeb.CoverageDetailLive do
   use TuistWeb, :live_view
   use Noora
 
+  import TuistWeb.Components.CacheBreakdown
   import TuistWeb.Coverage.Components
   import TuistWeb.Helpers.TestLabels
 
@@ -315,17 +316,26 @@ defmodule TuistWeb.CoverageDetailLive do
       "targets" -> assign_targets(socket, query)
       "files" -> assign_files(socket, query)
       "runs" -> assign_runs(socket, query)
+      "gaps" -> assign(socket, :gap_groups, Commits.gap_groups(socket.assigns.summary))
     end
   end
 
-  defp tab(%{subject: subject} = assigns, value), do: if(value in tabs(subject), do: value, else: default_tab(assigns))
+  defp tab(%{subject: subject, summary: summary} = assigns, value),
+    do: if(value in tabs(subject, summary), do: value, else: default_tab(assigns))
 
   defp default_tab(%{subject: %{kind: :pull_request}, summary: summary}),
     do: if(Commits.status(summary) == :in_progress, do: "commits", else: "overview")
 
   defp default_tab(_assigns), do: "overview"
 
-  defp assign_overview(socket), do: assign_analytics(socket)
+  defp assign_overview(socket), do: socket |> assign_analytics() |> assign_tests()
+
+  # A commit shows how its figure accounts for its tests: measured, carried
+  # forward, or not determined (`Commits.test_breakdown/2`).
+  defp assign_tests(%{assigns: %{selected_project: project, subject: %{kind: :commit}, summary: summary}} = socket),
+    do: assign(socket, :tests, Commits.test_breakdown(project.id, summary))
+
+  defp assign_tests(socket), do: socket
 
   # A branch or a pull request leads with its coverage over the period, as
   # the Code Coverage page does for the default branch.
@@ -434,6 +444,7 @@ defmodule TuistWeb.CoverageDetailLive do
         id: "target_name",
         field: :name,
         display_name: target_name_label(project),
+        placeholder: target_name_placeholder(project),
         type: :text,
         operator: :=~,
         value: ""
@@ -445,6 +456,11 @@ defmodule TuistWeb.CoverageDetailLive do
   defp target_name_label(%{build_system: :cargo}), do: dgettext("dashboard_tests", "Package name")
   defp target_name_label(%{build_system: :gradle}), do: dgettext("dashboard_tests", "Module name")
   defp target_name_label(_project), do: dgettext("dashboard_tests", "Target name")
+
+  defp target_name_placeholder(%{build_system: :mix}), do: dgettext("dashboard_tests", "Enter application name")
+  defp target_name_placeholder(%{build_system: :cargo}), do: dgettext("dashboard_tests", "Enter package name")
+  defp target_name_placeholder(%{build_system: :gradle}), do: dgettext("dashboard_tests", "Enter module name")
+  defp target_name_placeholder(_project), do: dgettext("dashboard_tests", "Enter target name")
 
   defp target_matches?(target, %Filter.Filter{field: :name, operator: operator, value: value}),
     do: name_matches?(target.name, operator, value || "")
@@ -513,12 +529,12 @@ defmodule TuistWeb.CoverageDetailLive do
 
   # The runs behind the subject, newest first and read a page at a time from
   # a cursor, so a long period costs a page: a commit's, or those that named
-  # the branch in the period. Runs from a dirty checkout are listed, marked
-  # as discarded, so a scheme missing from a figure has its run to show.
+  # the branch in the period. A run whose checkout had uncommitted changes
+  # is labelled so.
   defp assign_runs(%{assigns: %{selected_project: project, subject: subject}} = socket, query) do
     search = String.trim(query["runs-search"] || "")
     period = if subject.kind == :commit, do: [], else: period_opts(socket)
-    schemes = Commits.run_schemes(project.id, run_scope(subject), period ++ [dirty: true])
+    schemes = Commits.run_schemes(project.id, run_scope(subject), period)
     available_filters = run_filters(project, schemes)
     filters = Filter.Operations.decode_filters_from_query(query, available_filters)
 
@@ -528,7 +544,7 @@ defmodule TuistWeb.CoverageDetailLive do
         run_scope(subject),
         period ++
           run_filter_opts(filters) ++
-          [search: search, after: query["after"], before: query["before"], page_size: @page_size, dirty: true]
+          [search: search, after: query["after"], before: query["before"], page_size: @page_size]
       )
 
     socket
@@ -550,6 +566,7 @@ defmodule TuistWeb.CoverageDetailLive do
         id: "run_kind",
         field: :kind,
         display_name: dgettext("dashboard_tests", "Run"),
+        searchable: false,
         type: :option,
         options: ~w(full partial),
         options_display_names: %{
@@ -618,13 +635,25 @@ defmodule TuistWeb.CoverageDetailLive do
 
   def series_label(%{name: name}), do: name
 
-  @doc "The tabs the subject has: a commit is not a series, so it has no commits of its own."
-  def tabs(%{kind: :commit}), do: ~w(overview targets files runs)
-  def tabs(_subject), do: @tabs
+  @doc """
+  The tabs the subject has: a commit is not a series, so it has no commits of
+  its own, and only a commit whose figure is a lower bound has gaps to explain.
+  """
+  def tabs(%{kind: :commit}, summary) do
+    if Commits.status(summary) == :incomplete,
+      do: ~w(overview targets files runs gaps),
+      else: ~w(overview targets files runs)
+  end
+
+  def tabs(_subject, _summary), do: @tabs
 
   def tab_label(_project, "overview"), do: dgettext("dashboard_tests", "Overview")
   def tab_label(_project, "commits"), do: dgettext("dashboard_tests", "Commits")
   def tab_label(project, "targets"), do: coverage_targets_label(project)
   def tab_label(_project, "files"), do: dgettext("dashboard_tests", "Files")
   def tab_label(_project, "runs"), do: dgettext("dashboard_tests", "Test Runs")
+  def tab_label(_project, "gaps"), do: dgettext("dashboard_tests", "Gaps")
+
+  @doc "Where the Gaps tab of the page shown lives, keeping its `from`."
+  def gaps_href(%{page_path: path, uri: uri}), do: path <> "?" <> (uri.query |> Query.put("tab", "gaps") |> drop_paging())
 end

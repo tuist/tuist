@@ -1,0 +1,236 @@
+<%!-- Campaign page for Gradle teams leaving the Build Cache Node or Develocity
+(/switch/develocity, styles in css/routes/switch.css). Shares the cache page's
+frame. English-only. Keep the offers in step with
+priv/marketing/agents/switch/develocity.md, and remove the setup-session offer
+from both when it closes on January 31. --%>
+<% booking_url = "https://cal.tuist.dev/team/tuist/tuist?overlayCalendar=true" %>
+<TuistWeb.Marketing.Layouts.marketing {assigns}>
+  <main id="marketing-switch" lang="en" dir="ltr">
+    <header data-part="header">
+      <div data-part="illustration" aria-hidden="true">
+        <.illustration name="switch-tracks" />
+      </div>
+      <h1 data-part="title">
+        <span data-part="line">Move your Gradle</span>
+        <span data-part="line">cache to Tuist.</span>
+      </h1>
+      <p data-part="subtitle">
+        Support for Develocity's free Build Cache Node <a href="https://develocity.ai/releases/2026.4">ends on December&nbsp;31,&nbsp;2026</a>. Tuist hosts the cache your developers and CI share, and it's free to start.
+      </p>
+      <div data-part="diff" aria-hidden="true">
+        <span data-line="removed">- remote&lt;HttpBuildCache&gt; &lbrace; … &rbrace;</span>
+        <span data-line="added">+ plugins &lbrace; id("dev.tuist") &rbrace;</span>
+      </div>
+      <nav data-part="actions">
+        <.button href={~p"/users/register"} label="Start free" />
+        <.button
+          href={booking_url}
+          target="_blank"
+          rel="noopener noreferrer"
+          variant="secondary"
+          label="Get help moving"
+        />
+      </nav>
+    </header>
+
+    <TuistWeb.Marketing.MarketingComponents.logo_strip
+      id="switch-toolchains-title"
+      title="One platform for all your builds"
+      items={TuistWeb.Marketing.MarketingComponents.build_system_logos()}
+    />
+
+    <section data-part="features" aria-labelledby="switch-why-title">
+      <div data-part="text">
+        <span data-part="eyebrow">Why Tuist</span>
+        <h2 data-part="title" id="switch-why-title">More than a replacement cache</h2>
+        <p data-part="description">
+          A hosted cache for your whole team, with insights built in.
+        </p>
+      </div>
+      <div data-part="grid">
+        <div data-part="cell">
+          <.cache_globe csp_nonce={TuistWeb.CSP.get_csp_nonce()} />
+          <div data-part="text">
+            <h3 data-part="title">No server to look after</h3>
+            <p data-part="description">
+              We run the cache for you, in the Americas, Europe and Asia Pacific.
+            </p>
+          </div>
+        </div>
+        <div data-part="cell">
+          <figure data-part="illustration" data-illustration="rates">
+            <dl>
+              <div :for={rate <- switch_develocity_rates()}>
+                <dt>{rate.name}</dt>
+                <dd>{rate.included} free a month</dd>
+                <dd>then {rate.price}</dd>
+              </div>
+            </dl>
+          </figure>
+          <div data-part="text">
+            <h3 data-part="title">Pay for what you use</h3>
+            <p data-part="description">
+              Start free, then pay for cache downloads and requests. Adding developers costs nothing by itself. <a href={
+                ~p"/pricing"
+              }>See pricing</a>.
+            </p>
+          </div>
+        </div>
+        <div data-part="cell">
+          <.cache_observability build_system="gradle" />
+          <div data-part="text">
+            <h3 data-part="title">Insights come with the cache</h3>
+            <p data-part="description">
+              One plugin gives you the cache, build insights and flaky test detection.
+            </p>
+          </div>
+        </div>
+        <div data-part="cell">
+          <.cache_build_decks front="gradle" />
+          <div data-part="text">
+            <h3 data-part="title">Android and iOS together</h3>
+            <p data-part="description">
+              Tuist caches Gradle and Xcode builds, so both teams can share one tool.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section data-part="features" aria-labelledby="switch-offers-title">
+      <div data-part="text">
+        <h2 data-part="title" id="switch-offers-title">We'll help you switch</h2>
+      </div>
+      <div data-part="grid">
+        <div data-part="cell">
+          <div data-part="offer">
+            <h3 data-part="title">Paying for Develocity?</h3>
+            <p data-part="value">
+              Free <span data-part="extra">until your contract ends</span>
+            </p>
+            <ul data-part="traits">
+              <li>
+                <.check />
+                <span>For up to 6 months</span>
+              </li>
+              <li>
+                <.check />
+                <span>We agree on the price after that before you start</span>
+              </li>
+            </ul>
+            <.button
+              href={booking_url}
+              target="_blank"
+              rel="noopener noreferrer"
+              variant="secondary"
+              label="Talk about your contract"
+            />
+          </div>
+        </div>
+        <div data-part="cell">
+          <div data-part="offer">
+            <h3 data-part="title">On the Build Cache Node?</h3>
+            <p data-part="value">
+              3 months <span data-part="extra">of Pro usage credit</span>
+            </p>
+            <ul data-part="traits">
+              <li>
+                <.check />
+                <span>A setup session with our engineers</span>
+              </li>
+              <li>
+                <.check />
+                <span>For the first 10 teams
+                to connect a project by January 31</span>
+              </li>
+            </ul>
+            <.button
+              href={booking_url}
+              target="_blank"
+              rel="noopener noreferrer"
+              variant="secondary"
+              label="Book a setup session"
+            />
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section data-part="faq" aria-labelledby="switch-faq-title">
+      <div data-part="text">
+        <span data-part="eyebrow">FAQs</span>
+        <h2 data-part="title" id="switch-faq-title">Before you switch</h2>
+      </div>
+      <div data-part="questions">
+        <details :for={{question, answer} <- switch_develocity_faqs()} data-part="question">
+          <summary data-part="summary">
+            <span data-part="label">{question}</span>
+            <span
+              data-part="chevron"
+              class="noora-ghost-button"
+              data-size="medium"
+              data-icon-only
+              aria-hidden="true"
+            ><.chevron_down /></span>
+          </summary>
+          <div data-part="answer">
+            <p>{raw(answer)}</p>
+          </div>
+        </details>
+      </div>
+    </section>
+
+    <div data-part="features-divider" aria-hidden="true">
+      <canvas
+        data-part="dither"
+        id="switch-cta-divider-top-dither"
+        phx-hook="DitherTexture"
+        data-pitch="2"
+        data-dot="2"
+        data-top="0"
+        data-bottom="0.95"
+        data-wave="0.335"
+        data-wave-scale="2.5"
+        data-levels="0"
+        data-speed="1"
+        data-phase="22.1"
+        data-dither="on"
+        data-opacity="0.3"
+      ></canvas>
+    </div>
+
+    <section data-part="cta" aria-labelledby="cta-title">
+      <span data-part="eyebrow">Ready when you are</span>
+      <h2 id="cta-title">Try it on one project</h2>
+      <div data-part="actions" role="group" aria-labelledby="cta-title">
+        <.button href={~p"/users/register"} label="Start free" />
+        <.button
+          href={booking_url}
+          target="_blank"
+          rel="noopener noreferrer"
+          variant="secondary"
+          label="Talk to us"
+        />
+      </div>
+    </section>
+
+    <div data-part="features-divider" aria-hidden="true">
+      <canvas
+        data-part="dither"
+        id="switch-cta-divider-bottom-dither"
+        phx-hook="DitherTexture"
+        data-pitch="2"
+        data-dot="2"
+        data-top="0"
+        data-bottom="0.95"
+        data-wave="0.335"
+        data-wave-scale="2.5"
+        data-levels="0"
+        data-speed="1"
+        data-phase="29.6"
+        data-dither="on"
+        data-opacity="0.3"
+      ></canvas>
+    </div>
+  </main>
+</TuistWeb.Marketing.Layouts.marketing>

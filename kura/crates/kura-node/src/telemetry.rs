@@ -231,6 +231,7 @@ fn init_sentry(config: &Config) -> Option<ClientInitGuard> {
         .sentry_pulse_dsn
         .as_deref()
         .and_then(|dsn| dsn.parse::<sentry::types::Dsn>().ok());
+    let pulse_ca = config.sentry_pulse_ca_pem.clone();
 
     Some(sentry::init(ClientOptions {
         dsn: Some(
@@ -241,19 +242,22 @@ fn init_sentry(config: &Config) -> Option<ClientInitGuard> {
         release: Some(format!("kura@{VERSION}").into()),
         server_name: Some(config.otel_service_name.clone().into()),
         transport: Some(Arc::new(move |options: &ClientOptions| {
-            sentry_transport(options, pulse_dsn.as_ref())
+            sentry_transport(options, pulse_dsn.as_ref(), pulse_ca.as_deref())
         })),
         ..Default::default()
     }))
 }
 
 /// The transport to the configured DSN, and with a Pulse DSN, a fan-out that
-/// also sends every envelope to Pulse.
+/// also sends every envelope to Pulse. With `pulse_ca`, Pulse's certificate is
+/// verified against that CA only; a CA that cannot be used drops the copy
+/// rather than sending it with other trust.
 fn sentry_transport(
     options: &ClientOptions,
     pulse_dsn: Option<&sentry::types::Dsn>,
+    pulse_ca: Option<&str>,
 ) -> Arc<dyn sentry::Transport> {
-    let client = sentry_http_client_builder(options)
+    let client = sentry_http_client_builder(options, None)
         .expect("failed to configure Sentry TLS trust")
         .build()
         .expect("failed to build Sentry HTTP client");
@@ -268,10 +272,21 @@ fn sentry_transport(
         dsn: Some(pulse_dsn.clone()),
         ..options.clone()
     };
+    let builder = match sentry_http_client_builder(&pulse_options, pulse_ca) {
+        Ok(builder) => builder,
+        Err(error) if pulse_ca.is_some() => {
+            warn!(
+                event.name = "kura.telemetry.sentry_pulse_ca_invalid",
+                error = %error,
+                "KURA_SENTRY_PULSE_CA_CERT_PEM cannot be used; errors are not copied to Pulse"
+            );
+            return primary;
+        }
+        Err(error) => panic!("failed to configure Sentry TLS trust: {error}"),
+    };
     // Bounded, unlike the primary's client, so a stalled Pulse frees the copy
     // queue's thread instead of holding it.
-    let client = sentry_http_client_builder(&pulse_options)
-        .expect("failed to configure Sentry TLS trust")
+    let client = builder
         .connect_timeout(Duration::from_secs(2))
         .timeout(Duration::from_secs(5))
         .build()
@@ -335,13 +350,32 @@ impl Drop for FanOutTransport {
     }
 }
 
-fn sentry_http_client_builder(options: &ClientOptions) -> Result<reqwest::ClientBuilder, String> {
+/// Native trust, or with `ca_pem` only the CAs it holds.
+fn sentry_http_client_builder(
+    options: &ClientOptions,
+    ca_pem: Option<&str>,
+) -> Result<reqwest::ClientBuilder, String> {
     if options.accept_invalid_certs {
         tracing::warn!(
             "Sentry invalid-certificate override ignored; native TLS verification is required"
         );
     }
-    let mut builder = crate::certificate_trust::client_builder()?;
+    let mut builder = match ca_pem {
+        Some(pem) => {
+            let roots = crate::certificate_trust::certificates(pem.as_bytes())?;
+            if roots.is_empty() {
+                return Err("no certificate in the CA PEM".to_string());
+            }
+            let config = crate::certificate_trust::config(
+                crate::certificate_trust::Roots::Explicit(roots),
+                None,
+                Vec::new(),
+            )
+            .map_err(|error| format!("invalid TLS CA: {error}"))?;
+            reqwest::Client::builder().tls_backend_preconfigured(config)
+        }
+        None => crate::certificate_trust::client_builder()?,
+    };
     // Defaults are applied before the TransportFactory runs. Preserve the SDK's
     // explicit per-scheme proxies (including its HTTPS-to-HTTP proxy fallback).
     for (https, url) in [(false, &options.http_proxy), (true, &options.https_proxy)] {
@@ -994,17 +1028,59 @@ mod tests {
     /// `X-Sentry-Auth` and body. A stalled one accepts connections and never
     /// answers.
     fn sentry_stub(stall: bool) -> (String, std::sync::mpsc::Receiver<(String, String, Vec<u8>)>) {
+        let (address, receiver, _groups) = sentry_stub_with(stall, None);
+        (address, receiver)
+    }
+
+    /// `sentry_stub`, serving TLS with `tls` when given. The second receiver
+    /// reports each TLS connection's negotiated key exchange group, or why
+    /// its handshake failed.
+    #[allow(clippy::type_complexity)]
+    fn sentry_stub_with(
+        stall: bool,
+        tls: Option<Arc<rustls::ServerConfig>>,
+    ) -> (
+        String,
+        std::sync::mpsc::Receiver<(String, String, Vec<u8>)>,
+        std::sync::mpsc::Receiver<Result<String, String>>,
+    ) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let (sender, receiver) = std::sync::mpsc::channel();
+        let (group_sender, groups) = std::sync::mpsc::channel();
         thread::spawn(move || {
             let mut held = Vec::new();
             for stream in listener.incoming() {
-                let mut stream = stream.unwrap();
+                let stream = stream.unwrap();
                 if stall {
                     held.push(stream);
                     continue;
                 }
+                let mut stream: Box<dyn ReadWrite> = match &tls {
+                    None => Box::new(stream),
+                    Some(config) => {
+                        let mut tls = rustls::StreamOwned::new(
+                            rustls::ServerConnection::new(config.clone()).unwrap(),
+                            stream,
+                        );
+                        while tls.conn.is_handshaking() {
+                            if let Err(error) = tls.conn.complete_io(&mut tls.sock) {
+                                let _ = group_sender.send(Err(error.to_string()));
+                                break;
+                            }
+                        }
+                        if tls.conn.is_handshaking() {
+                            continue;
+                        }
+                        let group = tls
+                            .conn
+                            .negotiated_key_exchange_group()
+                            .map(|group| format!("{:?}", group.name()))
+                            .unwrap_or_default();
+                        let _ = group_sender.send(Ok(group));
+                        Box::new(tls)
+                    }
+                };
                 let mut request = Vec::new();
                 let mut buffer = [0; 8192];
                 let head_end = loop {
@@ -1035,11 +1111,15 @@ mod tests {
                         b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
                     )
                     .unwrap();
+                let _ = stream.flush();
                 let _ = sender.send((path, header("x-sentry-auth"), request[head_end..].to_vec()));
             }
         });
-        (format!("127.0.0.1:{}", address.port()), receiver)
+        (format!("127.0.0.1:{}", address.port()), receiver, groups)
     }
+
+    trait ReadWrite: Read + Write {}
+    impl<T: Read + Write> ReadWrite for T {}
 
     fn sentry_options(atlas: &str) -> sentry::ClientOptions {
         sentry::ClientOptions {
@@ -1064,7 +1144,7 @@ mod tests {
             .parse()
             .unwrap();
 
-        let transport = sentry_transport(&sentry_options(&atlas), Some(&pulse_dsn));
+        let transport = sentry_transport(&sentry_options(&atlas), Some(&pulse_dsn), None);
         transport.send_envelope(sentry_envelope());
 
         let (path, auth, atlas_body) = atlas_requests.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -1078,6 +1158,94 @@ mod tests {
         assert!(auth.contains("sentry_secret=pulse-secret"), "{auth}");
         assert_eq!(pulse_body, atlas_body);
         assert!(String::from_utf8_lossy(&atlas_body).contains("kura failed"));
+    }
+
+    /// A CA and a `localhost` server config it signed.
+    fn pulse_tls() -> (String, Arc<rustls::ServerConfig>) {
+        crate::peer_tls::install_default_crypto_provider();
+        let ca_key = rcgen::KeyPair::generate().unwrap();
+        let mut ca_params = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
+        ca_params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+        ca_params.key_usages = vec![
+            rcgen::KeyUsagePurpose::KeyCertSign,
+            rcgen::KeyUsagePurpose::CrlSign,
+        ];
+        let ca = rcgen::CertifiedIssuer::self_signed(ca_params, ca_key).unwrap();
+        let key = rcgen::KeyPair::generate().unwrap();
+        let certificate = rcgen::CertificateParams::new(vec!["localhost".to_string()])
+            .unwrap()
+            .signed_by(&key, &ca)
+            .unwrap();
+        let config = rustls::ServerConfig::builder()
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![certificate.der().clone()],
+                rustls::pki_types::PrivateKeyDer::Pkcs8(key.serialize_der().into()),
+            )
+            .unwrap();
+        (ca.pem(), Arc::new(config))
+    }
+
+    #[test]
+    fn sentry_transport_copies_to_pulse_over_tls_verified_against_its_ca() {
+        let (ca, server) = pulse_tls();
+        let (other_ca, _) = pulse_tls();
+        let (atlas, atlas_requests) = sentry_stub(false);
+        let (pulse, pulse_requests, groups) = sentry_stub_with(false, Some(server));
+        let port = pulse.rsplit(':').next().unwrap();
+        let pulse_dsn: sentry::types::Dsn =
+            format!("https://sentry:pulse-secret@localhost:{port}/v1/sentry/kura/1")
+                .parse()
+                .unwrap();
+
+        let transport = sentry_transport(&sentry_options(&atlas), Some(&pulse_dsn), Some(&ca));
+        transport.send_envelope(sentry_envelope());
+        atlas_requests.recv_timeout(Duration::from_secs(5)).unwrap();
+        let (path, auth, _) = pulse_requests.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(path, "/v1/sentry/kura/api/1/envelope/");
+        assert!(auth.contains("sentry_secret=pulse-secret"), "{auth}");
+        // rustls on aws-lc-rs offers and picks the hybrid post-quantum group.
+        assert_eq!(
+            groups.recv_timeout(Duration::from_secs(5)).unwrap(),
+            Ok("X25519MLKEM768".to_string())
+        );
+
+        // Another CA (the native store would be no better) never gets the copy.
+        let transport =
+            sentry_transport(&sentry_options(&atlas), Some(&pulse_dsn), Some(&other_ca));
+        transport.send_envelope(sentry_envelope());
+        atlas_requests.recv_timeout(Duration::from_secs(5)).unwrap();
+        let refused = groups.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(refused.is_err(), "{refused:?}");
+        assert!(
+            pulse_requests
+                .recv_timeout(Duration::from_millis(500))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn sentry_transport_drops_the_pulse_copy_with_an_unusable_ca() {
+        let (atlas, atlas_requests) = sentry_stub(false);
+        let (pulse, pulse_requests) = sentry_stub(false);
+        let pulse_dsn = format!("http://sentry:pulse-secret@{pulse}/v1/sentry/kura/1")
+            .parse()
+            .unwrap();
+
+        for ca in [
+            "",
+            "not a certificate",
+            "-----BEGIN CERTIFICATE-----\nAA==\n",
+        ] {
+            let transport = sentry_transport(&sentry_options(&atlas), Some(&pulse_dsn), Some(ca));
+            transport.send_envelope(sentry_envelope());
+            atlas_requests.recv_timeout(Duration::from_secs(5)).unwrap();
+        }
+        assert!(
+            pulse_requests
+                .recv_timeout(Duration::from_millis(500))
+                .is_err()
+        );
     }
 
     #[test]
@@ -1123,7 +1291,7 @@ mod tests {
     fn sentry_transport_without_pulse_sends_only_to_its_dsn() {
         let (atlas, atlas_requests) = sentry_stub(false);
 
-        let transport = sentry_transport(&sentry_options(&atlas), None);
+        let transport = sentry_transport(&sentry_options(&atlas), None, None);
         transport.send_envelope(sentry_envelope());
 
         let (path, _auth, _body) = atlas_requests.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -1137,7 +1305,7 @@ mod tests {
         let pulse_dsn = format!("http://sentry:pulse-secret@{pulse}/v1/sentry/kura/1")
             .parse()
             .unwrap();
-        let transport = sentry_transport(&sentry_options(&atlas), Some(&pulse_dsn));
+        let transport = sentry_transport(&sentry_options(&atlas), Some(&pulse_dsn), None);
 
         let started = Instant::now();
         // More envelopes than Pulse's queue of 30 holds, so it fills and drops,
@@ -1204,7 +1372,7 @@ mod tests {
             accept_invalid_certs: true,
             ..Default::default()
         };
-        let client = sentry_http_client_builder(&options)
+        let client = sentry_http_client_builder(&options, None)
             .unwrap()
             .no_proxy()
             .resolve("localhost", address)
@@ -1251,7 +1419,7 @@ mod tests {
                 https_proxy: https.then(|| proxy.into()),
                 ..Default::default()
             };
-            let client = sentry_http_client_builder(&options)
+            let client = sentry_http_client_builder(&options, None)
                 .unwrap()
                 .timeout(Duration::from_secs(3))
                 .build()

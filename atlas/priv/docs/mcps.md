@@ -27,7 +27,7 @@ The `/admin/mcps` dashboard lists configured upstream servers and each person's 
 
 For shared keys, **Key configured** means Atlas has saved the credential, not that the upstream has accepted it. Use `get_mcp_connection_status` to check live discovery and the currently available tools.
 
-Tool clients can send [MCP requests](https://modelcontextprotocol.io/specification/2025-06-18/basic) to Atlas's authenticated `/mcp` endpoint. The server-management tools are available only with `admin:write`. These are the currently supported operations:
+Tool clients can send [MCP requests](https://modelcontextprotocol.io/specification/2026-07-28/basic) to Atlas's authenticated `/mcp` endpoint. The server-management tools are available only with `admin:write`. These are the currently supported operations:
 
 | Operation | Dashboard | Tool call |
 | --- | --- | --- |

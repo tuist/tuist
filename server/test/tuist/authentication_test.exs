@@ -2,6 +2,7 @@ defmodule Tuist.AuthenticationTest do
   use TuistTestSupport.Cases.DataCase, async: true
   use Mimic
 
+  alias Guardian.Token.Jwt
   alias Tuist.Accounts
   alias Tuist.Accounts.Account
   alias Tuist.Accounts.AuthenticatedAccount
@@ -115,6 +116,34 @@ defmodule Tuist.AuthenticationTest do
     assert NaiveDateTime.diff(NaiveDateTime.utc_now(:second), refreshed.last_sign_in_at, :day) == 0
   end
 
+  test "a shared organization's tokens neither count as its person's activity nor stop when they are deactivated" do
+    owner = AccountsFixtures.user_fixture(preload: [:account])
+    member = AccountsFixtures.user_fixture(preload: [:account])
+    {:ok, organization} = Accounts.get_organization_by_id(owner.account.organization_id)
+    Accounts.add_user_to_organization(member, organization, role: :admin)
+    long_ago = NaiveDateTime.add(NaiveDateTime.utc_now(:second), -200, :day)
+    Repo.update_all(from(u in User, where: u.id == ^owner.id), set: [last_sign_in_at: long_ago, active: false])
+
+    token = fn creator ->
+      attrs = %{account: owner.account, created_by_account: creator, scopes: ["ci"], name: "t#{unique_integer()}"}
+      {:ok, {_, value}} = Accounts.create_account_token(attrs)
+      value
+    end
+
+    {:ok, own, _} =
+      Tuist.Guardian.encode_and_sign(owner.account, %{"type" => "account", "scopes" => ["ci"], "user_id" => owner.id})
+
+    {:ok, workload, _} =
+      Tuist.Guardian.encode_and_sign(owner.account, %{"type" => "account", "scopes" => ["ci"], "all_projects" => true})
+
+    assert %AuthenticatedAccount{} = Authentication.authenticated_subject(token.(member.account))
+    assert %AuthenticatedAccount{} = Authentication.authenticated_subject(workload)
+    assert Accounts.get_user_by_id(owner.id).last_sign_in_at == long_ago
+
+    assert Authentication.authenticated_subject(token.(owner.account)) == nil
+    assert Authentication.authenticated_subject(own) == nil
+  end
+
   test "authenticated_subject returns nil for account tokens owned by inactive personal users" do
     # Given
     user = AccountsFixtures.user_fixture(preload: [:account])
@@ -191,6 +220,74 @@ defmodule Tuist.AuthenticationTest do
 
     # When/Then
     assert Authentication.authenticated_subject(jwt_token) == nil
+  end
+
+  test "refresh/2 refuses a refresh token that differs from the one issued under its id" do
+    [user, victim] = for _ <- 1..2, do: AccountsFixtures.user_fixture(preload: [:account])
+    account_claims = %{"type" => "account", "scopes" => ["cache_read"], "user_id" => user.id}
+
+    for {resource, claims, forged_claims} <- [
+          {user, %{}, %{"sub" => to_string(victim.id)}},
+          {user.account, account_claims, %{"sub" => to_string(victim.account.id)}},
+          {user.account, account_claims, %{"scopes" => ["mcp"]}},
+          {user.account, account_claims, %{"all_projects" => true}}
+        ] do
+      {:ok, token, claims} = Authentication.encode_and_sign(resource, claims, token_type: :refresh)
+      {:ok, forged} = Jwt.create_token(Tuist.Guardian, Map.merge(claims, forged_claims))
+
+      assert {:error, :token_not_found} = Authentication.refresh(forged, ttl: {60, :minute})
+      assert {:ok, _old, _new} = Authentication.refresh(token, ttl: {60, :minute})
+    end
+  end
+
+  test "a refresh token is not a credential, however it was signed" do
+    user = AccountsFixtures.user_fixture(preload: [:account])
+    claims = %{"type" => "account", "scopes" => ["mcp"], "all_projects" => true, "user_id" => user.id}
+
+    for {resource, claims} <- [{user, %{}}, {user.account, claims}], type <- ["refresh", "refresh_token"] do
+      {:ok, token, _claims} = Tuist.Guardian.encode_and_sign(resource, claims, token_type: type)
+      assert Authentication.authenticated_subject(token) == nil
+
+      {:ok, access_token, _claims} = Tuist.Guardian.encode_and_sign(resource, claims, token_type: "access")
+      assert Authentication.authenticated_subject(access_token)
+    end
+  end
+
+  test "refresh/2 refuses a refresh token no one issued" do
+    user = AccountsFixtures.user_fixture(preload: [:account])
+
+    # Signed with the right key, as whoever holds a leaked one could.
+    {:ok, claims} = Jwt.build_claims(Tuist.Guardian, user, to_string(user.id), %{"typ" => "refresh"})
+    {:ok, forged} = Jwt.create_token(Tuist.Guardian, Map.put(claims, "typ", "refresh"))
+    assert {:error, :token_not_found} = Authentication.refresh(forged, ttl: {60, :minute})
+  end
+
+  test "only an API refresh token can start an API rotation" do
+    user = AccountsFixtures.user_fixture(preload: [:account])
+
+    for type <- ["access", "access_token", "refresh_token"] do
+      {:ok, token, _} = Tuist.Guardian.encode_and_sign(user, %{}, token_type: type)
+      assert {:error, :invalid_token_type} = Authentication.refresh(token, ttl: {60, :minute})
+    end
+  end
+
+  test "an account key cannot grant new access after its creator is deactivated" do
+    account = AccountsFixtures.organization_fixture(preload: [:account]).account
+    creator = AccountsFixtures.user_fixture(preload: [:account])
+
+    {:ok, {_, key}} =
+      Accounts.create_account_token(%{
+        account: account,
+        created_by_account: creator.account,
+        scopes: ["ci"],
+        name: "build"
+      })
+
+    subject = Authentication.authenticated_subject(key)
+    assert {:ok, :issued} = Accounts.issue_account_access(subject, fn -> {:ok, :issued} end)
+    creator |> User.active_changeset(false) |> Repo.update!()
+    refute Authentication.authenticated_subject(key)
+    assert {:error, :credentials_revoked} = Accounts.issue_account_access(subject, fn -> {:ok, :issued} end)
   end
 
   test "refresh/2 refreshes an account JWT" do

@@ -4,6 +4,21 @@ defmodule Tuist.MCP.Events.Queue do
   alias Tuist.MCP.Events.JobKey
   alias Tuist.Repo
 
+  require Logger
+
+  def enqueue_fanout(entries) do
+    case enqueue(entries) do
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        # Transactional producers must not advance their cursor without the jobs.
+        if Repo.in_transaction?(), do: Repo.rollback(reason)
+        Logger.warning("Signal fan-out could not be queued: #{inspect(reason)}")
+        :ok
+    end
+  end
+
   def key(parts) do
     parts
     |> JSON.encode!()

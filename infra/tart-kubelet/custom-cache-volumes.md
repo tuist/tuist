@@ -34,10 +34,11 @@ provider instance, immutable repository/pipeline scope and publication policy.
 Successful job teardown cleanly detaches each image. Failure, cancellation,
 forced detach and abrupt shutdown produce no eligible marker. The host waits
 for API Pod absence **and** a stopped Tart process before inspecting the image.
-It attaches the disk device with `hdiutil -readonly -nomount -noautofsck`, checks
-the raw APFS partition with `fsck_apfs -n` without mounting its filesystem in the
-host kernel, and reads the container's `Capacity In Use By Volumes` from
-`diskutil apfs list` on that unmounted container. An image holding clearly less
+It never attaches the image, which would make the host's kernel and root daemons
+parse what the guest wrote. It reads the image as a file, copies the APFS
+container's metadata to a scratch file, checks that with a sandboxed
+`fsck_apfs -n`, and reads the container's used bytes from its latest checkpoint.
+An image holding clearly less
 than the guest measured before detaching is poisoned (result `incomplete`): it
 passes fsck but mounts as an older state of the volume, empty for a new one.
 It then persists a verification guard, uploads the compressed image, then uses the same clear-epoch lock and HEAD CAS as Linux.
@@ -66,7 +67,7 @@ maximum (`--custom-cache-max-volume-gb`, 100 GB by default) with every
 authorization, together with the guest's requested size when valid; a larger
 volume is refused with 507 and the job continues cold with reason `capacity`.
 Guest usage reports and downloads are bounded by that maximum. A warm copy
-smaller than its capacity is extended with `hdiutil resize -imageonly` before the
+smaller than its capacity is extended (the image and its partition table only) before the
 guest sees it, never shrunk, and the guest grows the APFS container after
 attaching; a copy that cannot grow attaches warm at its saved size.
 

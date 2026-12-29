@@ -64,6 +64,9 @@ spec:
             - name: scep-ca
               mountPath: /scep-ca
               readOnly: true
+            {{- if .Values.postgresql.clientTLS }}
+            {{- include "mdm.pgCAVolumeMount" . | nindent 12 }}
+            {{- end }}
           readinessProbe:
             tcpSocket:
               port: http
@@ -79,6 +82,9 @@ spec:
             items:
               - key: ca.pem
                 path: ca.pem
+        {{- if .Values.postgresql.clientTLS }}
+        {{- include "mdm.pgCAVolume" . | nindent 8 }}
+        {{- end }}
 ---
 apiVersion: v1
 kind: Service

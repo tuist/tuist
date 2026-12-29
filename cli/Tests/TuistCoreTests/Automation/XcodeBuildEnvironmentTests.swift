@@ -1,6 +1,8 @@
+import TestCoverageAttribution
 import Testing
 @testable import TuistCore
 
+@Suite(.coverageAttribution)
 struct XcodeBuildEnvironmentTests {
     @Test func compilationCacheVariables_name_the_project_and_its_upload_policy() {
         #expect(

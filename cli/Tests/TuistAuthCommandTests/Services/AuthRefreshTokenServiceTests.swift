@@ -6,8 +6,10 @@ import Path
 import Testing
 import TuistServer
 
+import TestCoverageAttribution
 @testable import TuistAuthCommand
 
+@Suite(.coverageAttribution)
 struct AuthRefreshTokenServiceTests {
     struct TestError: LocalizedError, Equatable {}
 

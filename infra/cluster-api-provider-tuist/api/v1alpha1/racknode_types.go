@@ -50,6 +50,12 @@ type RackNodeConfig struct {
 	// Kubelet is the exact kubelet release installed, never downgraded.
 	Kubelet RackNodeKubelet `json:"kubelet"`
 
+	// Tailscale, when set, is the exact Tailscale release the node runs,
+	// installed from the apt source the install's tailnet join added, upgraded
+	// or downgraded to it, and held. Unset leaves the package as it is.
+	// +optional
+	Tailscale *RackNodeTailscale `json:"tailscale,omitempty"`
+
 	// ClusterNodeSets are nftables sets the node agent keeps equal to the
 	// IPv4 InternalIPs and ExternalIPs of the cluster's Cilium nodes, every
 	// apply and whenever they change. The addresses are not in the configuration, so a
@@ -57,6 +63,19 @@ type RackNodeConfig struct {
 	// here. A file in Nftables declares each set without flushing it.
 	// +optional
 	ClusterNodeSets []RackNodeNftSet `json:"clusterNodeSets,omitempty"`
+
+	// Rings raises the receive and transmit rings of every interface a
+	// driver binds to at least Size descriptors, every apply. A ring already
+	// that large is left alone, since resizing one resets the interface.
+	// +optional
+	Rings []RackNodeRing `json:"rings,omitempty"`
+}
+
+// RackNodeRing is the ring size the interfaces of one driver run.
+type RackNodeRing struct {
+	Driver string `json:"driver"`
+	// +kubebuilder:validation:Minimum=1
+	Size int32 `json:"size"`
 }
 
 // RackNodeNftSet names an nftables set of IPv4 addresses.
@@ -101,6 +120,13 @@ type RackNodeKubelet struct {
 	// Channel is the pkgs.k8s.io minor channel, such as v1.34.
 	Channel string `json:"channel"`
 	// Version is the release, without the `v`.
+	Version string `json:"version"`
+}
+
+// RackNodeTailscale is a Tailscale release from pkgs.tailscale.com.
+type RackNodeTailscale struct {
+	// Version is the release, such as 1.106.4.
+	// +kubebuilder:validation:Pattern=`^[0-9]+\.[0-9]+\.[0-9]+$`
 	Version string `json:"version"`
 }
 

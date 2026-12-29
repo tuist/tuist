@@ -3,10 +3,11 @@ defmodule TuistWeb.API.PreviewsController do
   use TuistWeb, :controller
 
   alias OpenApiSpex.Schema
-  alias Tuist.Accounts.AuthenticatedAccount
-  alias Tuist.Accounts.User
   alias Tuist.AppBuilds
+  alias Tuist.AppBuilds.RackStorage
+  alias Tuist.Authorization
   alias Tuist.Projects.Project
+  alias Tuist.Runners.RemoteBuilds
   alias Tuist.Storage
   alias TuistWeb.API.Responses
   alias TuistWeb.API.Schemas
@@ -175,38 +176,26 @@ defmodule TuistWeb.API.PreviewsController do
         } = conn,
         _params
       ) do
-    account =
-      case Authentication.authenticated_subject(conn) do
-        %Project{} = project -> project.account
-        %User{} = user -> user.account
-        %AuthenticatedAccount{account: account} -> account
-      end
-
+    created_by_account_id = Authentication.credited_account_id(conn)
     supported_platforms = Map.get(body_params, :supported_platforms, [])
     type = body_params |> Map.get(:type) |> String.to_atom()
 
-    {:ok, preview, preview_status} =
-      AppBuilds.find_or_create_preview(%{
-        project_id: selected_project.id,
-        bundle_identifier: Map.get(body_params, :bundle_identifier),
-        version: Map.get(body_params, :version),
-        git_commit_sha: Map.get(body_params, :git_commit_sha),
-        created_by_account_id: account.id,
-        display_name: Map.get(body_params, :display_name),
-        git_branch: Map.get(body_params, :git_branch),
-        git_ref: Map.get(body_params, :git_ref),
-        supported_platforms: [],
-        track: Map.get(body_params, :track),
-        release_notes: Map.get(body_params, :release_notes)
-      })
+    preview_attrs = %{
+      project_id: selected_project.id,
+      bundle_identifier: Map.get(body_params, :bundle_identifier),
+      version: Map.get(body_params, :version),
+      git_commit_sha: Map.get(body_params, :git_commit_sha),
+      created_by_account_id: created_by_account_id,
+      display_name: Map.get(body_params, :display_name),
+      git_branch: Map.get(body_params, :git_branch),
+      git_ref: Map.get(body_params, :git_ref),
+      supported_platforms: [],
+      track: Map.get(body_params, :track),
+      release_notes: Map.get(body_params, :release_notes)
+    }
 
-    # `preview.created` fires here — at the moment the preview row is
-    # actually inserted — instead of on `multipart_complete`, so uploads
-    # tied to a reused preview don't redeliver the event for an
-    # already-known resource.
-    if preview_status == :created do
-      Tuist.Webhooks.Dispatcher.dispatch_preview_created(preview)
-    end
+    remote_build = RemoteBuilds.preview_upload(Authentication.authenticated_subject(conn))
+    {preview, preview_status} = upload_preview(remote_build, preview_attrs)
 
     binary_id = Map.get(body_params, :binary_id)
     build_version = Map.get(body_params, :build_version)
@@ -215,12 +204,6 @@ defmodule TuistWeb.API.PreviewsController do
            preview_id: preview.id,
            project_id: selected_project.id,
            type: type,
-           display_name: Map.get(body_params, :display_name),
-           bundle_identifier: Map.get(body_params, :bundle_identifier),
-           version: Map.get(body_params, :version),
-           git_branch: Map.get(body_params, :git_branch),
-           git_commit_sha: Map.get(body_params, :git_commit_sha),
-           created_by_account_id: account.id,
            supported_platforms: supported_platforms,
            supported_architectures: Map.get(body_params, :supported_architectures, []),
            binary_id: binary_id,
@@ -231,18 +214,39 @@ defmodule TuistWeb.API.PreviewsController do
 
       {:error, %Ecto.Changeset{errors: errors}} ->
         if Keyword.has_key?(errors, :binary_id) do
-          conn
-          |> put_status(:conflict)
-          |> json(%{
-            status: "error",
-            code: "duplicate_app_build",
-            message:
-              "An app build with the same binary ID '#{binary_id}' and build version '#{build_version}' already exists."
-          })
+          if preview_status == :remote_build,
+            do: RemoteBuilds.adopt_existing_preview(remote_build, preview, binary_id, build_version)
+
+          duplicate_app_build(conn, binary_id, build_version)
         else
           raise "Unexpected error creating app build: #{inspect(errors)}"
         end
     end
+  end
+
+  # `preview.created` fires here — at the moment the preview row is actually
+  # inserted — instead of on `multipart_complete`, so uploads tied to a reused
+  # preview don't redeliver the event for an already-known resource. A remote
+  # build's Preview fires none.
+  defp upload_preview(nil, attrs) do
+    {:ok, preview, status} = AppBuilds.find_or_create_preview(attrs)
+    if status == :created, do: Tuist.Webhooks.Dispatcher.dispatch_preview_created(preview)
+    {preview, status}
+  end
+
+  defp upload_preview(remote_build, attrs) do
+    {:ok, {preview, status}} = RemoteBuilds.find_or_create_preview(remote_build, attrs)
+    {preview, status}
+  end
+
+  defp duplicate_app_build(conn, binary_id, build_version) do
+    conn
+    |> put_status(:conflict)
+    |> json(%{
+      status: "error",
+      code: "duplicate_app_build",
+      message: "An app build with the same binary ID '#{binary_id}' and build version '#{build_version}' already exists."
+    })
   end
 
   operation(:multipart_generate_url,
@@ -405,9 +409,12 @@ defmodule TuistWeb.API.PreviewsController do
     # The preview_id is still used to support CLI version pre 4.54.0
     app_build_id = Map.get(body_params, :app_build_id, preview_id)
 
-    case AppBuilds.app_build_by_id(app_build_id, project_id: selected_project.id, preload: [:preview]) do
+    case AppBuilds.app_build_by_id(app_build_id, project_id: selected_project.id) do
       {:ok, %{artifact_storage_key: key}} when is_binary(key) ->
         conn |> put_status(:conflict) |> json(%{message: "Published artifact content is immutable."})
+
+      {:ok, %{upload_completed: true} = build} ->
+        render_completed_preview(conn, build.preview_id, :replay)
 
       {:ok, app_build} ->
         object_key =
@@ -422,9 +429,17 @@ defmodule TuistWeb.API.PreviewsController do
             {part_number, etag}
           end)
 
-        case Storage.multipart_complete_upload(object_key, upload_id, parts_list, selected_project.account) do
-          :ok ->
-            complete_app_build_upload(conn, app_build, account_handle, project_handle, selected_project)
+        with :ok <- Storage.multipart_complete_upload(object_key, upload_id, parts_list, selected_project.account),
+             {:ok, {:published, build}} <- AppBuilds.mark_upload_completed(app_build) do
+          RackStorage.warm_upload(object_key, build, selected_project.account)
+          notify_upload(conn, build.preview, selected_project)
+          render_completed_preview(conn, build.preview_id, :published)
+        else
+          {:ok, :already_completed} ->
+            render_completed_preview(conn, app_build.preview_id, :replay)
+
+          {:error, :stale_upload} ->
+            conn |> put_status(:conflict) |> json(%{message: "Upload no longer active."})
 
           {:error, _reason} ->
             StorageError.render(conn)
@@ -463,19 +478,34 @@ defmodule TuistWeb.API.PreviewsController do
     end
   end
 
-  defp complete_app_build_upload(conn, app_build, account_handle, project_handle, selected_project) do
-    {:ok, _app_build} = AppBuilds.mark_upload_completed(app_build)
-    AppBuilds.update_preview_with_app_build(app_build.preview.id, app_build)
-    Tuist.Push.notify_new_preview(app_build.preview)
+  defp notify_upload(conn, preview, selected_project) do
+    subject = Authentication.authenticated_subject(conn)
 
-    Tuist.Analytics.preview_upload(Authentication.authenticated_subject(conn))
+    # A remote build's Preview is the output of someone's edit loop, often an
+    # agent's, so it notifies no one.
+    if is_nil(RemoteBuilds.preview_upload(subject)) do
+      Tuist.Push.notify_new_preview(preview)
 
-    {:ok, preview} =
-      AppBuilds.preview_by_id(app_build.preview.id, preload: [:app_builds, :created_by_account])
+      data = %{"project_id" => selected_project.id, "preview_id" => preview.id}
+      Tuist.Automations.ProjectSignals.dispatch("preview.published", selected_project.id, data)
+    end
 
-    conn
-    |> put_status(:ok)
-    |> json(map_preview(conn, preview, account_handle, project_handle, selected_project.account))
+    Tuist.Analytics.preview_upload(subject)
+  end
+
+  defp render_completed_preview(conn, preview_id, result) do
+    project = conn.assigns.selected_project
+    %{"account_handle" => account, "project_handle" => handle} = conn.path_params
+
+    with {:ok, preview} <-
+           AppBuilds.preview_by_id(preview_id, project_id: project.id, preload: [:app_builds, :created_by_account]),
+         true <-
+           result == :published or
+             AppBuilds.authorize_preview_read(Authentication.authenticated_subject(conn), preview, project) == :ok do
+      json(conn, map_preview(conn, preview, account, handle, project.account))
+    else
+      _ -> conn |> put_status(:not_found) |> json(%{message: "Preview not found."})
+    end
   end
 
   operation(:show,
@@ -524,26 +554,27 @@ defmodule TuistWeb.API.PreviewsController do
         } = conn,
         _args
       ) do
-    case AppBuilds.preview_by_id(preview_id,
-           project_id: selected_project.id,
-           preload: [:app_builds, :created_by_account]
-         ) do
-      {:ok, preview} ->
-        Tuist.Analytics.preview_download(Authentication.authenticated_subject(conn))
+    with {:ok, preview} <-
+           AppBuilds.preview_by_id(preview_id,
+             project_id: selected_project.id,
+             preload: [:app_builds, :created_by_account]
+           ),
+         true <- not AppBuilds.remote_build_preview?(preview) or remote_builds_readable?(conn) do
+      Tuist.Analytics.preview_download(Authentication.authenticated_subject(conn))
 
-        response = map_preview(conn, preview, account_handle, project_handle, selected_project.account)
+      response = map_preview(conn, preview, account_handle, project_handle, selected_project.account)
 
-        if response.builds == [] and preview.app_builds != [] do
-          conn
-          |> put_status(:bad_request)
-          |> json(%{message: "This preview requires a newer Tuist client with desktop preview support."})
-        else
-          # The URL field is deprecated but older CLI versions download it directly.
-          response = if response.builds == [], do: response, else: %{response | url: hd(response.builds).url}
-          json(conn, response)
-        end
-
-      {:error, :not_found} ->
+      if response.builds == [] and preview.app_builds != [] do
+        conn
+        |> put_status(:bad_request)
+        |> json(%{message: "This preview requires a newer Tuist client with desktop preview support."})
+      else
+        # The URL field is deprecated but older CLI versions download it directly.
+        response = if response.builds == [], do: response, else: %{response | url: hd(response.builds).url}
+        json(conn, response)
+      end
+    else
+      not_found when not_found in [false, {:error, :not_found}] ->
         conn
         |> put_status(:not_found)
         |> json(%{message: "Preview not found."})
@@ -681,6 +712,7 @@ defmodule TuistWeb.API.PreviewsController do
         },
         distinct: distinct,
         search: Map.get(params, :search),
+        remote_builds: remote_builds_readable?(conn),
         supported_platforms: Map.get(params, :supported_platforms),
         preload: [:app_builds, :created_by_account]
       )
@@ -741,7 +773,7 @@ defmodule TuistWeb.API.PreviewsController do
   )
 
   def tracks(%{assigns: %{selected_project: project}} = conn, _params) do
-    json(conn, AppBuilds.list_preview_tracks(project))
+    json(conn, AppBuilds.list_preview_tracks(project, remote_builds: remote_builds_readable?(conn)))
   end
 
   operation(:latest,
@@ -809,7 +841,7 @@ defmodule TuistWeb.API.PreviewsController do
            binary_id,
            build_version,
            selected_project,
-           [preload: [:app_builds, :created_by_account]] ++ compatibility
+           [preload: [:app_builds, :created_by_account], remote_builds: remote_builds_readable?(conn)] ++ compatibility
          ) do
       {:ok, preview} ->
         response = map_preview(conn, preview, account_handle, project_handle, selected_project.account)
@@ -818,6 +850,10 @@ defmodule TuistWeb.API.PreviewsController do
       {:error, :not_found} ->
         json(conn, %{preview: nil})
     end
+  end
+
+  defp remote_builds_readable?(%{assigns: %{selected_project: project}} = conn) do
+    Authorization.authorize(:remote_build_preview_read, Authentication.authenticated_subject(conn), project) == :ok
   end
 
   defp get_filters(%Project{} = project, params) do

@@ -11,11 +11,8 @@ export CAPTURE_ARGS="$fixture/args"
 cat > "$fixture/bin/tuist-runner-cache" <<'HELPER'
 #!/bin/bash
 if [ "$1" = -h ]; then
-  if [ -n "${HELPER_SUPPORTS_SIZE-1}" ]; then
-    echo 'usage: tuist-runner-cache activate <module|xcode> [--size NGB]' >&2
-    exit 0
-  fi
-  echo 'usage: tuist-runner-cache activate <module|xcode>' >&2
+  echo "usage: tuist-runner-cache activate <module|xcode>${HELPER_SUPPORTS_SIZE- [--size NGB]}${HELPER_SUPPORTS_KEY- [--key NAME]}" >&2
+  [ -n "${HELPER_SUPPORTS_SIZE-1}" ] && exit 0
   exit 2
 fi
 printf '%s\n' "$@" > "$CAPTURE_ARGS"
@@ -56,6 +53,20 @@ for cache in xcode module; do
     grep -q '^Warning: this runner image does not support' "$fixture/err"
   done
   echo "ok: $cache cache passes the size only to a helper that supports it"
+
+  for entry in "buildkite $hook BUILDKITE_PLUGIN_${upper}_CACHE" "bash $fixture/$cache-gitlab.sh TUIST_${upper}_CACHE" "sh $fixture/$cache-gitlab.sh TUIST_${upper}_CACHE"; do
+    read -r shell script prefix <<< "$entry"
+    run() { if [ "$shell" = buildkite ]; then run_buildkite "$script"; else run_gitlab "$script" "$shell"; fi; }
+    [[ $(export "${prefix}_KEY=rider"; run 2> "$fixture/err") == 'after /Users/runner/My Cache|1000' ]]
+    [[ $(cat "$CAPTURE_ARGS") == $'activate\n'"$cache"$'\n--key\nrider' ]]
+    [[ ! -s "$fixture/err" ]]
+    [[ $(export "${prefix}_KEY=rider" "${prefix}_SIZE=50gb"; run 2> "$fixture/err") == 'after /Users/runner/My Cache|1000' ]]
+    [[ $(cat "$CAPTURE_ARGS") == $'activate\n'"$cache"$'\n--size\n50gb\n--key\nrider' ]]
+    [[ $(export "${prefix}_KEY=rider" HELPER_SUPPORTS_KEY=; run 2> "$fixture/err") == 'after /Users/runner/My Cache|1000' ]]
+    [[ $(cat "$CAPTURE_ARGS") == $'activate\n'"$cache" ]]
+    grep -q '^Warning: this runner image does not support' "$fixture/err"
+  done
+  echo "ok: $cache cache passes the key only to a helper that supports it"
 
   for code in 3 1; do
     [[ $(HELPER_EXIT=$code run_buildkite "$hook" 2> "$fixture/err") == 'after |' ]]
@@ -120,18 +131,32 @@ gradle_hook="$source_dir/gradle-cache/buildkite/hooks/pre-command"
 
 run_gradle() {
   rm -rf "$fixture/gradle-home"
-  (cd "$fixture" && HOME="$fixture/gradle-home" PATH="$fixture/bin:/usr/bin:/bin" "$1" -c '. "$1"; echo after' _ "$2")
+  # $1 may carry shell options, such as "sh -e" for GitLab's errexit.
+  (cd "$fixture" && HOME="$fixture/gradle-home" PATH="$fixture/bin:/usr/bin:/bin" $1 -c '. "$1"; echo after' _ "$2")
 }
-for entry in "bash $gradle_hook BUILDKITE_PLUGIN_GRADLE_CACHE_SIZE" "bash $fixture/gradle-gitlab.sh TUIST_GRADLE_CACHE_SIZE" "sh $fixture/gradle-gitlab.sh TUIST_GRADLE_CACHE_SIZE"; do
-  read -r shell script size_variable <<< "$entry"
+for entry in "bash $gradle_hook BUILDKITE_PLUGIN_GRADLE_CACHE_SIZE BUILDKITE_PLUGIN_GRADLE_CACHE_KEY" "bash $fixture/gradle-gitlab.sh TUIST_GRADLE_CACHE_SIZE TUIST_GRADLE_CACHE_KEY" "sh $fixture/gradle-gitlab.sh TUIST_GRADLE_CACHE_SIZE TUIST_GRADLE_CACHE_KEY"; do
+  read -r shell script size_variable key_variable <<< "$entry"
   [[ $(run_gradle "$shell" "$script") == *after ]]
   printf '%s\n' --key tuist-gradle --path "$fixture/gradle-home/.gradle/caches" --path "$fixture/gradle-home/.gradle/wrapper" > "$fixture/expected-args"
   cmp "$fixture/expected-args" "$CAPTURE_ARGS"
   cmp "$fixture/expected-init" "$fixture/gradle-home/.gradle/init.d/tuist-gradle-cache.gradle"
+  [[ -f "$fixture/gradle-home/.gradle/tuist-gradle-cleanup" ]]
+
+  [[ $(export "$key_variable=app.v2_x-1"; run_gradle "$shell -e" "$script" 2> "$fixture/err") == *after ]]
+  [[ $(sed -n 2p "$CAPTURE_ARGS") == tuist-gradle-app.v2_x-1 && ! -s "$fixture/err" ]]
+  longest=$(printf 'k%.0s' {1..64})
+  [[ $(export "$key_variable=$longest"; run_gradle "$shell -e" "$script" 2> "$fixture/err") == *after ]]
+  [[ $(sed -n 2p "$CAPTURE_ARGS") == "tuist-gradle-$longest" && ! -s "$fixture/err" ]]
+  # A UTF-8 locale must not widen the letters a key may use.
+  for key in '../x' 'a b' "${longest}k" 'é'; do
+    [[ $(export "$key_variable=$key" LC_ALL=en_US.UTF-8; run_gradle "$shell -e" "$script" 2> "$fixture/err") == *after ]]
+    cmp "$fixture/expected-args" "$CAPTURE_ARGS"
+    grep -q "^Warning: .* takes up to 64 letters" "$fixture/err"
+  done
 
   [[ $(CLIENT_EXIT=2 run_gradle "$shell" "$script" 2> "$fixture/err") == *after ]]
   grep -q '^Warning:' "$fixture/err"
-  [[ ! -e "$fixture/gradle-home/.gradle/init.d" ]]
+  [[ ! -e "$fixture/gradle-home/.gradle/init.d" && ! -e "$fixture/gradle-home/.gradle/tuist-gradle-cleanup" ]]
 
   [[ $(export "$size_variable=50gb"; run_gradle "$shell" "$script" 2> "$fixture/err") == *after ]]
   printf '%s\n' --size 50gb >> "$fixture/expected-args"
@@ -156,6 +181,7 @@ for entry in "bash $gradle_hook BUILDKITE_PLUGIN_GRADLE_CACHE_SIZE" "bash $fixtu
 done
 echo 'ok: Gradle entry points attach the cache and install the cleanup init script'
 echo 'ok: Gradle entry points pass the size only to a client that supports it'
+echo 'ok: Gradle entry points give a valid key its own volume and warn on an invalid one'
 echo 'ok: Gradle entry points keep a nearly full cache within its volume'
 
 bash "$source_dir/gradle-cache/buildkite/package.sh" "$fixture/gradle-buildkite"

@@ -1,10 +1,18 @@
 defmodule LuftServer.Lounges do
-  @moduledoc "Long-lived public lounges and private direct conversations, scoped by Tuist."
+  @moduledoc """
+  Long-lived public lounges and private direct conversations, scoped by Tuist.
+
+  Both are kinds of `LuftServer.Conversations.Conversation`. This module owns
+  what is particular to them: names, direct-member keys, who may see one, and
+  the JSON clients receive. The log itself (positions, retries, read positions)
+  is `LuftServer.Conversations`.
+  """
   import Ecto.Query
 
-  alias LuftServer.Lounges.Lounge
-  alias LuftServer.Lounges.Member
-  alias LuftServer.Lounges.Message
+  alias LuftServer.Conversations
+  alias LuftServer.Conversations.Conversation
+  alias LuftServer.Conversations.Event
+  alias LuftServer.Conversations.Member
   alias LuftServer.Lounges.Presence
   alias LuftServer.Repo
   alias LuftServer.Tuist.Scope
@@ -21,11 +29,11 @@ defmodule LuftServer.Lounges do
     lounges =
       if scope.organization_id do
         Repo.all(
-          from l in Lounge,
+          from l in Conversation,
             left_join: me in Member,
-            on: me.lounge_id == l.id and me.user_id == ^scope.user_id,
-            left_join: m in Message,
-            on: m.lounge_id == l.id and m.position == l.last_position,
+            on: me.conversation_id == l.id and me.user_id == ^scope.user_id,
+            left_join: m in Event,
+            on: m.conversation_id == l.id and m.position == l.last_position,
             where: l.account_id == ^scope.account_id and l.kind == :lounge,
             order_by: l.name,
             limit: 1000,
@@ -38,10 +46,10 @@ defmodule LuftServer.Lounges do
     directs =
       Repo.all(
         from me in Member,
-          join: l in Lounge,
-          on: l.id == me.lounge_id,
-          left_join: m in Message,
-          on: m.lounge_id == l.id and m.position == l.last_position,
+          join: l in Conversation,
+          on: l.id == me.conversation_id,
+          left_join: m in Event,
+          on: m.conversation_id == l.id and m.position == l.last_position,
           where:
             me.user_id == ^scope.user_id and l.account_id == ^scope.account_id and
               l.kind == :direct,
@@ -97,13 +105,13 @@ defmodule LuftServer.Lounges do
         # distinguish a replay from a taken name using the committed request.
         insert_once!(row, nil)
 
-        case Repo.get_by(Lounge, account_id: scope.account_id, request_id: request_id) do
-          %Lounge{kind: :lounge, name: ^name, topic: ^topic, created_by_id: author} = lounge
+        case Repo.get_by(Conversation, account_id: scope.account_id, request_id: request_id) do
+          %Conversation{kind: :lounge, name: ^name, topic: ^topic, created_by_id: author} = lounge
           when author == scope.user_id ->
-            join!(lounge.id, invited)
+            Conversations.join(lounge, invited)
             lounge
 
-          %Lounge{} ->
+          %Conversation{} ->
             Repo.rollback(:request_conflict)
 
           nil ->
@@ -123,10 +131,9 @@ defmodule LuftServer.Lounges do
 
       fn ->
         now = now()
-        id = Ecto.UUID.generate()
 
         row = %{
-          id: id,
+          id: Ecto.UUID.generate(),
           account_id: scope.account_id,
           kind: :direct,
           direct_key: key,
@@ -137,14 +144,14 @@ defmodule LuftServer.Lounges do
         }
 
         # The people, not a caller's request, identify a direct conversation.
-        if insert_once!(row, {:unsafe_fragment, "(account_id, direct_key) WHERE kind = 'direct'"}) do
-          Repo.insert_all(
-            Member,
-            Enum.map(ids, &%{lounge_id: id, user_id: &1, inserted_at: now, updated_at: now})
-          )
-        end
+        created? =
+          insert_once!(row, {:unsafe_fragment, "(account_id, direct_key) WHERE kind = 'direct'"})
 
-        Repo.get_by!(Lounge, account_id: scope.account_id, kind: :direct, direct_key: key)
+        direct =
+          Repo.get_by!(Conversation, account_id: scope.account_id, kind: :direct, direct_key: key)
+
+        if created?, do: Conversations.join(direct, ids)
+        direct
       end
       |> transact()
       |> then(fn result -> with {:ok, lounge} <- result, do: get(scope, lounge.id) end)
@@ -152,9 +159,9 @@ defmodule LuftServer.Lounges do
   end
 
   def invite(%Scope{} = scope, id, attrs) do
-    with {:ok, %Lounge{kind: :lounge} = lounge, _read} <- visible(scope, id),
+    with {:ok, %Conversation{kind: :lounge} = lounge, _read} <- visible(scope, id),
          {:ok, [_ | _] = ids} <- invitees(scope, attrs["user_ids"]) do
-      join!(lounge.id, ids)
+      Conversations.join(lounge, ids)
       get(scope, lounge.id)
     else
       {:ok, _lounge, _read} -> {:error, :invalid_arguments}
@@ -166,29 +173,14 @@ defmodule LuftServer.Lounges do
   def get(%Scope{} = scope, id, opts \\ []) do
     with {:ok, lounge, read} <- visible(scope, id),
          {:ok, before} <- before_position(Keyword.get(opts, :before)) do
-      query =
-        from m in Message,
-          where: m.lounge_id == ^lounge.id,
-          order_by: [desc: m.position],
-          limit: ^(@page + 1)
-
-      query = if before, do: from(m in query, where: m.position < ^before), else: query
-      rows = Repo.all(query)
-      messages = rows |> Enum.take(@page) |> Enum.reverse()
-      has_more = length(rows) > @page
+      {messages, has_more} = Conversations.page(lounge, before, @page)
       people = people_by_id(scope)
 
       {:ok,
        lounge
        |> summary(scope, read, people)
        |> Map.merge(%{
-         member_ids:
-           Repo.all(
-             from m in Member,
-               where: m.lounge_id == ^lounge.id,
-               order_by: m.user_id,
-               select: m.user_id
-           ),
+         member_ids: Conversations.member_ids(lounge),
          messages: Enum.map(messages, &serialize_message(&1, scope, people)),
          has_more: has_more,
          next_before: if(has_more, do: List.first(messages).position)
@@ -199,50 +191,21 @@ defmodule LuftServer.Lounges do
   def message(%Scope{} = scope, id, attrs) do
     with {:ok, lounge, _read} <- visible(scope, id),
          {:ok, request_id} <- uuid(attrs["request_id"]),
-         {:ok, body} <- content(attrs["content"]) do
-      fn ->
-        lounge = Repo.one!(from l in Lounge, where: l.id == ^lounge.id, lock: "FOR UPDATE")
-
-        case Repo.get_by(Message, lounge_id: lounge.id, request_id: request_id) do
-          %Message{author_id: author, body: ^body} when author == scope.user_id ->
-            :ok
-
-          %Message{} ->
-            Repo.rollback(:request_conflict)
-
-          nil ->
-            position = lounge.last_position + 1
-
-            Repo.insert!(%Message{
-              lounge_id: lounge.id,
-              author_id: scope.user_id,
-              request_id: request_id,
-              position: position,
-              body: body
-            })
-
-            Repo.update!(
-              Ecto.Changeset.change(lounge, last_position: position, updated_at: now())
-            )
-
-            mark!(lounge.id, scope.user_id, position)
-        end
-      end
-      |> transact()
-      |> then(fn result -> with {:ok, _} <- result, do: get(scope, lounge.id) end)
+         {:ok, body} <- content(attrs["content"]),
+         {:ok, _event} <-
+           Conversations.append(lounge, %{
+             author_id: scope.user_id,
+             request_id: request_id,
+             body: body
+           }) do
+      get(scope, lounge.id)
     end
   end
 
   def read(%Scope{} = scope, id, position) do
     with {:ok, lounge, _read} <- visible(scope, id),
          {:ok, position} when not is_nil(position) <- before_position(position) do
-      mark!(lounge.id, scope.user_id, min(position, lounge.last_position))
-
-      {:ok,
-       %{
-         read_position:
-           Repo.get_by!(Member, lounge_id: lounge.id, user_id: scope.user_id).last_read_position
-       }}
+      {:ok, %{read_position: Conversations.mark_read(lounge, scope.user_id, position)}}
     else
       {:ok, nil} -> {:error, :invalid_arguments}
       error -> error
@@ -254,15 +217,16 @@ defmodule LuftServer.Lounges do
 
   defp visible(scope, id) do
     with {:ok, id} <- uuid(id),
-         %Lounge{} = lounge <- Repo.get_by(Lounge, id: id, account_id: scope.account_id) do
-      member = Repo.get_by(Member, lounge_id: lounge.id, user_id: scope.user_id)
+         %Conversation{} = lounge <-
+           Repo.get_by(Conversation, id: id, account_id: scope.account_id) do
+      read = Conversations.read_position(lounge, scope.user_id)
 
       cond do
         lounge.kind == :lounge and not is_nil(scope.organization_id) ->
-          {:ok, lounge, (member && member.last_read_position) || 0}
+          {:ok, lounge, read || 0}
 
-        lounge.kind == :direct and member ->
-          {:ok, lounge, member.last_read_position}
+        lounge.kind == :direct and not is_nil(read) ->
+          {:ok, lounge, read}
 
         true ->
           {:error, :not_found}
@@ -279,12 +243,12 @@ defmodule LuftServer.Lounges do
         do: [on_conflict: :nothing, conflict_target: target],
         else: [on_conflict: :nothing]
 
-    {count, _} = Repo.insert_all(Lounge, [row], options)
+    {count, _} = Repo.insert_all(Conversation, [row], options)
     count == 1
   rescue
     error in Postgrex.Error ->
       case error.postgres do
-        %{code: :unique_violation, constraint: "lounges_account_id_name_index"} ->
+        %{code: :unique_violation, constraint: "conversations_account_id_name_index"} ->
           Repo.rollback(:name_taken)
 
         _ ->
@@ -304,48 +268,6 @@ defmodule LuftServer.Lounges do
   end
 
   defp invitees(_, _), do: {:error, :invalid_arguments}
-
-  defp join!(_lounge_id, []), do: :ok
-
-  defp join!(lounge_id, ids) do
-    now = now()
-
-    Repo.insert_all(
-      Member,
-      Enum.map(ids, &%{lounge_id: lounge_id, user_id: &1, inserted_at: now, updated_at: now}),
-      on_conflict: :nothing,
-      conflict_target: [:lounge_id, :user_id]
-    )
-
-    :ok
-  end
-
-  defp mark!(lounge_id, user_id, position) do
-    now = now()
-
-    Repo.insert_all(
-      Member,
-      [
-        %{
-          lounge_id: lounge_id,
-          user_id: user_id,
-          last_read_position: position,
-          inserted_at: now,
-          updated_at: now
-        }
-      ],
-      conflict_target: [:lounge_id, :user_id],
-      on_conflict:
-        from(m in Member,
-          update: [
-            set: [
-              last_read_position:
-                fragment("GREATEST(?, EXCLUDED.last_read_position)", m.last_read_position)
-            ]
-          ]
-        )
-    )
-  end
 
   defp summary(lounge, scope, read, people) do
     members =

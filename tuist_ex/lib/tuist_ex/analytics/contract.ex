@@ -4,7 +4,7 @@ defmodule TuistEx.Analytics.Contract do
   # Wire contract version the plugin was built against. Server accepts
   # unknown values; older clients may omit it entirely. Older validators reject
   # up_to_date hits, so submission retries once without those observations.
-  @version "0.2"
+  @version "0.3"
 
   def version, do: @version
 end

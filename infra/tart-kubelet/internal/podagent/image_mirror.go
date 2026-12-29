@@ -54,9 +54,14 @@ func (m ImageMirror) insecure() bool { return m.Endpoint.Scheme == "http" }
 // its mirrors that holds the image, else the upstream itself. Never failing to
 // fall back is the point: a mirror that is down, does not answer, holds
 // something else or fails the pull costs a slower pull from the upstream, and
-// never a VM.
+// never a VM. MirrorOnly turns that off.
 type ImageSources struct {
 	Mirrors []ImageMirror
+	// MirrorOnly refuses the upstream of a registry that has a mirror, so a
+	// pull no mirror serves fails and is retried. The upstream's private
+	// packages (Xcode images) are then never pulled, and the host holds no
+	// credential for them.
+	MirrorOnly bool
 	// HTTP is the client mirror probes use. Nil means a client with
 	// mirrorProbeTimeout as its timeout.
 	HTTP *http.Client
@@ -80,6 +85,14 @@ const (
 	// one mini today. Past this the host stops waiting and pulls from the
 	// upstream itself.
 	defaultMirrorSyncTimeout = 30 * time.Minute
+	// An overlay pull (overlayPull) waits this long instead. The host already
+	// holds the base, so the upstream pull is about 2 GB, a minute or two,
+	// while the cache can hold an image back far longer: it fetches two
+	// images at a time, and on 2026-12-08 hosts waited the full 30 minutes on
+	// overlays queued behind a new 100 GB base, then pulled them upstream in
+	// about 5 minutes (p90). A healthy cache fetches an overlay in about a
+	// minute (release 0.86.0), well inside this.
+	overlayMirrorSyncTimeout = 5 * time.Minute
 	ociManifestMediaType     = "application/vnd.oci.image.manifest.v1+json"
 	maxManifestBytes         = 4 << 20
 )
@@ -146,7 +159,7 @@ func (s *ImageSources) sources(ctx context.Context, image string) ([]imagePull, 
 	// fetching the image cost one sync timeout, not one each.
 	var waiting []string
 	for _, mirror := range syncing {
-		if s.waitedTooLong(mirror, image) {
+		if s.waitedTooLong(mirror, image, isOverlayPull(ctx)) {
 			recordImageMirrorProbe("sync_timeout")
 			continue
 		}
@@ -157,6 +170,26 @@ func (s *ImageSources) sources(ctx context.Context, image string) ([]imagePull, 
 		return nil, fmt.Errorf("%s from %s: %w", image, strings.Join(waiting, ", "), errMirrorSyncing)
 	}
 	return nil, nil
+}
+
+// errUpstreamRefused is a pull MirrorOnly kept from the upstream.
+var errUpstreamRefused = errors.New("no image mirror served the image, and pulls from its upstream are off (--image-mirror-only)")
+
+// upstreamAllowed reports whether image may be pulled from its own registry.
+func (s *ImageSources) upstreamAllowed(image string) bool {
+	if s == nil || !s.MirrorOnly {
+		return true
+	}
+	registry, _, _, ok := splitImageRef(image)
+	if !ok {
+		return true
+	}
+	for _, mirror := range s.Mirrors {
+		if mirror.Upstream == registry {
+			return false
+		}
+	}
+	return true
 }
 
 var (
@@ -249,7 +282,7 @@ func isTimeout(err error) bool {
 	return errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout())
 }
 
-func (s *ImageSources) waitedTooLong(mirror ImageMirror, image string) bool {
+func (s *ImageSources) waitedTooLong(mirror ImageMirror, image string, overlay bool) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now()
@@ -269,7 +302,24 @@ func (s *ImageSources) waitedTooLong(mirror ImageMirror, image string) bool {
 	if timeout <= 0 {
 		timeout = defaultMirrorSyncTimeout
 	}
+	if overlay && timeout > overlayMirrorSyncTimeout {
+		timeout = overlayMirrorSyncTimeout
+	}
 	return now.Sub(since) >= timeout
+}
+
+type overlayPullKey struct{}
+
+// overlayPull marks a pull that writes only a stacked image's overlay because
+// the host holds its base (sharesHeldBase), so a mirror still fetching it is
+// waited for only overlayMirrorSyncTimeout.
+func overlayPull(ctx context.Context) context.Context {
+	return context.WithValue(ctx, overlayPullKey{}, true)
+}
+
+func isOverlayPull(ctx context.Context) bool {
+	overlay, _ := ctx.Value(overlayPullKey{}).(bool)
+	return overlay
 }
 
 func (s *ImageSources) doneSyncing(mirror ImageMirror, image string) {

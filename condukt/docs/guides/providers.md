@@ -20,6 +20,27 @@ identifier.
 See the [ReqLLM docs](https://hexdocs.pm/req_llm) for the full list and
 their option semantics.
 
+## Prompt caching
+
+Providers charge less for the start of a prompt they have already seen. Most,
+such as OpenAI, cache it automatically. Anthropic caches only when a request
+asks, so Condukt sets ReqLLM's `anthropic_prompt_cache: true` with a cache
+breakpoint on the last message (`anthropic_cache_messages: true`) on every
+`anthropic:` request. Each request in a run then reads the previous one's
+prompt from the cache. Set either option yourself to override it, or turn
+caching off:
+
+```elixir
+MyApp.Agent.start_link(
+  model: "anthropic:claude-sonnet-4-20250514",
+  llm_request_options: [provider_options: [anthropic_prompt_cache: false]]
+)
+```
+
+Caching pays off only while the start of the history stays the same, which
+is why the built-in compactors trim in batches. See
+[Compaction](compaction.md#built-in-compactors).
+
 ## Preparing images before persistence
 
 ReqLLM transports image attachments but does not decode or resize them.
@@ -82,9 +103,14 @@ killing a task cannot guarantee cancellation of native work already running.
 `Read` still reads the file before preparation, so enforce filesystem or
 transport limits at ingress to avoid that initial allocation.
 
-Tool images continue to use JSON text, not provider vision blocks. Condukt
-prepares known structured image results after tool hooks, and MCP blocks
-before rendering them as text. It does not search arbitrary strings or
+A structured image result, such as `Read`'s, reaches the model as an image:
+its tool result says the image follows, and the images of one round of tool
+calls arrive in a user message after the results, which chat-completions APIs
+require. An image over 5 MB of base64, the most Anthropic accepts inline, is
+replaced with a note, so set a policy when tools may read large images. MCP
+image blocks still reach the model as JSON text. Condukt prepares known
+structured image results after tool hooks, and MCP blocks before rendering
+them as text. It does not search arbitrary strings or
 nested application payloads for base64 images. Custom runtimes receive the
 prepared prompt and attachments but remain responsible for validating any
 history they return.

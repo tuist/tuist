@@ -43,6 +43,7 @@ defmodule TuistWeb.FlakyTestsLive do
         id: "module_name",
         field: "module_name",
         display_name: module_label(project),
+        placeholder: module_placeholder(project),
         type: :text,
         operator: :=~,
         value: ""
@@ -51,6 +52,7 @@ defmodule TuistWeb.FlakyTestsLive do
         id: "suite_name",
         field: "suite_name",
         display_name: suite_label(project),
+        placeholder: suite_placeholder(project),
         type: :text,
         operator: :=~,
         value: ""

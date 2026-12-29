@@ -9,11 +9,26 @@ cluster:
 
 externalSecret:
   enabled: true
+  storeRef:
+    kind: SecretStore
 
 # The CHATGPT_OAUTH item the Tuist server used before ChatGPT sign-in moved
 # to Luft. It holds a public client ID.
 chatgptClient:
   enabled: true
+
+# Needs the LUFT_SERVER item's credential_encryption_keys field: a missing
+# field fails the ExternalSecret. Every stored credential was re-encrypted
+# under it on 2026-12-03, and every stored notification token, thread value
+# and agent journal the same day, so SECRET_KEY_BASE no longer decrypts any.
+credentialEncryption:
+  enabled: true
+  legacyFallback: false
+  dataLegacyFallback: false
+
+# The luft-git release in this namespace.
+git:
+  endpoint: luft-git.luft.svc:50051
 
 ingress:
   enabled: true

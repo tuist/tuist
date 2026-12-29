@@ -15,20 +15,24 @@ struct CargoCacheInputs {
     /// every entry's attributes, and a target's `deps` holds tens of thousands of files, listed for every compilation
     /// published: `FileManager` took 87 ms per listing there, `readdir` 10.
     static func entries(of directory: URL, prefix: String) throws -> [String] {
-        guard let handle = opendir(directory.path) else { throw CargoCacheInvocation.CacheError.unsupported }
-        defer { closedir(handle) }
-        var names: [String] = []
-        errno = 0
-        while let entry = readdir(handle) {
-            let name = withUnsafePointer(to: entry.pointee.d_name) {
-                $0.withMemoryRebound(to: CChar.self, capacity: MemoryLayout.size(ofValue: entry.pointee.d_name)) {
-                    String(cString: $0)
+        #if os(Windows)
+            return try FileManager.default.contentsOfDirectory(atPath: directory.path).filter { $0.hasPrefix(prefix) }
+        #else
+            guard let handle = opendir(directory.path) else { throw CargoCacheInvocation.CacheError.unsupported }
+            defer { closedir(handle) }
+            var names: [String] = []
+            errno = 0
+            while let entry = readdir(handle) {
+                let name = withUnsafePointer(to: entry.pointee.d_name) {
+                    $0.withMemoryRebound(to: CChar.self, capacity: MemoryLayout.size(ofValue: entry.pointee.d_name)) {
+                        String(cString: $0)
+                    }
                 }
+                if name.hasPrefix(prefix) { names.append(name) }
             }
-            if name.hasPrefix(prefix) { names.append(name) }
-        }
-        guard errno == 0 else { throw CargoCacheInvocation.CacheError.unsupported }
-        return names
+            guard errno == 0 else { throw CargoCacheInvocation.CacheError.unsupported }
+            return names
+        #endif
     }
 
     static func resolveExterns(

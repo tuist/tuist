@@ -22,6 +22,9 @@ the page stays put and the server's message shows under the row. --%>
           action={~p"/newsletter"}
           phx-hook="NewsletterForm"
           data-error-message={dgettext("marketing", "Something went wrong. Please try again.")}
+          data-challenge-message={
+            dgettext("marketing", "Please complete the security check below.")
+          }
         >
           <input type="hidden" name="_csrf_token" value={get_csrf_token()} />
           <div data-part="row">
@@ -37,6 +40,13 @@ the page stays put and the server's message shows under the row. --%>
             <.button label={dgettext("marketing", "Subscribe")} variant="primary" type="submit" />
           </div>
           <p data-part="status" role="status" aria-live="polite" hidden></p>
+          <div
+            :if={@turnstile_site_key}
+            data-part="turnstile"
+            data-sitekey={@turnstile_site_key}
+            data-action={@turnstile_action}
+          >
+          </div>
         </form>
       </div>
       <%!-- Illustration (Figma: 1200x300): a stack of three newspaper front

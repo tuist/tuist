@@ -36,22 +36,37 @@ defmodule Tuist.Oban.RuntimeConfig do
     {"15 * * * *", Tuist.Slack.Workers.TokenRotationWorker},
     {"*/10 * * * *", Tuist.Alerts.Workers.AlertWorker},
     {"@hourly", Tuist.Tests.Workers.ExpireStaleTestRunsWorker},
+    {"17 4 * * *", Tuist.OrganizationContext.Workers.RefreshSignalsWorker},
     {"@hourly", Tuist.OnceEvents.Workers.ExpireStaleRunsWorker},
+    {"* * * * *", Tuist.OnceEvents.Workers.ScanDependenciesWorker},
+    {"* * * * *", Tuist.OnceEvents.Workers.DependencyFreshnessWorker},
+    {"*/15 * * * *", Tuist.ReleaseIndex.SyncWorker, args: %{provider: "hex"}},
+    {"*/30 * * * *", Tuist.ReleaseIndex.SyncWorker, args: %{provider: "bazel"}},
     {"*/5 * * * *", Tuist.Tests.Workers.SweepPendingTestCaseRunFlakyCorrectionsWorker},
     {"@daily", DeleteExpiredTestIngestionRecordsWorker},
     {"* * * * *", Tuist.Automations.Workers.AutomationScheduler},
+    {"@hourly", Tuist.Automations.Workers.SpendWorker},
     {"@daily", Tuist.Runners.Workers.PruneArchivedLogsWorker},
     {"* * * * *", Tuist.Sandboxes.AmpReconciler},
     {"* * * * *", Tuist.Sandboxes.ClaudeCodeReconciler},
+    {"* * * * *", Tuist.Sandboxes.Workers.DevinPollWorker},
     {"0 5 * * *", Tuist.Sandboxes.Workers.RetentionWorker},
     {"@hourly", Tuist.Sandboxes.Workers.DiskSnapshotRetentionWorker},
+    {"20 5 * * *", Tuist.Sandboxes.Workers.PruneEgressChangesWorker},
     {"*/10 * * * *", Tuist.Sandboxes.Workers.RefreshMacSnapshotsWorker},
+    {"*/10 * * * *", Tuist.Sandboxes.Workers.KeepRestoreImagesWorker},
     {"* * * * *", Tuist.Sandboxes.Workers.ArchiveSandboxesWorker},
     {"* * * * *", Tuist.Sandboxes.Workers.ExpireSandboxesWorker},
+    {"* * * * *", Tuist.Sandboxes.Workers.PauseSpentSandboxesWorker},
+    {"*/15 * * * *", Tuist.Sandboxes.Workers.MeterStorageWorker},
+    {"* * * * *", Tuist.Sandboxes.Workers.ReapSimulatorsWorker},
+    {"15 5 * * *", Tuist.Sandboxes.Workers.SimulatorArtifactsRetentionWorker},
     {"*/5 * * * *", Tuist.Sandboxes.Workers.PauseLongRunningSandboxesWorker},
     {"* * * * *", Tuist.Sandboxes.Workers.ShrinkCarveOutsWorker},
     {"* * * * *", Tuist.Sandboxes.Workers.ReleaseRemovedNodesWorker},
+    {"* * * * *", Tuist.Sandboxes.Workers.RecoverStalledSnapshotBuildsWorker},
     {"10 5 * * *", Tuist.Tests.Coverage.Workers.RetentionWorker},
+    {"*/10 * * * *", Tuist.Tests.Coverage.Workers.CompleteQuietCommitsWorker},
     {"*/5 * * * *", CacheVolumeCleanupWorker, args: %{"action" => "evict"}},
     {"@daily", CacheVolumeCleanupWorker},
     {"@hourly", Tuist.Runners.Workers.ActionsCacheSweepWorker},
@@ -92,6 +107,9 @@ defmodule Tuist.Oban.RuntimeConfig do
     {"@hourly", Tuist.Runners.Workers.ExpireAPIJobWorker},
     {"5 * * * *", Tuist.Runners.Workers.EndDueRunnerTrialsWorker},
     {"* * * * *", Tuist.Runners.Workers.StaleClaimsWorker},
+    {"* * * * *", Tuist.Runners.Workers.ImageRolloutsWorker},
+    {"15 3 * * *", Tuist.Runners.Workers.WarmSimulatorsWorker},
+    {"* * * * *", Tuist.Runners.Workers.MacosSandboxWarmPoolsWorker},
     {"* * * * *", Tuist.Runners.Workers.OrphanedRunnersWorker},
     {"* * * * *", Tuist.Runners.Workers.PodReconciliationWorker},
     {"* * * * *", Tuist.Runners.Workers.OrphanedStampedPodsWorker},
@@ -205,12 +223,12 @@ defmodule Tuist.Oban.RuntimeConfig do
   def peer_eligible?(_), do: false
 
   @doc """
-  Whether Oban Met may auto-start for a pod mode.
+  Whether a pod mode runs Oban Met.
 
   Met is useful on the web tier for Oban Web metrics, but processor-style
   pods do not need it and run with least-privilege database roles.
   """
-  def met_auto_start?(mode), do: peer_eligible?(mode)
+  def met_enabled?(mode), do: peer_eligible?(mode)
 
   # The archival sweep's cadence tracks the inactive window rather than being
   # fixed: a daily sweep against a one-day window would leave an instance

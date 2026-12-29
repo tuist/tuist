@@ -1,5 +1,6 @@
 import TSCUtility
 import TuistCore
+import TuistEnvironment
 import TuistSupport
 import TuistTesting
 import XcodeGraph
@@ -44,6 +45,29 @@ final class PackageInfoLoaderTests: TuistUnitTestCase {
 
         // Then
         XCTAssertBetterEqual(packageInfo, PackageInfo.test)
+    }
+
+    func test_loadPackageInfo_keepsCredentialsOutOfTheManifestEnvironment() async throws {
+        // Given
+        let path = try temporaryPath()
+        mockCommandRunner.succeedCommand(
+            ["swift", "package", "--package-path", path.pathString, "dump-package"],
+            output: PackageInfo.testJSON
+        )
+        let environment = Environment(variables: [
+            "PATH": "/usr/bin",
+            "SWIFTPM_SOURCE_CONTROL_TOKEN": "s3cret",
+            "SWIFTPM_NETRC_DATA": "machine github.com login token password s3cret",
+            "SWIFTPM_REGISTRY_TOKEN": "s3cret",
+        ])
+
+        // When
+        _ = try await Environment.$current.withValue(environment) {
+            try await subject.loadPackageInfo(at: path, disableSandbox: false)
+        }
+
+        // Then
+        XCTAssertEqual(mockCommandRunner.env, ["PATH": "/usr/bin"])
     }
 
     func test_loadPackageInfo_Xcode14() async throws {

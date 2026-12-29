@@ -13,6 +13,7 @@ Code coverage tells you which lines of your code your tests executed. The Hex pa
 > **Requirements**
 >
 > - Complete the <.localized_link href="/guides/get-started/elixir-project">shared Elixir setup</.localized_link>, which routes `mix test` through the package
+> - tuist_ex 1.8.0 or later
 
 ## Setup {#setup}
 
@@ -43,6 +44,28 @@ Tuist tracks coverage per commit, so it needs your project in a Git repository: 
 
 Coverage relies on the <.localized_link href="/guides/features/test-insights/elixir#git-history">Git history</.localized_link> the package uploads, which places the commit on its branch. Runs on continuous integration always upload it, and `--cover` runs upload it on any machine. With `--cover`, the package also finds where a pull request branched off: it fetches the base branch and deepens a shallow clone as far as it needs. On continuous integration, a shallow checkout is also deepened, without file contents, until it reaches the commits Tuist already has, so a commit is never uploaded without the parent it sits on. Set `TUIST_GIT_UNSHALLOW_ENABLED=false` to keep it from contacting the remote.
 
+### Coverage paths {#coverage-paths}
+
+By default, Tuist measures every file of your repository that your tests run. When the repository holds other projects too, as a monorepo does, limit coverage and <.localized_link href="/guides/features/selective-testing/elixir#monorepos">coverage-based test selection</.localized_link> to the files that belong to your project with `paths`:
+
+```elixir
+def project do
+  [
+    tuist: [
+      coverage: [paths: ["**", "../shared/**", "!lib/generated/**"]]
+    ]
+  ]
+end
+```
+
+- **Patterns.** Globs relative to the directory of your `mix.exs`, so `**` is the whole project and `../shared/**` reaches a sibling directory. `*` and `?` stay within a directory, and `**` matches any number of directories.
+- **Exclusions.** A pattern starting with `!` leaves out the files it matches, and wins over the other patterns. A list with only exclusions keeps everything else.
+- **Path dependencies.** When `paths` has at least one pattern that isn't an exclusion, the `lib` and `priv` directories of every path dependency inside the repository are added for you.
+
+Files outside `paths` are never stored, so they don't appear in any figure, on the file list or in the per-test record that selection reads. Selection drops a changed file outside `paths` before it checks tracked files, so Tuist's default tracked files only match inside your paths (see <.localized_link href="/guides/features/selective-testing/elixir#monorepos">Monorepos</.localized_link>). When you leave `paths` out, nothing is filtered.
+
+Changing `paths` doesn't make a commit incomplete or force a full run. Files you add start counting from the next run that measures them.
+
 ### Sharded runs {#sharded-runs}
 
 When you <.localized_link href="/guides/features/test-sharding/elixir">shard your tests</.localized_link>, run each shard with `--cover`:
@@ -71,7 +94,26 @@ A commit's coverage often comes from several jobs: one per shard, per database v
 MIX_ENV=test mix tuist.coverage.complete
 ```
 
+On GitHub Actions, for example:
+
+```yaml
+coverage:
+  needs: [unit-tests, ui-tests]
+  if: ${{ !cancelled() }}
+  runs-on: ubuntu-latest
+  steps:
+    - uses: actions/checkout@v4
+    # Install and authenticate as in your test jobs.
+    - run: MIX_ENV=test mix tuist.coverage.complete
+```
+
+By default, a job is skipped when one it depends on failed or was skipped. `!cancelled()` runs it anyway: failed tests still reported their coverage. Prefer it to `always()`, which also completes the commit of a cancelled workflow before all of its tests ran. On other CI providers, set the job to run whatever the result of the test jobs.
+
 The task reads the commit from `GIT_COMMIT` or the checkout's `HEAD`; pass `--commit <sha>` to name another one. Until a commit is complete, its coverage shows as **In progress** and stays out of its branch's trend.
+
+Complete the commit your tests ran on. On GitHub's `pull_request` event, that's the merge commit `actions/checkout` checks out, not the pull request's head, so don't pass `github.event.pull_request.head.sha` to `--commit` unless your test jobs check it out too.
+
+If nothing completes a commit, Tuist completes it two hours after its last upload. Coverage that arrives later still counts. When a scheme your recent commits all had is missing by then, the commit is **Incomplete**.
 
 ## How it works {#how-it-works}
 
@@ -111,7 +153,7 @@ Each commit on the dashboard has a status:
 
 | Status | Meaning |
 | --- | --- |
-| In progress | Runs have reported coverage, but `mix tuist.coverage.complete` hasn't run for the commit yet. |
+| In progress | Runs have reported coverage, but `mix tuist.coverage.complete` hasn't run for the commit yet, and its last upload was less than two hours ago. |
 | Complete | Every test of the commit's runs ran, or was left out on purpose. |
 | Incomplete | Some coverage couldn't be determined, so the figure is a lower bound. |
 | Not measured | No run reported coverage for the commit. |

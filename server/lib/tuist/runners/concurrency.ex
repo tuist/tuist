@@ -337,6 +337,18 @@ defmodule Tuist.Runners.Concurrency do
 
   def limit_held?(_account_id, _platform, _requested, _from, _to), do: false
 
+  @doc """
+  Whether `job` is queued and its account's concurrency limit leaves no
+  room for it right now.
+  """
+  def holding_back?(%{status: "queued", platform: platform} = job) when platform in ["linux", "macos"] do
+    now = DateTime.utc_now()
+
+    limit_held?(job.account_id, String.to_existing_atom(platform), Map.take(job, [:vcpus, :memory_gb]), now, now)
+  end
+
+  def holding_back?(_job), do: false
+
   defp sessions_overlapping(account_id, platform, from, to) do
     oldest_open = DateTime.add(from, -RunnerSessions.max_session_lifetime_seconds(), :second)
 

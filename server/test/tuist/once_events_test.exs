@@ -11,11 +11,19 @@ defmodule Tuist.OnceEventsTest do
   alias Once.Events.V1.CacheDownload
   alias Once.Events.V1.CacheUpload
   alias Once.Events.V1.ContentRef
+  alias Once.Events.V1.DeclaredLicense
+  alias Once.Events.V1.DependencyInventoryChunk
+  alias Once.Events.V1.DependencyInventoryCompleted
+  alias Once.Events.V1.DependencyInventoryCoverage
+  alias Once.Events.V1.GapAdvance
   alias Once.Events.V1.GetArgvHashKeyRequest
+  alias Once.Events.V1.OsvCoordinate
+  alias Once.Events.V1.ResolvedDependency
   alias Once.Events.V1.RunCompleted
   alias Once.Events.V1.RunEvent
   alias Once.Events.V1.RunEventBatch
   alias Once.Events.V1.RunStarted
+  alias Once.Events.V1.SystemSampled
   alias Once.Events.V1.TargetCompleted
   alias Once.Events.V1.TestCaseCompleted
   alias Once.Events.V1.TestRunContext
@@ -23,14 +31,21 @@ defmodule Tuist.OnceEventsTest do
   alias Tuist.Accounts.Organization
   alias Tuist.Authentication
   alias Tuist.Authorization
+  alias Tuist.BuildMetrics
+  alias Tuist.ClickHouse.Inserts
+  alias Tuist.Dependencies
+  alias Tuist.IngestRepo
   alias Tuist.OnceEvents
   alias Tuist.OnceEvents.Analytics
-  alias Tuist.OnceEvents.CacheEvent
+  alias Tuist.OnceEvents.DependencyInventory
+  alias Tuist.OnceEvents.DependencyReceipt
   alias Tuist.OnceEvents.Projector
   alias Tuist.OnceEvents.Run
   alias Tuist.OnceEvents.RunEventService
   alias Tuist.OnceEvents.TestCaseRun
+  alias Tuist.OnceEvents.Workers.DeleteDetailsWorker
   alias Tuist.Projects
+  alias Tuist.Repo
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
   alias TuistTestSupport.TelemetryCapture
@@ -303,7 +318,7 @@ defmodule Tuist.OnceEventsTest do
     assert ack.disposition == AckDisposition.value(:ACK_DISPOSITION_ACCEPTED)
 
     reloaded = OnceEvents.get_run(run.project_id, run.run_id)
-    assert Tuist.Repo.aggregate(where(CacheEvent, once_run_id: ^run.id), :count) == 4
+    assert OnceEvents.count_cache_events(run, view: "content-objects") == 4
     assert reloaded.cache_event_count == 4
     assert reloaded.cache_bytes_downloaded == 1204
     assert reloaded.cache_action_read_count == 3
@@ -339,6 +354,263 @@ defmodule Tuist.OnceEventsTest do
     # pagination puts objects beyond reach.
     assert length(OnceEvents.list_cache_events(reloaded, opts)) == 1
     assert OnceEvents.count_cache_events(reloaded, opts) == 1
+  end
+
+  test "live details survive reconnects and retries in ClickHouse", %{project: project, run: run} do
+    {:ok, run} = OnceEvents.upsert_run(%{project_id: project.id, run_id: run.run_id})
+
+    action = %ActionCompleted{
+      target_execution_id: "app",
+      capability: "compile",
+      identifier: "compiler",
+      result: :TARGET_RESULT_FAILED,
+      duration_ms: 11
+    }
+
+    payloads =
+      [
+        {:action_completed, action},
+        {:action_completed, %{action | action_index: 1, was_cached: true, duration_ms: 15}},
+        {:action_completed, %{action | capability: "_phase"}},
+        {:cache_download,
+         %CacheDownload{
+           target_execution_id: "app",
+           content: %ContentRef{digest: "abc", size_bytes: 19},
+           bytes_transferred: 19,
+           duration_ms: 7
+         }},
+        {:system_sampled, %SystemSampled{cpu_percent: 31.5}}
+      ]
+
+    batch = inventory_batch(run, payloads)
+    RunEventService.publish_run_events([batch, batch], reply_stream(project))
+    assert_received {:ack, %BatchAck{acked_seq: 5}}
+    assert_received {:ack, %BatchAck{acked_seq: 5}}
+    assert [%{cpu_percent: 31.5}] = OnceEvents.list_system_samples(run)
+    assert [%{action_identifier: "compiler"}] = OnceEvents.list_cache_events(run, view: "content-objects")
+    assert OnceEvents.count_actions(run, search: "compiler") == 3
+    project(run, %{action | was_cached: true, duration_ms: 999, identifier: "changed"})
+    assert OnceEvents.count_actions(run, search: "changed") == 0
+
+    assert %{
+             total_actions: 2,
+             failed_actions: 2,
+             cache_bytes_downloaded: 19,
+             cache_action_read_ms_total: 7,
+             cache_event_count: 1
+           } = Repo.reload!(run)
+
+    OnceEvents.ingest_target_instance(run, %{target_instance_id: "i", target_id: "stable"})
+    OnceEvents.ingest_target_execution(run, %{target_execution_id: "app", target_instance_id: "i"})
+    assert Enum.map(OnceEvents.list_action_slots(run), & &1.target_id) == ~w(stable stable stable)
+    {:ok, finished} = OnceEvents.finalize_run(run, %{exit_status: 1})
+    assert %{cached_action_ms_total: 15, executed_action_ms_total: 11, cache_event_count: 1} = finished
+    assert BuildMetrics.failure_category(project.id, "once", run.run_id) == "verification"
+  end
+
+  test "a reconnect preserves PostgreSQL totals and skips the acknowledged prefix", %{run: run, project: project} do
+    Repo.update_all(where(Run, id: ^run.id),
+      set: [
+        legacy_detail_totals: nil,
+        acked_seq: 10,
+        total_actions: 10,
+        executed_actions: 10,
+        executed_action_ms_total: 120,
+        cache_event_count: 4,
+        cache_bytes_uploaded: 35
+      ]
+    )
+
+    {:ok, resumed} = OnceEvents.upsert_run(%{project_id: project.id, run_id: run.run_id})
+    assert is_nil(resumed.legacy_detail_totals)
+    action = %ActionCompleted{target_execution_id: "app", capability: "build", duration_ms: 7}
+
+    batch =
+      inventory_batch(
+        run,
+        [
+          {:action_completed, action},
+          {:action_completed, %{action | action_index: 1}},
+          {:cache_upload, %CacheUpload{bytes_transferred: 11}}
+        ],
+        10
+      )
+
+    RunEventService.publish_run_events([batch, batch], reply_stream(project))
+    assert_received {:ack, %BatchAck{acked_seq: 12}}
+    assert [%{action_index: 1}] = OnceEvents.list_actions(run)
+
+    assert %{
+             total_actions: 11,
+             executed_actions: 11,
+             executed_action_ms_total: 127,
+             cache_event_count: 5,
+             cache_bytes_uploaded: 46
+           } = Repo.reload!(run)
+  end
+
+  test "interleaved details wait for replication once per table before finalizing", %{run: run, project: project} do
+    expect(Inserts, :on_every_replica, 3, fn sql -> Mimic.call_original(Inserts, :on_every_replica, [sql]) end)
+
+    events =
+      Enum.flat_map(1..20, fn i ->
+        [
+          {:action_completed, %ActionCompleted{target_execution_id: "app", capability: "build", action_index: i}},
+          {:system_sampled, %SystemSampled{at_epoch_ms: 1_789_405_000_000 + i}},
+          {:target_completed, %TargetCompleted{}},
+          {:cache_upload, %CacheUpload{bytes_transferred: i}}
+        ]
+      end)
+
+    batch = inventory_batch(run, events ++ [{:run_completed, %RunCompleted{result: :RUN_RESULT_SUCCEEDED}}])
+    RunEventService.publish_run_events([batch], reply_stream(project))
+    assert_received {:ack, %BatchAck{acked_seq: 81}}
+
+    assert %{finalization: "finalized", total_actions: 20, cache_event_count: 20, cache_bytes_uploaded: 210} =
+             Repo.reload!(run)
+
+    assert length(OnceEvents.list_system_samples(run)) == 20
+  end
+
+  test "consecutive samples share a confirmation and preserve the first observation", %{run: run, project: project} do
+    expect(Inserts, :on_every_replica, fn sql -> Mimic.call_original(Inserts, :on_every_replica, [sql]) end)
+
+    samples =
+      for i <- 1..1_800, do: {:system_sampled, %SystemSampled{at_epoch_ms: 1_789_405_000_000 + i, memory_bytes: i}}
+
+    duplicate = {:system_sampled, %SystemSampled{at_epoch_ms: 1_789_405_000_001, memory_bytes: 999}}
+    batch = inventory_batch(run, samples ++ [duplicate])
+    RunEventService.publish_run_events([batch], reply_stream(project))
+    assert_received {:ack, %BatchAck{acked_seq: 1_801}}
+    assert Enum.map(OnceEvents.list_system_samples(run), & &1.memory_bytes) == Enum.to_list(1..1_800)
+  end
+
+  test "equal sample counts with different winning versions require resync", %{run: run, project: project} do
+    stub(Inserts, :replicas, fn -> 2 end)
+
+    expect(IngestRepo, :insert_all, 2, fn "once_system_samples" = table, rows, opts ->
+      assert opts[:settings][:async_insert] == 0
+      assert opts[:settings][:insert_quorum] == 2
+      Mimic.call_original(IngestRepo, :insert_all, [table, rows, opts])
+    end)
+
+    stub(Inserts, :on_every_replica, fn sql ->
+      "SELECT 1, * FROM (#{sql}) UNION ALL SELECT 2, received, bitNot(fingerprint) FROM (#{sql})"
+    end)
+
+    batch = inventory_batch(run, [{:system_sampled, %SystemSampled{cpu_percent: 12.0}}])
+    RunEventService.publish_run_events([batch], reply_stream(project))
+    resync = AckDisposition.value(:ACK_DISPOSITION_NEEDS_RESYNC)
+    assert_received {:ack, %BatchAck{acked_seq: 0, disposition: ^resync}}
+
+    stub(Inserts, :on_every_replica, fn sql ->
+      "SELECT 1, * FROM (#{sql}) UNION ALL SELECT 2, * FROM (#{sql})"
+    end)
+
+    RunEventService.publish_run_events([batch], reply_stream(project))
+    assert_received {:ack, %BatchAck{acked_seq: 1}}
+    assert [%{cpu_percent: 12.0}] = OnceEvents.list_system_samples(run)
+  end
+
+  test "direct transfers across chunks roll up once and expire from admission", %{project: project} do
+    {:ok, run} = OnceEvents.upsert_run(%{project_id: project.id, run_id: UUIDv7.generate()})
+
+    events =
+      for i <- 1..2_001,
+          do: %{kind: "upload", content_hash: "file-#{i}", bytes_transferred: 3, observed_at: run.inserted_at}
+
+    :ok = OnceEvents.ingest_cache_events(run, events)
+    :ok = OnceEvents.ingest_cache_events(run, [hd(events), List.last(events)])
+    assert %{cache_event_count: 2_001, cache_bytes_uploaded: 6_003} = Repo.reload!(run)
+    assert OnceEvents.count_cache_events(run, view: "content-objects") == 2_001
+    old = DateTime.add(DateTime.utc_now(), -91, :day)
+    Repo.update_all(where(Run, id: ^run.id), set: [inserted_at: old])
+    assert {0, true} = OnceEvents.admit_batch(project.id, run.run_id)
+  end
+
+  test "direct ingestion does not acknowledge an unconfirmed write and repairs totals on retry", %{project: project} do
+    {:ok, run} = OnceEvents.upsert_run(%{project_id: project.id, run_id: UUIDv7.generate()})
+    batch = inventory_batch(run, [{:action_completed, %ActionCompleted{target_execution_id: "app", capability: "build"}}])
+    stream = reply_stream(project)
+    stub(Inserts, :on_every_replica, fn _ -> "SELECT 0, 0" end)
+    RunEventService.publish_run_events([batch], stream)
+    resync = AckDisposition.value(:ACK_DISPOSITION_NEEDS_RESYNC)
+    assert_received {:ack, %BatchAck{acked_seq: 0, disposition: ^resync}}
+    assert Repo.reload!(run).total_actions == 0
+    stub(Inserts, :on_every_replica, fn sql -> Mimic.call_original(Inserts, :on_every_replica, [sql]) end)
+    RunEventService.publish_run_events([batch], stream)
+    assert_received {:ack, %BatchAck{acked_seq: 1}}
+    assert Repo.reload!(run).total_actions == 1
+    assert OnceEvents.count_actions(run) == 1
+  end
+
+  test "replayed lifecycle events cannot reopen a run or restart retention", %{run: run, project: project} do
+    completed = {:run_completed, %RunCompleted{result: :RUN_RESULT_SUCCEEDED, wall_ms: 10}}
+    publish_inventory(project, run, [completed])
+    old = DateTime.add(DateTime.utc_now(), -89, :day)
+    Repo.update_all(where(Run, id: ^run.id), set: [finalized_at: old])
+
+    # A projector can still hold a pre-completion snapshot from another stream.
+    assert {:ok, %{finalization: "finalized", exit_status: 0, finalized_at: ^old}} =
+             OnceEvents.finalize_run(run, %{finalization: "finalizing"})
+
+    publish_inventory(project, run, [completed])
+    assert Repo.reload!(run).finalized_at == old
+  end
+
+  test "a late completion can correct an old lost run", %{run: run, project: project} do
+    old = DateTime.add(DateTime.utc_now(), -91, :day)
+    Repo.update_all(where(Run, id: ^run.id), set: [finalization: "lost", finalized_at: old])
+    publish_inventory(project, run, [{:run_completed, %RunCompleted{result: :RUN_RESULT_SUCCEEDED}}])
+    assert %{finalization: "finalized", exit_status: 0, finalized_at: ^old, acked_seq: 1} = Repo.reload!(run)
+  end
+
+  test "account cleanup bounds each ClickHouse parameter and covers every project in each table" do
+    ids = Enum.to_list(9_000_000_000_000_000_000..9_000_000_000_000_007_000)
+
+    expect(IngestRepo, :query!, 6, fn sql, %{ids: chunk} ->
+      assert length(chunk) <= 5_000
+      send(self(), {:deleted, Enum.at(String.split(sql), 2), chunk})
+    end)
+
+    assert :ok = DeleteDetailsWorker.perform(%Oban.Job{args: %{"project_ids" => ids}})
+
+    for table <- ~w(once_actions once_cache_events once_system_samples) do
+      assert_received {:deleted, ^table, first}
+      assert_received {:deleted, ^table, last}
+      assert first ++ last == ids
+    end
+  end
+
+  test "expired runs retain totals and acknowledge only previously stored sequences", %{run: run, project: project} do
+    event = %RunEvent{
+      seq: 1,
+      payload: {:action_completed, %ActionCompleted{target_execution_id: "app", capability: "build"}}
+    }
+
+    batch = %RunEventBatch{run_id: run.run_id, batch_id: "old", seq_from: 1, events: [event]}
+    RunEventService.publish_run_events([batch], reply_stream(project))
+    assert_received {:ack, %BatchAck{acked_seq: 1}}
+    old = DateTime.add(DateTime.utc_now(), -91, :day)
+    future = DateTime.add(DateTime.utc_now(), 365, :day)
+
+    Repo.update_all(where(Run, id: ^run.id),
+      set: [finalization: "lost", inserted_at: old, finalized_at: old, heartbeat_at: future]
+    )
+
+    assert {1, true} = OnceEvents.admit_batch(run.project_id, run.run_id)
+    accepted = AckDisposition.value(:ACK_DISPOSITION_ACCEPTED)
+    stale = AckDisposition.value(:ACK_DISPOSITION_REJECTED_STALE)
+
+    RunEventService.publish_run_events(
+      [batch, %{batch | seq_from: 2, events: [%{event | seq: 2}]}],
+      reply_stream(project)
+    )
+
+    assert_received {:ack, %BatchAck{acked_seq: 1, disposition: ^accepted}}
+    assert_received {:ack, %BatchAck{acked_seq: 1, disposition: ^stale}}
+    assert Repo.reload!(run).total_actions == 1
+    assert OnceEvents.count_actions(run) == 1
   end
 
   test "a run in flight is reported as in progress rather than failed", %{run: run} do
@@ -395,7 +667,7 @@ defmodule Tuist.OnceEventsTest do
 
       Tuist.Accounts.add_user_to_organization(
         member,
-        Tuist.Repo.get!(Organization, project.account.organization_id)
+        Repo.get!(Organization, project.account.organization_id)
       )
 
       %{member: member, handle: "#{project.account.name}/#{project.name}"}
@@ -505,7 +777,7 @@ defmodule Tuist.OnceEventsTest do
 
   describe "authentication with the other credentials the CLI uses" do
     setup %{project: project} do
-      organization = Tuist.Repo.get!(Organization, project.account.organization_id)
+      organization = Repo.get!(Organization, project.account.organization_id)
       member = AccountsFixtures.user_fixture(preload: [:account])
       Tuist.Accounts.add_user_to_organization(member, organization)
       viewer = AccountsFixtures.user_fixture(preload: [:account])
@@ -618,7 +890,7 @@ defmodule Tuist.OnceEventsTest do
 
   describe "a stream that outlives its credential" do
     setup %{project: project} do
-      organization = Tuist.Repo.get!(Organization, project.account.organization_id)
+      organization = Repo.get!(Organization, project.account.organization_id)
       member = AccountsFixtures.user_fixture(preload: [:account])
       Tuist.Accounts.add_user_to_organization(member, organization)
 
@@ -729,7 +1001,7 @@ defmodule Tuist.OnceEventsTest do
 
   describe "the cost of authenticating" do
     setup %{project: project} do
-      organization = Tuist.Repo.get!(Organization, project.account.organization_id)
+      organization = Repo.get!(Organization, project.account.organization_id)
       member = AccountsFixtures.user_fixture(preload: [:account])
       Tuist.Accounts.add_user_to_organization(member, organization)
       %{member: member, handle: "#{project.account.name}/#{project.name}"}
@@ -796,7 +1068,7 @@ defmodule Tuist.OnceEventsTest do
   end
 
   test "a batch whose projection fails is not acknowledged as accepted", %{project: project, run: run} do
-    stub(OnceEvents, :ingest_action, fn _run, _attrs -> raise "postgres is down" end)
+    stub(OnceEvents, :ingest_actions, fn _run, _attrs -> raise "postgres is down" end)
 
     batch = %RunEventBatch{
       run_id: run.run_id,
@@ -833,7 +1105,7 @@ defmodule Tuist.OnceEventsTest do
       run_id: run.run_id,
       batch_id: "batch-gap",
       seq_from: 31,
-      gap_advances: [%Once.Events.V1.GapAdvance{first_dropped_seq: 21, last_dropped_seq: 30}],
+      gap_advances: [%GapAdvance{first_dropped_seq: 21, last_dropped_seq: 30}],
       events: []
     }
 
@@ -856,6 +1128,276 @@ defmodule Tuist.OnceEventsTest do
     RunEventService.publish_run_events([batch], reply_stream(project))
 
     assert_received {:ack, %BatchAck{acked_seq: 20, expected_next_seq: 21}}
+  end
+
+  test "dependency inventories preserve scoped versions and sources through a lost acknowledgement", %{
+    project: project,
+    run: run
+  } do
+    public = %ResolvedDependency{
+      namespace: "cargo",
+      name: "widget",
+      version: "1.2.3",
+      source_id: <<1::256>>,
+      osv: %OsvCoordinate{ecosystem: "crates.io", name: "widget", version: "1.2.3"}
+    }
+
+    private = %{
+      public
+      | source_id: <<2::256>>,
+        osv: nil,
+        revision: "123abc",
+        declared_license: %DeclaredLicense{
+          declaration: " (MIT OR  Apache-2.0) AND GPL-2.0-only WITH Classpath-exception-2.0 ",
+          provenance: "Cargo.toml#package.license"
+        }
+    }
+
+    newer = %{public | version: "2.0.0", osv: nil}
+
+    first =
+      inventory_batch(run, [
+        inventory_chunk("opaque;app", 1, [newer]),
+        inventory_chunk("opaque;app", 0, [public, private, public]),
+        inventory_completed("opaque;app", 2, 3),
+        inventory_completed("opaque;empty", 0, 0)
+      ])
+
+    first = first |> RunEventBatch.encode() |> RunEventBatch.decode()
+
+    # Project the first delivery without moving the transport high-water mark.
+    Projector.project_all(first.events, project.id, run.run_id, nil)
+    RunEventService.publish_run_events([first, first], reply_stream(project))
+    assert_received {:ack, %BatchAck{acked_seq: 4}}
+    assert_received {:ack, %BatchAck{acked_seq: 4}}
+    assert [app, empty] = inventory_scopes(run)
+    refute DependencyInventory.coverage(run, app).complete?
+    assert %{status: "partial"} = Dependencies.list(project.id, "once", run.run_id, 1)
+
+    publish_inventory(project, run, [{:run_completed, %RunCompleted{}}], 5)
+    assert %{status: "complete", dependencies: rows} = Dependencies.list(project.id, "once", run.run_id, 1)
+    assert length(rows) == 3
+    assert Enum.all?(rows, &(&1.scope == "opaque;app"))
+    assert %{complete?: true, dependencies: 3, unscanned: 3} = DependencyInventory.coverage(run, app)
+    assert %{complete?: true, dependencies: 0} = DependencyInventory.coverage(run, empty)
+
+    {dependencies, false} = DependencyInventory.list_dependencies(app, 1)
+
+    assert Enum.sort(Enum.map(dependencies, &{&1.version, &1.source_id, &1.revision})) ==
+             [{"1.2.3", <<1::256>>, ""}, {"1.2.3", <<2::256>>, "123abc"}, {"2.0.0", <<1::256>>, ""}]
+
+    assert Enum.map(Enum.filter(dependencies, & &1.declared_license), &{&1.source_id, &1.declared_license}) ==
+             [
+               {<<2::256>>,
+                %{
+                  "declaration" => " (MIT OR  Apache-2.0) AND GPL-2.0-only WITH Classpath-exception-2.0 ",
+                  "provenance" => "Cargo.toml#package.license"
+                }}
+             ]
+
+    assert [%{scan: %{status: "pending", coordinate: %{"name" => "widget"}}}] = Enum.filter(dependencies, & &1.scan)
+    assert {[], false} = DependencyInventory.list_dependencies(empty, 1)
+  end
+
+  test "unusable optional license metadata does not erase dependencies or invalidate inventory", %{
+    project: project,
+    run: run
+  } do
+    oversized = %DeclaredLicense{declaration: String.duplicate("é", 513), provenance: "Cargo.toml#package.license"}
+    blank = %DeclaredLicense{declaration: "MIT", provenance: " \u00a0"}
+    control = %DeclaredLicense{declaration: "MIT\u0085", provenance: "Cargo.toml#package.license"}
+
+    dependencies =
+      for {license, index} <- Enum.with_index([oversized, blank, control], 1) do
+        %ResolvedDependency{
+          namespace: "cargo",
+          name: "widget",
+          version: "1",
+          source_id: <<index::256>>,
+          declared_license: license
+        }
+      end
+
+    publish_inventory(project, run, [
+      inventory_chunk("app", 0, dependencies),
+      inventory_completed("app", 1, 3),
+      {:run_completed, %RunCompleted{}}
+    ])
+
+    assert [scope] = inventory_scopes(run)
+    assert %{complete?: true, dependencies: 3} = DependencyInventory.coverage(run, scope)
+
+    assert {[%{declared_license: nil}, %{declared_license: nil}, %{declared_license: nil}], false} =
+             DependencyInventory.list_dependencies(scope, 1)
+  end
+
+  test "a failed inventory write rolls back its chunk and does not advance the durable ack", %{project: project, run: run} do
+    dependency = %ResolvedDependency{namespace: "cargo", name: "widget", version: "1", source_id: <<1::256>>}
+    payloads = [inventory_chunk("app", 0, [dependency]), inventory_completed("app", 1, 1)]
+    batch = inventory_batch(run, payloads)
+
+    stub(Repo, :insert!, fn
+      %DependencyReceipt{} -> raise "receipt write failed"
+      row -> Mimic.call_original(Repo, :insert!, [row])
+    end)
+
+    RunEventService.publish_run_events([batch], reply_stream(project))
+    assert_received {:ack, %BatchAck{acked_seq: 0, disposition: disposition}}
+    assert disposition == AckDisposition.value(:ACK_DISPOSITION_NEEDS_RESYNC)
+    assert OnceEvents.acked_seq(project.id, run.run_id) == 0
+    assert inventory_scopes(run) == []
+
+    stub(Repo, :insert!, fn row -> Mimic.call_original(Repo, :insert!, [row]) end)
+    publish_inventory(project, run, payloads ++ [{:run_completed, %RunCompleted{}}])
+    assert [scope] = inventory_scopes(run)
+    assert %{complete?: true, dependencies: 1} = DependencyInventory.coverage(run, scope)
+  end
+
+  test "missing, malformed and conflicting inventory is never complete", %{project: project, run: run} do
+    valid = %ResolvedDependency{namespace: "cargo", name: "widget", version: "1", source_id: <<1::256>>}
+    invalid = %{valid | source_id: <<1>>, name: "widget\u0001"}
+    conflict = %{valid | osv: %OsvCoordinate{ecosystem: "crates.io", name: "widget", version: "1"}}
+    licensed = %{valid | declared_license: %DeclaredLicense{declaration: "MIT", provenance: "Cargo.toml#package.license"}}
+    license_conflict = %{licensed | declared_license: %{licensed.declared_license | declaration: "Apache-2.0"}}
+    unknown = inventory_completed("unknown", 0, 0)
+    {:dependency_inventory_completed, unknown_completion} = unknown
+
+    publish_inventory(project, run, [
+      inventory_chunk("no-completion", 0, [valid]),
+      inventory_chunk("gap", 1, [valid]),
+      inventory_completed("gap", 1, 1),
+      inventory_chunk("duplicate", 0, [valid]),
+      inventory_chunk("duplicate", 0, [conflict]),
+      inventory_completed("duplicate", 1, 1),
+      inventory_chunk("conflict", 0, [valid, conflict]),
+      inventory_completed("conflict", 1, 1),
+      inventory_chunk("license-conflict", 0, [licensed]),
+      inventory_chunk("license-conflict", 1, [license_conflict]),
+      inventory_completed("license-conflict", 2, 1),
+      inventory_chunk("invalid", 0, [invalid]),
+      inventory_completed("invalid", 1, 0),
+      inventory_completed("conflicting-completion", 0, 0),
+      inventory_completed("conflicting-completion", 1, 0),
+      {:dependency_inventory_completed,
+       %{
+         unknown_completion
+         | coverage: [%DependencyInventoryCoverage{resolver_id: String.duplicate("a", 64), resolver_family: "cargo.v2"}]
+       }},
+      {:run_completed, %RunCompleted{}}
+    ])
+
+    assert length(inventory_scopes(run)) == 8
+    for scope <- inventory_scopes(run), do: refute(DependencyInventory.coverage(run, scope).complete?)
+
+    for scope <- Enum.filter(inventory_scopes(run), &(&1.scope_id in ["duplicate", "conflict"])) do
+      assert {[%{osv: nil, scan: nil}], false} = DependencyInventory.list_dependencies(scope, 1)
+    end
+
+    scope = Enum.find(inventory_scopes(run), &(&1.scope_id == "license-conflict"))
+    assert {[%{declared_license: %{"declaration" => "MIT"}}], false} = DependencyInventory.list_dependencies(scope, 1)
+  end
+
+  test "loss after completion persists across reconnects and invalidates an otherwise empty scope", %{
+    project: project,
+    run: run
+  } do
+    publish_inventory(project, run, [inventory_completed("app", 0, 0), {:run_completed, %RunCompleted{}}])
+    assert [scope] = inventory_scopes(run)
+    assert DependencyInventory.coverage(run, scope).complete?
+
+    gap = %GapAdvance{first_dropped_seq: 3, last_dropped_seq: 4}
+    batch = %{inventory_batch(run, [], 5) | gap_advances: [gap]}
+    RunEventService.publish_run_events([batch], reply_stream(project))
+    assert_received {:ack, %BatchAck{acked_seq: 4}}
+    refute DependencyInventory.coverage(run, scope).complete?
+  end
+
+  test "producer-side loss in the start batch is persisted when the run did not exist yet", %{project: project, run: run} do
+    new_run = %{run | run_id: UUIDv7.generate()}
+
+    batch =
+      inventory_batch(new_run, [
+        {:run_started, %RunStarted{}},
+        inventory_completed("app", 0, 0),
+        {:run_completed, %RunCompleted{}}
+      ])
+
+    batch = %{batch | producer_dropped_events: 1}
+    RunEventService.publish_run_events([batch], reply_stream(project))
+    assert_received {:ack, %BatchAck{acked_seq: 3}}
+    stored_run = OnceEvents.get_run(project.id, new_run.run_id)
+    assert [scope] = inventory_scopes(stored_run)
+    refute DependencyInventory.coverage(stored_run, scope).complete?
+  end
+
+  test "terminal producer loss prevents complete coverage without a gap or a batch loss report", %{
+    project: project,
+    run: run
+  } do
+    publish_inventory(project, run, [
+      inventory_completed("app", 0, 0),
+      {:run_completed, %RunCompleted{producer_dropped_events: 1}}
+    ])
+
+    assert [scope] = inventory_scopes(run)
+    refute DependencyInventory.coverage(run, scope).complete?
+  end
+
+  test "inventory writes and reads do not cross project boundaries on the same client run id", %{
+    project: project,
+    run: run
+  } do
+    other = ProjectsFixtures.project_fixture()
+    {:ok, other_run} = OnceEvents.upsert_run(%{project_id: other.id, run_id: run.run_id})
+    batch = inventory_batch(run, [inventory_completed("app", 0, 0)])
+
+    assert_raise GRPC.RPCError, fn ->
+      RunEventService.publish_run_events([batch], %GRPC.Server.Stream{adapter: HeadersAdapter, payload: %{}})
+    end
+
+    assert inventory_scopes(run) == []
+    RunEventService.publish_run_events([batch], reply_stream(other))
+    assert_received {:ack, %BatchAck{acked_seq: 1}}
+    assert inventory_scopes(run) == []
+    assert [scope] = inventory_scopes(other_run)
+    refute DependencyInventory.get_scope(run, scope.id)
+    assert OnceEvents.acked_seq(project.id, run.run_id) == 0
+  end
+
+  defp inventory_scopes(run) do
+    {scopes, false} = DependencyInventory.list_scopes(run, 1)
+    scopes
+  end
+
+  defp publish_inventory(project, run, payloads, seq_from \\ 1) do
+    batch = inventory_batch(run, payloads, seq_from)
+    RunEventService.publish_run_events([batch], reply_stream(project))
+    expected = seq_from + length(payloads) - 1
+    accepted = AckDisposition.value(:ACK_DISPOSITION_ACCEPTED)
+    assert_received {:ack, %BatchAck{acked_seq: ^expected, disposition: ^accepted}}
+  end
+
+  defp inventory_batch(run, payloads, seq_from \\ 1) do
+    events =
+      payloads |> Enum.with_index(seq_from) |> Enum.map(fn {payload, seq} -> %RunEvent{payload: payload, seq: seq} end)
+
+    %RunEventBatch{run_id: run.run_id, batch_id: "inventory-#{seq_from}", seq_from: seq_from, events: events}
+  end
+
+  defp inventory_chunk(scope_id, index, dependencies) do
+    {:dependency_inventory_chunk,
+     %DependencyInventoryChunk{scope_id: scope_id, chunk_index: index, dependencies: dependencies}}
+  end
+
+  defp inventory_completed(scope_id, chunks, deps) do
+    {:dependency_inventory_completed,
+     %DependencyInventoryCompleted{
+       scope_id: scope_id,
+       chunk_count: chunks,
+       dependency_count: deps,
+       state: :INVENTORY_STATE_COMPLETE,
+       coverage: [%DependencyInventoryCoverage{resolver_id: String.duplicate("a", 64), resolver_family: "cargo.v1"}]
+     }}
   end
 
   test "acknowledgement state does not leak across projects that reuse a run id", %{project: project, run: run} do
@@ -1152,7 +1694,7 @@ defmodule Tuist.OnceEventsTest do
     # the regressing `expected_next_seq` as a protocol violation and drop the
     # rest of the run.
     assert OnceEvents.acked_seq(project.id, run.run_id) == 12
-    assert Tuist.Repo.get_by(Run, id: run.id).acked_seq == 12
+    assert Repo.get_by(Run, id: run.id).acked_seq == 12
   end
 
   test "a heartbeat keeps a slow run from looking abandoned", %{run: run} do
@@ -1161,15 +1703,16 @@ defmodule Tuist.OnceEventsTest do
     {1, _} =
       Run
       |> where([r], r.id == ^run.id)
-      |> Tuist.Repo.update_all(set: [started_at: stale, heartbeat_at: stale])
+      |> Repo.update_all(set: [started_at: stale, heartbeat_at: stale])
 
     # The client sends these every few seconds; the projector used to drop
     # them, so a run doing slow work aged out like an abandoned one.
     project(run, %RunEvent{
-      epoch_ms: DateTime.to_unix(DateTime.utc_now(), :millisecond),
+      epoch_ms: DateTime.to_unix(DateTime.add(DateTime.utc_now(), 365, :day), :millisecond),
       payload: {:run_heartbeat, %Once.Events.V1.RunHeartbeat{}}
     })
 
+    refute DateTime.after?(Repo.reload!(run).heartbeat_at, DateTime.utc_now())
     assert {:ok, 0} = OnceEvents.expire_stale_runs()
     assert %{finalization: "active"} = OnceEvents.get_run(run.project_id, run.run_id)
   end
@@ -1180,7 +1723,7 @@ defmodule Tuist.OnceEventsTest do
     {1, _} =
       Run
       |> where([r], r.id == ^run.id)
-      |> Tuist.Repo.update_all(set: [started_at: stale, heartbeat_at: stale])
+      |> Repo.update_all(set: [started_at: stale, heartbeat_at: stale])
 
     OnceEvents.subscribe_run(run.project_id, run.run_id)
 
@@ -1215,7 +1758,7 @@ defmodule Tuist.OnceEventsTest do
     {1, _} =
       Run
       |> where([r], r.id == ^run.id)
-      |> Tuist.Repo.update_all(set: [started_at: stale, heartbeat_at: stale])
+      |> Repo.update_all(set: [started_at: stale, heartbeat_at: stale])
 
     assert {:ok, 0} = OnceEvents.expire_stale_runs()
     assert %{finalization: "finalized"} = OnceEvents.get_run(run.project_id, run.run_id)

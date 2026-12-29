@@ -28,7 +28,12 @@ defmodule Atlas.Stripe do
       :dashboard_url,
       :customer_id,
       :customer_name,
-      :customer_email
+      :customer_email,
+      :amount_paid,
+      :paid_at,
+      :paid_out_of_band,
+      :billing_reason,
+      :total_excluding_tax
     ]
   end
 
@@ -511,6 +516,7 @@ defmodule Atlas.Stripe do
 
         params =
           [limit: limit]
+          |> maybe_put_param(:customer, Keyword.get(opts, :customer))
           |> maybe_put_param(:status, Keyword.get(opts, :status))
           |> maybe_put_param(:starting_after, after_cursor)
           |> maybe_put_param(:ending_before, before_cursor)
@@ -520,8 +526,12 @@ defmodule Atlas.Stripe do
           |> Req.merge(params: params)
 
         case request_fun(opts).(request) do
-          {:ok, %Req.Response{status: 200, body: %{"data" => data} = body}} ->
-            {:ok, %{invoices: Enum.map(data, &decode_invoice/1), has_more: body["has_more"] == true}}
+          {:ok, %Req.Response{status: 200, body: %{"data" => data, "has_more" => has_more}}}
+          when is_list(data) and is_boolean(has_more) ->
+            {:ok, %{invoices: Enum.map(data, &decode_invoice/1), has_more: has_more}}
+
+          {:ok, %Req.Response{status: 200}} ->
+            {:error, :incomplete_invoice_page}
 
           {:ok, %Req.Response{status: status_code, body: body}} ->
             Logger.warning("Stripe list_invoices_page failed: status=#{status_code} body=#{inspect(body)}")
@@ -529,6 +539,49 @@ defmodule Atlas.Stripe do
 
           {:error, reason} ->
             Logger.warning("Stripe list_invoices_page transport error: #{inspect(reason)}")
+            {:error, reason}
+        end
+    end
+  end
+
+  @doc """
+  Searches invoices across all customers with Stripe's search API, one page at
+  a time.
+
+  `query` is a Stripe search query such as `status:"paid" AND created>=1764892800`.
+  Pass the previous result's `next_page` as `:page` to continue. Returns
+  `{:ok, %{invoices: [%Invoice{}], next_page: String.t() | nil}}` on success,
+  `{:error, reason}` on transport or HTTP error, or `:disabled` when
+  `STRIPE_API_KEY` is not configured.
+  """
+  def search_invoices(query, opts \\ []) when is_binary(query) do
+    case api_key(opts) do
+      nil ->
+        :disabled
+
+      key ->
+        params =
+          maybe_put_param([query: query, limit: Keyword.get(opts, :limit, 100)], :page, Keyword.get(opts, :page))
+
+        request =
+          Req.new(
+            url: endpoint_url(opts, "/invoices/search"),
+            auth: {:bearer, key},
+            receive_timeout: receive_timeout(opts)
+          )
+          |> Req.merge(params: params)
+
+        case request_fun(opts).(request) do
+          {:ok, %Req.Response{status: 200, body: %{"data" => data} = body}} when is_list(data) ->
+            next_page = if body["has_more"] == true, do: presence(body["next_page"])
+            {:ok, %{invoices: Enum.map(data, &decode_invoice/1), next_page: next_page}}
+
+          {:ok, %Req.Response{status: status, body: body}} ->
+            Logger.warning("Stripe search_invoices failed: status=#{status} body=#{inspect(body)}")
+            {:error, {:http, status}}
+
+          {:error, reason} ->
+            Logger.warning("Stripe search_invoices transport error: #{inspect(reason)}")
             {:error, reason}
         end
     end
@@ -552,7 +605,12 @@ defmodule Atlas.Stripe do
       dashboard_url: invoice_dashboard_url(invoice["id"], invoice["livemode"]),
       customer_id: invoice["customer"],
       customer_name: presence(invoice["customer_name"]),
-      customer_email: presence(invoice["customer_email"])
+      customer_email: presence(invoice["customer_email"]),
+      amount_paid: invoice["amount_paid"],
+      paid_at: get_in(invoice, ["status_transitions", "paid_at"]),
+      paid_out_of_band: invoice["paid_out_of_band"],
+      billing_reason: invoice["billing_reason"],
+      total_excluding_tax: cents_to_decimal(invoice["total_excluding_tax"] || invoice["total"])
     }
   end
 

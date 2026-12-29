@@ -1,0 +1,259 @@
+[
+  {
+    "uid": "oban-jobs-args-index-large",
+    "orgID": 1,
+    "folderUID": "df5dn1g4rckxsf",
+    "ruleGroup": "PostgreSQL oban_jobs",
+    "title": "oban_jobs args index over 1 GB",
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 600,
+          "to": 0
+        },
+        "datasourceUid": "cg3i1jh2k1v5sb",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "cg3i1jh2k1v5sb"
+          },
+          "editorMode": "code",
+          "expr": "max by (cluster) (cnpg_tuist_oban_jobs_args_index_bytes{cluster=\"tuist-production\", instance_role=\"primary\"})",
+          "instant": true,
+          "intervalMs": 1000,
+          "legendFormat": "__auto",
+          "maxDataPoints": 43200,
+          "range": false,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  1000000000.0
+                ],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "C"
+                ]
+              },
+              "reducer": {
+                "type": "last"
+              }
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "threshold"
+        }
+      }
+    ],
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "30m",
+    "isPaused": false,
+    "labels": {
+      "severity": "warning"
+    },
+    "annotations": {
+      "summary": "oban_jobs_args_index on the production primary is {{ $values.A.Value | humanize1024 }}B",
+      "description": "The GIN index that backs Oban's unique-job checks has been over 1 GB for 30 minutes. On 2026-12-16 it had grown to 20 GB: its cost estimate rose above a full scan of oban_jobs, every unique check became a 2-3 s parallel scan, the connection pool ran dry and tuist.dev answered about half its requests with 5xx. The rebuilt index is about 70 MB. Find which worker's args grew (large payloads in args, or unique checks on a high-volume queue), then REINDEX CONCURRENTLY off-peak.",
+      "runbook_url": "https://github.com/tuist/tuist/blob/main/infra/helm/k8s-monitoring/alerts.md#oban_jobs-args-index-over-1-gb"
+    }
+  },
+  {
+    "uid": "oban-jobs-seq-scans",
+    "orgID": 1,
+    "folderUID": "df5dn1g4rckxsf",
+    "ruleGroup": "PostgreSQL oban_jobs",
+    "title": "oban_jobs read by full table scans",
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 600,
+          "to": 0
+        },
+        "datasourceUid": "cg3i1jh2k1v5sb",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "cg3i1jh2k1v5sb"
+          },
+          "editorMode": "code",
+          "expr": "max by (cluster) (rate(cnpg_tuist_oban_jobs_seq_scan{cluster=\"tuist-production\", instance_role=\"primary\"}[5m]))",
+          "instant": true,
+          "intervalMs": 1000,
+          "legendFormat": "__auto",
+          "maxDataPoints": 43200,
+          "range": false,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  1
+                ],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "C"
+                ]
+              },
+              "reducer": {
+                "type": "last"
+              }
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "threshold"
+        }
+      }
+    ],
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "5m",
+    "isPaused": false,
+    "labels": {
+      "severity": "warning"
+    },
+    "annotations": {
+      "summary": "oban_jobs is full-scanned {{ printf \"%.1f\" $values.A.Value }} times a second on the production primary",
+      "description": "Postgres has started more than one sequential scan of oban_jobs a second for 5 minutes. On 2026-12-16 the planner switched the Oban unique check from oban_jobs_args_index to a full scan when the index's GIN pending list grew; at about 15 scans a second the connection pool ran out within two minutes. Compare with cnpg_tuist_oban_jobs_args_index_scans: if index scans stalled while sequential scans rose, the plan flipped. Check the auto_explain plans in the postgres logs, then run ANALYZE oban_jobs or VACUUM oban_jobs.",
+      "runbook_url": "https://github.com/tuist/tuist/blob/main/infra/helm/k8s-monitoring/alerts.md#oban_jobs-read-by-full-table-scans"
+    }
+  },
+  {
+    "uid": "postgres-statement-cancellations",
+    "orgID": 1,
+    "folderUID": "df5dn1g4rckxsf",
+    "ruleGroup": "PostgreSQL oban_jobs",
+    "title": "Production Postgres cancelling statements",
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 300,
+          "to": 0
+        },
+        "datasourceUid": "pulse-sql",
+        "model": {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pulse-sql"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "rawQuery": true,
+          "rawSql": "SELECT count(*) AS value\nFROM opentelemetry_logs\nWHERE timestamp > now() - INTERVAL '5 minutes'\n  AND json_get_string(resource_attributes, 'cluster') = 'tuist-production'\n  AND json_get_string(resource_attributes, 'job') = 'tuist/postgres'\n  AND body LIKE '%\"sql_state_code\":\"57014\"%'",
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  100
+                ],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "C"
+                ]
+              },
+              "reducer": {
+                "type": "last"
+              }
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "threshold"
+        }
+      }
+    ],
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "0s",
+    "isPaused": false,
+    "labels": {
+      "severity": "warning"
+    },
+    "annotations": {
+      "summary": "Production Postgres cancelled {{ $values.A.Value }} statements in 5 minutes",
+      "description": "Postgres logged more than 100 statement cancellations (SQLSTATE 57014, statement timeout or client cancel) in 5 minutes. Normally there are almost none; on 2026-12-16 the outages logged at least 100 a minute as slow unique-job checks hit their timeout. Look at which statement is cancelled and at its auto_explain plan.",
+      "runbook_url": "https://github.com/tuist/tuist/blob/main/infra/helm/k8s-monitoring/alerts.md#production-postgres-cancelling-statements"
+    }
+  }
+]

@@ -7,6 +7,7 @@ defmodule TuistWeb.SSOLoginLive do
 
   alias Phoenix.Flash
   alias Tuist.Accounts
+  alias Tuist.Marketing.Attribution
   alias TuistWeb.Authentication
 
   def mount(params, session, socket) do
@@ -17,6 +18,7 @@ defmodule TuistWeb.SSOLoginLive do
       socket
       |> assign(:form, form)
       |> assign(:return_to, Authentication.session_return_to(Map.get(params, "return_to", session["user_return_to"])))
+      |> assign(:campaign_params, Attribution.campaign_query(params))
 
     {
       :ok,
@@ -40,7 +42,13 @@ defmodule TuistWeb.SSOLoginLive do
 
         redirect_url = "/users/auth/#{provider_path}?organization_id=#{organization.id}&login_hint=#{encoded_email}"
 
-        {:noreply, redirect(socket, to: Authentication.login_path(redirect_url, socket.assigns.return_to))}
+        {:noreply,
+         redirect(socket,
+           to:
+             redirect_url
+             |> Authentication.login_path(socket.assigns.return_to)
+             |> Attribution.with_campaign(socket.assigns.campaign_params)
+         )}
 
       {:error, :login_domain_ambiguous} ->
         {:noreply,

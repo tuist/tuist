@@ -7,6 +7,8 @@ defmodule Tuist.SandboxesTest do
   import TuistTestSupport.Fixtures.SandboxesFixtures
 
   alias Tuist.ClickHouseRepo
+  alias Tuist.Images.Image
+  alias Tuist.Kubernetes.Client
   alias Tuist.Repo
   alias Tuist.Runners.VolumeAffinities
   alias Tuist.Sandboxes
@@ -15,6 +17,7 @@ defmodule Tuist.SandboxesTest do
   alias Tuist.Sandboxes.Capacity
   alias Tuist.Sandboxes.Nodes
   alias Tuist.Sandboxes.ProviderEnvironment
+  alias Tuist.Sandboxes.Query
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.SandboxCommand
   alias Tuist.Sandboxes.SandboxEvent
@@ -147,6 +150,31 @@ defmodule Tuist.SandboxesTest do
     assert [%{creator_actor: %{name: nil, source: :unknown}}] = Sandboxes.preload_creators([sandbox])
   end
 
+  test "creators of API and CLI sandboxes come from the recorded user or account token" do
+    account = account_fixture()
+    creator = user_fixture()
+    disabled = user_fixture()
+    disabled |> Ecto.Changeset.change(disabled_at: DateTime.utc_now(:second)) |> Repo.update!()
+    token = account_token_fixture(account: account, name: "ci-token")
+
+    sandboxes =
+      for attrs <- [
+            [created_by_user_id: creator.id],
+            [created_by_account_token_id: token.id],
+            [created_by_user_id: disabled.id],
+            []
+          ] do
+        [account: account] |> sandbox_fixture() |> Ecto.Changeset.change(attrs) |> Repo.update!()
+      end
+
+    assert Enum.map(Sandboxes.preload_creators(sandboxes), & &1.creator_actor) == [
+             %{name: creator.account.name, source: :matched},
+             %{name: "ci-token", source: :reported},
+             %{name: nil, source: :unknown},
+             %{name: nil, source: :unknown}
+           ]
+  end
+
   describe "agent environments" do
     test "create_agent_environment/2 stores the key encrypted and lists it back without it" do
       account = account_fixture()
@@ -186,6 +214,52 @@ defmodule Tuist.SandboxesTest do
                })
 
       assert %{anthropic_environment_id: ["has already been taken"]} = errors_on(changeset)
+    end
+
+    test "a Linux environment boots only its own account's converted image, which it keeps from deletion" do
+      account = account_fixture()
+      sha256 = String.duplicate("c3", 32)
+      source = "docker.io/library/ubuntu@sha256:#{String.duplicate("a1", 32)}"
+
+      converted = fn owner, name ->
+        {:ok, image} = Tuist.Images.register(owner, %{name: name, source: source})
+
+        image
+        |> Ecto.Changeset.change(state: "converted", build_id: Ecto.UUID.generate(), artifact: %{"sha256" => sha256})
+        |> Repo.update!()
+      end
+
+      image = converted.(account, "ubuntu")
+      foreign = converted.(account_fixture(), "ubuntu")
+      {:ok, registered} = Tuist.Images.register(account, %{name: "unconverted", source: source})
+      attrs = %{anthropic_environment_id: "env_image", environment_key: "key"}
+
+      for id <- [foreign.id, registered.id] do
+        assert {:error, changeset} = Sandboxes.create_agent_environment(account, Map.put(attrs, :account_image_id, id))
+        assert errors_on(changeset).account_image_id == ["must be one of this account's converted images"]
+      end
+
+      assert {:error, changeset} =
+               Sandboxes.create_agent_environment(
+                 account,
+                 Map.merge(attrs, %{platform: :darwin, account_image_id: image.id})
+               )
+
+      assert errors_on(changeset).account_image_id == ["is only available for Linux environments"]
+
+      # Naming the template directly would boot the image without keeping it.
+      assert {:error, changeset} =
+               Sandboxes.create_agent_environment(account, Map.put(attrs, :template, "img-" <> sha256))
+
+      assert errors_on(changeset).template == ["select an account image with account_image_id"]
+
+      assert {:ok, environment} = Sandboxes.create_agent_environment(account, Map.put(attrs, :account_image_id, image.id))
+      assert environment.template == "img-" <> sha256
+      assert Tuist.Images.delete(account, image.id) == {:error, :in_use}
+
+      assert {:ok, environment} = Sandboxes.update_agent_environment(environment, %{account_image_id: nil})
+      assert environment.template == "default"
+      assert :ok = Tuist.Images.delete(account, image.id)
     end
 
     test "delete_agent_environment/1 deletes the environment's sandboxes on their nodes first" do
@@ -240,13 +314,99 @@ defmodule Tuist.SandboxesTest do
       assert id == sandbox.id
       assert events(sandbox) == ["created", "started"]
 
-      assert [%{boot_source: "template"}] =
+      # Placed at once, so almost none of the boot passed before the create.
+      assert [%{boot_source: "template", node_name: "node-a", wait_ms: wait_ms}] =
                ClickHouseRepo.all(
                  from(e in SandboxEvent,
                    where: e.sandbox_id == ^sandbox.id and e.event == "started",
-                   select: %{boot_source: e.boot_source}
+                   select: %{boot_source: e.boot_source, node_name: e.node_name, wait_ms: e.wait_ms}
                  )
                )
+
+      assert wait_ms < 1_000
+    end
+
+    test "installs the account's converted image from its artifact before booting it" do
+      account = account_fixture()
+      sha256 = String.duplicate("c3", 32)
+      template = "img-" <> sha256
+      key = "images/#{account.id}/artifact.tar.gz"
+
+      Repo.insert!(%Image{
+        account_id: account.id,
+        name: "ubuntu",
+        source: "docker.io/library/ubuntu@sha256:#{String.duplicate("a1", 32)}",
+        state: "converted",
+        artifact: %{"sha256" => sha256, "key" => key}
+      })
+
+      expect(Capacity, :place, fn %{template: ^template} -> {:ok, "node-a"} end)
+      expect(Nodes, :lookup, fn "node-a" -> {:ok, self(), %{name: "node-a", templates: [], account_images: true}} end)
+
+      expect(Storage, :generate_download_url, fn ^key, %{id: account_id}, opts ->
+        assert account_id == account.id
+        assert opts[:expires_in] == 1800
+        "https://storage.example/artifact"
+      end)
+
+      expect(Nodes, :call, fn "node-a", "install_template", install, _opts ->
+        assert install == %{
+                 name: template,
+                 tag: binary_part(sha256, 0, 12),
+                 artifact: %{url: "https://storage.example/artifact", sha256: sha256},
+                 rootfs_bytes: 16 * 1024 * 1024 * 1024
+               }
+
+        {:ok, %{"install_ms" => 20_000}}
+      end)
+
+      expect(Nodes, :call, fn "node-a", "create", %{template: ^template}, _opts ->
+        {:ok, %{"boot_ms" => 90, "template_tag" => binary_part(sha256, 0, 12)}}
+      end)
+
+      assert {:ok, %Sandbox{state: :running, template: ^template}} =
+               Sandboxes.create_sandbox(account, %{template: template})
+
+      # Another account cannot boot the same bytes, though a node holds them.
+      reject(&Capacity.place/1)
+      assert {:error, :image_not_runnable} = Sandboxes.create_sandbox(account_fixture(), %{template: template})
+    end
+
+    test "sends a template install again once a node that dropped it reconnects" do
+      account = account_fixture()
+      sha256 = String.duplicate("d4", 32)
+      template = "img-" <> sha256
+
+      Repo.insert!(%Image{
+        account_id: account.id,
+        name: "ubuntu",
+        source: "docker.io/library/ubuntu@sha256:#{String.duplicate("a1", 32)}",
+        state: "converted",
+        artifact: %{"sha256" => sha256, "key" => "images/#{account.id}/artifact.tar.gz"}
+      })
+
+      old_socket = spawn(fn -> :ok end)
+      new_socket = spawn(fn -> :ok end)
+      stub(Storage, :generate_download_url, fn _key, _account, _opts -> "https://storage.example/artifact" end)
+      expect(Capacity, :place, fn %{template: ^template} -> {:ok, "node-a"} end)
+      expect(Nodes, :lookup, fn "node-a" -> {:ok, old_socket, %{name: "node-a", templates: [], account_images: true}} end)
+
+      expect(Nodes, :await_reconnect, fn "node-a", ^old_socket, _wait_ms ->
+        {:ok, new_socket, %{name: "node-a"}}
+      end)
+
+      expect(Nodes, :call, fn "node-a", "install_template", %{name: ^template}, _opts -> {:error, :node_disconnected} end)
+
+      expect(Nodes, :call, fn "node-a", "install_template", %{name: ^template}, _opts ->
+        {:ok, %{"installed" => false}}
+      end)
+
+      expect(Nodes, :call, fn "node-a", "create", %{template: ^template}, _opts ->
+        {:ok, %{"boot_ms" => 90, "template_tag" => binary_part(sha256, 0, 12)}}
+      end)
+
+      assert {:ok, %Sandbox{state: :running, template: ^template}} =
+               Sandboxes.create_sandbox(account, %{template: template})
     end
 
     test "boots a Linux sandbox at the burst ceiling and sends its request" do
@@ -271,6 +431,71 @@ defmodule Tuist.SandboxesTest do
 
       assert {:ok, %Sandbox{memory_mb: 16_384, memory_limit_mb: nil}} =
                Sandboxes.create_sandbox(account, %{vcpus: 8, memory_mb: 16_384, memory_limit_mb: 45_056})
+    end
+
+    test "sends a Linux sandbox's egress policy with the Tuist URL's host, and refuses an invalid or macOS one" do
+      account = account_fixture()
+      expect(Capacity, :place, fn _sandbox -> {:ok, "node-a"} end)
+      app_host = URI.parse(Tuist.Environment.app_url()).host
+
+      expect(Nodes, :call, fn "node-a", "create", %{egress: egress}, _opts ->
+        assert egress.cidrs -- ["#{app_host}/32"] == ["10.1.0.0/16"]
+        assert egress.domains -- [app_host] == ["api.example.com", "*.example.org"]
+        {:ok, %{"boot_ms" => 180}}
+      end)
+
+      assert {:ok, %Sandbox{egress: stored}} =
+               Sandboxes.create_sandbox(account, %{
+                 egress: %{"cidrs" => ["10.1.2.3/16"], "domains" => ["API.Example.com.", "*.example.org"]}
+               })
+
+      # Stored normalized: the network of the CIDR, lowercase names.
+      assert stored == %{
+               "cidrs" => ["10.1.0.0/16"],
+               "domains" => ["api.example.com", "*.example.org"],
+               "mode" => "enforce"
+             }
+
+      for bad <- [
+            %{"cidrs" => ["example.com"]},
+            %{"cidrs" => ["2001:db8::/32"]},
+            %{"domains" => ["exa mple.com"]},
+            %{"domains" => ["*"]},
+            %{"ports" => [443]},
+            %{"mode" => "log"},
+            %{"domains" => List.duplicate("a.example.com", Tuist.Sandboxes.Egress.max_entries() + 1)}
+          ] do
+        assert {:error, %Ecto.Changeset{errors: [egress: _]}} = Sandboxes.create_sandbox(account, %{egress: bad})
+      end
+
+      assert {:error, %Ecto.Changeset{errors: errors}} =
+               Sandboxes.create_sandbox(account, %{platform: :darwin, vcpus: 8, memory_mb: 8192, egress: %{}})
+
+      assert {"is Linux only for now", _} = errors[:egress]
+    end
+
+    test "creates a sandbox without internet that still reaches Tuist" do
+      account = account_fixture()
+      expect(Capacity, :place, fn _sandbox -> {:ok, "node-a"} end)
+
+      expect(Nodes, :call, fn "node-a", "create", %{egress: egress}, _opts ->
+        assert egress.cidrs ++ egress.domains != []
+        {:ok, %{"boot_ms" => 180}}
+      end)
+
+      assert {:ok, %Sandbox{egress: %{"cidrs" => [], "domains" => []}}} =
+               Sandboxes.create_sandbox(account, %{egress: %{}})
+    end
+
+    test "does not resume a restricted sandbox on a node that no longer enforces egress" do
+      sandbox =
+        sandbox_fixture(state: :paused, node_name: "node-a", egress: %{"cidrs" => [], "domains" => []})
+
+      stub(Nodes, :lookup, fn "node-a" -> {:ok, self(), %{egress: false}} end)
+      reject(&Nodes.call/4)
+
+      assert {:error, :egress_unsupported} = Sandboxes.resume(sandbox)
+      assert Repo.reload!(sandbox).state == :paused
     end
 
     test "records a claimed warm VM as the boot source" do
@@ -337,6 +562,18 @@ defmodule Tuist.SandboxesTest do
 
       assert {:ok, %Sandbox{state: :running} = sandbox} = Sandboxes.create_sandbox(account, %{}, capacity_wait_ms: 5_000)
       assert events(sandbox) == ["created", "started"]
+
+      # The two refusals' polls (10 ms each in tests) came before the create.
+      assert [%{wait_ms: wait_ms, duration_ms: duration_ms}] =
+               ClickHouseRepo.all(
+                 from(e in SandboxEvent,
+                   where: e.sandbox_id == ^sandbox.id and e.event == "started",
+                   select: %{wait_ms: e.wait_ms, duration_ms: e.duration_ms}
+                 )
+               )
+
+      assert wait_ms >= 20
+      assert wait_ms <= duration_ms
     end
 
     test "a create without capacity_wait_ms answers a refusal at once" do
@@ -344,6 +581,60 @@ defmodule Tuist.SandboxesTest do
       expect(Capacity, :place, fn _ -> {:error, :no_capacity} end)
 
       assert {:error, :no_capacity} = Sandboxes.create_sandbox(account, %{})
+    end
+
+    test "an unowned simulator host boots for no account, records nothing, and leaves no row when refused" do
+      attrs = %{platform: :linux, template: "android", vcpus: 4, memory_mb: 8192, workspace_gb: 16}
+      expect(Capacity, :place, fn %{account_id: nil, simulator_host: true} -> {:ok, "node-a"} end)
+      expect(Nodes, :call, fn "node-a", "create", _args, _opts -> {:ok, %{"template_tag" => "sha-1"}} end)
+
+      assert {:ok, %Sandbox{state: :running, account_id: nil, node_name: "node-a"} = sandbox} =
+               Sandboxes.create_unowned_sandbox(attrs)
+
+      assert events(sandbox) == []
+
+      expect(Capacity, :place, fn _ -> {:error, :no_capacity} end)
+      assert {:error, :no_capacity} = Sandboxes.create_unowned_sandbox(attrs)
+      assert Repo.all(from(s in Sandbox, where: is_nil(s.account_id), select: s.id)) == [sandbox.id]
+    end
+
+    test "a before_insert refusal answers the create without a row or a placement" do
+      account = account_fixture()
+      reject(Capacity, :place, 1)
+      refuse = fn -> {:error, :fleet_full} end
+      attrs = %{platform: :linux, template: "android", vcpus: 4, memory_mb: 8192, workspace_gb: 16}
+
+      # As `Simulators` creates an account's emulator host.
+      stub(Tuist.FeatureFlags, :cloud_simulators_enabled?, fn _account -> true end)
+
+      assert {:error, :fleet_full} =
+               Sandboxes.create_sandbox(account, attrs, before_insert: refuse, simulator_host: true)
+
+      assert {:error, :fleet_full} = Sandboxes.create_unowned_sandbox(attrs, before_insert: refuse)
+      refute Repo.exists?(from(s in Sandbox, where: s.account_id == ^account.id or is_nil(s.account_id)))
+    end
+
+    test "an unowned Mac boots the bundle template of its Xcode and macOS release" do
+      stub(Tuist.Environment, :macos_sandbox_bundles, fn ->
+        [%{name: "bundle-27-macos-27", os_version: "macos-27", xcode_versions: ["27.2"]}]
+      end)
+
+      stub(Tuist.Environment, :macos_sandbox_xcode_versions, fn -> ["27.2"] end)
+
+      expect(Capacity, :place, fn %{template: template} ->
+        send(self(), {:placed, template})
+        {:error, :no_capacity}
+      end)
+
+      Sandboxes.create_unowned_sandbox(%{
+        platform: :darwin,
+        vcpus: 8,
+        memory_mb: 24_576,
+        xcode_version: "27.2",
+        os_version: "macos-27"
+      })
+
+      assert_received {:placed, "macos-bundle-27-macos-27-xcode-27-2"}
     end
 
     test "marks the sandbox as errored when the node rejects the create" do
@@ -378,6 +669,86 @@ defmodule Tuist.SandboxesTest do
 
       assert {:ok, %Sandbox{platform: :linux, state: :running}} = Sandboxes.create_sandbox(account, %{})
     end
+
+    test "only an emulator host boots the android template, whose guest gets /dev/kvm" do
+      account = account_fixture()
+      account_id = account.id
+
+      test_pid = self()
+
+      stub(Capacity, :place, fn sandbox ->
+        send(test_pid, {:placed, sandbox.simulator_host})
+        {:ok, "node-a"}
+      end)
+
+      stub(Capacity, :holding_nodes, fn _template -> [] end)
+
+      # A plain create naming the template, as the API, CLI or `create_sandbox` would.
+      assert {:error, :template_reserved} = Sandboxes.create_sandbox(account, %{platform: :linux, template: "android"})
+
+      # The API, CLI and MCP `create_sandbox` path, for an account token that only uses sandboxes.
+      token = %Tuist.Accounts.AuthenticatedAccount{
+        account: account,
+        scopes: ["account:sandboxes:write"],
+        all_projects: true
+      }
+
+      assert {:error, reason} =
+               Query.run(:create, account, %{"platform" => "linux", "template" => "android"}, token)
+
+      assert %{code: "invalid_parameters"} = Query.error(reason)
+      refute_received {:placed, _}
+      assert Repo.all(from(s in Sandbox, where: s.account_id == ^account_id)) == []
+
+      stub(Nodes, :call, fn "node-a", "create", _args, _opts -> {:ok, %{"boot_ms" => 180}} end)
+      stub(Tuist.FeatureFlags, :cloud_simulators_enabled?, fn _account -> true end)
+
+      assert {:ok, %Sandbox{template: "android", simulator_host: true}} =
+               Sandboxes.create_sandbox(account, %{platform: :linux, template: "android"}, simulator_host: true)
+
+      assert_received {:placed, true}
+    end
+
+    test "opens a simulator's Mac under the cloud simulators flag instead of the sandbox platform flags" do
+      account = account_fixture()
+      stub(Tuist.FeatureFlags, :sandbox_platform_enabled?, fn _account, _platform -> false end)
+      stub(Tuist.FeatureFlags, :cloud_simulators_enabled?, fn _account -> false end)
+
+      assert {:error, {:platform_not_enabled, :darwin}} =
+               Sandboxes.create_sandbox(account, %{platform: :darwin}, simulator_host: true)
+
+      stub(Tuist.FeatureFlags, :cloud_simulators_enabled?, fn _account -> true end)
+      result = Sandboxes.create_sandbox(account, %{platform: :darwin}, simulator_host: true)
+      refute match?({:error, {:platform_not_enabled, _}}, result)
+      assert {:error, {:platform_not_enabled, :darwin}} = Sandboxes.create_sandbox(account, %{platform: :darwin})
+    end
+
+    test "refuses a Linux VM on a Mac without its flag, or with an Xcode, before touching a node" do
+      account = account_fixture()
+      account_id = account.id
+      stub(Tuist.FeatureFlags, :apple_silicon_linux_sandboxes_enabled?, fn %{id: ^account_id} -> false end)
+
+      assert {:error, {:platform_not_enabled, :apple_silicon_linux}} =
+               Sandboxes.create_sandbox(account, %{template: "linux-arm64"})
+
+      stub(Tuist.FeatureFlags, :apple_silicon_linux_sandboxes_enabled?, fn %{id: ^account_id} -> true end)
+
+      assert {:error, :invalid_parameters} =
+               Sandboxes.create_sandbox(account, %{template: "linux-arm64", xcode_version: "26.0"})
+
+      assert Repo.all(from(s in Sandbox, where: s.account_id == ^account_id)) == []
+    end
+  end
+
+  test "platform_defaults/1 puts a Linux template without a platform on the Macs" do
+    assert %{platform: :darwin, template: "linux-arm64", vcpus: 8, memory_mb: 8192} =
+             Sandboxes.platform_defaults(%{template: "linux-arm64"})
+
+    assert %{platform: :linux, template: "linux-arm64"} =
+             Sandboxes.platform_defaults(%{platform: :linux, template: "linux-arm64"})
+
+    assert Sandboxes.workspace(%Sandbox{platform: :darwin, template: "linux-arm64"}) == "/home/runner/work"
+    assert Sandboxes.workspace(%Sandbox{platform: :darwin, template: "macos"}) == "/Users/runner/work"
   end
 
   describe "pause/1 and resume/1" do
@@ -450,6 +821,48 @@ defmodule Tuist.SandboxesTest do
       assert %Sandbox{state: :running} = Repo.reload!(sandbox)
     end
 
+    test "pause/1 records a pause the node finished after its connection dropped" do
+      sandbox = sandbox_fixture(state: :running, node_name: "node-a", residency_epoch: 3)
+      sandbox_id = sandbox.id
+      old_socket = spawn(fn -> :ok end)
+      stub(Nodes, :lookup, fn "node-a" -> {:ok, old_socket, %{name: "node-a"}} end)
+
+      expect(Nodes, :await_reconnect, fn "node-a", ^old_socket, _wait_ms ->
+        {:ok, spawn(fn -> :ok end), %{name: "node-a"}}
+      end)
+
+      expect(Nodes, :call, fn "node-a", "pause", %{sandbox_id: ^sandbox_id}, _opts -> {:error, :node_disconnected} end)
+
+      expect(Nodes, :call, fn "node-a", "pause", %{sandbox_id: ^sandbox_id}, _opts ->
+        {:error, "sandbox is not running: #{sandbox_id} is paused"}
+      end)
+
+      assert {:ok, %Sandbox{state: :paused, residency_epoch: 4}} = Sandboxes.pause(sandbox)
+      assert %Sandbox{state: :paused, paused_at: %DateTime{}} = Repo.reload!(sandbox)
+      assert events(sandbox) == ["paused"]
+    end
+
+    test "pause/1 records a pause the node made for a replica that stopped before it answered" do
+      sandbox = sandbox_fixture(state: :running, node_name: "node-a", residency_epoch: 3)
+      sandbox_id = sandbox.id
+
+      expect(Nodes, :call, fn "node-a", "pause", %{sandbox_id: ^sandbox_id}, _opts ->
+        {:error, "sandbox is not running: #{sandbox_id} is paused"}
+      end)
+
+      assert {:ok, %Sandbox{state: :paused, residency_epoch: 4}} = Sandboxes.pause(sandbox)
+      assert events(sandbox) == ["paused"]
+    end
+
+    test "pause/1 leaves the sandbox running when its node does not come back" do
+      sandbox = sandbox_fixture(state: :running, node_name: "node-a")
+      expect(Nodes, :await_reconnect, fn "node-a", _gone, _wait_ms -> {:error, :not_connected} end)
+      expect(Nodes, :call, fn "node-a", "pause", _args, _opts -> {:error, :node_disconnected} end)
+
+      assert {:error, :node_disconnected} = Sandboxes.pause(sandbox)
+      assert %Sandbox{state: :running} = Repo.reload!(sandbox)
+    end
+
     test "pause/1 refuses a sandbox that is not running" do
       assert {:error, {:invalid_state, :paused}} = Sandboxes.pause(sandbox_fixture(state: :paused))
       assert {:error, {:invalid_state, :error}} = Sandboxes.pause(sandbox_fixture(state: :error))
@@ -466,6 +879,20 @@ defmodule Tuist.SandboxesTest do
       end)
 
       assert {:ok, %Sandbox{state: :running, paused_at: nil, last_active_at: %DateTime{}}} = Sandboxes.resume(sandbox)
+    end
+
+    test "resume/1 refuses an android sandbox that is not an emulator host, paused or archived" do
+      node_visible()
+      reject(&Nodes.call/4)
+
+      # Rows from before `create_sandbox/3` refused the template.
+      paused = sandbox_fixture(state: :paused, node_name: "node-a", template: "android", simulator_host: false)
+      archived = sandbox_fixture(state: :archived, template: "android", simulator_host: false)
+
+      assert {:error, :template_reserved} = Sandboxes.resume(paused)
+      assert {:error, :template_reserved} = Sandboxes.ensure_running(archived)
+      assert %Sandbox{state: :paused} = Repo.reload!(paused)
+      assert %Sandbox{state: :archived} = Repo.reload!(archived)
     end
 
     test "resume/1 keeps the sandbox paused when its node is away" do
@@ -506,6 +933,35 @@ defmodule Tuist.SandboxesTest do
 
       assert {:error, :no_capacity} = Sandboxes.resume(sandbox)
       assert %Sandbox{state: :paused} = Repo.reload!(sandbox)
+    end
+
+    test "resume/1 restores a cached sandbox on another node when its own node has no room" do
+      sandbox =
+        sandbox_fixture(
+          state: :paused,
+          node_name: "node-a",
+          paused_at: DateTime.add(DateTime.utc_now(), -30, :minute),
+          residency_epoch: 2,
+          archive_cached_epoch: 2,
+          archive_key: "sandbox-archives/cached.sbxa",
+          archive_bytes: 1024,
+          archive_sha256: "abc123",
+          archived_at: DateTime.add(DateTime.utc_now(), -10, :minute)
+        )
+
+      expect(Capacity, :admit, fn %Sandbox{state: :paused}, _opts -> {:error, :no_capacity} end)
+      expect(Nodes, :call, fn "node-a", "delete", %{sandbox_id: id}, _opts when id == sandbox.id -> {:ok, %{}} end)
+      expect(Storage, :generate_download_url, fn "sandbox-archives/cached.sbxa", _account, _opts -> "https://s3/get" end)
+      expect(Capacity, :place, fn %Sandbox{state: :creating} -> {:ok, "node-b"} end)
+
+      expect(Nodes, :call, fn "node-b", "create", %{from_archive: %{url: "https://s3/get"}}, _opts ->
+        {:ok, %{"boot_ms" => 900}}
+      end)
+
+      expect(Storage, :delete_object, fn "sandbox-archives/cached.sbxa", _account -> :ok end)
+
+      assert {:ok, %Sandbox{state: :running, node_name: "node-b"}} = Sandboxes.resume(sandbox)
+      refute_enqueued(worker: ArchiveSandboxesWorker, args: %{sandbox_id: sandbox.id})
     end
 
     test "ensure_running/1 resumes only when paused" do
@@ -567,6 +1023,21 @@ defmodule Tuist.SandboxesTest do
       assert events(sandbox) == ["deleted"]
     end
 
+    test "deletes a macOS sandbox on its host's current incarnation, not the row's" do
+      sandbox =
+        sandbox_fixture(state: :error, node_name: "node-a", platform: :darwin, node_uid: "node-uid-before")
+
+      sandbox_id = sandbox.id
+      stub(Nodes, :lookup, fn "node-a" -> {:ok, self(), %{platform: "darwin", generation: "node-uid-now"}} end)
+
+      expect(Nodes, :call, fn "node-a", "delete", %{sandbox_id: ^sandbox_id, node_uid: "node-uid-now"}, _opts ->
+        {:ok, %{}}
+      end)
+
+      assert {:ok, %Sandbox{}} = Sandboxes.delete(sandbox)
+      assert Repo.get(Sandbox, sandbox_id) == nil
+    end
+
     test "removes the row when the node is not connected" do
       sandbox = sandbox_fixture(state: :paused, node_name: "node-gone")
       expect(Nodes, :call, fn "node-gone", "delete", _args, _opts -> {:error, :not_connected} end)
@@ -581,6 +1052,51 @@ defmodule Tuist.SandboxesTest do
 
       assert {:ok, %Sandbox{}} = Sandboxes.delete(sandbox)
       assert Repo.get(Sandbox, sandbox.id) == nil
+    end
+
+    test "succeeds for a sandbox another delete removed while it waited for the lock" do
+      sandbox = sandbox_fixture(state: :running, node_name: "node-a")
+      Repo.delete!(sandbox)
+      reject(&Nodes.call/4)
+
+      assert {:ok, %Sandbox{}} = Sandboxes.delete(sandbox)
+    end
+
+    test "a delete after placement stops the boot before the node receives create" do
+      account = account_fixture()
+
+      expect(Capacity, :place, fn sandbox ->
+        assert {:ok, _} = Sandboxes.delete(sandbox)
+        {:ok, "node-a"}
+      end)
+
+      reject(&Nodes.call/4)
+      assert {:error, :deleted} = Sandboxes.create_sandbox(account, %{})
+    end
+
+    test "a create its node failed because the sandbox was deleted meanwhile answers deleted and leaves the delete alone" do
+      account = account_fixture()
+
+      expect(Capacity, :place, fn sandbox ->
+        Repo.update_all(from(s in Sandbox, where: s.id == ^sandbox.id), set: [node_name: "node-a"])
+        {:ok, "node-a"}
+      end)
+
+      # The delete in flight marked the row and waits on the node, which, as a
+      # Mac does when the delete cancels the create's wait for capacity,
+      # fails the create.
+      expect(Nodes, :call, fn "node-a", "create", %{sandbox_id: sandbox_id}, _opts ->
+        Repo.update_all(from(s in Sandbox, where: s.id == ^sandbox_id),
+          set: [state: :deleted, delete_requested_at: DateTime.utc_now(:second)]
+        )
+
+        {:error, "sandbox was deleted while its create waited for capacity"}
+      end)
+
+      assert {:error, :deleted} = Sandboxes.create_sandbox(account, %{})
+
+      assert [%Sandbox{state: :deleted, error_message: nil}] =
+               Repo.all(from(s in Sandbox, where: s.account_id == ^account.id))
     end
 
     test "a create that finishes after its sandbox was deleted tears its VM down" do
@@ -659,6 +1175,21 @@ defmodule Tuist.SandboxesTest do
       assert {:error, "netns busy"} = Sandboxes.delete(sandbox)
       assert %Sandbox{state: :error, error_message: "netns busy"} = Repo.reload!(sandbox)
     end
+
+    test "keeps an errored row errored when its delete fails with the same error" do
+      sandbox =
+        sandbox_fixture(
+          platform: :darwin,
+          state: :error,
+          node_name: "node-a",
+          error_message: "node disconnected during the operation"
+        )
+
+      expect(Nodes, :call, fn "node-a", "delete", _args, _opts -> {:error, :node_disconnected} end)
+
+      assert {:error, :node_disconnected} = Sandboxes.delete(sandbox)
+      assert %Sandbox{state: :error} = Repo.reload!(sandbox)
+    end
   end
 
   describe "exec/3" do
@@ -715,6 +1246,45 @@ defmodule Tuist.SandboxesTest do
       expect(Nodes, :call, fn "node-a", "exec", _args, _opts -> {:error, :timeout} end)
 
       assert {:error, :timeout} = Sandboxes.exec(sandbox, ["/bin/sleep", "100"])
+    end
+  end
+
+  describe "open_pty/1 and open_port/3 on Linux" do
+    # The node refuses the admission while it pauses the sandbox; by the time
+    # the admission retries, the pause committed and the row says paused.
+    setup do
+      node_visible()
+
+      stub(Nodes, :lookup, fn "node-a" ->
+        {:ok, self(), %{direct_exec_endpoint: "http://10.0.0.7:7071", port_relay_endpoint: "10.0.0.7:7072"}}
+      end)
+
+      sandbox = sandbox_fixture(state: :running, node_name: "node-a")
+
+      refuse = fn ->
+        sandbox |> Ecto.Changeset.change(state: :paused) |> Repo.update!()
+        {:error, "sandbox is being paused: #{sandbox.id}"}
+      end
+
+      %{sandbox: sandbox, refuse: refuse}
+    end
+
+    test "a terminal waits out a pause it raced with and resumes the sandbox", %{sandbox: sandbox, refuse: refuse} do
+      expect(Nodes, :call, fn "node-a", "open_pty", _args, _opts -> refuse.() end)
+      expect(Nodes, :call, fn "node-a", "resume", _args, _opts -> {:ok, %{}} end)
+      expect(Nodes, :call, fn "node-a", "open_pty", _args, _opts -> {:ok, %{}} end)
+
+      assert {:ok, %{relay_host: "10.0.0.7", relay_port: 7071}} = Sandboxes.open_pty(sandbox)
+      assert %Sandbox{state: :running} = Repo.reload!(sandbox)
+    end
+
+    test "a port waits out a pause it raced with and resumes the sandbox", %{sandbox: sandbox, refuse: refuse} do
+      expect(Nodes, :call, fn "node-a", "open_port", _args, _opts -> refuse.() end)
+      expect(Nodes, :call, fn "node-a", "resume", _args, _opts -> {:ok, %{}} end)
+      expect(Nodes, :call, fn "node-a", "open_port", %{port: 22}, _opts -> {:ok, %{}} end)
+
+      assert {:ok, %{relay_host: "10.0.0.7", relay_port: 7072}} = Sandboxes.open_port(sandbox, 22)
+      assert %Sandbox{state: :running} = Repo.reload!(sandbox)
     end
   end
 
@@ -787,6 +1357,24 @@ defmodule Tuist.SandboxesTest do
       assert [%{args: %{"residency_epoch" => 3}}] = all_enqueued(worker: PauseSandboxWorker)
     end
 
+    test "a report's finished work ends that residency when its worker_exited was lost, not a newer one" do
+      sandbox =
+        sandbox_fixture(state: :running, node_name: "node-a", residency_work_id: "work_2", residency_epoch: 1)
+
+      # A daemon handover stopped the worker after its server connection
+      # closed, so only the next daemon's reports say the work finished.
+      report = fn work_id ->
+        %{"sandboxes" => [%{"id" => sandbox.id, "state" => "running", "finished_work_id" => work_id}]}
+      end
+
+      assert :ok = Sandboxes.reconcile_node_report("node-a", report.("work_1"))
+      assert %Sandbox{residency_work_id: "work_2", residency_epoch: 1} = Repo.reload!(sandbox)
+
+      assert :ok = Sandboxes.reconcile_node_report("node-a", report.("work_2"))
+      assert %Sandbox{residency_work_id: nil, residency_epoch: 2} = Repo.reload!(sandbox)
+      assert [%{args: %{"residency_epoch" => 2}}] = all_enqueued(worker: PauseSandboxWorker)
+    end
+
     test "worker_exited for an unknown sandbox is ignored" do
       assert :ok =
                Sandboxes.handle_node_event("node-a", %{"event" => "worker_exited", "sandbox_id" => Ecto.UUID.generate()})
@@ -808,6 +1396,24 @@ defmodule Tuist.SandboxesTest do
                Repo.reload!(sandbox)
 
       assert events(sandbox) == ["failed"]
+    end
+
+    test "another node's worker_exited and sandbox_died leave a sandbox alone" do
+      sandbox = sandbox_fixture(state: :running, node_name: "node-b", residency_work_id: "work_1", residency_epoch: 1)
+      placing = sandbox_fixture(state: :creating, node_name: nil)
+
+      for event <- [
+            %{"event" => "worker_exited", "sandbox_id" => sandbox.id},
+            %{"event" => "worker_exited", "sandbox_id" => sandbox.id, "work_id" => "work_1"},
+            %{"event" => "sandbox_died", "sandbox_id" => sandbox.id, "reason" => "firecracker exited"},
+            %{"event" => "sandbox_died", "sandbox_id" => placing.id, "reason" => "firecracker exited"}
+          ] do
+        assert :ok = Sandboxes.handle_node_event("node-a", event)
+      end
+
+      assert %Sandbox{state: :running, residency_work_id: "work_1", residency_epoch: 1} = Repo.reload!(sandbox)
+      assert %Sandbox{state: :creating, node_name: nil} = Repo.reload!(placing)
+      assert [] = all_enqueued(worker: PauseSandboxWorker)
     end
   end
 
@@ -853,6 +1459,59 @@ defmodule Tuist.SandboxesTest do
                Sandboxes.reconcile_node_report("node-a", %{"sandboxes" => [%{"id" => sandbox.id, "state" => "paused"}]})
 
       assert %Sandbox{state: :paused, running_since: nil} = Repo.reload!(sandbox)
+    end
+
+    test "a report from the node of a sandbox whose delete failed finishes the delete instead of reviving it" do
+      sandbox = sandbox_fixture(state: :running, node_name: "node-a")
+      sandbox_id = sandbox.id
+
+      expect(Nodes, :call, fn "node-a", "delete", _args, _opts -> {:error, :node_disconnected} end)
+      assert {:error, :node_disconnected} = Sandboxes.delete(sandbox)
+
+      expect(Nodes, :call, fn "node-a", "delete", %{sandbox_id: ^sandbox_id}, _opts -> {:ok, %{}} end)
+
+      assert :ok =
+               Sandboxes.reconcile_node_report("node-a", %{"sandboxes" => [%{"id" => sandbox_id, "state" => "running"}]})
+
+      assert Repo.get(Sandbox, sandbox_id) == nil
+      assert events(sandbox) == ["failed", "deleted"]
+    end
+
+    test "reports retry a failing delete less often the longer it fails, and the failures add no events" do
+      sandbox = sandbox_fixture(state: :running, node_name: "node-a")
+      report = %{"sandboxes" => [%{"id" => sandbox.id, "state" => "running"}]}
+      etcd_full = "etcdserver: mvcc: database space exceeded"
+
+      expect(Nodes, :call, fn "node-a", "delete", _args, _opts -> {:error, etcd_full} end)
+      assert {:error, ^etcd_full} = Sandboxes.delete(sandbox)
+      requested_at = DateTime.add(DateTime.utc_now(:second), -600, :second)
+
+      # Failing for 10 minutes, last tried 30 s ago: the next try waits for the minute.
+      Repo.update_all(from(s in Sandbox, where: s.id == ^sandbox.id), set: [delete_requested_at: requested_at])
+      backdate(sandbox, 30)
+      assert :ok = Sandboxes.reconcile_node_report("node-a", report)
+
+      # Failing for 10 minutes, last tried 61 s ago: it goes again, keeping the request's time.
+      backdate(sandbox, 61)
+      expect(Nodes, :call, fn "node-a", "delete", _args, _opts -> {:error, etcd_full} end)
+      assert :ok = Sandboxes.reconcile_node_report("node-a", report)
+      assert %Sandbox{state: :error, delete_requested_at: ^requested_at} = Repo.reload!(sandbox)
+
+      # Failing for 1 minute, last tried 5 s ago: still too soon after a minute of failures.
+      Repo.update_all(from(s in Sandbox, where: s.id == ^sandbox.id),
+        set: [delete_requested_at: DateTime.add(DateTime.utc_now(:second), -65, :second)]
+      )
+
+      backdate(sandbox, 5)
+      assert :ok = Sandboxes.reconcile_node_report("node-a", report)
+
+      # Once the node can delete again, the next due retry finishes it.
+      backdate(sandbox, 60)
+      expect(Nodes, :call, fn "node-a", "delete", _args, _opts -> {:ok, %{}} end)
+      assert :ok = Sandboxes.reconcile_node_report("node-a", report)
+
+      assert Repo.get(Sandbox, sandbox.id) == nil
+      assert events(sandbox) == ["failed", "deleted"]
     end
 
     test "a delayed paused report cannot end a freshly started turn" do
@@ -1108,7 +1767,7 @@ defmodule Tuist.SandboxesTest do
     end
 
     test "adopts reported sandboxes, errors the missing ones and deletes orphans" do
-      reported = sandbox_fixture(state: :error, node_name: nil, error_message: "missing on node")
+      reported = sandbox_fixture(state: :error, node_name: "node-a", error_message: "missing on node")
       moved = sandbox_fixture(state: :running, node_name: "node-b")
 
       missing =
@@ -1148,6 +1807,115 @@ defmodule Tuist.SandboxesTest do
 
       assert %Sandbox{state: :creating, node_name: nil} = Repo.reload!(untouched)
       assert %Sandbox{state: :running, error_message: nil} = Repo.reload!(just_created)
+    end
+
+    test "no report places a sandbox that is on no node" do
+      refused = sandbox_fixture(state: :error, node_name: nil, error_message: "no node had room")
+
+      released =
+        [state: :error, node_name: nil, error_message: "node left the cluster", last_active_at: DateTime.utc_now()]
+        |> sandbox_fixture()
+        |> backdate(600)
+
+      placing = sandbox_fixture(state: :creating, node_name: nil)
+      stale_failed_create = [state: :error, node_name: nil] |> sandbox_fixture() |> backdate(600)
+
+      # Only the copy of a create that failed long ago, and never came up,
+      # goes; the rest may be placed on the reporter next or hold a session.
+      expect(Nodes, :call, fn "node-a", "delete", %{sandbox_id: id}, _opts ->
+        assert id == stale_failed_create.id
+        {:ok, %{}}
+      end)
+
+      assert :ok =
+               Sandboxes.reconcile_node_report("node-a", %{
+                 "sandboxes" => [
+                   %{"id" => refused.id, "state" => "running"},
+                   %{"id" => released.id, "state" => "running"},
+                   %{"id" => placing.id, "state" => "error", "error" => "boom"},
+                   %{"id" => stale_failed_create.id, "state" => "running"}
+                 ]
+               })
+
+      assert %Sandbox{state: :error, node_name: nil, error_message: "no node had room"} = Repo.reload!(refused)
+      assert %Sandbox{state: :error, node_name: nil, error_message: "node left the cluster"} = Repo.reload!(released)
+      assert %Sandbox{state: :creating, node_name: nil} = Repo.reload!(placing)
+      assert %Sandbox{state: :error, node_name: nil} = Repo.reload!(stale_failed_create)
+    end
+
+    test "never moves a sandbox that lives on another node to the reporting node" do
+      running =
+        sandbox_fixture(state: :running, node_name: "node-b", residency_work_id: "work_1", residency_epoch: 1)
+
+      paused = [state: :paused, node_name: "node-b"] |> sandbox_fixture() |> backdate(60)
+      resuming = sandbox_fixture(state: :resuming, node_name: "node-b")
+      errored = sandbox_fixture(state: :error, node_name: "node-b")
+      test_pid = self()
+
+      # Whatever node-a says of them (no state, a state sandboxd never
+      # sends, a late restore still `creating`, a running copy of a row
+      # now paused elsewhere), node-a gets none of these sandboxes' commands
+      # and credentials; only its own stale copies are deleted.
+      expect(Nodes, :call, 4, fn "node-a", "delete", %{sandbox_id: id}, _opts ->
+        send(test_pid, {:deleted, id})
+        {:ok, %{}}
+      end)
+
+      assert :ok =
+               Sandboxes.reconcile_node_report("node-a", %{
+                 "sandboxes" => [
+                   %{"id" => running.id, "finished_work_id" => "work_1"},
+                   %{"id" => paused.id, "state" => "running"},
+                   %{"id" => resuming.id, "state" => "stopped"},
+                   %{"id" => errored.id, "state" => "creating"}
+                 ]
+               })
+
+      for %Sandbox{id: id} <- [running, paused, resuming, errored], do: assert_receive({:deleted, ^id})
+
+      assert %Sandbox{state: :running, node_name: "node-b", residency_work_id: "work_1"} = Repo.reload!(running)
+      assert %Sandbox{state: :paused, node_name: "node-b"} = Repo.reload!(paused)
+      assert %Sandbox{state: :resuming, node_name: "node-b"} = Repo.reload!(resuming)
+      assert %Sandbox{state: :error, node_name: "node-b"} = Repo.reload!(errored)
+    end
+
+    test "deletes a host's copy of a failed macOS create the server released" do
+      released =
+        [
+          platform: :darwin,
+          state: :error,
+          node_name: nil,
+          error_message: "no node has memory or disk left for the sandbox"
+        ]
+        |> sandbox_fixture()
+        |> backdate(3600)
+
+      # Still being placed: a report may list it before the row settles.
+      fresh = sandbox_fixture(platform: :darwin, state: :error, node_name: nil)
+      released_id = released.id
+      test_pid = self()
+
+      expect(Nodes, :call, fn "mac-a", "delete", %{sandbox_id: ^released_id}, _opts ->
+        send(test_pid, :deleted)
+        {:ok, %{}}
+      end)
+
+      assert :ok =
+               Sandboxes.reconcile_node_report("mac-a", %{
+                 "platform" => "darwin",
+                 "sandboxes" => [
+                   %{
+                     "id" => released.id,
+                     "state" => "error",
+                     "error" => "sandbox VM is missing; cold-boot fallback refused"
+                   },
+                   %{"id" => fresh.id, "state" => "error"}
+                 ]
+               })
+
+      assert_receive :deleted
+      assert %Sandbox{state: :error, node_name: nil} = Repo.reload!(released)
+      assert %Sandbox{state: :error, node_name: nil} = Repo.reload!(fresh)
     end
 
     test "leaves a sandbox being deleted alone" do
@@ -1277,6 +2045,11 @@ defmodule Tuist.SandboxesTest do
       assert %Sandbox{residency_epoch: 3} = Repo.reload!(running)
       # The running restore stopped; the errored one had already.
       assert events(running) == ["failed"]
+      # The row read before the revert holds no error; the event keeps the node's.
+      assert ClickHouseRepo.all(from(e in SandboxEvent, where: e.sandbox_id == ^running.id, select: e.error_message)) == [
+               "restarted"
+             ]
+
       assert events(errored) == []
       assert %Sandbox{state: :error, error_message: "restarted", node_name: "node-a"} = Repo.reload!(loaded)
     end
@@ -1388,7 +2161,7 @@ defmodule Tuist.SandboxesTest do
 
       stub(Nodes, :connected?, fn name -> name == "node-live" end)
 
-      stub(Tuist.Kubernetes.Client, :get_node, fn
+      stub(Client, :get_node, fn
         "node-gone", _opts -> {:error, :not_found}
         "node-away", _opts -> {:ok, %{"metadata" => %{"name" => "node-away"}}}
         "node-api-down", _opts -> {:error, :timeout}
@@ -1408,6 +2181,34 @@ defmodule Tuist.SandboxesTest do
     end
   end
 
+  describe "stranded_sandboxes/0" do
+    test "counts the live Linux rows of nodes whose daemon is away while the Kubernetes Node exists" do
+      account = account_fixture()
+      on = &sandbox_fixture(Keyword.merge([account: account, node_name: "node-away"], &1))
+
+      on.(state: :paused)
+      on.(state: :running)
+      # Errored rows are the drain's to clear, macOS hosts recover with their VMs,
+      # and execution VMs belong to their scheduler.
+      on.(state: :error)
+      on.(state: :paused, platform: :darwin)
+      on.(state: :running, purpose: :remote_execution)
+      sandbox_fixture(account: account, state: :paused, node_name: "node-gone")
+      sandbox_fixture(account: account, state: :paused, node_name: "node-api-down")
+      sandbox_fixture(account: account, state: :running, node_name: "node-live")
+
+      stub(Nodes, :connected?, fn name -> name == "node-live" end)
+
+      stub(Client, :get_node, fn
+        "node-away", _opts -> {:ok, %{"metadata" => %{"name" => "node-away"}}}
+        "node-gone", _opts -> {:error, :not_found}
+        "node-api-down", _opts -> {:error, :timeout}
+      end)
+
+      assert Sandboxes.stranded_sandboxes() == %{"node-away" => 2}
+    end
+  end
+
   describe "pause_idle/2" do
     test "pauses a running sandbox with no residency and matching epoch" do
       sandbox = sandbox_fixture(state: :running, node_name: "node-a", residency_epoch: 4)
@@ -1424,6 +2225,14 @@ defmodule Tuist.SandboxesTest do
 
       assert {:ok, :skipped} = Sandboxes.pause_idle(resident.id)
       assert {:ok, :skipped} = Sandboxes.pause_idle(newer.id, residency_epoch: 4)
+    end
+
+    test "never pauses a simulator's Mac, which runs until its last simulator is reaped" do
+      host = sandbox_fixture(state: :running, node_name: "node-a", platform: :darwin, simulator_host: true)
+      reject(&Nodes.call/4)
+
+      assert {:ok, :skipped} = Sandboxes.pause_idle(host.id, residency_epoch: host.residency_epoch)
+      assert Repo.reload!(host).state == :running
     end
 
     test "does not wait for a sandbox another process holds the lock of when asked not to" do
@@ -1478,11 +2287,24 @@ defmodule Tuist.SandboxesTest do
         {:ok, %{"exit_code" => 0}}
       end)
 
-      assert {:ok, %{stdout: stdout, stderr: stderr}} = Sandboxes.exec(sandbox, ["yes"])
+      assert {:ok, %{stdout: stdout, stderr: stderr, stdout_truncated: true, stderr_truncated: false}} =
+               Sandboxes.exec(sandbox, ["yes"])
+
       assert byte_size(stdout) == 1_048_576
       assert String.valid?(stderr)
       assert stderr =~ "tail"
     end
+  end
+
+  test "exec/3 does not flag output of exactly the cap as truncated" do
+    sandbox = sandbox_fixture(state: :running, node_name: "node-a")
+
+    expect(Nodes, :call, fn "node-a", "exec", _args, opts ->
+      opts[:on_stream].({:stdout, :binary.copy("a", 1_048_576)})
+      {:ok, %{"exit_code" => 0}}
+    end)
+
+    assert {:ok, %{stdout_truncated: false, stderr_truncated: false}} = Sandboxes.exec(sandbox, ["yes"])
   end
 
   describe "limits and shapes" do
@@ -1531,6 +2353,35 @@ defmodule Tuist.SandboxesTest do
 
       assert [%Oban.Job{args: %{"sandbox_id" => ^id}, scheduled_at: second}] = all_enqueued(worker: PauseSandboxWorker)
       assert DateTime.after?(second, first)
+    end
+
+    test "on a node shared with CI, a create or resume leaves its client ten seconds before the idle pause" do
+      Repo.insert!(%Tuist.Sandboxes.SandboxNode{
+        name: "node-a",
+        pod_name: "sandboxd-a",
+        memory_limit_bytes: 1_073_741_824
+      })
+
+      node_visible()
+      expect(Capacity, :place, fn _ -> {:ok, "node-a"} end)
+      expect(Nodes, :call, fn "node-a", "create", _args, _opts -> {:ok, %{}} end)
+
+      assert {:ok, %Sandbox{id: id}} = Sandboxes.create_sandbox(account_fixture(), %{})
+
+      assert [%Oban.Job{args: %{"sandbox_id" => ^id}, scheduled_at: scheduled_at}] =
+               all_enqueued(worker: PauseSandboxWorker)
+
+      assert DateTime.diff(scheduled_at, DateTime.utc_now()) in 8..10
+
+      paused = sandbox_fixture(state: :paused, node_name: "node-a")
+      paused_id = paused.id
+      expect(Nodes, :call, fn "node-a", "resume", _args, _opts -> {:ok, %{}} end)
+      assert {:ok, %Sandbox{state: :running}} = Sandboxes.resume(paused)
+
+      assert %Oban.Job{scheduled_at: scheduled_at} =
+               Enum.find(all_enqueued(worker: PauseSandboxWorker), &(&1.args["sandbox_id"] == paused_id))
+
+      assert DateTime.diff(scheduled_at, DateTime.utc_now()) in 8..10
     end
 
     test "a resume through the API schedules the idle pause" do
@@ -1598,7 +2449,7 @@ defmodule Tuist.SandboxesTest do
       expect(VolumeAffinities, :holds_volume?, fn "node-a", scope -> scope == cache.scope end)
 
       expect(Nodes, :call, fn "node-a", "create", args, _opts ->
-        refute Map.has_key?(args, :cache)
+        refute Map.has_key?(args, :caches)
 
         assert args.cache_grant == %{
                  id: args.sandbox_id,
@@ -1611,7 +2462,7 @@ defmodule Tuist.SandboxesTest do
         {:ok, %{"boot_ms" => 170}}
       end)
 
-      assert {:ok, sandbox} = Sandboxes.create_sandbox(account, %{}, cache: cache)
+      assert {:ok, sandbox} = Sandboxes.create_sandbox(account, %{}, caches: [cache])
       assert sandbox.cache_volume_id == cache.volume_id
       assert sandbox.cache_generation == 7
     end
@@ -1621,7 +2472,7 @@ defmodule Tuist.SandboxesTest do
       stub(VolumeAffinities, :holds_volume?, fn "node-a", _scope -> true end)
       expect(Nodes, :call, fn "node-a", "create", _args, _opts -> {:ok, %{"boot_ms" => 170, "cache_generation" => 5}} end)
 
-      assert {:ok, sandbox} = Sandboxes.create_sandbox(account, %{}, cache: cache)
+      assert {:ok, sandbox} = Sandboxes.create_sandbox(account, %{}, caches: [cache])
       assert sandbox.cache_volume_id == cache.volume_id
       assert sandbox.cache_generation == 5
     end
@@ -1633,7 +2484,7 @@ defmodule Tuist.SandboxesTest do
       stub(Storage, :supports_signed_upload_headers?, fn _account -> true end)
       stub(Storage, :multipart_generate_url, fn key, "upload-1", part, _account, _opts -> "https://s3/#{key}?#{part}" end)
       expect(Nodes, :call, fn "node-a", "create", _args, _opts -> {:ok, %{"boot_ms" => 170, "cache_generation" => 5}} end)
-      assert {:ok, sandbox} = Sandboxes.create_sandbox(account, %{}, cache: cache)
+      assert {:ok, sandbox} = Sandboxes.create_sandbox(account, %{}, caches: [cache])
 
       expect(Nodes, :call, fn "node-a", "pause", _args, _opts -> {:ok, %{}} end)
       assert {:ok, %Sandbox{state: :paused}} = Sandboxes.pause(sandbox)
@@ -1676,11 +2527,11 @@ defmodule Tuist.SandboxesTest do
 
       expect(Nodes, :call, fn "node-a", "create", args, _opts ->
         refute Map.has_key?(args, :cache_grant)
-        refute Map.has_key?(args, :cache)
+        refute Map.has_key?(args, :caches)
         {:ok, %{"boot_ms" => 170}}
       end)
 
-      assert {:ok, sandbox} = Sandboxes.create_sandbox(account, %{}, cache: cache)
+      assert {:ok, sandbox} = Sandboxes.create_sandbox(account, %{}, caches: [cache])
       assert is_nil(sandbox.cache_volume_id)
       assert is_nil(sandbox.cache_generation)
     end
@@ -1695,7 +2546,7 @@ defmodule Tuist.SandboxesTest do
           else: {:ok, %{"boot_ms" => 1200}}
       end)
 
-      assert {:ok, sandbox} = Sandboxes.create_sandbox(account, %{}, cache: cache)
+      assert {:ok, sandbox} = Sandboxes.create_sandbox(account, %{}, caches: [cache])
       assert sandbox.state == :running
       assert is_nil(sandbox.cache_volume_id)
     end
@@ -1705,7 +2556,7 @@ defmodule Tuist.SandboxesTest do
       stub(VolumeAffinities, :holds_volume?, fn _node, _scope -> true end)
       expect(Nodes, :call, fn "node-a", "create", _args, _opts -> {:error, "jailer exited with status 1"} end)
 
-      assert {:error, "jailer exited with status 1"} = Sandboxes.create_sandbox(account, %{}, cache: cache)
+      assert {:error, "jailer exited with status 1"} = Sandboxes.create_sandbox(account, %{}, caches: [cache])
     end
   end
 
@@ -1764,9 +2615,31 @@ defmodule Tuist.SandboxesTest do
         {:ok, %{"boot_ms" => 900}}
       end)
 
-      assert {:ok, sandbox} = Sandboxes.create_sandbox(account, %{}, from_disk_snapshot: snapshot, cache: cache)
+      assert {:ok, sandbox} = Sandboxes.create_sandbox(account, %{}, from_disk_snapshot: snapshot, caches: [cache])
       assert sandbox.cache_volume_id == cache.volume_id
       assert sandbox.cache_generation == 7
+    end
+
+    test "grants the best cache the snapshot's node holds when it lacks the first", %{account: account, cache: cache} do
+      [missing, held, worse] =
+        for c <- ["d", "e", "f"], do: %{cache | volume_id: Ecto.UUID.generate(), scope: String.duplicate(c, 64)}
+
+      snapshot = disk_snapshot_fixture(account: account, node_name: "node-a")
+      archive_nodes(%{})
+      stub(VolumeAffinities, :holds_volume?, fn "node-a", scope -> scope in [held.scope, worse.scope] end)
+      expect(Capacity, :place_on_node, fn _sandbox, ["node-a"] -> {:ok, "node-a"} end)
+
+      expect(Nodes, :call, fn "node-a", "create", args, _opts ->
+        assert args.from_disk_snapshot == snapshot.id
+        assert args.cache_grant.scope == held.scope
+        refute Map.has_key?(args, :caches)
+        {:ok, %{"boot_ms" => 250}}
+      end)
+
+      assert {:ok, sandbox} =
+               Sandboxes.create_sandbox(account, %{}, from_disk_snapshot: snapshot, caches: [missing, held, worse])
+
+      assert sandbox.cache_volume_id == held.volume_id
     end
 
     test "restores without it on a daemon that refuses grants with archives", %{
@@ -1786,7 +2659,7 @@ defmodule Tuist.SandboxesTest do
         {:ok, %{"boot_ms" => 900}}
       end)
 
-      assert {:ok, sandbox} = Sandboxes.create_sandbox(account, %{}, from_disk_snapshot: snapshot, cache: cache)
+      assert {:ok, sandbox} = Sandboxes.create_sandbox(account, %{}, from_disk_snapshot: snapshot, caches: [cache])
       assert is_nil(sandbox.cache_volume_id)
     end
   end
@@ -1807,6 +2680,40 @@ defmodule Tuist.SandboxesTest do
       assert %Sandbox{lifetime_seconds: 86_400} = Repo.reload!(sandbox)
     end
 
+    test "extend/2 moves running default-timeout commands to the new expiry and leaves explicit timeouts" do
+      sandbox = sandbox_fixture(state: :running, lifetime_seconds: 7200, expires_at: ago(-600))
+      soon = DateTime.add(DateTime.utc_now(:second), 300)
+
+      command = fn attrs ->
+        Repo.insert!(
+          struct(
+            %SandboxCommand{
+              id: Ecto.UUID.generate(),
+              sandbox_id: sandbox.id,
+              account_id: sandbox.account_id,
+              command: "serve-sim",
+              deadline_at: soon
+            },
+            attrs
+          )
+        )
+      end
+
+      server = command.(default_timeout: true)
+      bounded = command.(default_timeout: false)
+      finished = command.(default_timeout: true, status: :exited)
+      later = DateTime.add(DateTime.utc_now(:second), 86_400)
+      beyond = command.(default_timeout: true, deadline_at: later)
+
+      assert {:ok, %Sandbox{expires_at: expires_at}} = Sandboxes.extend(sandbox, 14_400)
+
+      assert Repo.reload!(server).deadline_at == expires_at
+      assert Repo.reload!(bounded).deadline_at == soon
+      assert Repo.reload!(finished).deadline_at == soon
+      # An extension never shortens a deadline.
+      assert Repo.reload!(beyond).deadline_at == later
+    end
+
     test "extend/2 refuses a sandbox an integration owns" do
       orb = sandbox_fixture(state: :running, amp_orb_id: "orb-1")
       assert {:error, :no_lifetime} = Sandboxes.extend(orb, 3600)
@@ -1822,12 +2729,40 @@ defmodule Tuist.SandboxesTest do
 
       expired_id = expired.id
 
-      expect(Nodes, :call, fn "node-a", "pause", %{sandbox_id: ^expired_id}, _opts -> {:ok, %{}} end)
+      # Forced: a guest that keeps reporting work must not outlive its lifetime.
+      expect(Nodes, :call, fn "node-a", "pause", %{sandbox_id: ^expired_id, force: true}, _opts -> {:ok, %{}} end)
 
       Sandboxes.expire_sandboxes()
 
       assert %Sandbox{state: :paused} = Repo.reload!(expired)
       for sandbox <- [live, unbounded, orb], do: assert(%Sandbox{state: :running} = Repo.reload!(sandbox))
+    end
+
+    test "a simulator host is deleted when its lifetime ends, and the API never pauses, archives or extends it" do
+      # Paused or archived, its simulators would keep billing until reaped;
+      # extended, they could outlive what billing reads.
+      account = account_fixture()
+
+      host =
+        sandbox_fixture(
+          account: account,
+          node_name: "node-a",
+          simulator_host: true,
+          lifetime_seconds: 300,
+          expires_at: ago(-600)
+        )
+
+      params = %{"sandbox_id" => host.id}
+
+      for action <- [:pause, :resume, :archive, :extend],
+          do: assert({:error, :simulator_host} = Query.run(action, account, params))
+
+      host |> Ecto.Changeset.change(expires_at: DateTime.truncate(ago(10), :second)) |> Repo.update!()
+      stub(Nodes, :call, fn "node-a", _action, _args, _opts -> {:ok, %{}} end)
+
+      Sandboxes.expire_sandboxes()
+
+      refute Repo.reload(host)
     end
 
     test "expire_sandboxes/0 cancels a running command with a note, pauses, and a read does not resume it" do
@@ -1867,7 +2802,41 @@ defmodule Tuist.SandboxesTest do
       assert {:ok, %{status: "cancelled", complete: true}} = Tuist.Sandboxes.Commands.read(paused, command_id)
     end
 
-    test "pause_long_running/0 pauses Orbs and agent sandboxes idle 12 h, and any after 24 h" do
+    test "a restore or resume a report brings up starts a new lifetime, so the expiry sweep leaves it running" do
+      # Production, 2026-12-10: a dashboard restore's caller went away, the
+      # node's report made the row running with the lifetime that ended the
+      # night before, and the sweep paused it a second later.
+      restore =
+        sandbox_fixture(
+          state: :creating,
+          node_name: "node-a",
+          lifetime_seconds: 7200,
+          expires_at: ago(43_200),
+          archived_at: DateTime.utc_now(),
+          archive_key: "sandbox-archives/x.sbxa"
+        )
+
+      resume = sandbox_fixture(state: :resuming, node_name: "node-a", lifetime_seconds: 600, expires_at: ago(60))
+      # A sandbox the node reports running on its own keeps its lifetime.
+      running = sandbox_fixture(state: :running, node_name: "node-a", lifetime_seconds: 7200, expires_at: ago(-60))
+
+      Sandboxes.reconcile_node_report("node-a", %{
+        "sandboxes" => Enum.map([restore, resume, running], &%{"id" => &1.id, "state" => "running"})
+      })
+
+      assert %Sandbox{state: :running, expires_at: restore_expires_at} = Repo.reload!(restore)
+      assert_in_delta DateTime.diff(restore_expires_at, DateTime.utc_now()), 7200, 5
+      assert %Sandbox{state: :running, expires_at: resume_expires_at} = Repo.reload!(resume)
+      assert_in_delta DateTime.diff(resume_expires_at, DateTime.utc_now()), 600, 5
+      assert Repo.reload!(running).expires_at == running.expires_at
+
+      reject(&Nodes.call/4)
+      Sandboxes.expire_sandboxes()
+
+      for sandbox <- [restore, resume], do: assert(%Sandbox{state: :running} = Repo.reload!(sandbox))
+    end
+
+    test "pause_long_running/0 pauses Orbs, agent and persistent sandboxes idle 12 h, and any after 24 h" do
       account = account_fixture()
       environment = agent_environment_fixture(account: account)
 
@@ -1883,19 +2852,21 @@ defmodule Tuist.SandboxesTest do
       in_turn = long_running.(13, amp_orb_id: "orb-turn", residency_work_id: "amp:turn")
       hard = long_running.(25, amp_orb_id: "orb-hard", residency_work_id: "amp:long-turn")
       young = long_running.(11, amp_orb_id: "orb-young")
+      # A persistent sandbox has no lifetime to end it, so the cap does.
+      persistent = long_running.(25, persistent: true)
       # API sandboxes end by their lifetime instead.
       api = long_running.(25, [])
 
-      paused_ids = MapSet.new([idle_orb.id, idle_agent.id, hard.id])
+      paused_ids = MapSet.new([idle_orb.id, idle_agent.id, hard.id, persistent.id])
 
-      expect(Nodes, :call, 3, fn "node-a", "pause", %{sandbox_id: id}, _opts ->
+      expect(Nodes, :call, 4, fn "node-a", "pause", %{sandbox_id: id}, _opts ->
         assert id in paused_ids
         {:ok, %{}}
       end)
 
       Sandboxes.pause_long_running()
 
-      for sandbox <- [idle_orb, idle_agent, hard] do
+      for sandbox <- [idle_orb, idle_agent, hard, persistent] do
         assert %Sandbox{state: :paused, running_since: nil, residency_work_id: nil} = Repo.reload!(sandbox)
       end
 
@@ -1912,7 +2883,11 @@ defmodule Tuist.SandboxesTest do
       assert running |> Sandbox.update_changeset(%{last_active_at: ago(0)}) |> Repo.update!() |> Map.get(:running_since) ==
                running.running_since
 
-      expect(Nodes, :call, fn "node-a", "pause", _args, _opts -> {:ok, %{}} end)
+      expect(Nodes, :call, fn "node-a", "pause", args, _opts ->
+        refute Map.has_key?(args, :force)
+        {:ok, %{}}
+      end)
+
       assert {:ok, %Sandbox{state: :paused, running_since: nil}} = Sandboxes.pause(running)
     end
 
@@ -1993,6 +2968,339 @@ defmodule Tuist.SandboxesTest do
       assert %Sandbox{last_active_at: ^quiet_since} = Repo.reload!(mac)
       assert %Sandbox{last_active_at: active_at} = Repo.reload!(orb)
       assert DateTime.after?(active_at, quiet_since)
+    end
+  end
+
+  describe "update_egress/3" do
+    test "gives a running sandbox's node the new policy with the Tuist hosts, then stores it" do
+      sandbox = sandbox_fixture(state: :running, node_name: "node-a", egress: %{"cidrs" => [], "domains" => []})
+      app_host = URI.parse(Tuist.Environment.app_url()).host
+      stub(Nodes, :lookup, fn "node-a" -> {:ok, self(), %{egress: true, egress_changes: true}} end)
+
+      expect(Nodes, :call, fn "node-a", "set_egress", %{sandbox_id: id, egress: egress}, _opts ->
+        assert id == sandbox.id
+        assert egress.domains -- [app_host] == ["api.example.com"]
+        assert egress.mode == "observe"
+        {:ok, %{}}
+      end)
+
+      assert {:ok, %Sandbox{egress: stored}} =
+               Sandboxes.update_egress(sandbox, %{"domains" => ["API.example.com"], "mode" => "observe"}, nil)
+
+      assert stored == %{"cidrs" => [], "domains" => ["api.example.com"], "mode" => "observe"}
+      assert Repo.reload!(sandbox).egress == stored
+
+      # null opens it: the node gets no policy.
+      expect(Nodes, :call, fn "node-a", "set_egress", %{egress: nil}, _opts -> {:ok, %{}} end)
+      assert {:ok, %Sandbox{egress: nil}} = Sandboxes.update_egress(sandbox, nil, nil)
+    end
+
+    test "keeps the stored policy when the node can't take the change" do
+      policy = %{"cidrs" => [], "domains" => [], "mode" => "enforce"}
+      sandbox = sandbox_fixture(state: :paused, node_name: "node-a", egress: policy)
+
+      # A node that predates changes would keep enforcing its old copy.
+      stub(Nodes, :lookup, fn "node-a" -> {:ok, self(), %{egress: true}} end)
+      assert {:error, :egress_change_unsupported} = Sandboxes.update_egress(sandbox, nil, nil)
+
+      stub(Nodes, :lookup, fn "node-a" -> {:error, :not_found} end)
+      assert {:error, :node_unavailable} = Sandboxes.update_egress(sandbox, nil, nil)
+      assert Repo.reload!(sandbox).egress == policy
+
+      stub(Nodes, :lookup, fn "node-a" -> {:ok, self(), %{egress: true, egress_changes: true}} end)
+      expect(Nodes, :call, fn "node-a", "set_egress", _args, _opts -> {:error, :timeout} end)
+      user = user_fixture()
+
+      # A lost answer can hide a change the guest already has.
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert {:error, {:egress_change_failed, :timeout}} = Sandboxes.update_egress(sandbox, nil, user)
+        end)
+
+      assert log =~ "to nil by user #{user.id} failed and may be in force"
+      assert Repo.reload!(sandbox).egress == policy
+    end
+
+    test "stores an archived sandbox's policy for its restore, and refuses macOS and bad policies" do
+      archived = sandbox_fixture(state: :archived, node_name: nil)
+      reject(&Nodes.call/4)
+      assert {:ok, %Sandbox{egress: %{"domains" => []}}} = Sandboxes.update_egress(archived, %{}, nil)
+
+      assert {:error, {:invalid_input, "`egress` " <> _}} = Sandboxes.update_egress(archived, %{"mode" => "log"}, nil)
+      assert {:error, :egress_linux_only} = Sandboxes.update_egress(sandbox_fixture(platform: :darwin), %{}, nil)
+      assert {:error, {:invalid_state, :error}} = Sandboxes.update_egress(sandbox_fixture(state: :error), %{}, nil)
+    end
+  end
+
+  describe "egress change limits" do
+    test "an account's policy and sandbox changes share a limit a minute; what changes nothing is free" do
+      sandbox = sandbox_fixture(state: :archived, node_name: nil)
+
+      {:ok, policy} =
+        Sandboxes.EgressPolicies.create(sandbox.account_id, %{name: "ci", egress: %{"domains" => ["0.test"]}})
+
+      for _ <- 1..130, do: assert({:ok, _} = Sandboxes.EgressPolicies.update(policy, %{name: "ci"}))
+
+      # 130 changes reach the limit of 60 even when a new minute starts on the way.
+      results =
+        for i <- 1..130 do
+          egress = %{"domains" => ["#{i}.test"]}
+
+          if rem(i, 2) == 0,
+            do: Sandboxes.update_egress(sandbox, egress, nil),
+            else: Sandboxes.EgressPolicies.update(policy, %{egress: egress})
+        end
+
+      {changed, refused} = Enum.split_with(results, &match?({:ok, _}, &1))
+      assert length(changed) in 59..120
+      assert Enum.all?(refused, &match?({:error, {:egress_change_limit, seconds}} when seconds in 1..60, &1))
+
+      changes = from(c in Sandboxes.EgressChange, where: c.account_id == ^sandbox.account_id)
+      assert Repo.aggregate(changes, :count) == length(changed) + 1
+
+      # Another account has its own.
+      other = sandbox_fixture(state: :archived, node_name: nil)
+      assert {:ok, _} = Sandboxes.update_egress(other, %{}, nil)
+    end
+
+    test "a refused change reaches neither the node nor the sandbox" do
+      sandbox = sandbox_fixture(state: :running, node_name: "node-a", egress: nil)
+      day = to_timeout(day: 1)
+
+      stub(Tuist.RateLimit.InMemory, :hit, fn
+        _key, ^day, _limit, _increment -> {:deny, 1_500}
+        _key, _window, _limit, _increment -> {:allow, 1}
+      end)
+
+      reject(&Nodes.call/4)
+      assert {:error, {:egress_change_limit, 2}} = Sandboxes.update_egress(sandbox, %{}, nil)
+      assert Repo.reload!(sandbox).egress == nil
+    end
+  end
+
+  describe "EgressLog.ingest/2" do
+    test "stores a node's records of its own sandboxes and reads them back by destination" do
+      sandbox =
+        sandbox_fixture(
+          state: :running,
+          node_name: "node-a",
+          egress: %{"cidrs" => [], "domains" => ["a.test"], "mode" => "observe"}
+        )
+
+      elsewhere = sandbox_fixture(state: :running, node_name: "node-b")
+      now = System.system_time(:millisecond)
+      record = fn attrs -> Map.merge(%{"count" => 1, "first_seen_ms" => now - 1000, "last_seen_ms" => now}, attrs) end
+
+      :ok =
+        Sandboxes.EgressLog.ingest("node-a", %{
+          "sandboxes" => [
+            %{
+              "sandbox_id" => sandbox.id,
+              "records" => [
+                record.(%{"kind" => "dns", "host" => "a.test", "verdict" => "allowed", "count" => 3}),
+                record.(%{"kind" => "dns", "host" => "registry.npmjs.org", "verdict" => "observed"}),
+                record.(%{"kind" => "dns", "host" => "registry.npmjs.org", "verdict" => "observed", "count" => 2}),
+                record.(%{
+                  "kind" => "connection",
+                  "addr" => "198.51.100.7",
+                  "port" => 443,
+                  "protocol" => "tcp",
+                  "verdict" => "observed"
+                }),
+                record.(%{
+                  "kind" => "connection",
+                  "addr" => "203.0.113.9",
+                  "port" => 22,
+                  "protocol" => "tcp",
+                  "verdict" => "denied"
+                }),
+                record.(%{"kind" => "dns", "host" => "x.test", "verdict" => "maybe"}),
+                record.(%{"kind" => "dns", "host" => "y.test", "verdict" => "denied", "count" => 0})
+              ]
+            },
+            # Another node's sandbox: this node can't speak for it.
+            %{
+              "sandbox_id" => elsewhere.id,
+              "records" => [record.(%{"kind" => "dns", "host" => "z.test", "verdict" => "denied"})]
+            }
+          ]
+        })
+
+      %{records: records, suggested_egress: suggested} = Sandboxes.EgressLog.traffic(sandbox)
+      summary = Enum.map(records, &{&1.verdict, &1.host || &1.addr, &1.count})
+
+      # Refused first, then the busiest; the two npm rows are summed.
+      assert summary == [
+               {"denied", "203.0.113.9", 1},
+               {"observed", "registry.npmjs.org", 3},
+               {"observed", "198.51.100.7", 1},
+               {"allowed", "a.test", 3}
+             ]
+
+      assert suggested == %{
+               "cidrs" => ["198.51.100.7/32"],
+               "domains" => ["a.test", "registry.npmjs.org"],
+               "mode" => "enforce"
+             }
+
+      assert %{records: []} = Sandboxes.EgressLog.traffic(elsewhere)
+    end
+
+    test "suggests only names a policy can hold, as many as fit, whatever the guest looked up" do
+      own = for i <- 1..498, do: "own#{i}.test"
+
+      sandbox =
+        sandbox_fixture(node_name: "node-a", egress: %{"cidrs" => [], "domains" => own, "mode" => "observe"})
+
+      now = System.system_time(:millisecond)
+
+      # `*.com` would allow every .com name, and a policy trims spaces; the
+      # rest are no domains at all.
+      lookups = [
+        {"*.com", 9},
+        {" *.net", 9},
+        {"\t*.org", 9},
+        {"a-.example.com", 8},
+        {"sp ace.test", 7},
+        {"b.test", 3},
+        {"a.test", 2},
+        {"c.test", 1}
+      ]
+
+      :ok =
+        Sandboxes.EgressLog.ingest("node-a", %{
+          "sandboxes" => [
+            %{
+              "sandbox_id" => sandbox.id,
+              "records" =>
+                for {host, count} <- lookups do
+                  %{
+                    "kind" => "dns",
+                    "host" => host,
+                    "verdict" => "observed",
+                    "count" => count,
+                    "first_seen_ms" => now,
+                    "last_seen_ms" => now
+                  }
+                end
+            }
+          ]
+        })
+
+      assert %{records: records, suggested_egress: suggested} = Sandboxes.EgressLog.traffic(sandbox)
+      assert length(records) == 8
+      # 500 entries at most: the sandbox's own, then the busiest.
+      assert suggested == %{"cidrs" => [], "domains" => own ++ ["b.test", "a.test"], "mode" => "enforce"}
+    end
+  end
+
+  describe "new destinations" do
+    # `older` started 20 days ago and reached a few destinations 10 days ago,
+    # so the account's log starts well over a week before `fresh`, created an
+    # hour ago.
+    setup do
+      account = account_fixture()
+      now = DateTime.utc_now()
+      ms = fn at -> DateTime.to_unix(at, :millisecond) end
+      ago = fn amount, unit -> DateTime.add(now, -amount, unit) end
+
+      older = sandbox_fixture(account: account, node_name: "node-a", inserted_at: ago.(20, :day))
+      fresh = sandbox_fixture(account: account, node_name: "node-a", inserted_at: ago.(1, :hour))
+
+      record = fn kind, destination, verdict, at ->
+        base = %{
+          "kind" => kind,
+          "verdict" => verdict,
+          "count" => 1,
+          "first_seen_ms" => ms.(at),
+          "last_seen_ms" => ms.(at)
+        }
+
+        case kind do
+          "dns" -> Map.put(base, "host", destination)
+          "connection" -> Map.merge(base, %{"addr" => destination, "port" => 443, "protocol" => "tcp"})
+        end
+      end
+
+      ingest = fn sandbox, records ->
+        :ok =
+          Sandboxes.EgressLog.ingest("node-a", %{"sandboxes" => [%{"sandbox_id" => sandbox.id, "records" => records}]})
+      end
+
+      ingest.(older, [
+        record.("dns", "github.com", "allowed", ago.(10, :day)),
+        # Refused, but still a first reach.
+        record.("dns", "blocked.test", "denied", ago.(10, :day)),
+        # Reached by `older` an hour before `fresh` was created, and only after it.
+        record.("dns", "recent.test", "allowed", ago.(2, :hour)),
+        record.("dns", "late.test", "allowed", ago.(30, :minute))
+      ])
+
+      ingest.(fresh, [
+        record.("dns", "github.com", "allowed", ago.(5, :minute)),
+        # The connection after github.com's lookup: keyed by the name, not its never-seen address.
+        "connection"
+        |> record.("140.82.121.4", "allowed", ago.(5, :minute))
+        |> Map.put("host", "github.com"),
+        record.("dns", "blocked.test", "allowed", ago.(5, :minute)),
+        record.("dns", "recent.test", "allowed", ago.(5, :minute)),
+        record.("dns", "late.test", "allowed", ago.(5, :minute)),
+        record.("dns", "telemetry.example", "observed", ago.(5, :minute)),
+        # A bare address no lookup named.
+        record.("connection", "203.0.113.73", "denied", ago.(5, :minute))
+      ])
+
+      %{account: account, older: older, fresh: fresh, record: record, ingest: ingest, ago: ago}
+    end
+
+    test "flags what no sandbox in the account reached before the sandbox was created", %{fresh: fresh} do
+      log = Sandboxes.EgressLog.traffic(fresh)
+      flags = Map.new(log.records, &{{&1.kind, &1.host || &1.addr}, &1.new})
+
+      assert flags == %{
+               {"dns", "github.com"} => false,
+               {"connection", "github.com"} => false,
+               {"dns", "blocked.test"} => false,
+               {"dns", "recent.test"} => false,
+               {"dns", "late.test"} => true,
+               {"dns", "telemetry.example"} => true,
+               {"connection", "203.0.113.73"} => true
+             }
+
+      assert Enum.sort(log.new_destinations) == ["203.0.113.73", "late.test", "telemetry.example"]
+
+      github = Enum.find(log.records, &(&1.kind == "dns" and &1.host == "github.com"))
+      assert DateTime.diff(fresh.inserted_at, github.account_first_seen, :day) >= 9
+    end
+
+    test "says nothing until the account's log goes back a week before the sandbox", %{
+      record: record,
+      ingest: ingest,
+      ago: ago
+    } do
+      account = account_fixture()
+      started = sandbox_fixture(account: account, node_name: "node-a", inserted_at: ago.(3, :day))
+      fresh = sandbox_fixture(account: account, node_name: "node-a", inserted_at: ago.(1, :hour))
+      ingest.(started, [record.("dns", "github.com", "allowed", ago.(3, :day))])
+      ingest.(fresh, [record.("dns", "telemetry.example", "allowed", ago.(5, :minute))])
+
+      assert %{records: [%{new: nil}], new_destinations: []} = Sandboxes.EgressLog.traffic(fresh)
+    end
+
+    test "marks the account's destinations first reached in the last week", %{account: account, ago: ago} do
+      rows = Sandboxes.EgressLog.account_traffic(account.id, {ago.(1, :day), DateTime.utc_now()})
+
+      assert Map.new(rows, &{&1.destination, &1.new}) == %{
+               "github.com" => false,
+               "blocked.test" => false,
+               "recent.test" => true,
+               "late.test" => true,
+               "telemetry.example" => true,
+               "203.0.113.73" => true
+             }
+
+      assert %{"github.com" => %{at: at}} = Sandboxes.EgressLog.first_reached(account.id, ["github.com"])
+      assert DateTime.diff(DateTime.utc_now(), at, :day) >= 9
     end
   end
 

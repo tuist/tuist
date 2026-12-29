@@ -1186,6 +1186,10 @@ struct CasGeneration {
     // Birth time in nanos since the Unix epoch; 0 when the platform can't report
     // it. Guards the (very unlikely) inode reuse when a directory is recreated.
     birth_nanos: u128,
+    // Hash of the library the last build recorded for the store (see
+    // `upstream::record_library`). Another Xcode's keeps its own files in the
+    // same directory, so to the proxy a new library is a new store.
+    library: u64,
 }
 
 /// The CAS directory's current generation, or `None` if it does not exist
@@ -1198,17 +1202,20 @@ fn cas_generation(cas_path: &str) -> Option<CasGeneration> {
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map(|d| d.as_nanos())
         .unwrap_or(0);
+    let mut library = std::hash::DefaultHasher::new();
+    std::hash::Hash::hash(&crate::upstream::recorded_library(Path::new(cas_path)), &mut library);
     Some(CasGeneration {
         ino: meta.ino(),
         birth_nanos,
+        library: std::hash::Hasher::finish(&library),
     })
 }
 
 /// Whether the CAS directory changed identity between two observations, i.e. it
-/// was recreated (a wipe). A `None` current generation (the directory is gone)
-/// is not a change: a resolve can't run against a missing store anyway, and
-/// `reclaim_idle` drops such a path's marks; a `None` stored generation is the
-/// first observation. Pure so the wipe policy is unit-testable.
+/// was recreated (a wipe) or another Xcode started building in it. A `None`
+/// current generation (the directory is gone) is not a change: a resolve can't
+/// run against a missing store anyway, and `reclaim_idle` drops such a path's
+/// marks; a `None` stored generation is the first observation. Pure so the wipe policy is unit-testable.
 fn generation_changed(stored: Option<CasGeneration>, current: Option<CasGeneration>) -> bool {
     matches!((stored, current), (Some(prev), Some(now)) if prev != now)
 }
@@ -1285,10 +1292,39 @@ fn store_verdict(
 /// Opens a handle on the store at a path. `open_cas` outside tests.
 type OpenCas = Box<dyn Fn(&'static Upstream, &str) -> Result<llcas_cas_t, String> + Send + Sync>;
 
+/// A handle and the library that opened it. Handles and ids mean nothing to
+/// another Xcode's library, so the two are only ever taken together.
+#[derive(Clone, Copy)]
+struct OpenStore {
+    up: &'static Upstream,
+    cas: llcas_cas_t,
+}
+
+impl OpenStore {
+    unsafe fn dispose(self) {
+        (self.up.llcas_cas_dispose)(self.cas)
+    }
+}
+
+/// The library to open the store at `cas_path` with: the one the last build in
+/// it recorded, else `default`, the one of the Xcode the proxy started with.
+/// They differ when `tuist setup cache` ran before the build's Xcode was
+/// selected. A library that is gone (an uninstalled Xcode) falls back too.
+fn store_library(cas_path: &str, default: &str) -> Result<&'static Upstream, String> {
+    if let Some(recorded) = crate::upstream::recorded_library(Path::new(cas_path)) {
+        match Upstream::shared(&recorded.to_string_lossy()) {
+            Ok(up) => return Ok(up),
+            Err(message) => crate::log_line(&format!("{message}; opening {cas_path} with {default}")),
+        }
+    }
+    Upstream::shared(default)
+}
+
 /// Per-local-CAS-path state. Leaked for 'static lifetime: the proxy runs
 /// until killed.
 pub struct PathState {
-    up: &'static Upstream,
+    // Opens the store when no build recorded a library (see `store_library`).
+    default_library: String,
     open: OpenCas,
     // The handle addressing the store at `cas_path`. Behind a lock because it
     // is REBOUND when the directory is wiped and recreated: an llcas handle
@@ -1306,7 +1342,7 @@ pub struct PathState {
     // `None` as "this store can answer nothing" -- a miss on the read paths, an
     // error on the write ones -- which is exactly what a store we can no longer
     // open is.
-    cas: RwLock<Option<llcas_cas_t>>,
+    cas: RwLock<Option<OpenStore>>,
     // The on-disk CAS directory this state wraps, kept so a resolve can restat
     // it for wipe detection (see `binding`).
     cas_path: String,
@@ -1376,6 +1412,11 @@ pub struct PathState {
     // Objects served through OP_FETCH_OBJECT because a demand load outran the
     // background materializer (or a prune removed a node under a served Hit).
     pub stats_demand_fetched: AtomicU64,
+    // Bytes of the blobs those demand loads pulled from the remote, including
+    // what a root repair batch-read for them. Background materialization is
+    // not in it, which is what tells it apart from the instance's
+    // `batch_download_bytes`.
+    pub stats_demand_fetched_bytes: AtomicU64,
     pub stats_blobs_fetched: AtomicU64,
     // Blobs that arrived inlined in the GetActionResult response instead of
     // through a separate BatchReadBlobs round-trip (kura's
@@ -1685,9 +1726,9 @@ impl PathState {
     /// handle the store reads as `Reopen::Released`, and its next use opens it
     /// through `open`, which also serves every reopen.
     fn new(
-        up: &'static Upstream,
+        default_library: String,
         open: OpenCas,
-        cas: Option<llcas_cas_t>,
+        cas: Option<OpenStore>,
         cas_path: &str,
         last_used: u64,
         stalls: &'static StoreStalls,
@@ -1697,7 +1738,7 @@ impl PathState {
             None => (None, Reopen::Released),
         };
         PathState {
-            up,
+            default_library,
             open,
             cas: RwLock::new(cas),
             cas_path: cas_path.to_string(),
@@ -1722,6 +1763,7 @@ impl PathState {
             stats_reopen_misses: AtomicU64::new(0),
             stats_snapshot_hits: AtomicU64::new(0),
             stats_demand_fetched: AtomicU64::new(0),
+            stats_demand_fetched_bytes: AtomicU64::new(0),
             stats_blobs_fetched: AtomicU64::new(0),
             stats_blobs_inlined: AtomicU64::new(0),
             stats_incomplete_closures: AtomicU64::new(0),
@@ -1744,9 +1786,9 @@ impl PathState {
 
     fn printed_node_id(&self, digest: &[u8]) -> Option<String> {
         let cas_guard = self.cas.read().unwrap();
-        let cas = (*cas_guard)?;
+        let OpenStore { up, cas } = (*cas_guard)?;
         unsafe {
-            self.up.print_digest(cas, llcas_digest_t {
+            up.print_digest(cas, llcas_digest_t {
                 data: digest.as_ptr(),
                 size: digest.len(),
             })
@@ -1827,6 +1869,12 @@ impl PathState {
         }
     }
 
+    /// Opens a handle with the library of the Xcode that builds in the store.
+    fn open_store(&self) -> Result<OpenStore, String> {
+        let up = store_library(&self.cas_path, &self.default_library)?;
+        Ok(OpenStore { up, cas: (self.open)(up, &self.cas_path)? })
+    }
+
     /// Rebinds `cas` to the store that now lives at `cas_path`, releasing the
     /// handle to the previous one. Called when a wipe is detected: an llcas
     /// handle keeps the store's files open, so a deleted directory's inodes stay
@@ -1856,9 +1904,9 @@ impl PathState {
         self.invalidate();
         self.publish_cache.lock().unwrap().clear();
         if let Some(stale) = stale {
-            unsafe { (self.up.llcas_cas_dispose)(stale) };
+            unsafe { stale.dispose() };
         }
-        let fresh = (self.open)(self.up, &self.cas_path)?;
+        let fresh = self.open_store()?;
         *self.cas.write().unwrap() = Some(fresh);
         Ok(())
     }
@@ -1940,7 +1988,7 @@ impl PathState {
         self.invalidate();
         self.publish_cache.lock().unwrap().clear();
         if let Some(stale) = stale {
-            unsafe { (self.up.llcas_cas_dispose)(stale) };
+            unsafe { stale.dispose() };
         }
         self.binding.lock().unwrap().reopen = Reopen::Released;
     }
@@ -2047,7 +2095,7 @@ impl PathState {
         self.invalidate();
         self.publish_cache.lock().unwrap().clear();
         if let Some(stale) = stale {
-            unsafe { (self.up.llcas_cas_dispose)(stale) };
+            unsafe { stale.dispose() };
         }
         let pruned = prune_store(&self.cas_path, limit_bytes);
         if !reopen {
@@ -2056,7 +2104,7 @@ impl PathState {
 
         // A store that will not reopen stays out of service, and
         // `release_prune_claim` leaves it to the reopen retry.
-        match (self.open)(self.up, &self.cas_path) {
+        match self.open_store() {
             Ok(fresh) => *self.cas.write().unwrap() = Some(fresh),
             Err(message) => crate::log_line(&format!(
                 "proxy prune: could not reopen {}: {message}",
@@ -2069,11 +2117,11 @@ impl PathState {
     /// Validate the complete local graph while keeping all ids on one handle.
     fn graph_present(&self, digest: &[u8]) -> bool {
         let guard = self.cas.read().unwrap();
-        let Some(cas) = *guard else { return false };
+        let Some(OpenStore { up, cas }) = *guard else { return false };
         unsafe {
             let mut id = llcas_objectid_t { opaque: 0 };
             let mut error = std::ptr::null_mut();
-            let failed = (self.up.llcas_cas_get_objectid)(
+            let failed = (up.llcas_cas_get_objectid)(
                 cas,
                 llcas_digest_t {
                     data: digest.as_ptr(),
@@ -2083,9 +2131,9 @@ impl PathState {
                 &mut error,
             );
             if !error.is_null() {
-                (self.up.llcas_string_dispose)(error);
+                (up.llcas_string_dispose)(error);
             }
-            !failed && crate::local_graph_is_available(self.up, cas, id)
+            !failed && crate::local_graph_is_available(up, cas, id)
         }
     }
 
@@ -2096,7 +2144,7 @@ impl PathState {
         let cas_guard = self.cas.read().unwrap();
         // Out of service (see `cas`): the honest answer is the one a wiped store
         // gives, which sends the caller back to the remote.
-        let Some(cas) = *cas_guard else { return false };
+        let Some(OpenStore { up, cas }) = *cas_guard else { return false };
         unsafe {
             let digest_t = llcas_digest_t {
                 data: digest.as_ptr(),
@@ -2104,9 +2152,9 @@ impl PathState {
             };
             let mut id = llcas_objectid_t { opaque: 0 };
             let mut error: *mut std::ffi::c_char = std::ptr::null_mut();
-            if (self.up.llcas_cas_get_objectid)(cas, digest_t, &mut id, &mut error) {
+            if (up.llcas_cas_get_objectid)(cas, digest_t, &mut id, &mut error) {
                 if !error.is_null() {
-                    (self.up.llcas_string_dispose)(error);
+                    (up.llcas_string_dispose)(error);
                 }
                 return false;
             }
@@ -2117,9 +2165,9 @@ impl PathState {
             // which is all the stale-hit guard needs.
             let mut contains_error: *mut std::ffi::c_char = std::ptr::null_mut();
             let result =
-                (self.up.llcas_cas_contains_object)(cas, id, false, &mut contains_error);
+                (up.llcas_cas_contains_object)(cas, id, false, &mut contains_error);
             if !contains_error.is_null() {
-                (self.up.llcas_string_dispose)(contains_error);
+                (up.llcas_string_dispose)(contains_error);
             }
             result == LLCAS_LOOKUP_RESULT_SUCCESS
         }
@@ -2563,6 +2611,9 @@ pub struct Proxy {
     // and surfaced in the stats line. A whole benchmark ran cache-less for a
     // day because this path had no visibility.
     unprimed: AtomicU64,
+    // Requests whose declared instance is not an `account/project` handle; see
+    // `accept_declared_instance`. Logged like `unprimed`.
+    malformed_instances: AtomicU64,
     // Background materializer for demand-path resolves: a RESOLVE from a
     // compiler answers with the value digest right after the action lookup
     // and this pool fetches + stores the graph. Kept OFF the wavefront path —
@@ -2670,6 +2721,7 @@ impl Proxy {
             busy_logged_at: Mutex::new(None),
             store_bound_checked: Mutex::new(HashMap::new()),
             unprimed: AtomicU64::new(0),
+            malformed_instances: AtomicU64::new(0),
             view_refresh: Mutex::new(VecDeque::new()),
             view_refreshed: Mutex::new(HashSet::new()),
             stale_snapshot_logged: Mutex::new(HashSet::new()),
@@ -3065,15 +3117,16 @@ impl Proxy {
         if cas_dir_missing(cas_path) {
             return Err(format!("{cas_path} does not exist"));
         }
-        let up = unsafe { Upstream::load(&self.upstream_plugin)? };
-        let up: &'static Upstream = Box::leak(Box::new(up));
+        // The open chooses again. Failing here answers the request with the
+        // reason, which the build reports, instead of a plain miss.
+        store_library(cas_path, &self.upstream_plugin)?;
         let state = {
             let mut paths = self.paths.lock().unwrap();
             if let Some(winner) = paths.get(cas_path).copied() {
                 return Ok(winner);
             }
             let state: &'static PathState = Box::leak(Box::new(PathState::new(
-                up,
+                self.upstream_plugin.clone(),
                 open(),
                 None,
                 cas_path,
@@ -3815,6 +3868,9 @@ impl Proxy {
             let Some(bytes) = contents.get(&blob.hash) else {
                 continue;
             };
+            state
+                .stats_demand_fetched_bytes
+                .fetch_add(bytes.len() as u64, Ordering::Relaxed);
             pending
                 .entry(child)
                 .and_modify(|instruction| instruction.contents = Some(bytes.clone()))
@@ -4038,7 +4094,12 @@ impl Proxy {
                 };
                 let remote = self.remote_for(&instance);
                 match self.demand_fetch(&instance, &remote, &blob)? {
-                    Some(bytes) => bytes,
+                    Some(bytes) => {
+                        state
+                            .stats_demand_fetched_bytes
+                            .fetch_add(bytes.len() as u64, Ordering::Relaxed);
+                        bytes
+                    }
                     None => {
                         if !remote.declining_reads() {
                             self.distrust_snapshots_advertising(&confirmed_evicted(
@@ -5182,6 +5243,48 @@ impl Proxy {
         }
     }
 
+    /// Finishes every upload this machine still owes, then waits for requests
+    /// being handled, both within `budget`. Returns how many uploads are left, or
+    /// `None` when the work did not return in time.
+    pub fn finish_uploads(&'static self, budget: Duration) -> Option<usize> {
+        let deadline = Instant::now() + budget;
+        finish_within("cas-finish-uploads", budget + DRAIN_ANSWER_GRACE, move || {
+            let paths: Vec<(String, String)> = self
+                .path_instance
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|(cas_path, instance)| (cas_path.clone(), instance.clone()))
+                .collect();
+            // Queued together before waiting on any, so a path that cannot
+            // publish does not use up the budget before the others are tried.
+            let mut owed = 0;
+            let mut publishable = Vec::new();
+            for (cas_path, instance) in paths {
+                let refused = self.current_remote(&instance).is_some_and(|remote| {
+                    remote.publication_gate() != reapi::PublicationGate::Open
+                });
+                if refused {
+                    owed += spool_records(&cas_path);
+                } else {
+                    self.sweep_path(&cas_path, &instance, Sweep::Everything);
+                    publishable.push((cas_path, instance));
+                }
+            }
+            for (cas_path, instance) in publishable {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                owed += self.drain_publications(&cas_path, Some(&instance), remaining);
+            }
+            while Instant::now() < deadline
+                && (self.requests.in_flight.load(Ordering::Acquire) != 0
+                    || self.requests.control_in_flight.load(Ordering::Acquire) != 0)
+            {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            owed
+        })
+    }
+
     /// The instance a drain routes to, WITHOUT going through `resolve_instance`.
     /// That one is the seam where "a project is being built on this machine" is
     /// known, and it acts on the transition (trunk ingestion, registry persist).
@@ -6152,7 +6255,7 @@ impl Proxy {
         let mut parts = Vec::new();
         for (path, state) in paths.iter() {
             parts.push(format!(
-                "{}: resolves={} remote_hits={} snapshot_hits={} misses={} reopen_misses={} demand_fetched={} pending={} blobs={} inlined={} published={} incomplete_closures={} withheld_refused={} withheld_repaired={} prepares={} prepare_misses={} prepare_retained={} | ms action={} filter={} fetch={} decode={} store={} | us publish_local={} nodes_loaded={} shed={} | upload_waited={} upload_unwaited={} upload_wait_ms={}",
+                "{}: resolves={} remote_hits={} snapshot_hits={} misses={} reopen_misses={} demand_fetched={} demand_fetched_bytes={} pending={} blobs={} inlined={} published={} incomplete_closures={} withheld_refused={} withheld_repaired={} prepares={} prepare_misses={} prepare_retained={} | ms action={} filter={} fetch={} decode={} store={} | us publish_local={} nodes_loaded={} shed={} | upload_waited={} upload_unwaited={} upload_wait_ms={}",
                 path,
                 state.stats_resolves.load(Ordering::Relaxed),
                 state.stats_remote_hits.load(Ordering::Relaxed),
@@ -6160,6 +6263,7 @@ impl Proxy {
                 state.stats_misses.load(Ordering::Relaxed),
                 state.stats_reopen_misses.load(Ordering::Relaxed),
                 state.stats_demand_fetched.load(Ordering::Relaxed),
+                state.stats_demand_fetched_bytes.load(Ordering::Relaxed),
                 state.pending_objects.lock().unwrap().len(),
                 state.stats_blobs_fetched.load(Ordering::Relaxed),
                 state.stats_blobs_inlined.load(Ordering::Relaxed),
@@ -6338,7 +6442,28 @@ impl Proxy {
         self.dispatch(request, stream)
     }
 
+    /// Any client on the socket names the instance its request routes to, and
+    /// that name becomes an argument of `tuist cache config` and a registry
+    /// line. One that is not an `account/project` handle is treated as
+    /// undeclared, so the request routes as an Xcode build that declares none.
+    fn accept_declared_instance(&self, mut request: Request) -> Request {
+        if request.instance.is_empty() || crate::token::is_full_handle(&request.instance) {
+            return request;
+        }
+        let count = self.malformed_instances.fetch_add(1, Ordering::Relaxed) + 1;
+        if count == 1 || count.is_multiple_of(1000) {
+            crate::log_line(&format!(
+                "request #{count} declared instance {:?}, which is not an account/project \
+                 handle; routing it as undeclared",
+                request.instance
+            ));
+        }
+        request.instance.clear();
+        request
+    }
+
     fn dispatch(&'static self, request: Request, mut stream: UnixStream) -> std::io::Result<()> {
+        let request = self.accept_declared_instance(request);
         // v1 has the same frame layout but cannot self-heal demand loads. Its
         // resolve path below materializes the closure before answering a hit.
         if !(1..=crate::proxy_proto::PROTOCOL_VERSION).contains(&request.version) {
@@ -6588,7 +6713,10 @@ fn load_registry(path: &Path) -> (HashMap<String, String>, HashMap<String, BTree
     let mut known: HashMap<String, BTreeSet<String>> = HashMap::new();
     if let Ok(body) = std::fs::read_to_string(path) {
         for line in body.lines() {
-            if let Some((cas_path, instance)) = line.split_once('\t') {
+            if let Some((cas_path, instance)) = line
+                .split_once('\t')
+                .filter(|(_, instance)| crate::token::is_full_handle(instance))
+            {
                 routing.insert(cas_path.to_string(), instance.to_string());
                 known
                     .entry(cas_path.to_string())
@@ -6774,6 +6902,46 @@ fn reclaimed_bytes(path: &str, before: &HashMap<String, u64>) -> u64 {
         .sum()
 }
 
+/// Refuses a path that is not a compilation-cache store, so `--drain` and
+/// `--prune` cannot answer 0 for a path they did nothing to. A store holds
+/// `v1.N` generation directories, or our publication spool before its first
+/// generation; the directory Xcode is given as COMPILATION_CACHE_CAS_PATH holds
+/// one store per lane (`plugin`, `builtin`, ...), which the error names.
+pub fn check_store_path(cas_path: &str) -> Result<(), String> {
+    let is_store = |path: &Path| {
+        path.join("tuist-spool").is_dir()
+            || std::fs::read_dir(path).is_ok_and(|entries| {
+                entries.flatten().any(|entry| {
+                    entry.file_name().to_string_lossy().starts_with("v1.")
+                        && entry.file_type().is_ok_and(|kind| kind.is_dir())
+                })
+            })
+    };
+    let path = Path::new(cas_path);
+    if is_store(path) {
+        return Ok(());
+    }
+    let mut stores: Vec<String> = std::fs::read_dir(path)
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|child| child.is_dir() && is_store(child))
+                .map(|child| child.display().to_string())
+                .collect()
+        })
+        .unwrap_or_default();
+    stores.sort();
+    Err(if stores.is_empty() {
+        format!("{cas_path} is not a compilation-cache store: it holds no v1.N generation and no tuist-spool")
+    } else {
+        format!(
+            "{cas_path} is not a compilation-cache store but holds the stores {}; pass each one",
+            stores.join(", ")
+        )
+    })
+}
+
 /// What `prune_store` did to a store.
 #[derive(Debug, PartialEq, Eq)]
 pub struct StorePrune {
@@ -6905,7 +7073,7 @@ unsafe fn store_node(state: &PathState, node: &reapi::Node) -> Result<(), String
     // Held for the whole store: the ref objectids are only meaningful to the
     // handle that minted them, and a wipe must not swap it out mid-write.
     let cas_guard = state.cas.read().unwrap();
-    let Some(cas) = *cas_guard else { return Err("cas store is out of service".into()) };
+    let Some(OpenStore { up, cas }) = *cas_guard else { return Err("cas store is out of service".into()) };
     let mut ref_ids = Vec::with_capacity(node.refs.len());
     for reference in &node.refs {
         let digest = llcas_digest_t {
@@ -6914,15 +7082,15 @@ unsafe fn store_node(state: &PathState, node: &reapi::Node) -> Result<(), String
         };
         let mut id = llcas_objectid_t { opaque: 0 };
         let mut error: *mut std::ffi::c_char = std::ptr::null_mut();
-        if (state.up.llcas_cas_get_objectid)(cas, digest, &mut id, &mut error) {
+        if (up.llcas_cas_get_objectid)(cas, digest, &mut id, &mut error) {
             if !error.is_null() {
-                (state.up.llcas_string_dispose)(error);
+                (up.llcas_string_dispose)(error);
             }
             return Err("objectid".into());
         }
         // Re-check on the handle that will perform the store: the proxy may
         // have rebound the path since its caller decided this node was ready.
-        if !crate::local_graph_is_available(state.up, cas, id) {
+        if !crate::local_graph_is_available(up, cas, id) {
             return Err("incomplete reference graph".into());
         }
         ref_ids.push(id);
@@ -6933,7 +7101,7 @@ unsafe fn store_node(state: &PathState, node: &reapi::Node) -> Result<(), String
     };
     let mut stored = llcas_objectid_t { opaque: 0 };
     let mut error: *mut std::ffi::c_char = std::ptr::null_mut();
-    let failed = (state.up.llcas_cas_store_object)(
+    let failed = (up.llcas_cas_store_object)(
         cas,
         data,
         ref_ids.as_ptr(),
@@ -6943,7 +7111,7 @@ unsafe fn store_node(state: &PathState, node: &reapi::Node) -> Result<(), String
     );
     if failed {
         if !error.is_null() {
-            (state.up.llcas_string_dispose)(error);
+            (up.llcas_string_dispose)(error);
         }
         return Err("store".into());
     }
@@ -7082,7 +7250,7 @@ unsafe fn read_node_frame(
     // Held for the whole decode: the loaded object and every id/digest borrowed
     // out of it below belong to this handle, so a wipe must not dispose it here.
     let cas_guard = state.cas.read().unwrap();
-    let Some(cas) = *cas_guard else {
+    let Some(OpenStore { up, cas }) = *cas_guard else {
         return Err("cas store is out of service".into());
     };
     let digest_t = llcas_digest_t {
@@ -7091,29 +7259,29 @@ unsafe fn read_node_frame(
     };
     let mut id = llcas_objectid_t { opaque: 0 };
     let mut id_error: *mut std::ffi::c_char = std::ptr::null_mut();
-    if (state.up.llcas_cas_get_objectid)(cas, digest_t, &mut id, &mut id_error) {
+    if (up.llcas_cas_get_objectid)(cas, digest_t, &mut id, &mut id_error) {
         if !id_error.is_null() {
-            (state.up.llcas_string_dispose)(id_error);
+            (up.llcas_string_dispose)(id_error);
         }
         return Err("objectid".into());
     }
     let mut loaded = llcas_loaded_object_t { opaque: 0 };
     let mut load_error: *mut std::ffi::c_char = std::ptr::null_mut();
-    let result = (state.up.llcas_cas_load_object)(cas, id, &mut loaded, &mut load_error);
+    let result = (up.llcas_cas_load_object)(cas, id, &mut loaded, &mut load_error);
     if !load_error.is_null() {
-        (state.up.llcas_string_dispose)(load_error);
+        (up.llcas_string_dispose)(load_error);
     }
     if result != LLCAS_LOOKUP_RESULT_SUCCESS {
         return Err("local load".into());
     }
-    let data = (state.up.llcas_loaded_object_get_data)(cas, loaded);
+    let data = (up.llcas_loaded_object_get_data)(cas, loaded);
     let node_data = std::slice::from_raw_parts(data.data as *const u8, data.size);
-    let refs = (state.up.llcas_loaded_object_get_refs)(cas, loaded);
-    let count = (state.up.llcas_object_refs_get_count)(cas, refs);
+    let refs = (up.llcas_loaded_object_get_refs)(cas, loaded);
+    let count = (up.llcas_object_refs_get_count)(cas, refs);
     let mut ref_digests = Vec::with_capacity(count);
     for index in 0..count {
-        let child = (state.up.llcas_object_refs_get_id)(cas, refs, index);
-        let digest = (state.up.llcas_objectid_get_digest)(cas, child);
+        let child = (up.llcas_object_refs_get_id)(cas, refs, index);
+        let digest = (up.llcas_objectid_get_digest)(cas, child);
         ref_digests.push(std::slice::from_raw_parts(digest.data, digest.size).to_vec());
     }
     let frame = reapi::encode_frame(&ref_digests, node_data);
@@ -7746,6 +7914,34 @@ mod tests {
         );
 
         assert_eq!(remaining, 0);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A path that cannot publish must not use up the budget of the others, and
+    /// what it leaves behind has to be reported.
+    #[test]
+    fn finishing_uploads_covers_every_path_when_one_cannot_publish() {
+        let (dir, registry) = drain_fixture("finish");
+        let proxy = proxy_with_publisher(registry, |record_path| {
+            if !record_path.contains("/stuck/") {
+                remove_record(record_path);
+            }
+        });
+        for name in ["a", "stuck", "z"] {
+            let spool = dir.join(name).join("tuist-spool");
+            std::fs::create_dir_all(&spool).expect("spool");
+            std::fs::write(spool.join("1234-0"), b"record").expect("record");
+            proxy
+                .path_instance
+                .lock()
+                .unwrap()
+                .insert(dir.join(name).to_string_lossy().into_owned(), "tuist/mastodon".into());
+        }
+
+        assert_eq!(proxy.finish_uploads(Duration::from_secs(1)), Some(1));
+        for (name, owed) in [("a", 0), ("stuck", 1), ("z", 0)] {
+            assert_eq!(spool_records(&dir.join(name).to_string_lossy()), owed, "{name}");
+        }
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -8944,7 +9140,7 @@ mod tests {
     }
 
     fn generation(ino: u64, birth_nanos: u128) -> CasGeneration {
-        CasGeneration { ino, birth_nanos }
+        CasGeneration { ino, birth_nanos, library: 0 }
     }
 
     // A recreated CAS directory (a wipe) is a change; a stable one, the first
@@ -9340,13 +9536,12 @@ mod tests {
 
     // The initial handle is always a real one; `open` serves every reopen.
     fn path_state_with_open(path: &str, open: OpenCas) -> &'static PathState {
-        let up = unsafe { Upstream::load(&crate::upstream_path()).unwrap() };
-        let up: &'static Upstream = Box::leak(Box::new(up));
+        let up = Upstream::shared(&crate::upstream_path()).unwrap();
         let cas = unsafe { open_cas(up, path).unwrap() };
         Box::leak(Box::new(PathState::new(
-            up,
+            crate::upstream_path(),
             open,
-            Some(cas),
+            Some(OpenStore { up, cas }),
             path,
             0,
             Box::leak(Box::new(StoreStalls::new())),
@@ -9365,19 +9560,19 @@ mod tests {
     ) -> Vec<u8> {
         unsafe {
             let cas_guard = state.cas.read().unwrap();
-            let cas = cas_guard.expect("probe CAS must be open");
+            let OpenStore { up, cas } = cas_guard.expect("probe CAS must be open");
             let refs: Vec<_> = refs
                 .iter()
                 .map(|digest| {
                     let mut id = llcas_objectid_t { opaque: 0 };
                     let mut error = std::ptr::null_mut();
-                    let failed = (state.up.llcas_cas_get_objectid)(
+                    let failed = (up.llcas_cas_get_objectid)(
                         cas,
                         llcas_digest_t { data: digest.as_ptr(), size: digest.len() },
                         &mut id,
                         &mut error,
                     );
-                    let detail = take_error(state.up, error);
+                    let detail = take_error(up, error);
                     assert!(!failed, "get_objectid must succeed: {detail:?}");
                     id
                 })
@@ -9388,7 +9583,7 @@ mod tests {
             };
             let mut id = llcas_objectid_t { opaque: 0 };
             let mut error: *mut std::ffi::c_char = std::ptr::null_mut();
-            let failed = (state.up.llcas_cas_store_object)(
+            let failed = (up.llcas_cas_store_object)(
                 cas,
                 data,
                 if refs.is_empty() { std::ptr::null() } else { refs.as_ptr() },
@@ -9396,9 +9591,9 @@ mod tests {
                 &mut id,
                 &mut error,
             );
-            let detail = take_error(state.up, error);
+            let detail = take_error(up, error);
             assert!(!failed, "store must succeed: {detail:?}");
-            let digest = (state.up.llcas_objectid_get_digest)(cas, id);
+            let digest = (up.llcas_objectid_get_digest)(cas, id);
             std::slice::from_raw_parts(digest.data, digest.size).to_vec()
         }
     }
@@ -9907,8 +10102,7 @@ mod tests {
 
     /// Stores each payload through a handle of its own, disposed afterwards.
     fn store_directly(path: &str, payloads: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
-        let up = unsafe { Upstream::load(&crate::upstream_path()).unwrap() };
-        let up: &'static Upstream = Box::leak(Box::new(up));
+        let up = Upstream::shared(&crate::upstream_path()).unwrap();
         unsafe {
             let cas = open_cas(up, path).unwrap();
             let digests = payloads
@@ -10467,6 +10661,46 @@ mod tests {
             restarted.resolve_instance(&store, "").as_deref(),
             Some("tuist/app"),
             "an Xcode build that declares no instance routes after a restart"
+        );
+    }
+
+    /// A client on the socket names the instance, and a registry line names one
+    /// for later builds. A value that is not an `account/project` handle is
+    /// neither routed nor saved, so it never becomes a `tuist` argument.
+    #[test]
+    fn an_instance_that_is_not_a_full_handle_is_neither_routed_nor_saved() {
+        if run_in_cas_subprocess() {
+            return;
+        }
+        let dir = TempCasDir::new("registry-malformed-instance");
+        let registry = dir.0.join("registry");
+        let saved = store_in(&dir, "saved");
+        let store = store_in(&dir, "store");
+        std::fs::write(&registry, format!("{saved}\t--url=http://127.0.0.1:9/x\n")).unwrap();
+        let proxy = registry_proxy(&registry);
+        assert_eq!(proxy.resolve_instance(&saved, ""), None);
+
+        let (mut client, server) = UnixStream::pair().unwrap();
+        proxy
+            .dispatch(
+                Request {
+                    version: crate::proxy_proto::PROTOCOL_VERSION,
+                    op: OP_RESOLVE,
+                    cas_path: store.clone(),
+                    instance: "--url=http://127.0.0.1:9/x".into(),
+                    payload: b"key".to_vec(),
+                },
+                server,
+            )
+            .unwrap();
+
+        let (status, _) = crate::proxy_proto::read_response(&mut client).unwrap();
+        assert_eq!(status, STATUS_MISS);
+        assert!(proxy.remotes.lock().unwrap().is_empty());
+        assert_eq!(proxy.resolve_instance(&store, ""), None);
+        assert_eq!(
+            std::fs::read_to_string(&registry).unwrap(),
+            format!("{saved}\t--url=http://127.0.0.1:9/x\n")
         );
     }
 
@@ -12745,6 +12979,89 @@ mod tests {
             !state.load_present(&digest),
             "and the probe behind it must now read the live store"
         );
+    }
+
+    // `tuist setup cache` can run while one Xcode is selected and the build with
+    // another, whose plugin keeps its store in files the first one's cannot read.
+    // The proxy here has a library it cannot even load, so only the building
+    // Xcode's can serve the store.
+    #[test]
+    fn a_store_is_read_with_the_library_of_the_xcode_that_builds_in_it() {
+        if run_in_cas_subprocess() {
+            return;
+        }
+        let dir = TempCasDir::new("building-xcode");
+        let digest = unsafe {
+            let options = crate::llcas_cas_options_create();
+            let path = std::ffi::CString::new(dir.path()).unwrap();
+            crate::llcas_cas_options_set_ondisk_path(options, path.as_ptr());
+            let mut error = std::ptr::null_mut();
+            let cas = crate::llcas_cas_create(options, &mut error);
+            assert!(!cas.is_null(), "the compiler opens its store");
+            let payload = b"compiled by the building Xcode";
+            let data = llcas_data_t {
+                data: payload.as_ptr() as *const std::ffi::c_void,
+                size: payload.len(),
+            };
+            let mut id = llcas_objectid_t { opaque: 0 };
+            assert!(!crate::llcas_cas_store_object(
+                cas,
+                data,
+                std::ptr::null(),
+                0,
+                &mut id,
+                &mut error
+            ));
+            let digest = crate::llcas_objectid_get_digest(cas, id);
+            std::slice::from_raw_parts(digest.data, digest.size).to_vec()
+        };
+        let proxy = Proxy::new(
+            "http://127.0.0.1:1".to_string(),
+            crate::token::TokenProvider::from_env(),
+            "/Applications/Xcode-setup.app/libToolchainCASPlugin.dylib".to_string(),
+            None,
+            None,
+        );
+
+        let state = opened_path_state(proxy, &dir.path());
+
+        assert!(state.load_present(&digest), "the proxy sees what the compiler stored");
+    }
+
+    // A long-lived proxy outlives the Xcode a store was first built with. A build
+    // recording the library already in use must not cost the store a reopen: every
+    // compiler process records one.
+    #[test]
+    fn a_store_is_reopened_only_when_another_xcode_builds_in_it() {
+        if run_in_cas_subprocess() {
+            return;
+        }
+        let (dir, xcodes) = (TempCasDir::new("next-xcode"), TempCasDir::new("next-xcode-libraries"));
+        let library = |name: &str| {
+            let copy = xcodes.0.join(name);
+            std::fs::copy(crate::upstream_path(), &copy).unwrap();
+            copy.to_string_lossy().into_owned()
+        };
+        let (first, second) = (library("first.dylib"), library("second.dylib"));
+        let opened_with = |state: &PathState| state.cas.read().unwrap().unwrap().up.path.clone();
+        crate::upstream::record_library(&dir.0, &first);
+        let proxy = test_proxy();
+        let state = opened_path_state(proxy, &dir.path());
+        let first_opened = opened_with(state);
+
+        crate::upstream::record_library(&dir.0, &first);
+        assert!(proxy.check_generation(state), "the same Xcode keeps the handle");
+
+        crate::upstream::record_library(&dir.0, &second);
+        assert!(!proxy.check_generation(state), "another Xcode starts a reopen");
+        assert!(wait_until_serving(proxy, state));
+        assert_ne!(opened_with(state), first_opened);
+
+        std::fs::remove_file(&second).unwrap();
+        crate::upstream::record_library(&dir.0, &xcodes.0.join("gone.dylib").to_string_lossy());
+        assert!(!proxy.check_generation(state));
+        assert!(wait_until_serving(proxy, state), "a library that is gone falls back to the proxy's own");
+        assert_eq!(opened_with(state), crate::upstream_path());
     }
 
     // An open that does not return must not hold the resolves on its path. They

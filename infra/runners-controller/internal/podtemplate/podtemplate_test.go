@@ -1,6 +1,7 @@
 package podtemplate
 
 import (
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 
 	tuistv1 "github.com/tuist/tuist/infra/runners-controller/api/v1alpha1"
 	"github.com/tuist/tuist/infra/runners-controller/internal/kvmnri"
@@ -100,8 +102,8 @@ func TestBuild_MacOSGoldenAffinity(t *testing.T) {
 
 func TestBuild_LinuxHasNoGoldenAffinity(t *testing.T) {
 	pod := build(t, basePool("linux"))
-	if pod.Spec.Affinity.NodeAffinity != nil {
-		t.Fatalf("linux pod got node affinity %+v, want nil (no golden-base concept)", pod.Spec.Affinity.NodeAffinity)
+	if prefs := pod.Spec.Affinity.NodeAffinity.PreferredDuringSchedulingIgnoredDuringExecution; len(prefs) != 0 {
+		t.Fatalf("linux pod got node preferences %+v, want none (no golden-base concept)", prefs)
 	}
 }
 
@@ -142,8 +144,11 @@ func TestBuild_LinuxScheduling(t *testing.T) {
 	if _, present := pod.Spec.NodeSelector["tuist.dev/runtime"]; present {
 		t.Errorf("nodeSelector should NOT carry tuist.dev/runtime on Linux pools")
 	}
-	if len(pod.Spec.Tolerations) != 2 {
-		t.Fatalf("Tolerations = %+v, want the bare-metal runner-tier plus the reservation toleration", pod.Spec.Tolerations)
+	if len(pod.Spec.Tolerations) != 3 {
+		t.Fatalf("Tolerations = %+v, want the bare-metal runner-tier plus the reservation and floor tolerations", pod.Spec.Tolerations)
+	}
+	if floor := pod.Spec.Tolerations[2]; floor.Key != FloorTaintKey || floor.Value != ReservationValue(basePool("linux").Name) || floor.Effect != "NoSchedule" {
+		t.Errorf("floor Toleration = %+v, want %s=%s:NoSchedule for the pool alone", floor, FloorTaintKey, ReservationValue(basePool("linux").Name))
 	}
 	tol := pod.Spec.Tolerations[0]
 	if tol.Key != "tuist.dev/runner-tier" || tol.Value != "bare-metal" || tol.Effect != "NoSchedule" {
@@ -217,6 +222,225 @@ func TestBuild_LinuxTokenHoldersRunTheSidecarImage(t *testing.T) {
 	// Without a sidecar image every container keeps the pool's image.
 	if got := initContainerByName(t, build(t, pool), "poller").Image; got != pool.Spec.Image {
 		t.Errorf("poller image without a sidecar image = %q, want %q", got, pool.Spec.Image)
+	}
+}
+
+func TestWithDispatchTLS_MovesOnlyTheTokenHoldersToTLS(t *testing.T) {
+	const tlsURL = "https://server.tuist.svc.cluster.local/api/internal/runners/dispatch"
+	pod := build(t, basePool("linux"))
+	WithDispatchTLS(pod, tlsURL, "tuist-tuist-server-internal-ca")
+
+	for _, name := range []string{"poller", "metrics", "shell"} {
+		c := initContainerByName(t, pod, name)
+		if got := envValue(c.Env, "TUIST_RUNNER_DISPATCH_TLS_URL"); got != tlsURL {
+			t.Errorf("%s TLS URL = %q, want %q", name, got, tlsURL)
+		}
+		// The plaintext URL stays: it names the report URL the job receives.
+		if got := envValue(c.Env, "TUIST_RUNNER_DISPATCH_URL"); got != "http://internal-dispatch" {
+			t.Errorf("%s dispatch URL = %q, want the plaintext one", name, got)
+		}
+		if got := envValue(c.Env, "TUIST_RUNNER_DISPATCH_CA_FILE"); got != DispatchCAMountPath+"/ca.crt" {
+			t.Errorf("%s CA file = %q", name, got)
+		}
+		// curl would take an unhashed SSL_CERT_DIR as its only CA path.
+		if got, want := envValue(c.Env, "SSL_CERT_DIR"), map[bool]string{true: DispatchCAMountPath}[name == "shell"]; got != want {
+			t.Errorf("%s SSL_CERT_DIR = %q, want %q", name, got, want)
+		}
+		mounted := false
+		for _, m := range c.VolumeMounts {
+			mounted = mounted || (m.MountPath == DispatchCAMountPath && m.ReadOnly)
+		}
+		if !mounted {
+			t.Errorf("%s does not mount the CA read-only at %s", name, DispatchCAMountPath)
+		}
+	}
+	// The job's container never sees the TLS URL or the CA.
+	runner := pod.Spec.Containers[0]
+	if envValue(runner.Env, "TUIST_RUNNER_DISPATCH_TLS_URL") != "" || envValue(runner.Env, "TUIST_RUNNER_DISPATCH_CA_FILE") != "" {
+		t.Errorf("runner container got the dispatch TLS env: %v", runner.Env)
+	}
+	cas := 0
+	for _, v := range pod.Spec.Volumes {
+		if v.ConfigMap != nil && v.ConfigMap.Name == "tuist-tuist-server-internal-ca" {
+			cas++
+		}
+	}
+	if cas != 1 {
+		t.Errorf("CA ConfigMap volumes = %d, want 1", cas)
+	}
+
+	// macOS Pods have none of these sidecars, and an empty URL (the switch
+	// off) changes nothing.
+	mac := build(t, basePool("macos"))
+	before := len(mac.Spec.Volumes)
+	WithDispatchTLS(mac, tlsURL, "tuist-tuist-server-internal-ca")
+	if len(mac.Spec.Volumes) != before {
+		t.Errorf("macOS Pod got a CA volume")
+	}
+	off := build(t, basePool("linux"))
+	WithDispatchTLS(off, "", "tuist-tuist-server-internal-ca")
+	if envValue(initContainerByName(t, off, "poller").Env, "TUIST_RUNNER_DISPATCH_TLS_URL") != "" {
+		t.Errorf("empty TLS URL still moved the poller")
+	}
+}
+
+func TestBuild_LinuxAgentImageKeepsTuistBinariesOutOfTheJobImage(t *testing.T) {
+	const sidecar = "ghcr.io/tuist/tuist-linux-runner:test-sidecar"
+	const agent = "ghcr.io/tuist/tuist-linux-runner:test-agent"
+	for _, mode := range []string{"plain", "cache-volumes", "docker-cache"} {
+		t.Run(mode, func(t *testing.T) {
+			pool := basePool("linux")
+			pool.Spec.Image = "ghcr.io/acme/custom:1"
+			pool.Spec.AgentImage = agent
+			if mode != "plain" {
+				pool.Spec.CacheVolumeRoot = "/var/lib/cache"
+				pool.Spec.CacheVolumeURL = "http://agent:8090"
+			}
+			pool.Spec.DockerCache = mode == "docker-cache"
+			pod, err := Build(pool, "pod-name", "sa-name", "http://dispatch", "http://internal-dispatch", testDindImage, sidecar, "", "", "", "")
+			if err != nil {
+				t.Fatalf("Build returned error: %v", err)
+			}
+			// Only the job runs the customer's image: dind runs the externals as
+			// root, so they must come from the agent bundle.
+			for _, c := range append(append([]corev1.Container{}, pod.Spec.InitContainers...), pod.Spec.Containers...) {
+				if (c.Image == pool.Spec.Image) != (c.Name == "runner") {
+					t.Errorf("%s runs image %q", c.Name, c.Image)
+				}
+			}
+			copier := initContainerByName(t, pod, "agent")
+			if copier.Image != agent || pod.Spec.InitContainers[0].Name != "agent" {
+				t.Errorf("agent copy = %q at index of %q, want %q first", copier.Image, pod.Spec.InitContainers[0].Name, agent)
+			}
+			// A native sidecar, so dockerd starts while it copies.
+			if copier.RestartPolicy == nil || *copier.RestartPolicy != corev1.ContainerRestartPolicyAlways || copier.StartupProbe != nil {
+				t.Errorf("agent copy blocks the containers after it: restartPolicy %v, startupProbe %v", copier.RestartPolicy, copier.StartupProbe)
+			}
+			staging := initContainerByName(t, pod, "dind-externals")
+			if staging.Image != agent || !strings.Contains(staging.Args[0], "test -d /opt/tuist-agent/actions-runner/externals;") {
+				t.Errorf("dind-externals = %q %q, want the agent's externals", staging.Image, staging.Args[0])
+			}
+			const runnerExternals = "/opt/tuist/actions-runner/externals"
+			dind := initContainerByName(t, pod, "dind")
+			if !hasMount(dind.VolumeMounts, "dind-externals", runnerExternals) {
+				t.Errorf("dind mounts %v, want dind-externals at the runner's %s", dind.VolumeMounts, runnerExternals)
+			}
+			if mode != "plain" && (!strings.Contains(dind.Args[0], runnerExternals+"/tuist-cache-volume") || strings.Contains(dind.Args[0], externalsPath)) {
+				t.Errorf("dind command %q, want the cache client from %s", dind.Args[0], runnerExternals)
+			}
+			runner := pod.Spec.Containers[0]
+			if got := strings.Join(runner.Command, " "); !strings.Contains(got, "exec /opt/tuist/bin/run-job.sh") || !strings.Contains(got, "/opt/tuist/bin/runner-shell-agent &") {
+				t.Errorf("runner command = %q, want the agent's run-job.sh", got)
+			}
+			if !hasMount(runner.VolumeMounts, "tuist-agent", "/opt/tuist") || envValue(runner.Env, "TUIST_AGENT_ROOT") != "/opt/tuist" {
+				t.Errorf("runner mounts %v env %v, want the agent at /opt/tuist", runner.VolumeMounts, runner.Env)
+			}
+			// The bundle's copy leaves the externals out, so the runner needs
+			// dind's, which the job must not be able to change.
+			if !hasVolumeMount(runner.VolumeMounts, corev1.VolumeMount{Name: "dind-externals", MountPath: runnerExternals, ReadOnly: true}) {
+				t.Errorf("runner mounts %v, want dind-externals read-only at %s", runner.VolumeMounts, runnerExternals)
+			}
+			if pod.Annotations[AgentImageAnnotation] != agent {
+				t.Errorf("agent image annotation = %q", pod.Annotations[AgentImageAnnotation])
+			}
+		})
+	}
+
+	// Without the separate sidecar image the token holders would run the job
+	// image, and macOS has no such split: both refuse.
+	pool := basePool("linux")
+	pool.Spec.AgentImage = agent
+	if _, err := Build(pool, "pod-name", "sa-name", "http://dispatch", "http://internal-dispatch", testDindImage, "", "", "", "", ""); err == nil {
+		t.Error("Build accepted agentImage without a sidecar image")
+	}
+	mac := basePool("darwin")
+	mac.Spec.AgentImage = agent
+	if _, err := Build(mac, "pod-name", "sa-name", "http://dispatch", "", "", sidecar, "", "", "", ""); err == nil {
+		t.Error("Build accepted agentImage on macOS")
+	}
+	// A pool without one runs the job image's own agent, unannotated.
+	plain := build(t, basePool("linux"))
+	if _, ok := plain.Annotations[AgentImageAnnotation]; ok || strings.Contains(strings.Join(plain.Spec.Containers[0].Command, " "), "/opt/tuist") {
+		t.Error("a pool without agentImage got the agent")
+	}
+}
+
+func TestBuild_LinuxAgentStagingGatesThePoller(t *testing.T) {
+	pool := basePool("linux")
+	pool.Spec.AgentImage = "agent"
+	for name, dind := range map[string]string{"dind": testDindImage, "no dind": ""} {
+		t.Run(name, func(t *testing.T) {
+			pod, err := Build(pool, "pod-name", "sa-name", "http://dispatch", "http://internal-dispatch", dind, "sidecar", "", "", "", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir := t.TempDir()
+			source, stage, externals := filepath.Join(dir, "source"), filepath.Join(dir, "stage"), filepath.Join(dir, "externals")
+			write := func(path string, mode os.FileMode) {
+				t.Helper()
+				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte("x"), mode); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, file := range []string{"bin/run-job.sh", "share/ca.crt", "state/keep", "actions-runner/run.sh", "actions-runner/.hidden", "actions-runner/bin/Runner.Listener", "actions-runner/externals/node24/bin/node"} {
+				write(filepath.Join(source, file), 0o755)
+			}
+			write(filepath.Join(externals, externalsStagedMarker), 0o644)
+			write(filepath.Join(dir, "dispatch-poll.sh"), 0o755)
+			if err := os.WriteFile(filepath.Join(dir, "dispatch-poll.sh"), []byte("#!/bin/sh\necho polling\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(stage, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			run := func(command string) (string, error) {
+				command = strings.NewReplacer(
+					agentImageRoot, source, agentStagePath, stage, externalsStagePath, externals,
+					"/usr/local/bin/dispatch-poll.sh", filepath.Join(dir, "dispatch-poll.sh"),
+					"-ge "+strconv.Itoa(externalsStageTimeoutTicks), "-ge 1",
+					"chown -R 1000:1000", "ls -d",
+				).Replace(command)
+				out, err := exec.Command("sh", "-c", command).CombinedOutput()
+				return string(out), err
+			}
+			wait := initContainerByName(t, pod, "poller").Command[2]
+			if out, err := run(wait); err == nil || strings.Contains(out, "polling") {
+				t.Fatalf("poller polled before the agent was staged: %v, %s", err, out)
+			}
+			copyOnly, _, ok := strings.Cut(initContainerByName(t, pod, "agent").Args[0], "; trap ")
+			if !ok {
+				t.Fatal("agent args do not end by idling")
+			}
+			if out, err := run(copyOnly); err != nil {
+				t.Fatalf("staging failed: %v, %s", err, out)
+			}
+			for _, file := range []string{"bin/run-job.sh", "share/ca.crt", "state/keep", "actions-runner/run.sh", "actions-runner/.hidden", "actions-runner/bin/Runner.Listener", "actions-runner/externals"} {
+				if _, err := os.Stat(filepath.Join(stage, file)); err != nil {
+					t.Errorf("staged agent misses %s: %v", file, err)
+				}
+			}
+			// Without dind nothing else brings the externals.
+			_, err = os.Stat(filepath.Join(stage, "actions-runner/externals/node24/bin/node"))
+			if (err == nil) != (dind == "") {
+				t.Errorf("externals in the agent copy: %v", err)
+			}
+			if out, err := run(wait); err != nil || !strings.Contains(out, "polling") {
+				t.Fatalf("poller did not start after staging: %v, %s", err, out)
+			}
+			// A restarted sidecar leaves files a job may be running alone.
+			if err := os.Remove(filepath.Join(stage, "bin/run-job.sh")); err != nil {
+				t.Fatal(err)
+			}
+			if out, err := run(copyOnly); err != nil {
+				t.Fatalf("restart failed: %v, %s", err, out)
+			}
+			if _, err := os.Stat(filepath.Join(stage, "bin/run-job.sh")); !os.IsNotExist(err) {
+				t.Errorf("restart copied over a finished agent: %v", err)
+			}
+		})
 	}
 }
 
@@ -993,6 +1217,9 @@ func TestBuild_GuestVCPUsCapsTheGuestNotTheBudget(t *testing.T) {
 	if got := pod.Annotations[KataKernelParamsAnnotation]; got != "psi=1 maxcpus=4" {
 		t.Errorf("kernel_params annotation = %q, want \"psi=1 maxcpus=4\"", got)
 	}
+	if got := pod.Annotations[CRIRuntimeHandlerAnnotation]; got != "kata-qemu" {
+		t.Errorf("runtime-handler annotation = %q, want kata-qemu so pulls unpack into its snapshotter", got)
+	}
 	if got := pod.Spec.Resources.Limits.Cpu().MilliValue(); got != 8000 {
 		t.Errorf("pod cpu limit = %dm, want the 8000m the host pins", got)
 	}
@@ -1139,6 +1366,32 @@ func TestBuild_LinuxPodEnablesPSIViaKataAnnotation(t *testing.T) {
 	pod := build(t, basePool("linux"))
 	if got := pod.Annotations["io.katacontainers.config.hypervisor.kernel_params"]; got != "psi=1" {
 		t.Errorf("kernel_params annotation = %q, want \"psi=1\"", got)
+	}
+}
+
+func TestBuild_KataPodTakesThePoolsHypervisorAnnotations(t *testing.T) {
+	// A pool's hypervisor annotations reach its Pods, but cannot replace
+	// the kernel parameters the vitals probe depends on, and other pool
+	// annotations stay on the pool.
+	pool := basePool("linux")
+	pool.Annotations = map[string]string{
+		"io.katacontainers.config.hypervisor.default_memory":             "512",
+		"io.katacontainers.config.hypervisor.reclaim_guest_freed_memory": "true",
+		"io.katacontainers.config.hypervisor.kernel_params":              "quiet",
+		"meta.helm.sh/release-name":                                      "tuist",
+	}
+	pod := build(t, pool)
+	for key, want := range map[string]string{
+		"io.katacontainers.config.hypervisor.default_memory":             "512",
+		"io.katacontainers.config.hypervisor.reclaim_guest_freed_memory": "true",
+		"io.katacontainers.config.hypervisor.kernel_params":              "psi=1",
+	} {
+		if got := pod.Annotations[key]; got != want {
+			t.Errorf("%s = %q, want %q", key, got, want)
+		}
+	}
+	if _, ok := pod.Annotations["meta.helm.sh/release-name"]; ok {
+		t.Error("pod carries the pool's Helm annotation")
 	}
 }
 
@@ -1555,8 +1808,12 @@ func TestCacheReadinessIsPreferredRatherThanRequired(t *testing.T) {
 		t.Fatal("lost fleet isolation")
 	}
 	affinity := pod.Spec.Affinity.NodeAffinity
-	if affinity.RequiredDuringSchedulingIgnoredDuringExecution != nil {
-		t.Fatal("cache readiness is required")
+	for _, term := range affinity.RequiredDuringSchedulingIgnoredDuringExecution.NodeSelectorTerms {
+		for _, expr := range term.MatchExpressions {
+			if expr.Key == "tuist.dev/linux-cache-volumes" {
+				t.Fatal("cache readiness is required")
+			}
+		}
 	}
 	preferences := affinity.PreferredDuringSchedulingIgnoredDuringExecution
 	if len(preferences) != 1 || preferences[0].Preference.MatchExpressions[0].Key != "tuist.dev/linux-cache-volumes" {
@@ -1564,7 +1821,7 @@ func TestCacheReadinessIsPreferredRatherThanRequired(t *testing.T) {
 	}
 	pool.Spec.CacheVolumeRoot = ""
 	pool.Spec.CacheVolumeURL = ""
-	if build(t, pool).Spec.Affinity.NodeAffinity != nil {
+	if prefs := build(t, pool).Spec.Affinity.NodeAffinity.PreferredDuringSchedulingIgnoredDuringExecution; len(prefs) != 0 {
 		t.Fatal("changed scheduling for disabled cache fleet")
 	}
 }
@@ -1582,7 +1839,8 @@ func TestLinuxRunnersPreferHostsWithRunners(t *testing.T) {
 		if affinity == nil || affinity.PodAffinity == nil {
 			t.Fatalf("cache=%v: no packing preference", cache)
 		}
-		if affinity.PodAffinity.RequiredDuringSchedulingIgnoredDuringExecution != nil || affinity.PodAntiAffinity != nil {
+		if affinity.PodAffinity.RequiredDuringSchedulingIgnoredDuringExecution != nil ||
+			(affinity.PodAntiAffinity != nil && affinity.PodAntiAffinity.RequiredDuringSchedulingIgnoredDuringExecution != nil) {
 			t.Fatalf("cache=%v: packing must be preferred only", cache)
 		}
 		terms := affinity.PodAffinity.PreferredDuringSchedulingIgnoredDuringExecution
@@ -1624,8 +1882,8 @@ func TestPreferCacheVolumeNode(t *testing.T) {
 func TestPreferCacheVolumeNodeLeavesThePodAloneWithoutANode(t *testing.T) {
 	pod := build(t, basePool("linux"))
 	PreferCacheVolumeNode(pod, "")
-	if pod.Spec.Affinity.NodeAffinity != nil {
-		t.Fatalf("node affinity = %+v, want none", pod.Spec.Affinity.NodeAffinity)
+	if prefs := pod.Spec.Affinity.NodeAffinity.PreferredDuringSchedulingIgnoredDuringExecution; len(prefs) != 0 {
+		t.Fatalf("node preferences = %+v, want none", prefs)
 	}
 }
 
@@ -1659,12 +1917,43 @@ func TestDockerCacheOffKeepsTheSidecarCommand(t *testing.T) {
 	pool.Spec.CacheVolumeRoot = "/var/lib/cache"
 	pool.Spec.CacheVolumeURL = "http://agent:8090"
 	dind := initContainer(t, build(t, pool), "dind")
-	want := "set -e && ulimit -n 1048576 && apk add --no-cache e2fsprogs >/dev/null && mkdir -p /mnt/dind-disk && truncate -s 100G /mnt/dind-disk/disk.img && mkfs.ext4 -q -F /mnt/dind-disk/disk.img && mkdir -p /var/lib/docker && mount -o loop /mnt/dind-disk/disk.img /var/lib/docker && " +
+	want := "set -e && ulimit -n 1048576 && mkdir -p /sys/fs/cgroup/init && (xargs -rn1 < /sys/fs/cgroup/cgroup.procs > /sys/fs/cgroup/init/cgroup.procs || :) && sed -e 's/ / +/g' -e 's/^/+/' < /sys/fs/cgroup/cgroup.controllers > /sys/fs/cgroup/cgroup.subtree_control && { { command -v mkfs.ext4 >/dev/null; } || apk add --no-cache e2fsprogs >/dev/null; } && mkdir -p /mnt/dind-disk && truncate -s 100G /mnt/dind-disk/disk.img && mkfs.ext4 -q -F /mnt/dind-disk/disk.img && mkdir -p /var/lib/docker && mount -o loop /mnt/dind-disk/disk.img /var/lib/docker && " +
 		"until [ -x /home/runner/actions-runner/externals/tuist-cache-volume ]; do sleep 0.1; done && " +
 		"rm -f " + workPath + "/.tuist-cache-mount.sock && (/home/runner/actions-runner/externals/tuist-cache-volume mount-server " + workPath + "/.tuist-cache-mount.sock " + workPath + "/_tuist_cache &); " +
 		"exec dockerd --host=unix:///var/run/docker.sock --group=123 --default-ulimit nofile=1048576:1048576"
 	if got := dind.Args[0]; got != want {
 		t.Fatalf("sidecar command changed:\n got %s\nwant %s", got, want)
+	}
+}
+
+// The sidecar replaces docker:dind's entrypoint, so it must do the image's
+// cgroup v2 nesting itself before anything else starts: with the sidecar's
+// processes left in its cgroup root, runc turns /docker threaded on the first
+// container and then refuses every container with a memory or CPU limit.
+func TestDindNestsItsProcessesBeforeStartingDocker(t *testing.T) {
+	nesting := "mkdir -p /sys/fs/cgroup/init && (xargs -rn1 < /sys/fs/cgroup/cgroup.procs > /sys/fs/cgroup/init/cgroup.procs || :) && sed -e 's/ / +/g' -e 's/^/+/' < /sys/fs/cgroup/cgroup.controllers > /sys/fs/cgroup/cgroup.subtree_control && "
+	plain := basePool("linux")
+	cacheVolumes := basePool("linux")
+	cacheVolumes.Spec.CacheVolumeRoot = "/var/lib/cache"
+	cacheVolumes.Spec.CacheVolumeURL = "http://agent:8090"
+	dockerCache := basePool("linux")
+	dockerCache.Spec.CacheVolumeRoot = "/var/lib/cache"
+	dockerCache.Spec.CacheVolumeURL = "http://agent:8090"
+	dockerCache.Spec.DockerCache = true
+	nested := basePool("linux")
+	nested.Spec.NestedVirtualization = true
+	for name, pool := range map[string]*tuistv1.RunnerPool{"plain": plain, "cache volumes": cacheVolumes, "docker cache": dockerCache, "nested virtualization": nested} {
+		command := initContainer(t, build(t, pool), "dind").Args[0]
+		at := strings.Index(command, nesting)
+		if at < 0 {
+			t.Errorf("%s: sidecar does not delegate cgroup controllers: %s", name, command)
+			continue
+		}
+		for _, process := range []string{"dockerd", "tuist-cache-volume"} {
+			if started := strings.Index(command, process); started >= 0 && started < at {
+				t.Errorf("%s: %s starts before the nesting and stays in the cgroup root: %s", name, process, command)
+			}
+		}
 	}
 }
 
@@ -1695,7 +1984,7 @@ func TestDockerCacheRunsDockerdUnderTheSupervisor(t *testing.T) {
 	if strings.Contains(command, "util-linux") {
 		t.Fatal("util-linux replaces the BusyBox loop mount used in Kata")
 	}
-	if !strings.Contains(command, "apk add --no-cache e2fsprogs coreutils") {
+	if !strings.Contains(command, "cp --version 2>/dev/null | grep -q coreutils; } || apk add --no-cache e2fsprogs coreutils") {
 		t.Fatal("BuildKit merges need GNU cp to preserve overlay xattrs")
 	}
 	if !strings.Contains(strings.Join(dind.StartupProbe.Exec.Command, " "), "test -S "+workPath+"/.tuist-cache-mount.sock") {
@@ -1727,8 +2016,45 @@ func TestBuild_MacOSSandboxWarmPoolHoldsNoCredentialAndNeedsAWarmHost(t *testing
 	if large.Spec.NodeSelector["tuist.dev/macos-sandbox-warm-host-24576"] != "v1" || large.Spec.NodeSelector[MacosSandboxWarmHostLabel] != "" {
 		t.Fatalf("24 GiB warm Pod selector = %v", large.Spec.NodeSelector)
 	}
+	if _, ok := pod.Annotations[MacosSandboxSnapshotAnnotation]; ok {
+		t.Fatal("a plain warm Pod names a disk snapshot")
+	}
+	// A repository's warm pool boots its snapshot, only on hosts holding it.
+	pool.Annotations = map[string]string{MacosSandboxSnapshotAnnotation: "3cd24213-90b6-4110-8718-1f117549677c"}
+	repository := build(t, pool)
+	if repository.Annotations[MacosSandboxSnapshotAnnotation] != "3cd24213-90b6-4110-8718-1f117549677c" ||
+		repository.Spec.NodeSelector["tuist.dev/macos-sandbox-snapshot-3cd24213-90b6-4110-8718-1f117549677c"] != "v1" {
+		t.Fatalf("repository warm Pod annotations=%v selector=%v", repository.Annotations, repository.Spec.NodeSelector)
+	}
 	if pod.Spec.AutomountServiceAccountToken == nil || *pod.Spec.AutomountServiceAccountToken {
 		t.Fatal("warm Pod mounts a ServiceAccount token")
+	}
+	// A warm VM boots only an image its host prepared as a sandbox template.
+	// On 2026-12-19 no host had prepared held bundle-26's new image, and its
+	// warm pool failed a Pod every 3 s for 16 hours. The label key is the one
+	// tart-kubelet derives for the image (macosandbox.ImageHostLabel).
+	pool.Annotations = nil
+	pool.Spec.Image = "ghcr.io/tuist/tuist-runner@sha256:56c56d0fec7123d13ac01be4cbc0e9a8ccaa3e6b8a59bfe59ba7cf97c241d7ce"
+	gated := build(t, pool)
+	for _, host := range []struct {
+		name   string
+		labels map[string]string
+		want   bool
+	}{
+		{"prepared the image", map[string]string{"tuist.dev/macos-sandbox-image-labels": "v1", "tuist.dev/macos-sandbox-image-969cf02ce3db6f75": "v1"}, true},
+		{"prepared only another image", map[string]string{"tuist.dev/macos-sandbox-image-labels": "v1", "tuist.dev/macos-sandbox-image-0123456789abcdef": "v1"}, false},
+		{"prepared nothing yet", map[string]string{"tuist.dev/macos-sandbox-image-labels": "v1"}, false},
+		{"runs a kubelet without image labels", map[string]string{}, true},
+	} {
+		if got := requiredNodeAffinityMatches(gated, host.labels); got != host.want {
+			t.Errorf("warm Pod schedules on a host that %s: %v, want %v", host.name, got, host.want)
+		}
+	}
+	// CI Pods never wait on a sandbox template.
+	ciPool := basePool("darwin")
+	ciPool.Spec.Image = pool.Spec.Image
+	if !requiredNodeAffinityMatches(build(t, ciPool), map[string]string{"tuist.dev/macos-sandbox-image-labels": "v1"}) {
+		t.Fatal("a CI Pod requires a prepared sandbox template")
 	}
 	if len(pod.Spec.Containers[0].Env) != 0 || len(pod.Spec.Volumes) != 0 {
 		t.Fatalf("warm Pod carries dispatch env or volumes: %v %v", pod.Spec.Containers[0].Env, pod.Spec.Volumes)
@@ -1743,4 +2069,182 @@ func TestBuild_MacOSSandboxWarmPoolHoldsNoCredentialAndNeedsAWarmHost(t *testing
 	if _, ok := ci.Labels[MacosSandboxWarmLabel]; ok || ci.Spec.NodeSelector[MacosSandboxWarmHostLabel] != "" || len(ci.Spec.Containers[0].Env) == 0 {
 		t.Fatal("an unlabelled darwin pool changed shape")
 	}
+}
+
+func hasMount(mounts []corev1.VolumeMount, name, path string) bool {
+	for _, m := range mounts {
+		if m.Name == name && m.MountPath == path {
+			return true
+		}
+	}
+	return false
+}
+
+func TestBuild_RefusesImagePoolWithoutAgentImage(t *testing.T) {
+	pool := basePool("linux")
+	pool.Spec.ImagePool = true
+	if _, err := Build(pool, "pod-name", "sa-name", "http://dispatch", "http://internal-dispatch", testDindImage, "ghcr.io/tuist/sidecar:test", "", "", "", ""); err == nil {
+		t.Fatal("Build returned no error for an image pool without agentImage")
+	}
+}
+
+// A half-host shape (8 vCPU on a RISE-L) seats two per host only when the
+// second lands beside the first and small runners leave that half free. A
+// rollout's candidate pool is the same shape, so its Pods pair with the line's.
+func TestPairOnHostPairsTheShapeAndKeepsOthersAway(t *testing.T) {
+	pairPool := func(name string) *tuistv1.RunnerPool {
+		pool := basePool("linux")
+		pool.Name = name
+		pool.Spec.PodCPUMilli = 14000
+		pool.Spec.PodMemoryMB = 32768
+		pool.Spec.PairOnHost = true
+		return pool
+	}
+	line := build(t, pairPool("linux-8vcpu-32gb"))
+	candidate := build(t, pairPool("linux-8vcpu-32gb-candidate"))
+	small := build(t, basePool("linux"))
+
+	// matches reports whether a preferred term of `of` selects pod `on`.
+	matches := func(terms []corev1.WeightedPodAffinityTerm, on *corev1.Pod) bool {
+		for _, term := range terms {
+			if term.PodAffinityTerm.TopologyKey != "kubernetes.io/hostname" {
+				t.Fatalf("term %+v is not per host", term)
+			}
+			selector, err := metav1.LabelSelectorAsSelector(term.PodAffinityTerm.LabelSelector)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if selector.Matches(labels.Set(on.Labels)) {
+				return true
+			}
+		}
+		return false
+	}
+	attracts := func(of, on *corev1.Pod) bool {
+		return of.Spec.Affinity.PodAffinity != nil && matches(of.Spec.Affinity.PodAffinity.PreferredDuringSchedulingIgnoredDuringExecution, on)
+	}
+	repels := func(of, on *corev1.Pod) bool {
+		return of.Spec.Affinity.PodAntiAffinity != nil && matches(of.Spec.Affinity.PodAntiAffinity.PreferredDuringSchedulingIgnoredDuringExecution, on)
+	}
+
+	for _, c := range []struct {
+		name             string
+		of, on           *corev1.Pod
+		attracts, repels bool
+	}{
+		{"pair beside its own shape", line, line, true, false},
+		{"pair beside the candidate's", line, candidate, true, false},
+		{"candidate beside the line's", candidate, line, true, false},
+		{"pair ignores small runners", line, small, false, false},
+		{"small avoids a pair Pod", small, line, false, true},
+		{"small avoids a candidate pair Pod", small, candidate, false, true},
+		{"small packs with small", small, small, true, false},
+	} {
+		if got := attracts(c.of, c.on); got != c.attracts {
+			t.Errorf("%s: attracts = %v, want %v", c.name, got, c.attracts)
+		}
+		if got := repels(c.of, c.on); got != c.repels {
+			t.Errorf("%s: repels = %v, want %v", c.name, got, c.repels)
+		}
+	}
+
+	// A different shape with pairing on pairs only with itself.
+	other := pairPool("linux-8vcpu-16gb")
+	other.Spec.PodMemoryMB = 16384
+	if attracts(build(t, other), line) {
+		t.Error("an 8vcpu-16gb pair Pod prefers an 8vcpu-32gb host")
+	}
+}
+
+// Only pools with largeShapeHosts may land on a large-shape host, and they
+// prefer it; every other Linux pool requires the label absent.
+func TestLargeShapeHostsKeepSmallPoolsOff(t *testing.T) {
+	small := basePool("linux")
+	borrower := basePool("linux")
+	borrower.Spec.BorrowLargeShapeHosts = true
+	pool := basePool("linux")
+	pool.Spec.LargeShapeHosts = true
+
+	largeHost := map[string]string{LargeShapeHostLabel: "true"}
+	lent := map[string]string{LargeShapeHostLabel: "true", LargeShapeLentLabel: ReservationValue(borrower.Name)}
+	lentToOther := map[string]string{LargeShapeHostLabel: "true", LargeShapeLentLabel: "other"}
+	execution := map[string]string{RemoteExecutionHostLabel: "true"}
+	for _, c := range []struct {
+		name   string
+		pool   *tuistv1.RunnerPool
+		labels map[string]string
+		want   bool
+	}{
+		{"small on a shared host", small, nil, true},
+		{"small on a large-shape host", small, largeHost, false},
+		{"small on a lent host", small, lent, false},
+		{"small on an execution host", small, execution, true},
+		{"borrower on a shared host", borrower, nil, true},
+		{"borrower on a large-shape host", borrower, largeHost, false},
+		{"borrower on a host lent to it", borrower, lent, true},
+		{"borrower on a host lent to another pool", borrower, lentToOther, false},
+		{"large on a shared host", pool, nil, true},
+		{"large on a large-shape host", pool, largeHost, true},
+		{"large on an execution host", pool, execution, false},
+	} {
+		pod := build(t, c.pool)
+		// A shard storage site takes the host out until it is on the
+		// private network, whatever its host group.
+		for _, network := range []struct {
+			name   string
+			labels map[string]string
+			usable bool
+		}{
+			{"no storage site", nil, true},
+			{"site, not enrolled", map[string]string{ShardStorageSiteLabel: "gra"}, false},
+			{"site, enrolled", map[string]string{ShardStorageSiteLabel: "gra", PrivateNetworkLabel: "pn-1"}, true},
+		} {
+			labels := maps.Clone(network.labels)
+			if labels == nil {
+				labels = map[string]string{}
+			}
+			maps.Copy(labels, c.labels)
+			if got, want := requiredNodeAffinityMatches(pod, labels), c.want && network.usable; got != want {
+				t.Errorf("%s, %s: matches = %v, want %v", c.name, network.name, got, want)
+			}
+		}
+	}
+
+	large := build(t, pool).Spec.Affinity.NodeAffinity
+	prefs := large.PreferredDuringSchedulingIgnoredDuringExecution
+	if len(prefs) != 1 || prefs[0].Preference.MatchExpressions[0].Key != LargeShapeHostLabel || prefs[0].Preference.MatchExpressions[0].Operator != corev1.NodeSelectorOpIn {
+		t.Fatalf("large pool preferences %+v, want %s In", prefs, LargeShapeHostLabel)
+	}
+}
+
+// requiredNodeAffinityMatches reports whether a Node with labels satisfies
+// pod's required node affinity: its terms are ORed, each term's expressions
+// ANDed, as kube-scheduler evaluates them.
+func requiredNodeAffinityMatches(pod *corev1.Pod, labels map[string]string) bool {
+	if pod.Spec.Affinity == nil || pod.Spec.Affinity.NodeAffinity == nil ||
+		pod.Spec.Affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution == nil {
+		return true
+	}
+	for _, term := range pod.Spec.Affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution.NodeSelectorTerms {
+		matches := true
+		for _, expr := range term.MatchExpressions {
+			value, has := labels[expr.Key]
+			switch expr.Operator {
+			case corev1.NodeSelectorOpExists:
+				matches = matches && has
+			case corev1.NodeSelectorOpDoesNotExist:
+				matches = matches && !has
+			case corev1.NodeSelectorOpIn:
+				matches = matches && has && slices.Contains(expr.Values, value)
+			case corev1.NodeSelectorOpNotIn:
+				matches = matches && !(has && slices.Contains(expr.Values, value))
+			default:
+				matches = false
+			}
+		}
+		if matches {
+			return true
+		}
+	}
+	return false
 }

@@ -21,10 +21,14 @@ defmodule Tuist.Kubernetes.Client do
   `opts[:mode] = :kubeconfig`.
   """
 
+  require Logger
+
   @service_account_dir "/var/run/secrets/kubernetes.io/serviceaccount"
   @token_path Path.join(@service_account_dir, "token")
   @ca_path Path.join(@service_account_dir, "ca.crt")
   @field_manager "tuist-server"
+  @resize_conflict_attempts 4
+  @resize_conflict_backoff_ms 250
 
   # ----- Generic verbs (used by Kura) -----
 
@@ -239,15 +243,22 @@ defmodule Tuist.Kubernetes.Client do
   this does not narrow the principal to a ServiceAccount; the caller compares
   the username itself.
 
+  A nil `audience` reviews the token for the apiserver's own audiences, as a
+  Pod's automounted token claims.
+
   Returns `{:error, :unauthenticated}` when the token is rejected or does not
   claim `audience`.
   """
-  def create_bound_token_review(token, audience, opts \\ []) when is_binary(token) and is_binary(audience) do
+  def create_bound_token_review(token, audience, opts \\ [])
+      when is_binary(token) and (is_binary(audience) or is_nil(audience)) do
+    # No audiences means the apiserver's own.
+    audiences = List.wrap(audience)
+
     body =
       JSON.encode!(%{
         "apiVersion" => "authentication.k8s.io/v1",
         "kind" => "TokenReview",
-        "spec" => %{"token" => token, "audiences" => [audience]}
+        "spec" => %{"token" => token, "audiences" => audiences}
       })
 
     case request(:post, "/apis/authentication.k8s.io/v1/tokenreviews",
@@ -258,7 +269,7 @@ defmodule Tuist.Kubernetes.Client do
          ) do
       {:ok, %{"status" => %{"authenticated" => true, "user" => %{"username" => username} = user} = status}}
       when is_binary(username) ->
-        if audience in (status["audiences"] || [audience]) do
+        if Enum.all?(audiences, &(&1 in (status["audiences"] || audiences))) do
           {:ok, %{username: username, uid: user["uid"], extra: Map.get(user, "extra") || %{}}}
         else
           {:error, :unauthenticated}
@@ -364,6 +375,20 @@ defmodule Tuist.Kubernetes.Client do
   end
 
   @doc """
+  The last `tail_lines` lines of `container`'s log in Pod `name`, as text.
+  """
+  def pod_log(namespace, name, container, tail_lines, opts \\ []) do
+    case request(:get, "/api/v1/namespaces/#{namespace}/pods/#{name}/log",
+           query: %{"container" => container, "tailLines" => tail_lines},
+           timeout: opts[:timeout]
+         ) do
+      {:ok, log} when is_binary(log) -> {:ok, log}
+      {:ok, _other} -> {:ok, ""}
+      {:error, _} = err -> err
+    end
+  end
+
+  @doc """
   LISTs Pods on `node`, across every namespace.
 
   Kura egress capacity reads this rather than a namespace-and-label list because
@@ -393,6 +418,83 @@ defmodule Tuist.Kubernetes.Client do
   """
   def get_pod(namespace, name) when is_binary(namespace) and is_binary(name) do
     get("/api/v1/namespaces/#{namespace}/pods/#{name}")
+  end
+
+  @doc """
+  Watches one Pod from `resource_version` and calls `fun` with the Pod of
+  every change until it returns `{:halt, result}` (`:cont` keeps watching),
+  for at most `timeout_ms`. A resize waits on this rather than polling: the
+  kubelet writes the Pod's status about 100 to 200 ms after the resize, and
+  a 50 ms poll answered up to a poll and a read later. Returns
+  `{:ok, result}`, `{:error, :timeout}` when nothing settled in time, or
+  `{:error, reason}`, such as `:expired` for a version the API server no
+  longer keeps (410 Gone).
+  """
+  def watch_pod(namespace, name, resource_version, timeout_ms, fun, opts \\ [])
+      when is_binary(namespace) and is_binary(name) and is_binary(resource_version) and is_integer(timeout_ms) and
+             is_function(fun, 1) do
+    into = fn {:data, data}, {request, response} ->
+      watch_chunk(data, request, response, fun)
+    end
+
+    case request(:get, "/api/v1/namespaces/#{namespace}/pods",
+           opts: opts,
+           timeout: timeout_ms,
+           into: into,
+           query: %{
+             "watch" => "1",
+             "fieldSelector" => "metadata.name=#{name}",
+             "resourceVersion" => resource_version,
+             "timeoutSeconds" => Integer.to_string(max(div(timeout_ms + 999, 1000), 1))
+           }
+         ) do
+      {:ok, %Req.Response{private: %{watch_result: result}}} -> result
+      {:ok, %Req.Response{}} -> {:error, :timeout}
+      {:error, %Req.TransportError{reason: :timeout}} -> {:error, :timeout}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  # Watch events arrive as JSON lines that a chunk can split anywhere.
+  defp watch_chunk(_data, request, %Req.Response{status: status} = response, _fun) when status != 200,
+    do: {:halt, {request, Req.Response.put_private(response, :watch_result, {:error, {:watch_status, status}})}}
+
+  defp watch_chunk(data, request, response, fun) do
+    {rest, lines} =
+      (Req.Response.get_private(response, :watch_buffer, "") <> data) |> String.split("\n") |> List.pop_at(-1)
+
+    response = Req.Response.put_private(response, :watch_buffer, rest)
+
+    Enum.reduce_while(lines, {:cont, {request, response}}, fn line, {:cont, {request, response}} ->
+      case watch_event(line, fun) do
+        :cont -> {:cont, {:cont, {request, response}}}
+        result -> {:halt, {:halt, {request, Req.Response.put_private(response, :watch_result, result)}}}
+      end
+    end)
+  end
+
+  defp watch_event("", _fun), do: :cont
+
+  defp watch_event(line, fun) do
+    case JSON.decode(line) do
+      {:ok, %{"type" => type, "object" => pod}} when type in ["ADDED", "MODIFIED"] ->
+        case fun.(pod) do
+          {:halt, result} -> {:ok, result}
+          :cont -> :cont
+        end
+
+      {:ok, %{"type" => "ERROR", "object" => %{"code" => 410}}} ->
+        {:error, :expired}
+
+      {:ok, %{"type" => "ERROR", "object" => status}} ->
+        {:error, {:watch_error, status}}
+
+      {:ok, %{"type" => "DELETED"}} ->
+        {:error, :not_found}
+
+      _other ->
+        :cont
+    end
   end
 
   @doc """
@@ -474,14 +576,24 @@ defmodule Tuist.Kubernetes.Client do
   """
   def resize_sandbox_daemon_memory(namespace, name, bytes, opts \\ [])
       when is_binary(namespace) and is_binary(name) and is_integer(bytes) and bytes > 0 do
+    resize_sandbox_daemon_memory(namespace, name, bytes, opts, @resize_conflict_attempts)
+  end
+
+  # The kubelet rewrites the Pod's status, more than once, while it applies a
+  # resize, such as the CPU one `Capacity.reconcile_allocation/1` sends just
+  # before this, which moves its resourceVersion between the read and the
+  # write. The caller holds the node's lock, so a fresh read is still the
+  # latest. An immediate single reread lost that race 11 times on 2026-12-10,
+  # each failing a `ReclaimCapacityWorker` run.
+  defp resize_sandbox_daemon_memory(namespace, name, bytes, opts, attempts) do
     case patch_sandbox_daemon_memory(namespace, name, bytes, opts) do
-      # The kubelet rewrites the Pod's status while a resize is in progress,
-      # which moves its resourceVersion between the read and the write. The
-      # caller holds the node's lock, so a fresh read is still the latest.
       {:error, "Kubernetes API patch " <> _ = reason} = conflict ->
-        if String.contains?(reason, " returned 409:"),
-          do: patch_sandbox_daemon_memory(namespace, name, bytes, opts),
-          else: conflict
+        if attempts > 1 and String.contains?(reason, " returned 409:") do
+          Process.sleep(@resize_conflict_backoff_ms)
+          resize_sandbox_daemon_memory(namespace, name, bytes, opts, attempts - 1)
+        else
+          conflict
+        end
 
       result ->
         result
@@ -490,7 +602,6 @@ defmodule Tuist.Kubernetes.Client do
 
   defp patch_sandbox_daemon_memory(namespace, name, bytes, opts) do
     quantity = Integer.to_string(bytes)
-    resources = %{requests: %{memory: quantity}, limits: %{memory: quantity}}
     path = "/api/v1/namespaces/#{namespace}/pods/#{name}"
 
     # Fence delayed requests at the API server too. A timeout can leave a
@@ -500,20 +611,23 @@ defmodule Tuist.Kubernetes.Client do
       {:ok, %{"metadata" => %{"resourceVersion" => version, "uid" => uid}} = pod}
       when is_binary(version) and is_binary(uid) ->
         # Placements waiting on one growth each ask for it again; a Pod that
-        # already asks for the size needs no write.
-        if memory_resources(pod) == %{"requests" => quantity, "limits" => quantity} do
-          {:ok, pod}
-        else
-          request(:patch, path <> "/resize",
-            opts: opts,
-            timeout: 5_000,
-            body:
-              JSON.encode!(%{
-                metadata: %{resourceVersion: version, uid: uid},
-                spec: %{containers: [%{name: sandbox_vm_container(pod), resources: resources}]}
-              }),
-            headers: [{"content-type", "application/strategic-merge-patch+json"}]
-          )
+        # already asks for the size needs no write, unless a CPU raise the
+        # kubelet deferred is holding the resize up.
+        case memory_resize(pod, name, quantity) do
+          :unchanged ->
+            {:ok, pod}
+
+          resources ->
+            request(:patch, path <> "/resize",
+              opts: opts,
+              timeout: 5_000,
+              body:
+                JSON.encode!(%{
+                  metadata: %{resourceVersion: version, uid: uid},
+                  spec: %{containers: [%{name: sandbox_vm_container(pod), resources: resources}]}
+                }),
+              headers: [{"content-type", "application/strategic-merge-patch+json"}]
+            )
         end
 
       {:error, reason} ->
@@ -521,6 +635,44 @@ defmodule Tuist.Kubernetes.Client do
 
       {:ok, _invalid_pod} ->
         {:error, :invalid_pod}
+    end
+  end
+
+  defp memory_resize(pod, name, quantity) do
+    limits = %{memory: quantity}
+
+    case deferred_cpu_raise(pod) do
+      nil ->
+        if memory_resources(pod) == %{"requests" => quantity, "limits" => quantity},
+          do: :unchanged,
+          else: %{requests: %{memory: quantity}, limits: limits}
+
+      {requested, allocated} ->
+        Logger.info("kubernetes: dropped a deferred CPU raise from a sandbox daemon memory resize",
+          pod: name,
+          memory_bytes: quantity,
+          reason: "cpu request #{requested}m deferred, asked for the allocated #{allocated}m"
+        )
+
+        %{requests: %{memory: quantity, cpu: "#{allocated}m"}, limits: limits}
+    end
+  end
+
+  # The kubelet admits a Pod's resize as a whole, so a CPU request it
+  # deferred (`Capacity.sync_cpu/1` raising it on a node whose CPU CI holds)
+  # defers every memory resize sent after it as OutOfcpu, until runners
+  # retire: p50 90 s, p90 about 18 minutes in production (December 2026).
+  # A memory resize therefore asks for the CPU the kubelet allocated, and
+  # the server raises the request again once the memory is in. Returns
+  # `{requested, allocated}` in millicores, or nil when no raise is pending.
+  defp deferred_cpu_raise(pod) do
+    case sandboxd_cpu_request(pod) do
+      {:ok, requested} ->
+        allocated = sandboxd_cpu_allocated(pod, requested)
+        if requested > allocated, do: {requested, allocated}
+
+      {:error, _no_request} ->
+        nil
     end
   end
 
@@ -705,6 +857,30 @@ defmodule Tuist.Kubernetes.Client do
     {:ok, "/apis/apps/v1/namespaces/#{namespace}/deployments/#{name}"}
   end
 
+  defp manifest_path(%{
+         "apiVersion" => "batch/v1",
+         "kind" => "Job",
+         "metadata" => %{"namespace" => namespace, "name" => name}
+       }) do
+    {:ok, "/apis/batch/v1/namespaces/#{namespace}/jobs/#{name}"}
+  end
+
+  defp manifest_path(%{
+         "apiVersion" => "tuist.dev/v1alpha1",
+         "kind" => "RunnerPool",
+         "metadata" => %{"namespace" => namespace, "name" => name}
+       }) do
+    {:ok, "/apis/tuist.dev/v1alpha1/namespaces/#{namespace}/runnerpools/#{name}"}
+  end
+
+  defp manifest_path(%{
+         "apiVersion" => "v1",
+         "kind" => "ConfigMap",
+         "metadata" => %{"namespace" => namespace, "name" => name}
+       }) do
+    {:ok, "/api/v1/namespaces/#{namespace}/configmaps/#{name}"}
+  end
+
   defp manifest_path(%{"kind" => kind}), do: {:error, "unsupported Kubernetes manifest kind #{kind}"}
   defp manifest_path(_), do: {:error, "unsupported Kubernetes manifest"}
 
@@ -732,8 +908,19 @@ defmodule Tuist.Kubernetes.Client do
           body
         )
 
+      # A streamed request (a watch) hands its caller the response, whose
+      # `into` function has consumed the body.
+      into = Keyword.get(options, :into)
+      req_opts = if into, do: Keyword.put(req_opts, :into, into), else: req_opts
+
       try do
         case Req.request(req_opts) do
+          {:ok, %Req.Response{status: 200} = response} when not is_nil(into) ->
+            {:ok, response}
+
+          {:ok, %Req.Response{status: status}} when not is_nil(into) ->
+            {:error, "Kubernetes API #{method} #{path} returned #{status}"}
+
           {:ok, %Req.Response{status: status, body: body}} when status in 200..299 ->
             {:ok, body}
 

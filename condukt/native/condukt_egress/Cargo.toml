@@ -23,10 +23,15 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "serd
 # Tier 2 MITM stack: terminate TLS with the per-session CA, mint leaf
 # certs on the fly, parse HTTP/1.1 request lines so the event carries
 # method + path + headers.
-tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "logging"] }
+#
+# rustls runs on aws-lc-rs, not ring: ring has no ML-KEM, and
+# `prefer-post-quantum` makes both the upstream dial and the sandbox-facing
+# listener offer the hybrid X25519MLKEM768 group first. A classical-only
+# peer still completes in one round trip on the X25519 share sent alongside.
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "logging"] }
 rustls-pemfile = "2"
-rcgen = { version = "0.13", features = ["x509-parser", "pem"] }
+rcgen = { version = "0.13", default-features = false, features = ["aws_lc_rs", "x509-parser", "pem"] }
 httparse = "1.9"
 thiserror = "1"
 

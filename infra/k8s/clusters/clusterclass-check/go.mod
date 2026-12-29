@@ -1,6 +1,6 @@
 module github.com/tuist/tuist/infra/k8s/clusters/clusterclass-check
 
-go 1.26.10
+go 1.26.12
 
 godebug default=go1.25
 
@@ -23,7 +23,6 @@ require (
 	github.com/mitchellh/reflectwalk v1.0.2 // indirect
 	github.com/shopspring/decimal v1.4.0 // indirect
 	github.com/spf13/cast v1.7.0 // indirect
-	github.com/stoewer/go-strcase v1.2.0 // indirect
 	go.yaml.in/yaml/v2 v2.4.2 // indirect
 	go.yaml.in/yaml/v3 v3.0.4 // indirect
 	golang.org/x/crypto v0.57.0 // indirect

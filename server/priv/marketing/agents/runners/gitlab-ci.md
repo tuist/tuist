@@ -20,6 +20,8 @@ test:
 
 No GitLab Runner to operate. Works with GitLab.com and self-managed GitLab 19.3+ over public HTTPS; see the [GitLab CI guide](/en/docs-markdown/guides/features/runners/ci-providers/gitlab-ci).
 
+The example uses an Xcode workflow, but runners do not require Xcode or Tuist-generated projects. Keep your existing Gradle, Bazel, Cargo/Rust or Mix/Elixir commands and select a compatible Linux or macOS profile. Install the required toolchain in the shell environment rather than relying on `image:` or `services:`. Native caching and reporting need their own [build-system integration](/marketing-markdown/build-systems); a runner change does not enable them automatically.
+
 ## How it differs from GitLab-hosted runners
 
 - **No fleet to operate.** Tuist provides the macOS and Linux machines, images, and Xcode versions.
@@ -28,7 +30,7 @@ No GitLab Runner to operate. Works with GitLab.com and self-managed GitLab 19.3+
 
 ## Sources and review
 
-Sources checked on **2026-11-25**. Written by Tuist from its own documentation and the provider's public documentation; not an independent benchmark. Primary sources: [GitLab Runner](https://docs.gitlab.com/runner/), [GitLab-hosted runners](https://docs.gitlab.com/ci/runners/hosted_runners/) and the Tuist [GitLab CI setup guide](/en/docs-markdown/guides/features/runners/ci-providers/gitlab-ci).
+Sources checked on **2026-12-03**. Written by Tuist from its own documentation and the provider's public documentation; not an independent benchmark. Primary sources: [GitLab Runner](https://docs.gitlab.com/runner/), [GitLab-hosted runners](https://docs.gitlab.com/ci/runners/hosted_runners/) and the Tuist [GitLab CI setup guide](/en/docs-markdown/guides/features/runners/ci-providers/gitlab-ci).
 
 ## Further reading
 
@@ -66,3 +68,7 @@ No. Jobs use GitLab's shell executor inside the isolated machine, so `image:` an
 ### How is it priced?
 
 Runners are billed per minute by machine shape. See the [pricing page](/pricing) for current rates.
+
+### How should we evaluate a move?
+
+Compare the same commit and commands on the existing runner and a compatible Tuist profile. Include time pending in GitLab and time waiting for a machine after acquisition, then setup, execution and retries. Compare all workflow charges, including cache preparation and traffic, Tuist usage and remaining GitLab charges under your actual allowances. The [CI cost guide](/marketing-markdown/solutions/ci-costs) provides the measurement method; a shorter job or lower minute rate alone does not prove lower total cost.

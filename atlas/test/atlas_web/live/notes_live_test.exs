@@ -6,7 +6,7 @@ defmodule AtlasWeb.NotesLiveTest do
   alias Atlas.Notes
 
   test "employees can browse and create notes with a Markdown preview", %{conn: conn} do
-    {conn, user} = log_in_user(conn, %{role: :employee})
+    {conn, user} = log_in_user(conn, %{role: :member})
     {:ok, note} = Notes.create_note(%{content: "# Existing note\n\nShared context."}, user)
 
     {:ok, view, _html} = live(conn, ~p"/library/notes")
@@ -39,7 +39,7 @@ defmodule AtlasWeb.NotesLiveTest do
   end
 
   test "previews Markdown using Noora tables, alerts, and heading typography", %{conn: conn} do
-    {conn, _user} = log_in_user(conn)
+    {conn, _user} = log_in_user(conn, %{role: :member})
     {:ok, view, _html} = live(conn, ~p"/library/notes/new")
 
     render_change(view, "preview", %{
@@ -85,7 +85,7 @@ defmodule AtlasWeb.NotesLiveTest do
   end
 
   test "existing notes use the same sanitized Markdown preview", %{conn: conn} do
-    {conn, user} = log_in_user(conn)
+    {conn, user} = log_in_user(conn, %{role: :member})
 
     {:ok, note} =
       Notes.create_note(
@@ -121,7 +121,7 @@ defmodule AtlasWeb.NotesLiveTest do
   end
 
   test "searches notes while typing", %{conn: conn} do
-    {conn, user} = log_in_user(conn)
+    {conn, user} = log_in_user(conn, %{role: :member})
     {:ok, matching} = Notes.create_note(%{content: "# Searchable note\n\nMatches the query."}, user)
     {:ok, other} = Notes.create_note(%{content: "# Other note\n\nDifferent content."}, user)
 
@@ -142,7 +142,7 @@ defmodule AtlasWeb.NotesLiveTest do
   end
 
   test "rejects a note without an h1", %{conn: conn} do
-    {conn, _user} = log_in_user(conn)
+    {conn, _user} = log_in_user(conn, %{role: :member})
     {:ok, view, _html} = live(conn, ~p"/library/notes/new")
 
     render_submit(view, "save", %{"note" => %{"content" => "Missing title"}})

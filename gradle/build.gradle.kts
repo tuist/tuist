@@ -35,6 +35,8 @@ dependencies {
     testImplementation("com.squareup.okhttp3:okhttp-tls:4.12.0")
     // The JaCoCo agent the coverage fixtures run their tests with, without a repository.
     testImplementation("org.jacoco:org.jacoco.agent:0.8.16")
+    // The test-retry plugin the quarantine fixtures apply, without a repository.
+    testImplementation("org.gradle:test-retry-gradle-plugin:1.6.2")
 }
 
 // The JUnit Platform listener that records test-scoped coverage evidence inside test JVMs. It

@@ -1076,6 +1076,14 @@ defmodule Tuist.Kura.Regions do
   def public_url(_handle, _region), do: nil
 
   @doc """
+  The public region beside the Linux runner hosts and the remote execution
+  workers, all in OVH Gravelines. Linux CI jobs and remote actions read the
+  account's instance here when it has one, and placement keeps one here for
+  every account that uses that compute (`Tuist.Kura.Placement`).
+  """
+  def linux_compute_region, do: "eu-west"
+
+  @doc """
   True iff this region's runner-cache nodes serve runner fleets of the
   given platform (`:linux` | `:macos`). Always `false` for public
   regions — they have no `runner_platforms` and are CLI-facing, not

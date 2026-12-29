@@ -8,7 +8,7 @@ defmodule Tuist.MCP.Components.Prompts.AskTuist do
     arguments: [
       %{
         name: "question",
-        description: "The question about Tuist to answer.",
+        description: "The whole question about Tuist, in the user's words.",
         required: true
       }
     ]
@@ -28,6 +28,8 @@ defmodule Tuist.MCP.Components.Prompts.AskTuist do
         # Answer a Tuist Question
 
         Answer this question: #{question}
+
+        Some clients split a prompt's arguments on spaces and pass only the first word. If the question above reads cut off, such as a single word, ask the user to restate it before you search.
 
         Find the most accurate and useful answer. Use Tuist's public material for explanations and terminology. Use the implementation and focused tests as the source of truth when the answer depends on current behavior.
 

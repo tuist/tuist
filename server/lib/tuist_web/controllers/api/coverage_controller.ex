@@ -148,7 +148,7 @@ defmodule TuistWeb.API.CoverageController do
   operation(:show,
     summary: "Get the code coverage of a branch.",
     description:
-      "The coverage of the branch's latest complete commit: the newest commit whose pipeline signalled it finished (see `completeCommitCoverage`) and whose figure is whole, the point the branch's coverage trend ends at. The branch's commits are the ones its ref owns in the commit graph, newest first by when they were made, or, when its ref owns none, the commits its runs were labelled with, newest first by when they ran; one indexed read, newest first, finds the commit. Newer commits still in progress, or whose figure is a lower bound, are left out.",
+      "The coverage of the branch's latest complete commit: the newest commit whose pipeline signalled it finished (see `completeCommitCoverage`), or that no run reported to for two hours, and whose figure is whole, the point the branch's coverage trend ends at. The branch's commits are the ones its ref owns in the commit graph, newest first by when they were made, or, when its ref owns none, the commits its runs were labelled with, newest first by when they ran; one indexed read, newest first, finds the commit. Newer commits still in progress, or whose figure is a lower bound, are left out.",
     operation_id: "getBranchCoverage",
     parameters:
       @path_parameters ++
@@ -320,7 +320,7 @@ defmodule TuistWeb.API.CoverageController do
   operation(:list_branches,
     summary: "List the branches with code coverage.",
     description:
-      "The branches whose runs never named a pull request and that have a measured commit, the most recently measured first, at most 100. The project's default branch leads, whether or not it has coverage.",
+      "The branches with a measured commit that are long-lived (Project settings → Test selection) or whose runs never named a pull request, at most 100. The project's default branch leads, whether or not it has coverage, then the long-lived branches, then the others, the most recently measured first.",
     operation_id: "listCoverageBranches",
     parameters: @path_parameters,
     responses:
@@ -381,7 +381,7 @@ defmodule TuistWeb.API.CoverageController do
   operation(:list_runs,
     summary: "List the test runs with code coverage behind a commit or a branch.",
     description:
-      "One page of the runs behind the coverage of a commit (`git_commit_sha`) or, otherwise, of those that named a branch, newest first. Runs set up to collect coverage that selective testing skipped whole are listed as `partial`, with no lines. Runs from a dirty checkout are listed as `discarded`: their coverage doesn't join the commit's.",
+      "One page of the runs behind the coverage of a commit (`git_commit_sha`) or, otherwise, of those that named a branch, newest first. Runs set up to collect coverage that selective testing skipped whole are listed as `partial`, with no lines. Each run says whether its checkout had uncommitted changes (`git_dirty`); such runs count like any other.",
     operation_id: "listCoverageRuns",
     parameters:
       @path_parameters ++

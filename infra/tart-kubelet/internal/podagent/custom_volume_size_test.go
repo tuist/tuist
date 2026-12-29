@@ -74,7 +74,7 @@ func sizedMailbox(t *testing.T, request string) (*CustomVolumes, *corev1.Pod, *m
 	sent := &map[string]any{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewDecoder(r.Body).Decode(sent)
-		_ = json.NewEncoder(w).Encode(cachevolumes.Identity{ID: "11111111-1111-4111-8111-111111111111", Account: 1, Scope: strings.Repeat("a", 64), VolumeBytes: 50_000_000_000})
+		_ = json.NewEncoder(w).Encode(cachevolumes.Identity{ID: "11111111-1111-4111-8111-111111111111", Account: 1, Scope: strings.Repeat("a", 64), VolumeBytes: 50_000_000_000, ReadOnlyReason: "trigger_job_build"})
 	}))
 	t.Cleanup(server.Close)
 	store, err := cachevolumes.Open(root, &slowCustomBackend{})
@@ -98,8 +98,8 @@ func TestCustomMailboxForwardsTheRequestedSizeAndTheHostMaximum(t *testing.T) {
 	if (*sent)["requested_volume_bytes"] != float64(50_000_000_000) || (*sent)["max_volume_bytes"] != float64(100_000_000_000) {
 		t.Fatalf("authorized with %v", *sent)
 	}
-	if response := readCustomResponse(t, filepath.Join(c.Root, "pods", string(pod.UID), "cache.request.response")); response["id"] == nil {
-		t.Fatal("a 50 GB volume was not attached:", response)
+	if response := readCustomResponse(t, filepath.Join(c.Root, "pods", string(pod.UID), "cache.request.response")); response["id"] == nil || response["read_only_reason"] != "trigger_job_build" {
+		t.Fatal("a 50 GB volume was not attached, or without the server's read-only reason:", response)
 	}
 }
 

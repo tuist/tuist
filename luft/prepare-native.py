@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Materialize a portable Cargo dependency graph for Once 0.77's native rules.
+"""Materialize a portable Cargo dependency graph for Struo's native rules.
 
 Only metadata stubs are copied: every compiled first-party source remains in
 crates/. Versions/checksums must remain a subset of the authoritative Cargo.lock.
@@ -62,10 +62,6 @@ def main():
     for package in resolved:
         if package.get("source") and identity(package) not in locked:
             raise SystemExit(f"Native dependency drift from Cargo.lock: {package['name']}")
-    subprocess.run(
-        ["cargo", "vendor", "--locked", "--versioned-dirs", "vendor"],
-        cwd=DEST, check=True, stdout=subprocess.DEVNULL,
-    )
     print(f"Prepared {len(resolved)} locked native packages; original sources unchanged")
 
 

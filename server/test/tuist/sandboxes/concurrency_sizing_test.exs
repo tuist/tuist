@@ -15,9 +15,9 @@ defmodule Tuist.Sandboxes.ConcurrencySizingTest do
   alias Tuist.Sandboxes.Concurrency
   alias Tuist.Sandboxes.ConcurrencySizing
   alias Tuist.Sandboxes.Sandbox
+  alias Tuist.Sandboxes.Simulator
 
   setup do
-    stub(Tuist.FeatureFlags, :sandbox_concurrency_growth_enabled?, fn _ -> true end)
     account = paid_account(%{sandbox_vcpus_limit: 64, sandbox_memory_gb_limit: 128, sandbox_macos_vcpus_limit: 48})
     %{account: account}
   end
@@ -56,6 +56,30 @@ defmodule Tuist.Sandboxes.ConcurrencySizingTest do
     assert Repo.reload!(account).sandbox_macos_vcpus_limit == 48
   end
 
+  test "grows the simulator limit by at most one Mac for refused creates, however often they retried", %{account: account} do
+    # The paid default, all running.
+    for _ <- 1..8,
+        do:
+          Repo.insert!(%Simulator{
+            account_id: account.id,
+            platform: :ios,
+            device_type: "iPhone 18 Pro",
+            state: :ready,
+            last_active_at: DateTime.utc_now(:second)
+          })
+
+    for _ <- 1..6, do: refuse_simulator(account)
+
+    assert {:ok, %{simulators: 12}} = ConcurrencySizing.grow(account, :simulators, :refused)
+    assert Repo.reload!(account).simulator_concurrency_limit == 12
+
+    assert [%{platform: "simulators", simulators: 12, vcpus: nil, reason: "refused: 8 simulators -> 12 simulators"}] =
+             history(account)
+
+    # The other platforms saw no demand.
+    assert Repo.reload!(account).sandbox_macos_vcpus_limit == 48
+  end
+
   test "past the fast-growth threshold grows by at most half and stops at the ceiling" do
     account = paid_account(%{sandbox_macos_vcpus_limit: 80})
     for _ <- 1..10, do: sandbox_fixture(account: account, platform: :darwin, vcpus: 8, memory_mb: 8192)
@@ -80,15 +104,24 @@ defmodule Tuist.Sandboxes.ConcurrencySizingTest do
       assert Date.diff(to, from) == 13
       assert Date.diff(Date.utc_today(), to) == 1
       days = List.duplicate(0, 14)
-      %{vcpus: days, memory_gb: days, macos_vcpus: [200, 40, 16] ++ List.duplicate(0, 11)}
+
+      %{
+        vcpus: days,
+        memory_gb: days,
+        macos_vcpus: [200, 40, 16] ++ List.duplicate(0, 11),
+        simulators: [9, 30, 2] ++ List.duplicate(0, 11)
+      }
     end)
 
     assert {:ok, %{vcpus: 56}} = ConcurrencySizing.grow(account, :darwin, :daily)
+    # Nine simulators plus a Mac of headroom is 13, a whole Mac 16, which
+    # is also the ceiling.
+    assert {:ok, %{simulators: 16}} = ConcurrencySizing.grow(account, :simulators, :daily)
     # Without Linux sandboxes there is no Linux demand.
     assert {:ok, :unchanged} = ConcurrencySizing.grow(account, :linux, :daily)
   end
 
-  test "holds Air accounts, accounts without the flag, operator edits and the hourly budget", %{account: account} do
+  test "holds Air accounts, operator edits and the hourly budget", %{account: account} do
     air = account_fixture()
 
     for subject <- [account, air] do
@@ -97,10 +130,6 @@ defmodule Tuist.Sandboxes.ConcurrencySizingTest do
     end
 
     assert {:ok, :unchanged} = ConcurrencySizing.grow(air, :darwin, :refused)
-
-    stub(Tuist.FeatureFlags, :sandbox_concurrency_growth_enabled?, fn _ -> false end)
-    assert {:ok, :unchanged} = ConcurrencySizing.grow(account, :darwin, :refused)
-    stub(Tuist.FeatureFlags, :sandbox_concurrency_growth_enabled?, fn _ -> true end)
 
     # An operator's edit, even one that changed nothing for this platform's
     # pressure, holds growth for a day.
@@ -145,6 +174,20 @@ defmodule Tuist.Sandboxes.ConcurrencySizingTest do
     id
   end
 
+  defp refuse_simulator(account) do
+    Repo.insert_all("sandbox_limit_refusals", [
+      %{
+        account_id: account.id,
+        platform: "simulators",
+        request_key: "simulator:" <> Ecto.UUID.generate(),
+        cpu_milli: 0,
+        memory_mb: 0,
+        first_refused_at: DateTime.utc_now(),
+        refused_at: DateTime.utc_now()
+      }
+    ])
+  end
+
   defp refusal(account, key) do
     Repo.one!(
       from(r in "sandbox_limit_refusals",
@@ -159,7 +202,14 @@ defmodule Tuist.Sandboxes.ConcurrencySizingTest do
       from(h in "sandbox_concurrency_history",
         where: h.account_id == ^account.id,
         order_by: h.id,
-        select: %{platform: h.platform, vcpus: h.vcpus, memory_gb: h.memory_gb, source: h.source, reason: h.reason}
+        select: %{
+          platform: h.platform,
+          vcpus: h.vcpus,
+          memory_gb: h.memory_gb,
+          simulators: h.simulators,
+          source: h.source,
+          reason: h.reason
+        }
       )
     )
   end

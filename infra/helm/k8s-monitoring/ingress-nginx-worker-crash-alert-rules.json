@@ -1,0 +1,68 @@
+[
+  {
+    "annotations": {
+      "description": "The nginx master in an ingress or other nginx pod logged a worker process that exited on a signal. The master respawns the worker, so the pod stays Ready, records no container restart and trips no pod-health alert; connections on the dead worker are reset. Signal 11 or 6 is a crash (for example CVE-2026-141128 on an unpatched ingress-nginx), signal 9 is usually the OOM killer. The query matches only the nginx error-log prefix, so access lines carrying the same words in a path or user agent cannot fire it.",
+      "runbook_url": "https://github.com/tuist/tuist/blob/main/infra/helm/k8s-monitoring/alerts.md#nginx-worker-process-crashed",
+      "summary": "{{ $values.A.Value }} nginx worker processes of {{ $labels.service_name }} exited on signal {{ $labels.signal }} in the last 15 minutes"
+    },
+    "condition": "B",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 900,
+          "to": 0
+        },
+        "datasourceUid": "pulse-sql",
+        "model": {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pulse-sql"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "rawQuery": true,
+          "rawSql": "SELECT service_name, signal, count(*) AS value\nFROM (\n  SELECT COALESCE(json_get_string(resource_attributes, 'service_name'), 'unknown') AS service_name,\n    regexp_match(body, '^[0-9]{4}/[0-9]{2}/[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2} \\[alert\\] [0-9]+#[0-9]+: worker process [0-9]+ exited on signal ([0-9]+)')[1] AS signal\n  FROM opentelemetry_logs\n  WHERE timestamp > now() - INTERVAL '15 minutes'\n    AND json_get_string(resource_attributes, 'cluster') = 'tuist-production'\n    AND body LIKE '%exited on signal%'\n) l\nWHERE signal IS NOT NULL\nGROUP BY service_name, signal",
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "B",
+        "queryType": "expression",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "$A > 0",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "B",
+          "type": "math"
+        }
+      }
+    ],
+    "execErrState": "KeepLast",
+    "folderUID": "df5dn1g4rckxsf",
+    "for": "0s",
+    "isPaused": false,
+    "keep_firing_for": "0s",
+    "labels": {
+      "severity": "warning"
+    },
+    "noDataState": "OK",
+    "orgID": 1,
+    "record": null,
+    "ruleGroup": "nginx workers",
+    "title": "nginx worker process crashed",
+    "uid": "nginx-worker-process-crashed"
+  }
+]

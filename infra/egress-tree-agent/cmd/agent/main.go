@@ -7,6 +7,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -23,6 +24,7 @@ import (
 	"github.com/vishvananda/netlink"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes"
 	listersv1 "k8s.io/client-go/listers/core/v1"
@@ -31,6 +33,7 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 
 	"github.com/tuist/tuist/infra/egress-tree-agent/internal/agent"
+	"github.com/tuist/tuist/infra/egress-tree-agent/internal/load"
 )
 
 const (
@@ -76,6 +79,15 @@ func main() {
 	privateNetworkMbps := int64Env(logger, "PRIVATE_NETWORK_MBPS", 0)
 	if privateNetworkMbps < 0 {
 		logger.Error("PRIVATE_NETWORK_MBPS must not be negative", "value", privateNetworkMbps)
+		os.Exit(1)
+	}
+	// PUBLISH_EGRESS_LOAD writes the box's recent per-account egress onto its
+	// Node every LOAD_PUBLISH_INTERVAL, for kura-controller's primary
+	// placement. Off by default: it needs the chart's node patch grant.
+	publishLoad := os.Getenv("PUBLISH_EGRESS_LOAD") == "true"
+	loadInterval := durationEnv(logger, "LOAD_PUBLISH_INTERVAL", time.Minute)
+	if loadInterval < 10*time.Second || loadInterval > 10*time.Minute {
+		logger.Error("LOAD_PUBLISH_INTERVAL must be between 10s and 10m", "value", loadInterval)
 		os.Exit(1)
 	}
 	returnDetachAfter := intEnv(logger, "RETURN_ATTACH_MAX_FAILURES", 3)
@@ -233,6 +245,15 @@ func main() {
 	// device, a stale pin).
 	backstop := time.NewTicker(interval)
 	defer backstop.Stop()
+	// The load publish runs on this goroutine, between reconciles, because it
+	// reads the classes the last reconcile applied. A nil channel never fires.
+	var loadTick <-chan time.Time
+	tracker := &load.Tracker{Window: 5 * time.Minute}
+	if publishLoad {
+		ticker := time.NewTicker(loadInterval)
+		defer ticker.Stop()
+		loadTick = ticker.C
+	}
 	kick() // initial convergence from the freshly synced caches
 	for {
 		select {
@@ -242,6 +263,9 @@ func main() {
 			// explicit operator action (see AGENTS.md).
 			_ = server.Close()
 			return
+		case now := <-loadTick:
+			publishEgressLoad(ctx, logger, client, nodeName, a, tracker, now)
+			continue
 		case <-trigger:
 			if !settle(ctx, trigger) {
 				_ = server.Close()
@@ -258,6 +282,43 @@ func main() {
 		if requeue {
 			time.AfterFunc(retryDelay, kick)
 		}
+	}
+}
+
+// publishEgressLoad samples the tree's class counters and, once the tracker
+// spans enough history, writes the report onto the Node. Failures are logged
+// and skipped: a missing or stale reading makes kura-controller keep its
+// ordinary primary choice, so nothing here may block shaping.
+func publishEgressLoad(ctx context.Context, logger *slog.Logger, client kubernetes.Interface, nodeName string, a *agent.Agent, tracker *load.Tracker, now time.Time) {
+	cycle, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	counters, budget, err := a.LoadCounters(cycle)
+	if err != nil {
+		logger.Error("reading class counters for the load report", "error", err)
+		return
+	}
+	if budget <= 0 {
+		return
+	}
+	tracker.Observe(now, counters)
+	report, ok := tracker.Report(budget)
+	if !ok {
+		return
+	}
+	value, err := report.Encode()
+	if err != nil {
+		logger.Error("encoding the load report", "error", err)
+		return
+	}
+	patch, err := json.Marshal(map[string]any{
+		"metadata": map[string]any{"annotations": map[string]string{load.Annotation: value}},
+	})
+	if err != nil {
+		logger.Error("encoding the load patch", "error", err)
+		return
+	}
+	if _, err := client.CoreV1().Nodes().Patch(cycle, nodeName, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
+		logger.Error("publishing the load report on the node", "error", err)
 	}
 }
 

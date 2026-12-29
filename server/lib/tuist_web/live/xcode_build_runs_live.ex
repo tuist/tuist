@@ -219,6 +219,7 @@ defmodule TuistWeb.XcodeBuildRunsLive do
         id: "status",
         field: :status,
         display_name: dgettext("dashboard_builds", "Status"),
+        searchable: false,
         type: :option,
         options: ["success", "failure", "processing", "failed_processing"],
         options_display_names: %{
@@ -234,6 +235,7 @@ defmodule TuistWeb.XcodeBuildRunsLive do
         id: "claimed_actor_id",
         field: :claimed_actor_id,
         display_name: dgettext("dashboard_builds", "Reported name"),
+        placeholder: dgettext("dashboard_builds", "Enter reported name"),
         type: :text,
         operator: :==,
         value: ""
@@ -242,6 +244,7 @@ defmodule TuistWeb.XcodeBuildRunsLive do
         id: "git_branch",
         field: :git_branch,
         display_name: dgettext("dashboard_builds", "Branch"),
+        placeholder: dgettext("dashboard_builds", "Enter branch"),
         type: :text,
         operator: :=~,
         value: ""
@@ -250,6 +253,7 @@ defmodule TuistWeb.XcodeBuildRunsLive do
         id: "category",
         field: :category,
         display_name: dgettext("dashboard_builds", "Category"),
+        searchable: false,
         type: :option,
         options: ["incremental", "clean"],
         options_display_names: %{
@@ -263,6 +267,7 @@ defmodule TuistWeb.XcodeBuildRunsLive do
         id: "xcode_version",
         field: :xcode_version,
         display_name: dgettext("dashboard_builds", "Xcode version"),
+        placeholder: dgettext("dashboard_builds", "Enter Xcode version"),
         type: :text,
         operator: :=~,
         value: ""
@@ -271,6 +276,7 @@ defmodule TuistWeb.XcodeBuildRunsLive do
         id: "macos_version",
         field: :macos_version,
         display_name: dgettext("dashboard_builds", "macOS version"),
+        placeholder: dgettext("dashboard_builds", "Enter macOS version"),
         type: :text,
         operator: :=~,
         value: ""

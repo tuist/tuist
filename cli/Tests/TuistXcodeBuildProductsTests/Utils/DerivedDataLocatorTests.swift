@@ -7,8 +7,10 @@ import TuistEnvironment
 import TuistTesting
 import TuistXcodeBuildProducts
 
+import TestCoverageAttribution
 @testable import TuistXcodeBuildProducts
 
+@Suite(.coverageAttribution)
 struct DerivedDataLocatorTests {
     private let subject = DerivedDataLocator()
 

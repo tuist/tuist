@@ -12,6 +12,9 @@ The Buildkite and GitLab entry points for the same caches are in `ci/runner-cach
   `tuist-runner-cache -h` lists it; an older image warns and activates at the
   current size. The server sizes the volume and the helper derives the cache's
   limit from the capacity it attached at.
+- The optional `key` input reaches the helper as `--key` the same way; the
+  helper attaches `<managed key>-<key>` at the same path, so only the volume
+  changes. An older image warns and uses the shared volume.
 - Never fail the job: a missing helper is a no-op, exit 3 and any other failure
   warn.
 - Keep the distribution self-contained: `action.yml`, `activate.sh`, README,

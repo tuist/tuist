@@ -91,7 +91,14 @@ defmodule Tuist.Sandboxes.AllocationTest do
   end
 
   test "pressure pauses idle VMs immediately, preserves active turns and bypasses growth hold", %{node: node} do
-    idle = sandbox_fixture(node_name: node.name, state: :running, memory_mb: 4096)
+    idle =
+      sandbox_fixture(
+        node_name: node.name,
+        state: :running,
+        memory_mb: 4096,
+        last_active_at: DateTime.add(DateTime.utc_now(:second), -60)
+      )
+
     active = sandbox_fixture(node_name: node.name, state: :running, memory_mb: 4096, residency_work_id: "active")
     assert :ok = Capacity.update_allocation(grant(node, %{"reclaim" => true, "memory_bytes" => 0}))
 
@@ -121,6 +128,44 @@ defmodule Tuist.Sandboxes.AllocationTest do
 
     assert [%{args: %{"node_names" => [^node_name], "ci" => true}}] =
              all_enqueued(worker: ArchiveSandboxesWorker)
+  end
+
+  test "pressure spares a sandbox created or used in the last ten seconds", %{node: node} do
+    settled =
+      sandbox_fixture(
+        node_name: node.name,
+        state: :running,
+        memory_mb: 4096,
+        last_active_at: DateTime.add(DateTime.utc_now(:second), -11)
+      )
+
+    created = sandbox_fixture(node_name: node.name, state: :running, memory_mb: 4096)
+
+    used =
+      sandbox_fixture(
+        node_name: node.name,
+        state: :running,
+        memory_mb: 4096,
+        inserted_at: DateTime.add(DateTime.utc_now(:second), -600),
+        last_active_at: DateTime.add(DateTime.utc_now(:second), -2)
+      )
+
+    assert :ok = Capacity.update_allocation(grant(node, %{"reclaim" => true, "memory_bytes" => 0}))
+    settled_id = settled.id
+
+    stub(Nodes, :call, fn
+      _name, "pause", %{sandbox_id: ^settled_id}, _ -> {:ok, %{}}
+      _name, "pause", %{sandbox_id: id}, _ -> flunk("paused #{id}, which was used a moment ago")
+      _name, _op, _args, _ -> {:ok, %{}}
+    end)
+
+    stub(KubernetesClient, :resize_sandbox_daemon_memory, fn _, _, _ -> {:ok, %{}} end)
+    stub(Environment, :sandbox_archive_after_hours, fn -> 24 end)
+
+    assert :ok = Capacity.reconcile_allocation(node.name)
+    assert Repo.reload!(settled).state == :paused
+    assert Repo.reload!(created).state == :running
+    assert Repo.reload!(used).state == :running
   end
 
   test "an expired grant reclaims without moving paused sandboxes off the node", %{node: node, row: row} do
@@ -258,10 +303,10 @@ defmodule Tuist.Sandboxes.AllocationTest do
       ago = fn seconds -> DateTime.add(DateTime.utc_now(:second), -seconds, :second) end
       sandbox_fixture(node_name: node.name, state: :running, vcpus: 1, memory_mb: 2048)
       sandbox_fixture(node_name: node.name, state: :paused, paused_at: ago.(60), memory_mb: 8192)
-      sandbox_fixture(node_name: node.name, state: :paused, paused_at: ago.(600), memory_mb: 16_384)
+      sandbox_fixture(node_name: node.name, state: :paused, paused_at: ago.(3600), memory_mb: 16_384)
 
       # 250m floor + 500m running + 2000m for the one paused a minute ago; the
-      # one paused ten minutes ago has given its 4000m back.
+      # one paused an hour ago has given its 4000m back.
       assert :ok = Capacity.update_allocation(grant(node, %{"cpu_free_milli" => 8000}))
       assert {:ok, 2750} = Capacity.sync_cpu(node)
 
@@ -309,14 +354,16 @@ defmodule Tuist.Sandboxes.AllocationTest do
       assert {:ok, 3000} = Capacity.sync_cpu(node)
     end
 
-    test "a remote execution worker's request follows its warm slots' CPU within its own ceiling", %{cpu_node: node} do
+    test "a remote execution worker's request follows its warm slots and its VMs within its own ceiling", %{
+      cpu_node: node
+    } do
       worker = node |> Map.put(:execution_slots, 6) |> put_in([:elastic, :cpu_ceiling_milli], 12_000)
       # The agent daemons' server ceiling must not cap a worker.
       stub(Environment, :sandbox_cpu_ceiling_milli, fn -> 8000 end)
-      # Its VMs burst into idle cores: they never raise the request.
-      sandbox_fixture(node_name: node.name, state: :running, vcpus: 8, purpose: :remote_execution)
+      stub(Nodes, :connected_nodes, fn -> [worker, %{name: "other.remote-execution", execution_slots: 6}] end)
 
-      # A worker the allocator packed no warm slots onto holds only its floor.
+      # A worker the allocator packed no warm slots onto, running nothing,
+      # holds only its floor.
       assert :ok = Capacity.update_allocation(grant(node, %{"cpu_free_milli" => 20_000}))
       assert {:ok, 250} = Capacity.sync_cpu(worker)
 
@@ -332,6 +379,41 @@ defmodule Tuist.Sandboxes.AllocationTest do
       assert :ok =
                Capacity.update_allocation(grant(node, %{"reclaim" => true, "cpu_free_milli" => 0, "warm_cpu_milli" => 0}))
 
+      assert {:ok, 250} = Capacity.sync_cpu(worker)
+
+      # Without warm slots it holds its VMs' guarantees, and its share of the
+      # VMs waiting for room: three 2 vCPU VMs over two workers is 3 CPUs,
+      # rounded up to two slots. A VM on another node and one whose lease
+      # expired are not its to hold.
+      placed =
+        sandbox_fixture(
+          node_name: node.name,
+          state: :running,
+          vcpus: 8,
+          guaranteed_cpu_milli: 2000,
+          purpose: :remote_execution
+        )
+
+      sandbox_fixture(state: :running, purpose: :remote_execution)
+      leased_until = DateTime.add(DateTime.utc_now(), 60)
+
+      waiting =
+        for lease <- [leased_until, leased_until, leased_until, DateTime.add(DateTime.utc_now(), -60)] do
+          [node_name: nil, state: :creating, purpose: :remote_execution]
+          |> sandbox_fixture()
+          |> Ecto.Changeset.change(execution_lease_expires_at: DateTime.truncate(lease, :second))
+          |> Repo.update!()
+        end
+
+      # The grant has room for 3 CPUs more: idle warm runners hold the rest.
+      assert :ok = Capacity.update_allocation(grant(node, %{"cpu_free_milli" => 1000, "cpu_reclaimable_milli" => 2000}))
+      assert {:ok, 3250} = Capacity.sync_cpu(worker)
+
+      assert :ok = Capacity.update_allocation(grant(node, %{"cpu_free_milli" => 20_000}))
+      assert {:ok, 6000} = Capacity.sync_cpu(worker)
+
+      # Once the burst is placed and done, the cores go back to CI.
+      Enum.each([placed | waiting], &Repo.delete!/1)
       assert {:ok, 250} = Capacity.sync_cpu(worker)
     end
 

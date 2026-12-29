@@ -39,7 +39,15 @@ defmodule LuftServerWeb.AuthFlowTest do
   end
 
   test "signs in and lists and creates the person's Tuist organizations", %{conn: conn} do
-    provider = FakeTuist.stub(organizations: [%{"id" => 1, "name" => "tuist", "plan" => "pro"}])
+    provider =
+      FakeTuist.stub(
+        organizations: [
+          %{"id" => 1, "name" => "tuist", "plan" => "pro"},
+          %{"id" => 3, "name" => "no-luft", "plan" => "pro"}
+        ],
+        luft_disabled: ["no-luft", "new-org"]
+      )
+
     {callback, query} = sign_in(conn, provider)
 
     assert query["scope"] ==
@@ -60,6 +68,7 @@ defmodule LuftServerWeb.AuthFlowTest do
     assert %{"id" => "42", "handle" => "person", "email" => "person@example.com"} =
              callback |> api(:get, "/api/me") |> json_response(200)
 
+    # Only organizations with Luft enabled serve Luft data.
     assert %{"organizations" => [%{"name" => "tuist", "plan" => "pro"}]} =
              callback |> api(:get, "/api/organizations") |> json_response(200)
 
@@ -70,7 +79,8 @@ defmodule LuftServerWeb.AuthFlowTest do
              |> api(:post, "/api/organizations", %{name: "new-org"})
              |> json_response(201)
 
-    assert %{"organizations" => [_, %{"name" => "new-org"}]} =
+    # Tuist creates organizations without Luft, so the new one is not listed yet.
+    assert %{"organizations" => [%{"name" => "tuist"}]} =
              callback |> api(:get, "/api/organizations") |> json_response(200)
 
     logout = api(callback, :post, "/auth/logout", %{})

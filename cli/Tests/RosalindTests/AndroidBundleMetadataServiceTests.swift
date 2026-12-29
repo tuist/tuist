@@ -5,6 +5,7 @@ import Testing
 import TuistProcess
 import TuistTestSupport
 
+import TestCoverageAttribution
 @testable import Rosalind
 
 private struct TestCommandRunner: CommandRunning {
@@ -32,6 +33,7 @@ private func commandFailure(_ error: any Error) -> AsyncThrowingStream<ProcessEv
     }
 }
 
+@Suite(.coverageAttribution)
 struct AndroidBundleMetadataServiceTests {
     // MARK: - APK Metadata
 

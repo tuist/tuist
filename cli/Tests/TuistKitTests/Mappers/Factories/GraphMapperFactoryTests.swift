@@ -20,11 +20,13 @@ import XCTest
     import TuistCacheEE
 #endif
 
+import TestCoverageAttribution
 @testable import TuistCore
 @testable import TuistGenerator
 @testable import TuistKit
 @testable import TuistTesting
 
+@Suite(.coverageAttribution)
 struct GraphMapperFactoryCompilationCachingTests {
     @Test(.inTemporaryDirectory, .withMockedEnvironment(), arguments: [false, true])
     func default_preservesNativeRegenerationCommand(enabled: Bool) async throws {
@@ -324,6 +326,47 @@ final class GraphMapperFactoryTests: TuistUnitTestCase {
             // Then
             XCTAssertContainsElementOfType(
                 got, TargetsToCacheBinariesGraphMapper.self, after: FocusTargetsGraphMappers.self
+            )
+        }
+
+        func test_kept_source_targets_scheme_mapper_runs_after_binary_replacement_except_when_warming() {
+            let config = Tuist.test()
+            let pipelines = [
+                subject.generation(
+                    config: config,
+                    cacheProfile: .onlyExternal,
+                    cacheSources: [],
+                    configuration: "Debug",
+                    cacheStorage: cacheStorage
+                ),
+                subject.automation(
+                    config: config,
+                    ignoreBinaryCache: false,
+                    ignoreSelectiveTesting: false,
+                    testPlan: nil,
+                    includedTargets: [],
+                    excludedTargets: [],
+                    configuration: "Debug",
+                    cacheStorage: cacheStorage,
+                    destination: nil
+                ),
+                subject.build(config: config, ignoreBinaryCache: false, configuration: "Debug", cacheStorage: cacheStorage),
+            ]
+
+            for got in pipelines {
+                XCTAssertContainsElementOfType(
+                    got, KeptSourceTargetsSchemeGraphMapper.self, after: TargetsToCacheBinariesGraphMapper.self
+                )
+            }
+            XCTAssertDoesntContainElementOfType(
+                subject.binaryCacheWarming(
+                    config: config,
+                    targets: [:],
+                    cacheSources: [],
+                    configuration: "Debug",
+                    cacheStorage: cacheStorage
+                ),
+                KeptSourceTargetsSchemeGraphMapper.self
             )
         }
 
@@ -903,6 +946,7 @@ final class GraphMapperFactoryTests: TuistUnitTestCase {
         }
     }
 
+    @Suite(.coverageAttribution)
     struct CacheGraphMapperFactoryBinaryCacheWarmingTests {
         private let subject = CacheGraphMapperFactory(contentHasher: ContentHasher())
 
@@ -958,6 +1002,7 @@ final class GraphMapperFactoryTests: TuistUnitTestCase {
 #endif
 
 #if canImport(TuistCacheEE)
+    @Suite(.coverageAttribution)
     struct CacheGraphMapperFactoryDestinationTests {
         private let subject = CacheGraphMapperFactory(contentHasher: ContentHasher())
 

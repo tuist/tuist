@@ -15,7 +15,7 @@ converged by the operator SSH bootstrap (`infra/macos-host-bootstrap`).
 | scepserver | `ghcr.io/tuist/scepserver` (built from `infra/mdm/scep`) | SCEP CA issuing per-device MDM identity certificates |
 | nanodep (depserver + depsyncer) | `ghcr.io/micromdm/nanodep` | ABM device-enrollment API: token exchange, DEP profile assignment, continuous sync/auto-assign |
 | mdm-enroller | `ghcr.io/tuist/mdm-enroller` (built from `infra/mdm/enroller`) | Serves the enrollment profile and bootstrap pkg; reacts to nanomdm's webhook by enqueuing the on-enroll command sequence |
-| Postgres | CNPG cluster in the same namespace | Storage for nanomdm + nanodep (schemas vendored in the chart, applied at initdb) |
+| Postgres | CNPG cluster in the same namespace | Storage for nanomdm + nanodep (schemas vendored in the chart, applied at initdb). They connect with `sslmode=verify-full` against the cluster's CA (`postgresql.clientTLS`; revert: false, one deploy) |
 
 Deployed by `.github/workflows/mdm-deployment.yml` from
 `infra/helm/mdm` into the production cluster, namespace `mdm`.
@@ -80,14 +80,17 @@ certificate can serve the bench and the fleet instance both.
    `/mdm`. TLS is public Let's Encrypt; no anchor certs needed.
 4. nanomdm fires its webhook at the enroller, which enqueues, in order:
    - `AccountConfiguration` — creates the admin service account
-     (default short name `tuist`) from the stored password hash and
-     skips Setup Assistant account creation.
+     (default short name `tuist`) with a throwaway password (see
+     "Service account password"), and skips Setup Assistant account
+     creation.
    - `InstallProfile` — the USB-accessory payload
      (`com.apple.applicationaccess` with `allowUSBRestrictedMode=false`).
    - `InstallEnterpriseApplication` — the signed bootstrap pkg with an
      inline manifest. Its postinstall enables Remote Login, sets
-     `pmset autorestart 1`, and installs the fleet SSH public key into
-     the service account's `authorized_keys`.
+     `pmset autorestart 1`, installs the fleet SSH public key into
+     the service account's `authorized_keys`, and gives the account
+     passwordless sudo. The pkg is served without authentication and
+     holds no secret.
    - `DeviceConfigured` — releases the device from "awaiting
      configuration".
 5. The machine lands at the login window, SSH-reachable, with nobody
@@ -111,9 +114,8 @@ kubectl -n mdm annotate externalsecret mdm-runtime force-sync="$(date +%s)" --ov
 kubectl -n mdm rollout restart deploy/mdm-enroller
 ```
 
-`push-topic`, `enroll-token` and `svc-account-password-hash-b64` are
-read by the enroller; `scep-challenge` by both the enroller and
-scepserver; the API keys by nanomdm and nanodep. The failure mode is
+`push-topic` and `enroll-token` are read by the enroller;
+`scep-challenge` by both the enroller and scepserver; the API keys by nanomdm and nanodep. The failure mode is
 silent: the enrollment profile is served happily with an empty `Topic`
 and a Mac simply refuses to enroll.
 
@@ -137,10 +139,10 @@ openssl req -x509 -newkey rsa:4096 -sha256 -days 3650 -nodes \
 ```
 
 Store as `scep-ca-cert-pem` / `scep-ca-key-pem`, then delete the local
-files. Leave `push-topic`, `svc-account-password-hash-b64`, and
-`bootstrap-pkg-b64` empty for now; they are produced by the ceremonies
-below. After any 1Password change, re-run the deploy workflow (ESO
-refreshes hourly but pods only pick up new values on restart).
+files. Leave `push-topic` and `bootstrap-pkg-b64` empty for now; they
+are produced by the ceremonies below. After any 1Password change,
+re-run the deploy workflow (ESO refreshes hourly but pods only pick up
+new values on restart).
 
 ### Backup key
 
@@ -280,31 +282,76 @@ the MDM server link. The nanodep "DEP name" used below is `tuist`.
    themselves. depsyncer then assigns the stored profile UUID to each
    newly synced device with no further action.
 
-### 4. Service account password hash
+### Service account password
 
-`AccountConfiguration` takes a `SALTED-SHA512-PBKDF2` ShadowHashData
-blob, not a password. Generate (same construction as
-macadmins/pycreateuserpkg):
+`AccountConfiguration` carries the hash of a random password the
+enroller generates for that one command and drops, so the MDM holds
+nothing that unlocks a Mac. Whoever holds a device identity our SCEP CA
+signed can enroll a made-up device (today with the SCEP challenge from
+`/enroll`, and with a forged identity if RSA ever falls), and all it
+receives is that throwaway hash.
+
+The account then has a password nobody knows until the operator SSH
+bootstrap logs in with the fleet key and sets the fleet password: each
+rack fleet's `sudo-password`, which is also sudo, `/etc/kcpassword`
+auto-login and the volume owner for OS updates. The rack CAPI provider
+runs that reset on every bootstrap (`ensureUserPassword` in
+`infra/macos-host-bootstrap`). It reaches root without the password
+through the sudoers entry the bootstrap pkg's postinstall writes, so the
+pkg in `bootstrap-pkg-b64` must come from the current template: check
+that it writes `/etc/sudoers.d/<account>-nopasswd` (`pkgutil --expand`)
+whenever you rebuild it. The reset changes the password only while the
+account has no secure token, which a new Mac's service account gets at
+its first auto-login, after the bootstrap. A host whose password already
+matches is left alone, which covers every Mac enrolled while the MDM
+still sent the fleet password (until 2026-12-21).
+
+A Mac whose bootstrap fails at the reset (the Machine's Bootstrapped
+condition names `user password`) keeps a password nobody knows: fix the
+cause, then DFU-restore it and let it enroll again. There is no switch
+back to a shared hash. Restoring one means reverting the change that
+removed it (`git log -S ENROLLER_ACCOUNT_PASSWORD -- infra/mdm`),
+generating the hash again and storing it as
+`svc-account-password-hash-b64`.
+
+### Device identity lifetime
+
+scepserver signs each Mac's RSA-2048 MDM identity for
+`SCEP_CERT_VALID` days. The chart renders `scep.certValidityDays` into
+`mdm-scep-defaults`; the `SCEP_CERT_VALID` key of the optional
+`mdm-scep-overrides`, which no chart renders, wins over it and survives
+deploys. The pod reads that one key, never the whole ConfigMap: scepserver
+also takes `SCEP_SIGN_SERVER_ATTRS` (device identities that are also TLS
+server certificates), `SCEP_CSR_VERIFIER_EXEC` and `SCEP_CA_PASS` from env.
+Deploys fail while the ConfigMap holds another key, or a lifetime longer than
+`scep.certValidityDays`: the override only shortens. NanoMDM checks the identity
+against the CA at the current time, so a Mac whose identity has expired
+stops checking in. The MDM only sends commands at enrollment, so that
+costs nothing until it has to reach Macs for longer; then the enroller
+first needs to renew by sending the enrollment profile again.
+
+Shorten new identities to about a year, without a deploy:
 
 ```bash
-python3 - <<'EOF'
-import getpass, hashlib, os, plistlib, base64
-password = getpass.getpass("service account password: ")
-salt = os.urandom(32)
-iterations = 39999
-entropy = hashlib.pbkdf2_hmac("sha512", password.encode(), salt, iterations, dklen=128)
-blob = plistlib.dumps(
-    {"SALTED-SHA512-PBKDF2": {"entropy": entropy, "salt": salt, "iterations": iterations}},
-    fmt=plistlib.FMT_BINARY,
-)
-print(base64.b64encode(blob).decode())
-EOF
+kubectl -n mdm create configmap mdm-scep-overrides --from-literal=SCEP_CERT_VALID=397
+kubectl -n mdm rollout restart deployment/mdm-scep
 ```
 
-Store the password itself and the printed base64 in the 1Password item
-(`svc-account-password-hash-b64`).
+Revert:
 
-### 5. Bootstrap package (build + sign)
+```bash
+kubectl -n mdm delete configmap mdm-scep-overrides
+kubectl -n mdm rollout restart deployment/mdm-scep
+```
+
+The restart takes a few seconds without SCEP (the Deployment uses
+`Recreate`). Enrolled Macs keep the NotAfter they got; a DFU-restored
+Mac gets the value in force when it re-enrolls. A value that isn't an
+integer stops scepserver at start, so check the pod after the restart.
+Writes to `mdm-scep-overrides` are in the API server audit log, with the
+value written, once `apiServerAuditLog` is on for the cluster.
+
+### 4. Bootstrap package (build + sign)
 
 Requires a **Developer ID Installer** identity (paid Apple Developer
 Program). MDM-installed packages must be signed — `installd` rejects
@@ -326,7 +373,7 @@ The postinstall deliberately uses `launchctl enable system/com.openssh.sshd`
 which an MDM-delivered postinstall does not reliably have; the launchd
 route flips the same override with no TCC involvement.
 
-### 6. Prototype M1 via Apple Configurator (provisional enrollment)
+### 5. Prototype M1 via Apple Configurator (provisional enrollment)
 
 A refurb mini was not bought through our channel, so it enters ABM via
 **Apple Configurator for iPhone** (not the Mac app): erase the Mac, and

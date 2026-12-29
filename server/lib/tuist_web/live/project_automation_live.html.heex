@@ -1,6 +1,6 @@
 <div id="project-automation">
   <.button
-    navigate={~p"/#{@selected_account.name}/#{@selected_project.name}/settings/automations"}
+    navigate={~p"/#{@selected_account.name}/automations/rules"}
     variant="secondary"
     size="medium"
     label={dgettext("dashboard_projects", "Automations")}
@@ -11,7 +11,7 @@
 
   <div data-part="detail-header">
     <div data-part="title-group">
-      <span data-part="eyebrow">{dgettext("dashboard_projects", "Automation")}</span>
+      <span data-part="eyebrow">{dgettext("dashboard_projects", "Automation")} · {@automation_project.name}</span>
       <h1 data-part="automation-name">{@automation.name}</h1>
       <span data-part="description">
         {dgettext(

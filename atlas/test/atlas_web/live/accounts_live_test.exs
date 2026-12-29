@@ -179,9 +179,13 @@ defmodule AtlasWeb.AccountsLiveTest do
   end
 
   defp insert_user!(email) do
-    %User{}
-    |> User.changeset(%{email: email, name: "Atlas User"})
-    |> Repo.insert!()
+    user =
+      %User{}
+      |> User.changeset(%{email: email, name: "Atlas User"})
+      |> Repo.insert!()
+
+    assign_role_or_scopes(user, :member, nil)
+    user
   end
 
   defp insert_account!(attrs) do

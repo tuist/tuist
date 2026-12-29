@@ -102,13 +102,26 @@ defmodule Tuist.Runners.VolumeAffinitiesTest do
 
     test "matches the workflow and job that used the volume", %{account: account} do
       volume = used_custom_volume(account, "CI", "Build")
+      lint = used_custom_volume(account, "CI", "Lint")
+      Repo.delete_all(from(u in Usage, where: u.volume_id == ^lint.id))
       stub_custom_residency([volume])
       now = DateTime.utc_now()
       head = queued(account, "CI", "Lint", now)
-      other_workflow = queued(account, "Release", "Build", DateTime.add(now, 5, :second))
+      build = queued(account, "CI", "Build", DateTime.add(now, 5, :second))
 
-      assert VolumeAffinities.select_candidate([head, other_workflow], "linux-01", tolerance_seconds: 30) ==
-               {head, :no_resident_candidate}
+      assert VolumeAffinities.select_candidate([head, build], "linux-01", tolerance_seconds: 30) ==
+               {build, :resident}
+    end
+
+    test "predicts the repository's volumes for a job with no history of its own", %{account: account, other: other} do
+      volume = used_custom_volume(account, "CI", "Build")
+      stub_custom_residency([volume])
+      now = DateTime.utc_now()
+      head = queued(other, "CI", "Build", now)
+      renamed = queued(account, "Size measurement", "fill-rider", DateTime.add(now, 5, :second))
+
+      assert VolumeAffinities.select_candidate([head, renamed], "linux-01", tolerance_seconds: 30) ==
+               {renamed, :resident}
     end
 
     test "only predicts from the last week of uses", %{account: account, other: other} do
@@ -332,13 +345,16 @@ defmodule Tuist.Runners.VolumeAffinitiesTest do
       }
     end
 
-    # The fleet's Nodes, each advertising the masters of `volumes` it holds.
-    defp stub_fleet(fleet, holdings) do
+    # The fleet's Nodes, each advertising the masters of `volumes` it holds,
+    # selected by `label` as the pool's `fleetSelector`.
+    defp stub_fleet(fleet, holdings, label \\ "tuist.dev/fleet", selector \\ nil) do
       nodes = Map.new(holdings, fn {name, volumes} -> {name, node_labels(volumes, 500)} end)
+      selector = selector || fleet
+      node_selector = "#{label}=#{selector}"
 
-      stub(K8sClient, :get_runner_pool, fn _namespace, ^fleet -> {:ok, %{"spec" => %{"fleetSelector" => fleet}}} end)
+      stub(K8sClient, :get_runner_pool, fn _namespace, ^fleet -> {:ok, %{"spec" => %{"fleetSelector" => selector}}} end)
 
-      stub(K8sClient, :list_nodes, fn "tuist.dev/fleet=" <> ^fleet ->
+      stub(K8sClient, :list_nodes, fn ^node_selector ->
         {:ok, %{"items" => for({name, labels} <- nodes, do: %{"metadata" => %{"name" => name, "labels" => labels}})}}
       end)
 
@@ -352,6 +368,21 @@ defmodule Tuist.Runners.VolumeAffinitiesTest do
       VolumeAffinities.note_idle(fleet, "mac-02")
 
       assert VolumeAffinities.select_candidate([build], "mac-01", tolerance_seconds: 30, fleet_name: fleet) == nil
+    end
+
+    test "finds a Linux pool's Nodes by their node pool", %{volumes: volumes, build: build} do
+      fleet = "linux-#{System.unique_integer([:positive])}"
+
+      stub_fleet(
+        fleet,
+        %{"linux-01" => [], "linux-02" => [volumes.xcode, volumes.module]},
+        "node.cluster.x-k8s.io/pool",
+        "runners-linux"
+      )
+
+      VolumeAffinities.note_idle(fleet, "linux-02")
+
+      assert VolumeAffinities.select_candidate([build], "linux-01", tolerance_seconds: 30, fleet_name: fleet) == nil
     end
 
     test "hands the job to the holder itself", %{fleet: fleet, build: build} do
@@ -638,7 +669,8 @@ defmodule Tuist.Runners.VolumeAffinitiesTest do
       assert VolumeAffinities.preferred_nodes("macos-ber1", builds, 2) == ["mac-01", "mac-01"]
     end
 
-    test "prefers no Node for jobs with no recent volume", %{account: account, volumes: volumes} do
+    test "prefers no Node for jobs that ran without volumes", %{account: account, volumes: volumes} do
+      record_job(account, "CI", "Deploy", [])
       stub_fleet([{"mac-01", node_labels([volumes.xcode, volumes.module], 100)}])
 
       assert VolumeAffinities.preferred_nodes(

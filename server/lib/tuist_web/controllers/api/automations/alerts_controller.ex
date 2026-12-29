@@ -202,12 +202,12 @@ defmodule TuistWeb.API.Automations.AlertsController do
            name: %Schema{type: :string},
            monitor_type: %Schema{
              type: :string,
-             enum: ["flakiness_rate", "flaky_run_count", "reliability_rate", "test_duration"]
+             enum: Automations.Alerts.Alert.monitor_types()
            },
            trigger_config: %Schema{
              type: :object,
              description:
-               "Monitor-specific parameters. test_duration takes statistic (average, p50, p90 or p99), threshold in milliseconds, comparison, window_type last_days and window (e.g. \"30d\")."
+               "Use an empty object for build_failed, test_run_failed and preview_published. Regressions take metric, deviation_percentage, rolling_window_size and optional filters. test_duration takes statistic (average, p50, p90 or p99), threshold in milliseconds, comparison, window_type last_days and window (e.g. \"30d\")."
            },
            cadence: %Schema{type: :string},
            trigger_actions: %Schema{type: :array, items: AutomationAlertAction},
@@ -230,6 +230,7 @@ defmodule TuistWeb.API.Automations.AlertsController do
     attrs =
       body_params
       |> RequestParams.normalize()
+      |> Map.delete("account_rule_id")
       |> Map.put("project_id", project.id)
 
     case Automations.create_alert(attrs, actor: conn.assigns[:current_user], source: "integration") do
@@ -300,11 +301,22 @@ defmodule TuistWeb.API.Automations.AlertsController do
       ) do
     with {:ok, alert} <- Automations.get_alert(alert_id),
          true <- alert.project_id == project.id do
-      attrs = RequestParams.normalize(body_params)
+      attrs =
+        body_params
+        |> RequestParams.normalize()
+        |> Map.take(
+          ~w(name enabled trigger_config cadence trigger_actions recovery_enabled recovery_config recovery_actions)
+        )
 
       case Automations.update_alert(alert, attrs, actor: conn.assigns[:current_user], source: "integration") do
         {:ok, updated} ->
           json(conn, AutomationAlert.from_model(updated))
+
+        {:error, :account_managed} ->
+          account_managed(conn)
+
+        {:error, :not_found} ->
+          conn |> put_status(:not_found) |> json(%{message: "Alert not found."})
 
         {:error, :revision} ->
           conn |> put_status(:internal_server_error) |> json(%{message: "Could not record automation history."})
@@ -360,11 +372,18 @@ defmodule TuistWeb.API.Automations.AlertsController do
          {:ok, _} <- Automations.delete_alert(alert) do
       send_resp(conn, :no_content, "")
     else
+      {:error, :account_managed} ->
+        account_managed(conn)
+
       {:error, :not_found} ->
         conn |> put_status(:not_found) |> json(%{message: "Alert not found."})
 
       false ->
         conn |> put_status(:not_found) |> json(%{message: "Alert not found."})
     end
+  end
+
+  defp account_managed(conn) do
+    conn |> put_status(:forbidden) |> json(%{message: "Manage this automation at the account level."})
   end
 end

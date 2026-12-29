@@ -136,6 +136,38 @@ defmodule Tuist.Snapshots.Workers.CheckRunWorkerTest do
     assert :ok = perform(build)
   end
 
+  test "cancels without retrying when GitHub doesn't know the commit, but fails on other rejections", %{
+    project: project
+  } do
+    build = build(project, %{})
+
+    expect(Client, :create_check_run, fn _params ->
+      {:error, ~s(Unexpected status code: 422. Body: {"message":"No commit found for SHA: abc123","status":"422"})}
+    end)
+
+    assert {:cancel, _} = perform(build)
+
+    expect(Client, :create_check_run, fn _params ->
+      {:error, ~s(Unexpected status code: 422. Body: {"message":"Invalid request.","status":"422"})}
+    end)
+
+    assert {:error, _} = perform(build)
+
+    expect(Client, :create_check_run, fn _params ->
+      {:error, ~s(Unexpected status code: 403. Body: {"message":"Resource not accessible by integration"})}
+    end)
+
+    assert {:cancel, _} = perform(build)
+
+    expect(Client, :create_check_run, fn _params ->
+      {:error, ~s(Rate limit exceeded: status 403. Body: {"message":"API rate limit exceeded"})}
+    end)
+
+    assert {:error, _} = perform(build)
+
+    assert Snapshots.status(Repo.get!(Build, build.id), project) == "needs_review"
+  end
+
   test "posts nothing for default branch builds", %{project: project} do
     reject(&Client.create_check_run/1)
     assert :ok = perform(build(project, %{git_branch: project.default_branch}))

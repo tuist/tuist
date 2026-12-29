@@ -53,6 +53,15 @@ set -uo pipefail
 
 : "${TUIST_RUNNER_DISPATCH_URL:?TUIST_RUNNER_DISPATCH_URL not set}"
 
+# The internal API's TLS URL and its CA (server.internalTLS.runnerDispatch),
+# for this script's own calls. TUIST_RUNNER_DISPATCH_URL stays plaintext: it
+# names the report URL handed to the job, whose image cannot trust the CA.
+DISPATCH_TARGET=${TUIST_RUNNER_DISPATCH_TLS_URL:-${TUIST_RUNNER_DISPATCH_URL}}
+DISPATCH_TLS=()
+if [ -n "${TUIST_RUNNER_DISPATCH_TLS_URL:-}" ] && [ -n "${TUIST_RUNNER_DISPATCH_CA_FILE:-}" ]; then
+  DISPATCH_TLS=(--cacert "${TUIST_RUNNER_DISPATCH_CA_FILE}")
+fi
+
 # When set (the split Pod shape), the minted JIT is written here and
 # this script never execs the runner — that's the sibling runner
 # container's job. Unset falls back to exec'ing the runner in place
@@ -81,6 +90,10 @@ fi
 # this rate a warm pool of N Pods generates ~N/2 QPS server-side,
 # which is negligible.
 interval=2
+# A runner that just booted usually did so for a job already queued, so its
+# first few empty polls retry sooner: 10 of them, about 5 s.
+boot_interval=0.5
+boot_attempts=10
 attempt=0
 
 stage_cache_endpoint() {
@@ -129,6 +142,13 @@ stage_cache_grant() {
   fi
 }
 
+# The runner container's job-started hook (run-job.sh) asks the host for the
+# cache-signing grant of the job GitHub actually runs on it, which need not be
+# the one claimed here, so dispatch stages none for a GitHub job. Running the
+# runner in place (no JIT_OUTPUT_PATH) has no such hook.
+dispatch_body='{}'
+[ -n "${JIT_OUTPUT_PATH}" ] && dispatch_body='{"execution_grant":true}'
+
 while true; do
   attempt=$((attempt + 1))
   # `-f` intentionally omitted so 4xx/5xx land in $http instead of
@@ -139,8 +159,9 @@ while true; do
     --request POST \
     --header "Authorization: Bearer ${SA_TOKEN}" \
     --header "Content-Type: application/json" \
-    --data '{}' \
-    "${TUIST_RUNNER_DISPATCH_URL}" 2>/dev/null) || http="000"
+    --data "${dispatch_body}" \
+    "${DISPATCH_TLS[@]}" \
+    "${DISPATCH_TARGET}" 2>/dev/null) || http="000"
 
   case "${http}" in
     200)
@@ -330,7 +351,11 @@ while true; do
       # minute at 2s interval) so the container log doesn't
       # balloon on a warm Pod that's been idle for hours.
       [ $((attempt % 30)) -eq 0 ] && echo "$(date -u +%FT%TZ) dispatch-poll: warm standby (attempt=${attempt})"
-      sleep "${interval}"
+      if [ "${attempt}" -le "${boot_attempts}" ]; then
+        sleep "${boot_interval}"
+      else
+        sleep "${interval}"
+      fi
       ;;
     401|403)
       echo "$(date -u +%FT%TZ) dispatch-poll: ${http} unauthorized; aborting"

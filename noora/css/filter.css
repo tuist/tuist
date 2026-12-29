@@ -6,6 +6,18 @@
   background: var(--noora-surface-background-primary);
   padding: var(--noora-spacing-1) var(--noora-spacing-3);
 
+  /* Without a value, the border is dashed in the primary border color.
+     The solid border is a translucent shadow ring outside the chip that
+     blends into its drop shadow, so it reads smaller than a dashed line in
+     the same place. The dashes sit inside the chip's edge instead, and the
+     padding gives up that pixel so the chip keeps its size. */
+  &[data-empty] {
+    box-shadow: none;
+    border: 1px dashed var(--noora-surface-border-primary);
+    padding: calc(var(--noora-spacing-1) - 1px)
+      calc(var(--noora-spacing-3) - 1px);
+  }
+
   & > :not(:first-child) {
     margin-inline-start: var(--noora-spacing-3);
   }
@@ -23,105 +35,228 @@
     font: var(--noora-font-weight-medium) var(--noora-font-body-small);
   }
 
-  & [data-part="placeholder"] {
-    display: flex;
+  /* Without a value, the name and a fixed operator are secondary too, like
+     the triggers and the delete icon, so the whole chip reads as unset. */
+  &[data-empty] > [data-part="label"] {
     color: var(--noora-surface-label-secondary);
-    font: var(--noora-font-weight-medium) var(--noora-font-body-small);
   }
 
+  /* The operator and value triggers are boxes with secondary text that turn
+     primary on a secondary background on hover. The operator's box clears
+     while its menu is open; the value's background stays once it has a
+     value. */
   & > [data-part="dropdown"],
   & > [data-part="popover"] {
     display: flex;
     align-items: center;
 
-    & [data-part="trigger"] {
+    & > [data-part="trigger"] {
       display: flex;
       align-items: center;
-      gap: var(--noora-spacing-1);
       cursor: pointer;
       border-radius: var(--noora-radius-2);
-
-      &:hover {
-        background: var(--noora-surface-background-tertiary);
-
-        & [data-part="badge"] {
-          background: color-mix(
-            in oklch,
-            var(--noora-badge-light-fill-neutral-background) 50%,
-            transparent
-          );
-        }
-      }
-    }
-
-    & [data-part="badge"] {
-      display: flex;
-      align-items: center;
-      border-radius: var(--noora-radius-2);
-      background: var(--noora-badge-light-fill-neutral-background);
       padding: var(--noora-spacing-1) var(--noora-spacing-4);
-      font: var(--noora-font-body-small);
+      color: var(--noora-surface-label-secondary);
+      font: var(--noora-font-weight-medium) var(--noora-font-body-small);
+
+      &:hover,
+      &[data-state="open"] {
+        background: var(--noora-surface-background-secondary);
+        color: var(--noora-surface-label-primary);
+      }
     }
 
-    & [data-part="indicator"] {
-      display: inline-flex;
-      color: var(--noora-surface-label-secondary);
+    &[data-filled] > [data-part="trigger"] {
+      background: var(--noora-surface-background-secondary);
+      color: var(--noora-surface-label-primary);
+    }
 
-      & > div {
-        display: inline-flex;
-        flex-direction: column;
-        align-items: center;
-        width: var(--noora-icon-size-medium);
-        height: var(--noora-icon-size-medium);
+    /* A value shown as a badge brings its own color, so its box stays
+       clear until hover, and the medium badge fills it: it is as tall as
+       the other boxes and its text as large. */
+    &[data-filled] > [data-part="trigger"][data-badge] {
+      background: transparent;
+      padding: 0;
 
-        & svg {
-          width: 100%;
-          height: 100%;
-        }
-      }
-
-      &:not([data-state="open"]) [data-part="indicator-up"] {
-        display: none;
-      }
-
-      &[data-state="open"] [data-part="indicator-down"] {
-        display: none;
+      &:hover,
+      &[data-state="open"] {
+        background: var(--noora-surface-background-secondary);
       }
     }
   }
 
-  /* The operator and value menus stay hidden until zag opens them, so they
-     don't show inside the chip before the hook mounts. */
-  & > [data-part="dropdown"] [data-part="content"]:not([data-state="open"]) {
-    display: none;
+  &
+    > [data-meta-type="change_operator"]
+    > [data-part="trigger"][data-state="open"] {
+    background: transparent;
+  }
+
+  /* The operator and value menus and the value popover open and close like
+     Noora.Menu's panel (menu.css): they fade in while sliding from the
+     trigger, and fade out faster. Zag hides the content the instant it
+     closes, which would cut the exit animation, so the positioner is the
+     presence gate instead, keyed to the trigger's state, and
+     `allow-discrete` holds it until the content's transition ends. Before
+     the hook mounts the trigger has no state, so the panels stay hidden. */
+  & > [data-part="dropdown"],
+  & > [data-part="popover"] {
+    & > [data-part="positioner"] {
+      display: none;
+      transition: display 150ms allow-discrete;
+    }
+
+    & > [data-part="trigger"][data-state="open"] + [data-part="positioner"] {
+      display: flex;
+    }
+
+    & > [data-part="positioner"] > [data-part="content"] {
+      opacity: 0;
+      transform: var(--noora-menu-panel-enter);
+      transition:
+        opacity 150ms var(--ease-out-cubic),
+        transform 150ms var(--ease-out-cubic);
+    }
+
+    &
+      > [data-part="trigger"][data-state="open"]
+      + [data-part="positioner"]
+      > [data-part="content"] {
+      opacity: 1;
+      transform: none;
+      transition:
+        opacity 200ms var(--ease-out-cubic),
+        transform 200ms var(--ease-out-cubic);
+
+      @starting-style {
+        opacity: 0;
+        transform: var(--noora-menu-panel-enter);
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      & > [data-part="positioner"],
+      & > [data-part="positioner"] > [data-part="content"] {
+        transition: none !important;
+      }
+    }
+  }
+
+  & > [data-part="dropdown"] [data-part="content"] {
+    display: block;
   }
 
   & > [data-part="popover"] {
     & [data-part="content"] {
-      display: none;
+      /* Menu panels set this in menu.css; the popover slides the same way. */
+      --noora-menu-panel-enter: translateY(-0.25rem);
+      display: flex;
       flex-direction: column;
-      gap: var(--noora-spacing-3);
       z-index: var(--noora-z-index-10);
-      box-shadow: var(--noora-border-medium);
-      border-radius: var(--noora-radius-4);
+      /* The date picker's panel: the large shadow and 10px corners. */
+      box-shadow: var(--noora-border-large);
+      /* The field sits 8px from the edges, and the buttons 12px below it,
+         8px from the edges, and 8px apart. Borders here are 1px shadows
+         outside the box, so each gap pads 1px more per border. */
+      border-radius: var(--noora-radius-5);
       background: var(--noora-surface-background-primary);
-      padding: var(--noora-spacing-5);
       width: 300px;
 
-      & > span {
-        color: var(--noora-surface-label-primary);
-        font: var(--noora-font-weight-medium) var(--noora-font-body-medium);
+      & form > .noora-text-input {
+        padding: calc(var(--noora-spacing-4) + 1px);
+        padding-bottom: 0;
+      }
+
+      /* Number filters: the typed field, and under it what the text could
+         mean (NooraFilterNumber), styled as the date picker's typed-range
+         suggestions. The list takes no room until there is text. */
+      & [data-part="number"] {
+        display: flex;
+        flex-direction: column;
+        gap: var(--noora-spacing-4);
+        padding: calc(var(--noora-spacing-4) + 1px);
+        padding-bottom: 0;
+
+        & > [data-part="suggestions"] {
+          display: flex;
+          flex-direction: column;
+          gap: var(--noora-spacing-2);
+
+          &:empty {
+            display: none;
+          }
+        }
+
+        & [data-part="suggestion"] {
+          display: flex;
+          position: relative;
+          align-items: center;
+          cursor: pointer;
+          border: 0;
+          border-radius: var(--noora-radius-3);
+          background: transparent;
+          padding: var(--noora-spacing-3) var(--noora-spacing-4);
+          color: var(--noora-surface-label-secondary);
+          font: var(--noora-font-weight-regular) var(--noora-font-body-medium);
+          text-align: start;
+
+          /* Neighbors cover the 4px between them, so the hover never
+             flickers off in the gap. */
+          &::before {
+            position: absolute;
+            inset: calc(var(--noora-spacing-2) / -2) 0;
+            content: "";
+          }
+
+          &:hover {
+            background: var(--noora-surface-background-tertiary);
+            color: var(--noora-surface-label-primary);
+          }
+
+          &[data-highlighted] {
+            background: var(--noora-surface-background-secondary);
+            color: var(--noora-surface-label-primary);
+          }
+        }
+
+        & [data-part="suggestions-empty"] {
+          margin: 0;
+          padding: var(--noora-spacing-3) var(--noora-spacing-4);
+          color: var(--noora-surface-label-tertiary);
+          font: var(--noora-font-weight-regular) var(--noora-font-body-medium);
+        }
+      }
+
+      /* 14px text and 4px block padding make the field 28px tall, once the
+         input's own browser padding is gone. Phones keep Text input's 16px
+         text, which stops iOS Safari zooming in on focus. */
+      & .noora-text-input [data-part="wrapper"] {
+        border-radius: calc(var(--noora-radius-3) - 1px);
+        padding: var(--noora-spacing-2) var(--noora-spacing-4);
+
+        & input {
+          padding: 0;
+          font: var(--noora-font-body-medium);
+
+          @media (max-width: 768px) {
+            font-size: 1rem;
+          }
+        }
       }
 
       & [data-part="actions"] {
         display: flex;
         justify-content: flex-end;
-        gap: var(--noora-spacing-6);
-        margin-top: var(--noora-spacing-8);
+        gap: calc(var(--noora-spacing-4) + 2px);
+        padding: calc(var(--noora-spacing-4) + 1px);
+        padding-top: calc(var(--noora-spacing-5) + 2px);
+
+        & .noora-button {
+          border-radius: calc(var(--noora-radius-3) - 1px);
+        }
       }
 
-      &[data-state="open"] {
-        display: flex;
+      &[data-placement^="top"] {
+        --noora-menu-panel-enter: translateY(0.25rem);
       }
     }
   }
@@ -141,6 +276,7 @@
 
     &:hover {
       background: var(--noora-surface-background-tertiary);
+      color: var(--noora-surface-label-destructive);
     }
 
     & svg {

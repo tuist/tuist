@@ -8,25 +8,94 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
   alias Tuist.GitHub.Client, as: GitHubClient
   alias Tuist.KeyValueStore
   alias Tuist.Repo
+  alias Tuist.Runners.APIJobs.Job, as: APIJob
+  alias Tuist.Runners.Bitrise
+  alias Tuist.Runners.Bitrise.Client, as: BitriseClient
   alias Tuist.Runners.Buildkite
   alias Tuist.Runners.CacheVolumes.Volume
   alias Tuist.Runners.GitLab
   alias Tuist.Runners.GitLab.Cache, as: GitLabCache
   alias Tuist.Runners.GitLab.Client, as: GitLabClient
+  alias Tuist.Runners.Profile
+  alias Tuist.Runners.Profiles
+  alias Tuist.Runners.RemoteBuilds
+  alias Tuist.Runners.RemoteBuilds.RemoteBuild
   alias Tuist.Runners.RunnerSession
   alias Tuist.Runners.WorkflowRuns
   alias Tuist.VCS
 
   @default_branch_ttl to_timeout(minute: 5)
+  @merge_queue_ttl to_timeout(hour: 1)
+  # A longer queue saves nothing rather than spend a GitHub request per entry.
+  @max_queue_entries 10
 
-  def resolve(%{provider: "github"} = job) do
+  @doc """
+  The job's identity as its CI provider reports it. `writer_branch` is the
+  branch whose changes the job may save, nil for a job that only reads.
+
+  A merge queue job has one only when every pull request it builds comes from
+  the repository itself. GitHub reports the job's run as the repository's own
+  even for a fork's pull request, so the queue is read to tell them apart, and a
+  job whose queue cannot be read saves nothing. The queue is not read when the
+  job's runner profile doesn't let it save anyway.
+  """
+  def resolve(job) do
+    with {:ok, %{writer_branch: branch} = identity} <- provider_identity(job) do
+      cond do
+        not Profile.merge_queue_branch?(branch) ->
+          {:ok, identity}
+
+        not queue_allowed?(job, branch) ->
+          {:ok, Map.merge(identity, %{writer_branch: nil, read_only_reason: "runner_profile"})}
+
+        same_repository_queue(job, identity.repository_id, branch) == {:ok, true} ->
+          {:ok, identity}
+
+        true ->
+          {:ok, %{identity | writer_branch: nil}}
+      end
+    end
+  end
+
+  @doc """
+  Whether a GitHub job whose run names the repository as its own head builds only
+  the repository's own pull requests. The run of a merge queue names it even for a
+  fork's, whatever event started the run, so trust that rests on the head
+  repository needs this check too. `resolve/1` doesn't make it for every job: it
+  leaves `same_repository` true, and skips the queue of a job that can't save.
+  """
+  def verify_merge_queue(job) do
+    branch = Map.get(job, :head_branch)
+
+    if is_binary(branch) and branch != "" and not Profile.merge_queue_branch?(branch) do
+      :ok
+    else
+      with {:ok, %{"head_branch" => branch, "repository" => %{"id" => repository_id}}}
+           when is_binary(branch) and is_integer(repository_id) <- github_run(job),
+           true <- Profile.merge_queue_branch?(branch),
+           {:ok, false} <- same_repository_queue(job, repository_id, branch) do
+        {:error, :merge_queue_fork}
+      else
+        false -> :ok
+        {:ok, true} -> :ok
+        _ -> {:error, :merge_queue_unverified}
+      end
+    end
+  end
+
+  defp queue_allowed?(job, branch) do
+    profile = Profiles.get_for_dispatch_label(job.account_id, Map.get(job, :requested_dispatch_label))
+    Profile.cache_writer?(profile || %Profile{}, branch)
+  end
+
+  defp provider_identity(%{provider: "github"} = job) do
     case execution_identity(job) do
       %{} = claims -> claimed_identity(job, claims)
       nil -> github_api_identity(job)
     end
   end
 
-  def resolve(%{provider: "buildkite", account_id: account_id} = job) do
+  defp provider_identity(%{provider: "buildkite", account_id: account_id} = job) do
     with %Buildkite.Job{account_id: ^account_id, cache_volume_identity: identity} <-
            Buildkite.get_job(job.workflow_job_id),
          %Buildkite.Installation{enabled: true} <- Buildkite.get_installation(account_id),
@@ -40,14 +109,15 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
          scope_id: scope,
          repository_id: nil,
          trusted: trusted,
-         writer_branch: buildkite_stored_writer_branch(identity["writer_branch"])
+         writer_branch: stored_writer_branch(identity["writer_branch"]),
+         read_only_reason: buildkite_stored_read_only_reason(identity["read_only_reason"])
        }}
     else
       _ -> {:error, :unavailable}
     end
   end
 
-  def resolve(%{provider: "gitlab", account_id: account_id} = job) do
+  defp provider_identity(%{provider: "gitlab", account_id: account_id} = job) do
     case GitLab.get_job(job.workflow_job_id) do
       %GitLab.Job{account_id: ^account_id, payload: payload, cache_volume_identity: %{} = identity}
       when is_binary(payload) ->
@@ -61,7 +131,123 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
     end
   end
 
-  def resolve(_), do: {:error, :unavailable}
+  # A Bitrise build's identity comes from Bitrise's build API, read with the
+  # connection's API token the first time the build attaches a volume, and is
+  # stored on the build's mapping so its other volumes don't call Bitrise.
+  # Nothing comes from the build's environment.
+  defp provider_identity(%{provider: "bitrise", account_id: account_id} = job) do
+    with %Bitrise.Build{account_id: ^account_id, connection_id: connection_id} = build <-
+           Bitrise.get_build(job.workflow_job_id),
+         %Bitrise.Connection{id: ^connection_id, enabled: true} = connection <- Bitrise.get_connection(account_id) do
+      case build.cache_volume_identity do
+        %{} = stored -> stored_bitrise_identity(stored)
+        nil -> capture_bitrise(build, connection)
+      end
+    else
+      _ -> {:error, :unavailable}
+    end
+  end
+
+  # A remote build (`Tuist.Runners.RemoteBuilds`) reads its repository's
+  # GitHub-scoped volumes, the ones CI saves, the way a pull request does: it
+  # builds an uploaded working tree nobody reviewed, so it never saves. Any
+  # other API job runs a caller's script and gets no volumes.
+  defp provider_identity(%{provider: "api", account_id: account_id} = job) do
+    case RemoteBuilds.get(account_id, job.workflow_job_id) do
+      %RemoteBuild{repository_id: repository_id} when is_integer(repository_id) ->
+        read_only(repository_id, true)
+
+      _ ->
+        {:error, :unavailable}
+    end
+  end
+
+  defp provider_identity(_), do: {:error, :unavailable}
+
+  @doc """
+  The identity of the cached checkout a job may mount: its `resolve/1`
+  identity, or for an API job (not a remote build) a checkout-only identity
+  that `resolve/1` never returns, so it never reaches custom, Docker or
+  BuildKit volumes. It is scoped to the job's `repository_url` within the
+  account (provider `api`, instance the URL's host, scope a hash of the
+  normalized URL) and carries the URL as `clone_url`.
+
+  The caller's word decides trust, since only the forge knows a job's branch:
+  a job is `trusted` (it moves the master, and may start it) when its `ref` is
+  `refs/heads/<default_branch>`. A wrong claim reaches only that account's
+  cache of that repository, and the host still fetches the job's commit by
+  SHA. A job without `default_branch` takes the one the volume recorded, so
+  it mounts a master but never starts or moves one.
+  """
+  def resolve_checkout(%{provider: "api", account_id: account_id} = job) do
+    with nil <- RemoteBuilds.get(account_id, job.workflow_job_id),
+         %{cached_checkout: true} = api_job <- api_job(account_id, job.workflow_job_id),
+         {:ok, clone_url, instance} <- api_clone_url(api_job.repository_url) do
+      scope = :sha256 |> :crypto.hash(clone_url) |> Base.encode16(case: :lower)
+      default_branch = api_job.default_branch
+      trusted = is_binary(default_branch) and api_job.ref == "refs/heads/" <> default_branch
+
+      {:ok,
+       %{
+         provider: "api",
+         provider_instance: instance,
+         scope_id: scope,
+         repository_id: nil,
+         trusted: trusted,
+         same_repository: true,
+         default_branch: default_branch || recorded_api_default_branch(account_id, instance, scope),
+         writer_branch: nil,
+         clone_url: clone_url
+       }}
+    else
+      _ -> {:error, :unavailable}
+    end
+  end
+
+  def resolve_checkout(job), do: resolve(job)
+
+  defp api_job(account_id, workflow_job_id) do
+    Repo.one(
+      from(j in APIJob,
+        where: j.account_id == ^account_id and j.workflow_job_id == ^workflow_job_id,
+        select: map(j, [:repository_url, :ref, :default_branch, :cached_checkout])
+      )
+    )
+  end
+
+  # The URL the host clones from and keys the lineage by: HTTPS without
+  # credentials, query or fragment, the host lowercased, a default port and a
+  # trailing slash or `.git` dropped, so spellings of one repository share it.
+  @doc false
+  def api_clone_url(url) when is_binary(url) do
+    with %URI{scheme: "https", host: host, port: port, path: path, userinfo: nil, query: nil, fragment: nil}
+         when is_binary(host) and host != "" and is_binary(path) <- URI.parse(url),
+         path = path |> String.trim_trailing("/") |> String.replace_suffix(".git", ""),
+         true <- Regex.match?(~r/\A(\/[A-Za-z0-9._~-]+){1,16}\z/, path) and byte_size(path) <= 1024,
+         false <- path |> String.split("/") |> Enum.any?(&(&1 in [".", ".."])),
+         host = String.downcase(host),
+         true <- Regex.match?(~r/\A[a-z0-9.-]{1,253}\z/, host) do
+      instance = if port in [nil, 443], do: host, else: "#{host}:#{port}"
+      {:ok, "https://" <> instance <> path, instance}
+    else
+      _ -> {:error, :unavailable}
+    end
+  end
+
+  def api_clone_url(_url), do: {:error, :unavailable}
+
+  defp recorded_api_default_branch(account_id, instance, scope) do
+    Repo.one(
+      from(v in Volume,
+        where:
+          v.account_id == ^account_id and v.provider == "api" and v.provider_instance == ^instance and
+            v.scope_id == ^scope and not is_nil(v.default_branch),
+        order_by: [desc_nulls_last: v.last_used_at],
+        limit: 1,
+        select: v.default_branch
+      )
+    )
+  end
 
   @doc """
   Resolves and stores a GitLab job's cache volume identity right after the job
@@ -140,11 +326,12 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
     )
   end
 
-  # Push, schedule and workflow_dispatch runs are runs of the repository itself,
-  # so the token's claims settle their identity; only the default branch, which
-  # no claim carries, comes from GitHub. Only a branch ref can be the default
-  # branch: a tag of the same name matches writer patterns but never saves as
-  # the default branch. A pull request still needs the run to
+  # Push, schedule, workflow_dispatch and merge_group runs are runs of the
+  # repository itself, so the token's claims settle their identity; only the
+  # default branch, which no claim carries, comes from GitHub. Only a branch ref
+  # can be the default branch: a tag of the same name matches writer patterns but
+  # never saves as the default branch, and a merge queue's
+  # `gh-readonly-queue/...` ref never matches it. A pull request still needs the run to
   # tell a fork from the repository itself; when GitHub cannot answer, the job
   # reads its repository's volumes and saves nothing.
   defp claimed_identity(job, claims) do
@@ -155,7 +342,7 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
          true <- claimed_integer(claims["run_attempt"]) == {:ok, job.run_attempt} do
       branch = claimed_branch(claims)
 
-      if claims["event_name"] in ["push", "schedule", "workflow_dispatch"] and branch do
+      if claims["event_name"] in ["push", "schedule", "workflow_dispatch", "merge_group"] and branch do
         case default_branch(job, repository_id) do
           {:ok, default} ->
             {:ok,
@@ -176,6 +363,86 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
     else
       _ -> github_api_identity(job)
     end
+  end
+
+  # The answer holds for a queue ref's lifetime: the ref names its pull request
+  # and the entry before it, and a pull request never changes its head repository.
+  # Other providers build queue refs too, but don't say whose pull request it is.
+  defp same_repository_queue(%{provider: "github"} = job, repository_id, branch) do
+    KeyValueStore.get_or_update(
+      ["runners", "github_merge_queue_same_repository", job.account_id, repository_id, branch],
+      [ttl: @merge_queue_ttl, cache_errors: false],
+      fn ->
+        with {:ok, installation} <- VCS.get_github_app_installation_for_account(job.account_id),
+             github = %{repository_full_handle: job.repository, installation: installation},
+             {:ok, pull_requests} <- queued_pull_requests(github, branch) do
+          same_repository_pull_requests(github, repository_id, pull_requests)
+        else
+          _ -> {:error, :unavailable}
+        end
+      end
+    )
+  end
+
+  defp same_repository_queue(_job, _repository_id, _branch), do: {:error, :unavailable}
+
+  # The pull requests a queue ref adds to its base branch. The ref
+  # (`gh-readonly-queue/<base>/pr-<number>-<parent>`) names one and the commit it
+  # builds on, which is the head of the entry before it until that entry merges.
+  defp queued_pull_requests(github, branch) do
+    with :error <- pull_requests_on_base(github, queue_entries(branch, %{}, [])),
+         {:ok, heads} <- queue_heads(github, branch) do
+      pull_requests_on_base(github, queue_entries(branch, heads, []))
+    end
+  end
+
+  defp pull_requests_on_base(github, {base, parent, pull_requests}) do
+    # Unlike `URI.encode/1`, also escapes the `#` and `?` a branch name may hold.
+    head = URI.encode(base, &(URI.char_unreserved?(&1) or &1 == ?/))
+
+    case GitHubClient.compare_commits(Map.merge(github, %{base: parent, head: head})) do
+      {:ok, %{"status" => status}} when status in ["ahead", "identical"] -> {:ok, pull_requests}
+      _ -> :error
+    end
+  end
+
+  defp pull_requests_on_base(_github, :error), do: :error
+
+  defp queue_entries(branch, heads, pull_requests) when length(pull_requests) < @max_queue_entries do
+    case Regex.run(~r/\Agh-readonly-queue\/(.+)\/pr-(\d+)-([0-9a-f]{40})\z/, branch) do
+      [_, base, number, parent] ->
+        pull_requests = [String.to_integer(number) | pull_requests]
+
+        case heads do
+          %{^parent => previous} -> queue_entries(previous, heads, pull_requests)
+          _ -> {base, parent, pull_requests}
+        end
+
+      nil ->
+        :error
+    end
+  end
+
+  defp queue_entries(_branch, _heads, _pull_requests), do: :error
+
+  defp queue_heads(github, branch) do
+    with {base, _parent, _pull_requests} <- queue_entries(branch, %{}, []),
+         {:ok, refs} when is_list(refs) <-
+           GitHubClient.list_matching_refs(Map.put(github, :prefix, "heads/gh-readonly-queue/#{base}/")) do
+      {:ok, for(%{"ref" => "refs/heads/" <> ref, "object" => %{"sha" => sha}} <- refs, into: %{}, do: {sha, ref})}
+    else
+      _ -> :error
+    end
+  end
+
+  defp same_repository_pull_requests(github, repository_id, pull_requests) do
+    Enum.reduce_while(pull_requests, {:ok, true}, fn number, same ->
+      case GitHubClient.get_pull_request(Map.put(github, :pr_number, number)) do
+        {:ok, %{"head" => %{"repo" => %{"id" => ^repository_id}}}} -> {:cont, same}
+        {:ok, %{"head" => _}} -> {:halt, {:ok, false}}
+        _ -> {:halt, {:error, :unavailable}}
+      end
+    end)
   end
 
   defp read_only(repository_id, same_repository),
@@ -316,6 +583,10 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
   # itself publication by supplying a branch name or commit input. Forks,
   # pull_request_target and other events never qualify. On push and dispatch
   # runs head_branch can also be a tag name, as for the default-branch check.
+  # A merge_group run's branch is its queue ref (`gh-readonly-queue/<base>/pr-...`).
+  # The run names the repository as its own head even when it builds a fork's pull
+  # request, so `resolve/1` checks the queue before the branch counts. It is never
+  # `trusted`, so it never publishes the Docker volume or moves a checkout master.
   defp github_writer_branch(run, repository_id, true) do
     branch = run["head_branch"]
 
@@ -326,7 +597,7 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
           _ -> nil
         end
 
-      event when event in ["push", "schedule", "workflow_dispatch"] ->
+      event when event in ["push", "schedule", "workflow_dispatch", "merge_group"] ->
         branch
 
       _ ->
@@ -348,6 +619,7 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
          repository when is_binary(repository) and repository != "" <- env["BUILDKITE_REPO"] do
       # Use only the server-fetched protected fields, never the plugin's environment.
       repository_hash = :sha256 |> :crypto.hash(repository) |> Base.encode16(case: :lower)
+      writer_branch = buildkite_writer_branch(env, repository)
 
       {:ok,
        %{
@@ -356,7 +628,8 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
          scope_id: pipeline <> ":" <> repository_hash,
          repository_id: nil,
          trusted: buildkite_writer?(env),
-         writer_branch: buildkite_writer_branch(env, repository)
+         writer_branch: writer_branch,
+         read_only_reason: if(is_nil(writer_branch), do: buildkite_read_only_reason(env))
        }}
     else
       _ -> {:error, :unavailable}
@@ -398,8 +671,101 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
 
   defp buildkite_same_repository_build?(_env, _repository), do: false
 
-  defp buildkite_stored_writer_branch(branch) when is_binary(branch) and branch != "", do: branch
-  defp buildkite_stored_writer_branch(_), do: nil
+  # Why a build has no writer branch, as one of a fixed set of codes, so the job
+  # log can say why it won't save. Never the environment's own value.
+  defp buildkite_read_only_reason(env) do
+    cond do
+      env["BUILDKITE_TAG"] not in [nil, ""] -> "tag"
+      env["BUILDKITE_SOURCE"] not in ["webhook", "schedule"] -> buildkite_source_reason(env["BUILDKITE_SOURCE"])
+      env["BUILDKITE_BRANCH"] in [nil, ""] -> "no_branch"
+      true -> "fork_pull_request"
+    end
+  end
+
+  defp buildkite_source_reason("trigger_job"), do: "trigger_job_build"
+  defp buildkite_source_reason("api"), do: "api_build"
+  defp buildkite_source_reason("ui"), do: "ui_build"
+  defp buildkite_source_reason(_source), do: "unknown_build_source"
+
+  @buildkite_read_only_reasons ~w(tag trigger_job_build api_build ui_build unknown_build_source no_branch fork_pull_request)
+
+  defp buildkite_stored_read_only_reason(reason) when reason in @buildkite_read_only_reasons, do: reason
+  defp buildkite_stored_read_only_reason(_), do: nil
+
+  defp stored_writer_branch(branch) when is_binary(branch) and branch != "", do: branch
+  defp stored_writer_branch(_), do: nil
+
+  defp capture_bitrise(build, connection) do
+    with {:ok, remote} <- BitriseClient.get_build(connection, build.app_slug, build.build_slug),
+         {:ok, identity} <- bitrise_identity(build, remote) do
+      Bitrise.store_cache_volume_identity(build, Map.new(identity, fn {key, value} -> {Atom.to_string(key), value} end))
+      {:ok, identity}
+    else
+      _ -> {:error, :unavailable}
+    end
+  end
+
+  @doc """
+  The cache-volume identity of a running Bitrise build, from the build as
+  Bitrise's API returns it (`Bitrise.Client.get_build/3`). Scoped by the
+  build's app. Only branch builds have a writer branch: tag and pull request
+  builds read. Bitrise reports no default branch, so no build is `trusted`;
+  a runner profile that saves only from the default branch saves Bitrise
+  builds only for the branches it lists.
+  """
+  def bitrise_identity(%Bitrise.Build{} = build, remote) when is_map(remote) do
+    with true <- remote[:build_slug] == build.build_slug and remote[:app_slug] == build.app_slug,
+         true <- remote[:stack_identifier] == build.stack_identifier,
+         0 <- remote[:status],
+         %DateTime{} <- remote[:started_on_worker_at] do
+      reason = bitrise_read_only_reason(remote)
+
+      {:ok,
+       %{
+         provider: "bitrise",
+         provider_instance: "bitrise.io",
+         scope_id: build.app_slug,
+         repository_id: nil,
+         trusted: false,
+         writer_branch: if(is_nil(reason), do: remote[:branch]),
+         read_only_reason: reason
+       }}
+    else
+      _ -> {:error, :unavailable}
+    end
+  end
+
+  def bitrise_identity(_, _), do: {:error, :unavailable}
+
+  # Anything but an absent tag and pull request reads, so an unexpected value
+  # never grants saving.
+  defp bitrise_read_only_reason(remote) do
+    cond do
+      remote[:tag] not in [nil, ""] -> "tag"
+      remote[:pull_request_id] not in [nil, 0] -> "pull_request"
+      not is_binary(remote[:branch]) or remote[:branch] == "" -> "no_branch"
+      true -> nil
+    end
+  end
+
+  defp stored_bitrise_identity(
+         %{"provider" => "bitrise", "provider_instance" => "bitrise.io", "scope_id" => scope} = identity
+       )
+       when is_binary(scope) and scope != "" do
+    {:ok,
+     %{
+       provider: "bitrise",
+       provider_instance: "bitrise.io",
+       scope_id: scope,
+       repository_id: nil,
+       trusted: false,
+       writer_branch: stored_writer_branch(identity["writer_branch"]),
+       read_only_reason:
+         if(identity["read_only_reason"] in ~w(tag pull_request no_branch), do: identity["read_only_reason"])
+     }}
+  end
+
+  defp stored_bitrise_identity(_identity), do: {:error, :unavailable}
 
   def gitlab_identity(assigned, payload, remote) when is_map(payload) and is_map(remote) do
     project_id = get_in(payload, ["job_info", "project_id"])
@@ -449,16 +815,63 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
   # A merge request pipeline saves under its source branch when the connection's
   # API token shows the merge request comes from the project itself. GitLab sets
   # the ref, so the merge request number can't be supplied by the pipeline. A
-  # missing token or a failed lookup leaves the job read-only.
+  # merge train pipeline also builds the merge requests ahead of its own, so they
+  # must come from the project too. A missing token or a failed lookup leaves the
+  # job read-only.
   defp gitlab_merge_request_writer_branch(assigned, identity, remote) do
     with %GitLab.Connection{account_id: account_id, url: url, api_token: api_token} <-
            assigned.connection_id && GitLab.get_connection(assigned.connection_id),
          true <- account_id == assigned.account_id and url == assigned.url and is_binary(api_token) and api_token != "",
          {:ok, iid} <- gitlab_merge_request_iid(remote),
-         {:ok, merge_request} <- GitLabClient.get_merge_request(url, api_token, identity.repository_id, iid) do
-      gitlab_merge_request_source_branch(merge_request, identity.repository_id, iid)
+         {:ok, merge_request} <- GitLabClient.get_merge_request(url, api_token, identity.repository_id, iid),
+         branch when is_binary(branch) <- gitlab_merge_request_source_branch(merge_request, identity.repository_id, iid),
+         true <-
+           not String.ends_with?(remote["ref"], "/train") or
+             same_project_train?({url, api_token, identity.repository_id}, merge_request["target_branch"], remote) do
+      branch
     else
       _ -> nil
+    end
+  end
+
+  # Each entry of a train is a commit on top of the entry before it, with a train
+  # pipeline of its own that names its merge request. The commits are read rather
+  # than GitLab's list of the train, which drops a removed merge request while
+  # pipelines that build it still run. A commit without a train pipeline, such as
+  # one of several a fast-forward train rebased, can't be told apart from a fork's.
+  defp same_project_train?({url, api_token, project_id} = project, target_branch, %{"commit" => %{"id" => sha}})
+       when is_binary(target_branch) do
+    case GitLabClient.list_commits_ahead(url, api_token, project_id, target_branch, sha, @max_queue_entries + 1) do
+      {:ok, commits} when is_list(commits) and length(commits) <= @max_queue_entries ->
+        Enum.all?(commits, fn %{"id" => id} -> id == sha or same_project_train_entry?(project, id) end)
+
+      _ ->
+        false
+    end
+  end
+
+  defp same_project_train?(_project, _target_branch, _remote), do: false
+
+  defp same_project_train_entry?({url, api_token, project_id}, sha) do
+    with {:ok, pipelines} when is_list(pipelines) <-
+           GitLabClient.list_merge_request_pipelines(url, api_token, project_id, sha),
+         [_ | _] = iids <-
+           for(
+             %{"ref" => ref} <- pipelines,
+             [_, iid] <- [Regex.run(~r/\Arefs\/merge-requests\/([1-9][0-9]{0,9})\/train\z/, ref)],
+             uniq: true,
+             do: iid
+           ) do
+      Enum.all?(iids, fn iid ->
+        iid = String.to_integer(iid)
+
+        case GitLabClient.get_merge_request(url, api_token, project_id, iid) do
+          {:ok, merge_request} -> is_binary(gitlab_merge_request_source_branch(merge_request, project_id, iid))
+          _ -> false
+        end
+      end)
+    else
+      _ -> false
     end
   end
 

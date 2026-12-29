@@ -1,7 +1,7 @@
 ---
 {
   "title": "El Kitabı",
-  "titleTemplate": ":title · Kod · Katkıda Bulunanlar · Tuist",
+  "titleTemplate": ":title · Kod · Katkıcılar · Tuist",
   "description": "Tuist El Kitabı'na katkıda bulunun."
 }
 ---
@@ -9,13 +9,13 @@
 
 Kaynak: [github.com/tuist/tuist/tree/main/handbook](https://github.com/tuist/tuist/tree/main/handbook)
 
-## Amacı {#what-it-is-for}
+## Ne işe yarar {#what-it-is-for}
 
-El kitabı, Tuist'in bir şirket olarak nasıl çalıştığını belgeler: değerler, politikalar ve mühendislik uygulamaları. Bir VitePress sitesidir.
+Bu el kitabı, Tuist'in bir şirket olarak nasıl çalıştığını; değerlerini, politikalarını ve mühendislik uygulamalarını belgeler. Bir VitePress sitesidir.
 
 ## Nasıl katkıda bulunulur {#how-to-contribute}
 
-### Yerel kurulum {#set-up-locally}
+### Yerel ortamda kurulum {#set-up-locally}
 
 ```bash
 cd handbook

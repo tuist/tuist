@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import TuistREAPI
 #if canImport(Darwin)
     import Darwin
@@ -95,10 +96,10 @@ struct CargoRemoteCache: REAPICacheStoring, Sendable {
     ) async throws {
         try CargoCacheIPC.validateDirectory(directory)
         let lock = try CargoCacheIPC.openLock(directory.appendingPathComponent("server.lock"))
-        defer { try? lock.close() }
-        guard flock(lock.fileDescriptor, LOCK_EX | LOCK_NB) == 0 else { throw BrokerError.busy }
+        guard lock.acquire(wait: false) else { throw BrokerError.busy }
+        defer { lock.unlock() }
         let marker = directory.appendingPathComponent("server.json")
-        var server = Server(process: getpid(), identity: UUID(), ready: false)
+        var server = Server(process: ProcessInfo.processInfo.processIdentifier, identity: UUID(), ready: false)
         try CargoCacheIPC.write(server, to: marker)
         defer {
             CargoCacheIPC.remove(marker)
@@ -118,7 +119,6 @@ struct CargoRemoteCache: REAPICacheStoring, Sendable {
         server.ready = true
         try CargoCacheIPC.write(server, to: marker)
         let admissions = try CargoCacheIPC.openLock(directory.appendingPathComponent("requests.lock"))
-        defer { try? admissions.close() }
 
         try await withThrowingTaskGroup(of: String?.self) { group in
             defer { group.cancelAll() }
@@ -145,8 +145,8 @@ struct CargoRemoteCache: REAPICacheStoring, Sendable {
                     }
                     let lane = (try? CargoCacheIPC.read(Request.self, from: request).operation.lane) ?? .publication
                     guard active.values.filter({ $0 == lane }).count < concurrency else { continue }
-                    guard flock(admissions.fileDescriptor, LOCK_EX | LOCK_NB) == 0 else { continue }
-                    defer { flock(admissions.fileDescriptor, LOCK_UN) }
+                    guard admissions.acquire(wait: false) else { continue }
+                    defer { admissions.unlock() }
                     guard let message = try? CargoCacheIPC.read(Request.self, from: request) else { continue }
                     do {
                         try CargoCacheIPC.write(message.operation, to: directory.appendingPathComponent(id + ".active"))
@@ -228,15 +228,14 @@ struct CargoRemoteCache: REAPICacheStoring, Sendable {
 
     private func publish(_ message: Request, to request: URL, server: Server) async throws {
         let lock = try CargoCacheIPC.openLock(directory.appendingPathComponent("requests.lock"))
-        defer { try? lock.close() }
         let marker = directory.appendingPathComponent("server.json")
         var waitMilliseconds = 5
         while true {
             try Task.checkCancellation()
             guard Self.alive(server.process), (try? CargoCacheIPC.read(Server.self, from: marker)) == server
             else { throw BrokerError.unavailable }
-            if flock(lock.fileDescriptor, LOCK_EX | LOCK_NB) == 0 {
-                defer { flock(lock.fileDescriptor, LOCK_UN) }
+            if lock.acquire(wait: false) {
+                defer { lock.unlock() }
                 var pending: [String: CargoCacheIPC.Lane] = [:]
                 for name in try CargoCacheIPC.filenames(directory) {
                     let path = directory.appendingPathComponent(name)
@@ -369,9 +368,20 @@ struct CargoRemoteCache: REAPICacheStoring, Sendable {
     }
 
     private static func alive(_ process: Int32) -> Bool {
-        process > 0 && (kill(process, 0) == 0 || errno == EPERM)
+        #if os(Windows)
+            process > 0 && CargoWindows.alive(process)
+        #else
+            process > 0 && (kill(process, 0) == 0 || errno == EPERM)
+        #endif
     }
 }
+
+#if !os(Windows)
+    extension FileHandle {
+        fileprivate func acquire(wait: Bool) -> Bool { flock(fileDescriptor, wait ? LOCK_EX : LOCK_EX | LOCK_NB) == 0 }
+        fileprivate func unlock() { flock(fileDescriptor, LOCK_UN) }
+    }
+#endif
 
 private enum CargoCacheIPC {
     static let maximumRequests = 64
@@ -409,7 +419,7 @@ private enum CargoCacheIPC {
 
     struct Request: Codable, Sendable {
         let operation: Operation
-        var process: Int32 = getpid()
+        var process: Int32 = ProcessInfo.processInfo.processIdentifier
         var digest: Data?
         var result: Data?
         var blobs: [Blob] = []
@@ -424,7 +434,7 @@ private enum CargoCacheIPC {
                 let digest = try CargoCacheIPC.digest(blob.digest)
                 guard digest.sizeBytes <= CargoCacheIPC.maximumBlobBytes,
                       digest.sizeBytes <= CargoCacheIPC.maximumTransferBytes - bytes,
-                      blob.path.hasPrefix("/"), blob.path.utf8.count <= 4096, !blob.path.utf8.contains(0),
+                      (blob.path as NSString).isAbsolutePath, blob.path.utf8.count <= 4096, !blob.path.utf8.contains(0),
                       files[digest] == nil else { throw BrokerError.invalidMessage }
                 bytes += digest.sizeBytes
                 files[digest] = URL(fileURLWithPath: blob.path)
@@ -488,10 +498,15 @@ private enum CargoCacheIPC {
     }
 
     static func validateDirectory(_ directory: URL) throws {
-        var info = stat()
-        guard directory.isFileURL, lstat(directory.path, &info) == 0,
-              info.st_mode & mode_t(S_IFMT) == mode_t(S_IFDIR), info.st_uid == geteuid(),
-              info.st_mode & 0o777 == 0o700 else { throw BrokerError.invalidDirectory }
+        #if os(Windows)
+            guard directory.isFileURL, CargoFileStatus(directory.path)?.directory == true,
+                  CargoWindows.isPrivate(directory) else { throw BrokerError.invalidDirectory }
+        #else
+            var info = stat()
+            guard directory.isFileURL, lstat(directory.path, &info) == 0,
+                  info.st_mode & mode_t(S_IFMT) == mode_t(S_IFDIR), info.st_uid == geteuid(),
+                  info.st_mode & 0o777 == 0o700 else { throw BrokerError.invalidDirectory }
+        #endif
     }
 
     static func digest(_ data: Data) throws -> REAPI.Digest {
@@ -508,42 +523,64 @@ private enum CargoCacheIPC {
     }
 
     static func filenames(_ directory: URL) throws -> [String] {
-        guard let handle = opendir(directory.path) else { throw BrokerError.unavailable }
-        defer { closedir(handle) }
-        var names: [String] = []
-        while let entry = readdir(handle) {
-            let name = withUnsafePointer(to: entry.pointee.d_name) {
-                $0.withMemoryRebound(to: CChar.self, capacity: MemoryLayout.size(ofValue: entry.pointee.d_name)) {
-                    String(cString: $0)
+        #if os(Windows)
+            let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+            guard names.count <= maximumRequests * 4 + 8 else { throw BrokerError.busy }
+        #else
+            guard let handle = opendir(directory.path) else { throw BrokerError.unavailable }
+            defer { closedir(handle) }
+            var names: [String] = []
+            while let entry = readdir(handle) {
+                let name = withUnsafePointer(to: entry.pointee.d_name) {
+                    $0.withMemoryRebound(to: CChar.self, capacity: MemoryLayout.size(ofValue: entry.pointee.d_name)) {
+                        String(cString: $0)
+                    }
                 }
+                if name == "." || name == ".." { continue }
+                guard names.count < maximumRequests * 4 + 8 else { throw BrokerError.busy }
+                names.append(name)
             }
-            if name == "." || name == ".." { continue }
-            guard names.count < maximumRequests * 4 + 8 else { throw BrokerError.busy }
-            names.append(name)
-        }
+        #endif
         guard names.filter({ requestID($0) != nil }).count <= maximumRequests else { throw BrokerError.busy }
         return names
     }
 
-    static func openLock(_ path: URL) throws -> FileHandle {
-        let descriptor = open(path.path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, mode_t(0o600))
-        guard descriptor >= 0 else { throw BrokerError.unavailable }
-        var info = stat()
-        guard fstat(descriptor, &info) == 0, info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) else {
-            close(descriptor)
-            throw BrokerError.invalidMessage
+    #if os(Windows)
+        static func openLock(_ path: URL) throws -> CargoWindows.Lock {
+            guard let lock = CargoWindows.Lock(path.path) else { throw BrokerError.unavailable }
+            return lock
         }
-        return FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
-    }
+    #else
+        static func openLock(_ path: URL) throws -> FileHandle {
+            let descriptor = open(path.path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, mode_t(0o600))
+            guard descriptor >= 0 else { throw BrokerError.unavailable }
+            var info = stat()
+            guard fstat(descriptor, &info) == 0, info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) else {
+                close(descriptor)
+                throw BrokerError.invalidMessage
+            }
+            return FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        }
+    #endif
 
     static func read<T: Decodable>(_ type: T.Type, from path: URL) throws -> T {
-        let descriptor = open(path.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
-        guard descriptor >= 0 else { throw BrokerError.unavailable }
-        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
-        defer { try? handle.close() }
-        var info = stat()
-        guard fstat(descriptor, &info) == 0, info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG),
-              info.st_size >= 0, info.st_size <= maximumMessageBytes else { throw BrokerError.invalidMessage }
+        #if os(Windows)
+            guard let info = CargoInputHasher.regularFile(path.path), info.st_size >= 0,
+                  info.st_size <= maximumMessageBytes
+            else {
+                throw BrokerError.invalidMessage
+            }
+            let handle = try FileHandle(forReadingFrom: path)
+            defer { try? handle.close() }
+        #else
+            let descriptor = open(path.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+            guard descriptor >= 0 else { throw BrokerError.unavailable }
+            let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+            defer { try? handle.close() }
+            var info = stat()
+            guard fstat(descriptor, &info) == 0, info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG),
+                  info.st_size >= 0, info.st_size <= maximumMessageBytes else { throw BrokerError.invalidMessage }
+        #endif
         let data = try handle.read(upToCount: Int(info.st_size) + 1) ?? Data()
         guard data.count == Int(info.st_size) else { throw BrokerError.invalidMessage }
         return try JSONDecoder().decode(type, from: data)
@@ -554,19 +591,132 @@ private enum CargoCacheIPC {
         encoder.outputFormatting = [.withoutEscapingSlashes]
         let data = try encoder.encode(value)
         guard data.count <= maximumMessageBytes else { throw BrokerError.invalidMessage }
-        let temporary = path.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + ".tmp")
-        defer { remove(temporary) }
-        let descriptor = open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, mode_t(0o600))
-        guard descriptor >= 0 else { throw BrokerError.unavailable }
-        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
-        defer { try? handle.close() }
-        try handle.write(contentsOf: data)
-        guard rename(temporary.path, path.path) == 0 else { throw BrokerError.unavailable }
+        #if os(Windows)
+            try data.write(to: path, options: .atomic)
+        #else
+            let temporary = path.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + ".tmp")
+            defer { remove(temporary) }
+            let descriptor = open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, mode_t(0o600))
+            guard descriptor >= 0 else { throw BrokerError.unavailable }
+            let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+            defer { try? handle.close() }
+            try handle.write(contentsOf: data)
+            guard rename(temporary.path, path.path) == 0 else { throw BrokerError.unavailable }
+        #endif
     }
 
     static func remove(_ paths: URL...) {
         for path in paths {
             try? FileManager.default.removeItem(at: path)
         }
+    }
+}
+
+extension Task where Failure == Never {
+    /// The task's value, or `CancellationError` as soon as the waiting task is cancelled. Awaiting `value` ignores the
+    /// waiter's cancellation, so a build that ends while the token is still on its way would wait for it. The task
+    /// itself keeps running.
+    func valueUnlessCancelled() async throws -> Success {
+        try await value(timingOutAt: nil)
+    }
+
+    /// The task's value, or `nil` when it has not arrived by `deadline` or the waiting task is cancelled. The task
+    /// itself keeps running.
+    func value(before deadline: ContinuousClock.Instant) async -> Success? {
+        try? await value(timingOutAt: deadline)
+    }
+
+    private func value(timingOutAt deadline: ContinuousClock.Instant?) async throws -> Success {
+        let waiter = Waiter<Success>()
+        let timer = deadline.map { deadline in
+            Task<Void, Never> {
+                guard (try? await Task<Never, Never>.sleep(until: deadline, clock: .continuous)) != nil else { return }
+                waiter.end(.failure(_Concurrency.CancellationError()))
+            }
+        }
+        defer { timer?.cancel() }
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                guard waiter.wait(continuation) else { return continuation.resume(throwing: _Concurrency.CancellationError()) }
+                Task<Void, Never> { waiter.end(.success(await self.value)) }
+            }
+        } onCancel: { waiter.end(.failure(_Concurrency.CancellationError())) }
+    }
+}
+
+/// Resumes a continuation once, with whichever of a task's value, the waiter's cancellation and a deadline comes first.
+private final class Waiter<Value: Sendable>: Sendable {
+    private let state = Mutex<(continuation: CheckedContinuation<Value, any Error>?, ended: Bool)>((nil, false))
+
+    /// Whether the continuation now waits; `false` once the wait already ended.
+    func wait(_ continuation: CheckedContinuation<Value, any Error>) -> Bool {
+        state.withLock { state in
+            if !state.ended { state.continuation = continuation }
+            return !state.ended
+        }
+    }
+
+    func end(_ result: Result<Value, any Error>) {
+        let continuation = state.withLock { state -> CheckedContinuation<Value, any Error>? in
+            guard !state.ended else { return nil }
+            state.ended = true
+            defer { state.continuation = nil }
+            return state.continuation
+        }
+        continuation?.resume(with: result)
+    }
+}
+
+/// The session's remote, connected on first use. The outer command hands it to the unit cache instead of waiting for
+/// the connection, so Cargo starts at once: a build whose units and entries are all local never waits for the network.
+/// A connection that could not be made fails every call, as an unreachable remote would.
+struct CargoLazyRemote: REAPICacheStoring, Sendable {
+    struct Unavailable: Error {}
+
+    let connection: Task<(any REAPICacheStoring)?, Never>
+
+    private func remote() async throws -> any REAPICacheStoring {
+        guard let remote = try await connection.valueUnlessCancelled() else { throw Unavailable() }
+        return remote
+    }
+
+    func actionResult(for digest: REAPI.Digest) async throws -> REAPI.ActionResult? {
+        try await remote().actionResult(for: digest)
+    }
+
+    func containsActionResult(for digest: REAPI.Digest) async throws -> Bool {
+        try await remote().containsActionResult(for: digest)
+    }
+
+    func storeActionResult(_ result: REAPI.ActionResult, for digest: REAPI.Digest) async throws {
+        try await remote().storeActionResult(result, for: digest)
+    }
+
+    func uploadAvailableBlobs(_ blobs: [REAPI.Digest: URL]) async throws -> REAPIBlobUpload {
+        try await remote().uploadAvailableBlobs(blobs)
+    }
+
+    func downloadBlobs(_ blobs: [REAPI.Digest: URL]) async throws -> REAPIBlobDownload {
+        try await remote().downloadBlobs(blobs)
+    }
+
+    func downloadAvailableBlobs(_ blobs: [REAPI.Digest: URL]) async throws -> Set<REAPI.Digest> {
+        try await remote().downloadAvailableBlobs(blobs)
+    }
+
+    func downloadAvailableBlobs(
+        _ blobs: [REAPI.Digest: URL],
+        orderedDigests: [REAPI.Digest],
+        onDownloaded: @escaping @Sendable (REAPI.Digest) async throws -> Void
+    ) async throws -> Set<REAPI.Digest> {
+        try await remote().downloadAvailableBlobs(blobs, orderedDigests: orderedDigests, onDownloaded: onDownloaded)
+    }
+
+    func uploadBlobs(_ blobs: [REAPI.Digest: URL]) async throws {
+        try await remote().uploadBlobs(blobs)
+    }
+
+    func downloadBlob(_ digest: REAPI.Digest, to path: URL) async throws {
+        try await remote().downloadBlob(digest, to: path)
     }
 }

@@ -780,7 +780,7 @@ defmodule Tuist.Runners.Workers.OrphanedRunnersWorker do
     # The row is terminal now, so the handle-guarded release only drops this
     # claim and its re-queue does nothing. If the completion failed, the row is
     # still `running` and this re-queues it as before.
-    Claims.release(workflow_job_id, claimed_at)
+    Claims.release(workflow_job_id, claimed_at, "orphan_unassigned")
 
     :telemetry.execute(
       Telemetry.event_name_recovery(),
@@ -815,9 +815,9 @@ defmodule Tuist.Runners.Workers.OrphanedRunnersWorker do
     # our `claimed_at` only in the former case, so the handle-guarded
     # requeue finishes that release and is a no-op for the latter.
     released =
-      case Claims.release(workflow_job_id, claimed_at) do
+      case Claims.release(workflow_job_id, claimed_at, "orphan_github_queued") do
         :ok -> :ok
-        {:error, :stale_claim} -> WorkflowJobs.requeue_by_handle(workflow_job_id, claimed_at)
+        {:error, :stale_claim} -> WorkflowJobs.requeue_by_handle(workflow_job_id, claimed_at, "orphan_github_queued")
       end
 
     case released do

@@ -15,7 +15,7 @@
 use kura_core::{
     VERSION, analytics_outbox, artifact, backpressure, bandwidth, certificate_trust, config,
     constants, control_plane_http, failpoints, file_cache, io, memory, metrics, multipart,
-    node_location, peer_topology, request_observability, segment, store, utils,
+    node_location, peer_dial, peer_topology, request_observability, segment, store, utils,
 };
 
 pub mod analytics;

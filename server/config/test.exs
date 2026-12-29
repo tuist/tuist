@@ -119,6 +119,7 @@ config :tuist, Tuist.Sandboxes.Commands, host_poll_ms: 10
 config :tuist, Tuist.Sandboxes.Concurrency, busy_wait_ms: 200, limit_poll_ms: 10
 config :tuist, Tuist.Sandboxes.Nodes, presence_wait_ms: 0
 config :tuist, Tuist.Sandboxes.Query, capacity_wait_ms: 100
+config :tuist, Tuist.Sandboxes.Simulators, restore_room_wait_ms: 300, restore_room_poll_ms: 10
 config :tuist, Tuist.Tasks, sync: true
 
 # Production splits an array parameter every 100,000 bytes; 2,000 bytes make
@@ -130,7 +131,9 @@ config :tuist, Tuist.TestImpactAnalysis.Storage, param_bytes: 2_000
 # part: a lower cap lets a test reach the prune in a few runs, and a few rows
 # per part make every test that records evidence write its run in several
 # parts of its suites, as a large run does.
-config :tuist, Tuist.TestImpactAnalysis.TestEvidence, versions_per_test: 8, rows_per_part: 20
+config :tuist, Tuist.TestImpactAnalysis.TestEvidence, versions_per_test: 8, rows_per_part: 20, confirm_interval_ms: 0
+config :tuist, Tuist.Tests.Coverage.Deltas, confirm_interval_ms: 0
+config :tuist, Tuist.Webhooks.Workers.DeliveryWorker, delivery_deadline_ms: 1_000
 
 # Keep ClickHouse buffer writes in the calling test process so they share the sandboxed transaction.
 config :tuist, TuistCommon.Ingestion.Bufferable, write_through_repo: true

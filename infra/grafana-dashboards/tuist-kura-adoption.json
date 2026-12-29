@@ -859,7 +859,7 @@
                         "editorMode": "code",
                         "format": "table",
                         "rawQuery": true,
-                        "rawSql": "SELECT p.id AS project_id, a.name AS account_handle,\n  CASE WHEN a.organization_id IS NOT NULL THEN 'Organization' ELSE 'Individual' END AS account_type\nFROM public.projects p JOIN public.accounts a ON p.account_id = a.id"
+                        "rawSql": "SELECT p.id AS project_id, a.name AS account_handle,\n  CASE WHEN a.user_id IS NULL THEN 'Organization' ELSE 'Individual' END AS account_type\nFROM public.projects p JOIN public.accounts a ON p.account_id = a.id"
                       },
                       "version": "v0"
                     },

@@ -1,64 +1,239 @@
 {
   "navigation": {
     "groups": {
-      "builds": { "text": "ビルド" },
-      "tests": { "text": "テスト" },
-      "compute": { "text": "コンピューティング" },
-      "bundles": { "text": "バンドル" },
-      "other-features": { "text": "その他の機能" }
+      "builds": {
+        "text": "ビルド"
+      },
+      "tests": {
+        "text": "テスト"
+      },
+      "compute": {
+        "text": "コンピュート"
+      },
+      "bundles": {
+        "text": "バンドル"
+      },
+      "other-features": {
+        "text": "その他の機能"
+      }
     },
     "items": {
-      "agentic-coding": { "text": "エージェント型コーディング" },
-      "amp": { "text": "Amp" },
-      "api": { "text": "API" },
-      "bazel": { "text": "Bazel" },
-      "bazel-cache": { "text": "Bazelキャッシュ" },
-      "bitrise": { "text": "Bitrise" },
-      "build-and-publish": { "text": "ビルドと公開" },
-      "buildkite": { "text": "Buildkite" },
-      "cache-volumes": { "text": "キャッシュボリューム" },
-      "calendar": { "text": "カレンダー" },
-      "channels": { "text": "チャンネル" },
-      "claude": { "text": "Claude" },
-      "compatibility": { "text": "互換性" },
-      "coverage": { "text": "カバレッジ" },
-      "data-retention": { "text": "データ保持" },
-      "docker": { "text": "Docker" },
-      "elixir": { "text": "Elixir" },
-      "elixir-cache": { "text": "Elixirキャッシュ" },
-      "entire": { "text": "Entire" },
-      "github-actions": { "text": "GitHub Actions" },
-      "gitlab-ci": { "text": "GitLab CI" },
-      "gradle": { "text": "Gradle" },
-      "grafana": { "text": "Grafana" },
-      "images": { "text": "イメージ" },
-      "implicit-dependencies": { "text": "暗黙的な依存関係" },
-      "iphone-app": { "text": "iPhoneアプリ" },
-      "macos-app": { "text": "macOSアプリ" },
-      "new-project": { "text": "新規プロジェクト" },
-      "once": { "text": "Struo" },
-      "once-cache": { "text": "Struoキャッシュ" },
-      "once-project": { "text": "Struoプロジェクト" },
-      "once-remote-execution": { "text": "Struoリモート実行" },
-      "origin": { "text": "Origin" },
-      "profiles": { "text": "プロファイル" },
-      "project-description": { "text": "プロジェクトの説明" },
-      "release": { "text": "リリース" },
-      "release-calendar": { "text": "リリースカレンダー" },
-      "release-channels": { "text": "リリースチャンネル" },
-      "run-previews": { "text": "プレビューの実行" },
-      "rust": { "text": "Rust" },
-      "rust-cache": { "text": "Rustキャッシュ" },
-      "rust-project": { "text": "Rustプロジェクト" },
-      "sandboxes": { "text": "サンドボックス" },
-      "scim-provisioning": { "text": "SCIMプロビジョニング" },
-      "server-api": { "text": "サーバーAPI" },
-      "single-sign-on": { "text": "シングルサインオン" },
-      "supported-types": { "text": "対応するタイプ" },
-      "webhooks": { "text": "Webhook" },
-      "xcodegen-project": { "text": "XcodeGenプロジェクト" },
-      "xcodeproj-integration": { "text": "Xcodeproj統合" },
-      "ufeatures-architecture": { "text": "uFeaturesアーキテクチャ" }
+      "agent-frameworks": {
+        "text": "エージェントフレームワーク"
+      },
+      "agent-platforms": {
+        "text": "エージェントプラットフォーム"
+      },
+      "agentic-coding": {
+        "text": "エージェントコーディング"
+      },
+      "amp": {
+        "text": "Amp"
+      },
+      "android-emulators": {
+        "text": "Android エミュレータ"
+      },
+      "api": {
+        "text": "API"
+      },
+      "automations": {
+        "text": "自動化"
+      },
+      "bazel": {
+        "text": "Bazel"
+      },
+      "bazel-cache": {
+        "text": "Bazelキャッシュ"
+      },
+      "bitrise": {
+        "text": "Bitrise"
+      },
+      "build-and-publish": {
+        "text": "ビルドと公開"
+      },
+      "buildkite": {
+        "text": "Buildkite"
+      },
+      "cache-volumes": {
+        "text": "キャッシュボリューム"
+      },
+      "calendar": {
+        "text": "カレンダー"
+      },
+      "channels": {
+        "text": "チャンネル"
+      },
+      "claude": {
+        "text": "Claude"
+      },
+      "cloud-simulators": {
+        "text": "クラウドシミュレータ"
+      },
+      "compatibility": {
+        "text": "互換性"
+      },
+      "coverage": {
+        "text": "カバレッジ"
+      },
+      "custom-images": {
+        "text": "カスタムイメージ"
+      },
+      "data-retention": {
+        "text": "データ保持"
+      },
+      "devin": {
+        "text": "Devin"
+      },
+      "docker": {
+        "text": "Docker"
+      },
+      "e2e": {
+        "text": "e2e"
+      },
+      "elixir": {
+        "text": "Elixir"
+      },
+      "elixir-cache": {
+        "text": "Elixirキャッシュ"
+      },
+      "entire": {
+        "text": "全体"
+      },
+      "gemini": {
+        "text": "Gemini"
+      },
+      "github-actions": {
+        "text": "GitHub Actions"
+      },
+      "gitlab-ci": {
+        "text": "GitLab CI"
+      },
+      "gradle": {
+        "text": "Gradle"
+      },
+      "grafana": {
+        "text": "Grafana"
+      },
+      "images": {
+        "text": "イメージ"
+      },
+      "implicit-dependencies": {
+        "text": "暗黙の依存関係"
+      },
+      "iphone-app": {
+        "text": "iPhoneアプリ"
+      },
+      "macos-app": {
+        "text": "macOSアプリ"
+      },
+      "mastra": {
+        "text": "Mastra"
+      },
+      "new-project": {
+        "text": "新規プロジェクト"
+      },
+      "once": {
+        "text": "Struo"
+      },
+      "once-cache": {
+        "text": "Struoキャッシュ"
+      },
+      "once-project": {
+        "text": "Struoプロジェクト"
+      },
+      "once-remote-execution": {
+        "text": "Struoリモート実行"
+      },
+      "opencode": {
+        "text": "OpenCode"
+      },
+      "orca": {
+        "text": "Orca"
+      },
+      "origin": {
+        "text": "オリジン"
+      },
+      "pi": {
+        "text": "Pi"
+      },
+      "pi-roam": {
+        "text": "Pi Roam"
+      },
+      "profiles": {
+        "text": "プロファイル"
+      },
+      "project-description": {
+        "text": "プロジェクトの説明"
+      },
+      "release": {
+        "text": "リリース"
+      },
+      "release-calendar": {
+        "text": "リリースカレンダー"
+      },
+      "release-channels": {
+        "text": "リリースチャネル"
+      },
+      "rex": {
+        "text": "Rex"
+      },
+      "run-previews": {
+        "text": "プレビューを実行"
+      },
+      "rust": {
+        "text": "Rust"
+      },
+      "rust-cache": {
+        "text": "Rustキャッシュ"
+      },
+      "rust-project": {
+        "text": "Rustプロジェクト"
+      },
+      "sandboxes": {
+        "text": "サンドボックス"
+      },
+      "scim-provisioning": {
+        "text": "SCIMプロビジョニング"
+      },
+      "server-api": {
+        "text": "サーバーAPI"
+      },
+      "single-sign-on": {
+        "text": "シングルサインオン"
+      },
+      "smolagents": {
+        "text": "smolagents"
+      },
+      "supported-types": {
+        "text": "サポートされる型"
+      },
+      "t3-code": {
+        "text": "T3コード"
+      },
+      "testing": {
+        "text": "テスト"
+      },
+      "vercel-ai-sdk": {
+        "text": "Vercel AI SDK"
+      },
+      "openai-agents-sdk": {
+        "text": "OpenAI Agents SDK"
+      },
+      "langchain-deep-agents": {
+        "text": "LangChain Deep Agents"
+      },
+      "webhooks": {
+        "text": "Webhook"
+      },
+      "xcodegen-project": {
+        "text": "XcodeGenプロジェクト"
+      },
+      "xcodeproj-integration": {
+        "text": "Xcodeprojの統合"
+      },
+      "ufeatures-architecture": {
+        "text": "uFeaturesアーキテクチャ"
+      }
     }
   },
   "aside": {
@@ -67,7 +242,7 @@
         "text": "言語 🌍"
       },
       "description": {
-        "text": "Tuistの多言語対応や、このページの言語ガイドの改善にご協力いただけます。"
+        "text": "Tuistの多言語対応を支援したり、このページの言語ガイドを改善したりするために、ぜひご協力ください。"
       },
       "cta": {
         "text": "貢献する"
@@ -90,7 +265,7 @@
         },
         "start-screen": {
           "recent-searches-title": "検索履歴",
-          "no-recent-searches-text": "検索履歴なし",
+          "no-recent-searches-text": "検索履歴はありません",
           "save-recent-search-button-title": "検索履歴に保存",
           "remove-recent-search-button-title": "検索履歴から削除",
           "favorite-searches-title": "お気に入り",
@@ -104,11 +279,11 @@
           "select-text": "選択",
           "navigate-text": "移動",
           "close-text": "閉じる",
-          "search-by-text": "検索プロバイダー"
+          "search-by-text": "プロバイダーを検索"
         },
         "no-results-screen": {
           "no-results-text": "関連する結果が見つかりませんでした",
-          "suggested-query-text": "次のクエリを試してみてください",
+          "suggested-query-text": "クエリを試してみてください",
           "report-missing-results-text": "このクエリに結果があるべきだと思いますか？",
           "report-missing-results-link-text": "クリックしてフィードバックを送信"
         }
@@ -135,7 +310,7 @@
           "text": "リファレンス"
         },
         "contributors": {
-          "text": "貢献者"
+          "text": "コントリビューター"
         },
         "changelog": {
           "text": "変更履歴"
@@ -156,7 +331,7 @@
               "text": "ディレクトリ"
             },
             "shell-completions": {
-              "text": "シェルの補完"
+              "text": "シェル補完"
             }
           }
         },
@@ -194,7 +369,7 @@
           "text": "ライブラリ"
         },
         "migrations": {
-          "text": "移行",
+          "text": "マイグレーション",
           "items": {
             "from-v3-to-v4": {
               "text": "v3からv4へ"
@@ -212,7 +387,7 @@
       }
     },
     "contributors": {
-      "text": "貢献者",
+      "text": "コントリビューター",
       "items": {
         "code": {
           "text": "コード",
@@ -262,10 +437,10 @@
     "server": {
       "items": {
         "introduction": {
-          "text": "概要",
+          "text": "はじめに",
           "items": {
             "why-server": {
-              "text": "なぜサーバーが必要か"
+              "text": "サーバーが必要な理由"
             },
             "accounts-and-projects": {
               "text": "アカウントとプロジェクト"
@@ -274,7 +449,7 @@
               "text": "認証"
             },
             "integrations": {
-              "text": "統合"
+              "text": "連携"
             }
           }
         },
@@ -304,7 +479,7 @@
           "text": "Xcode",
           "items": {
             "create-a-generated-project": {
-              "text": "生成されたプロジェクトを作成する"
+              "text": "生成プロジェクトを作成"
             }
           }
         }
@@ -337,7 +512,7 @@
           }
         },
         "install-tuist": {
-          "text": "Tuistをインストール"
+          "text": "Tuistのインストール"
         },
         "tuist": {
           "text": "Tuist",
@@ -351,7 +526,7 @@
           "text": "クイックスタート",
           "items": {
             "install-tuist": {
-              "text": "Tuistをインストール"
+              "text": "Tuistのインストール"
             },
             "get-started": {
               "text": "はじめに"
@@ -365,7 +540,7 @@
           "text": "例",
           "items": {
             "generated-projects": {
-              "text": "生成されたプロジェクト"
+              "text": "生成プロジェクト"
             }
           }
         },
@@ -373,7 +548,7 @@
           "text": "開発",
           "items": {
             "generated-projects": {
-              "text": "生成されたプロジェクト",
+              "text": "生成プロジェクト",
               "items": {
                 "adoption": {
                   "text": "導入",
@@ -416,13 +591,13 @@
                   "text": "依存関係"
                 },
                 "code-sharing": {
-                  "text": "コード共有"
+                  "text": "コードの共有"
                 },
                 "synthesized-files": {
-                  "text": "自動生成ファイル"
+                  "text": "合成ファイル"
                 },
                 "dynamic-configuration": {
-                  "text": "動的設定"
+                  "text": "動的な設定"
                 },
                 "templates": {
                   "text": "テンプレート"
@@ -431,7 +606,7 @@
                   "text": "プラグイン"
                 },
                 "hashing": {
-                  "text": "ハッシュ化"
+                  "text": "ハッシュ"
                 },
                 "inspect": {
                   "text": "検査",
@@ -484,7 +659,7 @@
                   "text": "Xcodeプロジェクト"
                 },
                 "generated-project": {
-                  "text": "生成されたプロジェクト"
+                  "text": "生成プロジェクト"
                 },
                 "xcodeproj-integration": {
                   "text": "XcodeProjベースの統合"
@@ -498,7 +673,7 @@
               }
             },
             "selective-testing": {
-              "text": "選択的テスト",
+              "text": "選択",
               "items": {
                 "generated-xcode-project": {
                   "text": "生成されたXcodeプロジェクト"
@@ -520,6 +695,9 @@
                   "text": "生成されたXcodeプロジェクト"
                 }
               }
+            },
+            "remote-builds": {
+              "text": "リモート"
             },
             "insights": {
               "text": "インサイト",
@@ -564,7 +742,7 @@
           }
         },
         "agentic-coding": {
-          "text": "エージェント型コーディング",
+          "text": "エージェントコーディング",
           "items": {
             "mcp": {
               "text": "MCP"
@@ -575,7 +753,7 @@
           }
         },
         "integrations": {
-          "text": "統合",
+          "text": "連携",
           "items": {
             "continuous-integration": {
               "text": "継続的インテグレーション"

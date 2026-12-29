@@ -25,7 +25,7 @@ defmodule Tuist.Atlas.Email do
   # Atlas addresses templates and audiences by name rather than by the opaque
   # ids Loops generated. It still accepts the old Loops ids as aliases.
   @newsletter_confirmation_template "newsletter-confirmation"
-  @newsletter_audience "tuist-digest"
+  @newsletter_audience "email-digest"
 
   @doc """
   Sends a transactional email.

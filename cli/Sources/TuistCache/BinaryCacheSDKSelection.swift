@@ -18,8 +18,8 @@ public enum BinaryCacheSDKSelection: Equatable {
             return fingerprints
                 .filter { $0.key == BinaryCacheVariant.iosDevice.rawValue || $0.key == BinaryCacheVariant.macos.rawValue }
         case let .variant(variant):
-            if fingerprints.keys.allSatisfy({ $0 == BinaryCacheVariant.macos.rawValue }) { return fingerprints }
-            return fingerprints.filter { $0.key == variant.rawValue }
+            // Macros run on the Mac, so a batch building them reads its dependencies' macOS slices too.
+            return fingerprints.filter { $0.key == variant.rawValue || $0.key == BinaryCacheVariant.macos.rawValue }
         }
     }
 

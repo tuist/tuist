@@ -43,6 +43,20 @@ defmodule Atlas.Finance.Query do
     |> MapSet.new()
   end
 
+  @doc """
+  The synced Qonto account with this `iban` (normalized), with its source, or
+  nil. Qonto accounts are Tuist's own, so this tells whether money sent to the
+  IBAN stays with Tuist.
+  """
+  def qonto_account_by_iban(iban) when is_binary(iban) do
+    Account
+    |> where([account], account.provider == "qonto")
+    |> where([account], fragment("upper(replace(?, ' ', ''))", account.iban) == ^iban)
+    |> preload(:source)
+    |> limit(1)
+    |> Repo.one()
+  end
+
   def list_accounts(opts \\ []) do
     limit = Keyword.get(opts, :limit)
     provider = Keyword.get(opts, :provider)

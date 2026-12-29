@@ -7,6 +7,7 @@ defmodule Tuist.Shards.StorageTest do
   alias Tuist.FeatureFlags
   alias Tuist.Projects.Project
   alias Tuist.Runners.CacheGrant
+  alias Tuist.Shards.PrivateTLS
   alias Tuist.Shards.ShardPlan
   alias Tuist.Shards.Storage, as: ShardStorage
   alias Tuist.Storage
@@ -64,6 +65,29 @@ defmodule Tuist.Shards.StorageTest do
       stub(Environment, :shard_storage_targets, fn -> %{"rustfs-v1" => config} end)
       assert ShardStorage.select(ctx.project, ctx.account, ctx.grant) == ""
     end
+  end
+
+  test "in-cluster callers use the TLS endpoint only while it answers", ctx do
+    config =
+      Map.merge(ctx.config, %{
+        "access" => "public",
+        "endpoint" => "https://s3.example.com",
+        "region" => "us-east-1",
+        "private_endpoint" => "http://rustfs-s3.rustfs.svc.cluster.local:9000",
+        "private_tls_endpoint" => "https://s3-gra-cluster.example.com:19443"
+      })
+
+    key = "42/1/shards/plan/shared.aar"
+
+    stub(PrivateTLS, :healthy?, fn "rustfs-v1" -> true end)
+    assert {:ok, %S3Target{id: "rustfs-v1"} = target} = ShardStorage.in_cluster_target("rustfs-v1", config)
+    url = URI.parse(Storage.generate_download_url(key, target))
+    assert {url.scheme, url.host, url.port} == {"https", "s3-gra-cluster.example.com", 19_443}
+
+    stub(PrivateTLS, :healthy?, fn "rustfs-v1" -> false end)
+    assert {:ok, target} = ShardStorage.in_cluster_target("rustfs-v1", config)
+    url = URI.parse(Storage.generate_download_url(key, target))
+    assert {url.scheme, url.host, url.port} == {"http", "rustfs-s3.rustfs.svc.cluster.local", 9000}
   end
 
   test "a Mac places plans in its own site's store and reaches it through each site's entrance", ctx do

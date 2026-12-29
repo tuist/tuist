@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<!-- Kura REAPI gRPC latency benchmark (kura/test/bench/reapi/run.sh). -->
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="card-sizes" content="x,linkedin" />
+    <link rel="stylesheet" href="../templates/base.css" />
+    <style>
+      body {
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 24px;
+        padding: 52px 72px;
+      }
+
+      header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+      }
+
+      [data-theme="light"] .brand.dark,
+      [data-theme="dark"] .brand.light {
+        display: none;
+      }
+
+      h1 {
+        font-weight: var(--noora-font-weight-medium);
+        font-size: 60px;
+        line-height: 1.05;
+        letter-spacing: -0.035em;
+
+        & span {
+          display: block;
+          color: var(--noora-surface-label-tertiary);
+          font-weight: var(--noora-font-weight-regular);
+        }
+      }
+
+      .intro {
+        display: flex;
+        flex-direction: column;
+        gap: 18px;
+      }
+
+      .legend {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 24px;
+      }
+
+      .legend-items {
+        display: flex;
+        gap: 28px;
+        color: var(--noora-surface-label-secondary);
+        font-size: 21px;
+
+        & span::before {
+          display: inline-block;
+          margin-inline-end: 10px;
+          border-radius: 3px;
+          background: var(--color);
+          width: 14px;
+          height: 14px;
+          content: "";
+        }
+      }
+
+      .source {
+        color: var(--noora-surface-label-tertiary);
+        font: 20px/1 var(--noora-font-code);
+      }
+
+      .panel {
+        display: grid;
+        grid-template-columns: 270px 1fr;
+        align-content: center;
+        gap: 18px 24px;
+      }
+
+      .label {
+        align-self: center;
+        font: 22px/1.2 var(--noora-font-code);
+        color: var(--noora-surface-label-primary);
+      }
+
+      .bars {
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+      }
+
+      .bar {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        color: var(--noora-surface-label-primary);
+        font: 20px/1 var(--noora-font-code);
+
+        &::before {
+          border-radius: 5px;
+          background: var(--color);
+          width: calc(var(--value) * 78%);
+          height: 20px;
+          content: "";
+        }
+      }
+
+      .loaded {
+        --color: var(--noora-surface-label-tertiary);
+      }
+
+      .single {
+        --color: var(--noora-chart-primary);
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <img class="brand light" src="../../server/priv/static/marketing/images/brand/tuist-wordmark.svg" alt="Tuist" />
+      <img class="brand dark" src="../../server/priv/static/marketing/images/brand/tuist-wordmark-dark.svg" alt="Tuist" />
+      <div class="scaled">
+        <span class="noora-badge" data-style="light-fill" data-color="success" data-size="large"><span>Sub-100 µs p50</span></span>
+      </div>
+    </header>
+    <div class="intro">
+      <h1>Kura REAPI latency <span>Bazel remote cache p50 TTFB</span></h1>
+      <div class="legend">
+        <div class="legend-items">
+          <span class="single">Single stream (c=1)</span>
+          <span class="loaded">16× concurrent (17k RPS)</span>
+        </div>
+        <div class="source">auth on · 2,000 blobs · loopback</div>
+      </div>
+    </div>
+    <section class="panel">
+      <div class="label">ByteStream.Read</div>
+      <div class="bars">
+        <div class="bar single" style="--value: 0.145">0.08 ms</div>
+        <div class="bar loaded" style="--value: 1.00">0.55 ms</div>
+      </div>
+      <div class="label">FindMissingBlobs</div>
+      <div class="bars">
+        <div class="bar single" style="--value: 0.123">0.07 ms</div>
+        <div class="bar loaded" style="--value: 0.799">0.44 ms</div>
+      </div>
+      <div class="label">GetActionResult</div>
+      <div class="bars">
+        <div class="bar single" style="--value: 0.092">0.05 ms</div>
+        <div class="bar loaded" style="--value: 0.645">0.35 ms</div>
+      </div>
+      <div class="label">GetCapabilities</div>
+      <div class="bars">
+        <div class="bar single" style="--value: 0.059">0.03 ms</div>
+        <div class="bar loaded" style="--value: 0.571">0.31 ms</div>
+      </div>
+    </section>
+  </body>
+</html>

@@ -1,6 +1,7 @@
 import FileSystem
 import Foundation
 import Path
+import TuistCoverageMapping
 import TuistLogging
 import TuistProcess
 import TuistSupport
@@ -214,7 +215,7 @@ struct TestTargetProcessCoverage {
         var previous: Substring?
         for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
             if line.hasPrefix("# Func Hash:"), let previous {
-                references.insert(CoverageObserverOutput.nameReference(String(previous)))
+                references.insert(ProfileData.nameReference(String(previous)))
             }
             previous = line
         }
@@ -284,7 +285,7 @@ extension CoverageMapping {
     /// its `__llvm_covfun` records without decoding them.
     static func functionReferences(imagePath path: String) -> Set<UInt64>? {
         guard let image = try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe),
-              let covfun = sections(of: image, named: ["__llvm_covfun"])["__llvm_covfun"]
+              let covfun = sections(of: image, named: ["__llvm_covfun"])["__llvm_covfun"]?.data
         else { return nil }
         var references: Set<UInt64> = []
         var offset = 0

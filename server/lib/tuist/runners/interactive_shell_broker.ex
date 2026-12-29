@@ -9,6 +9,10 @@ defmodule Tuist.Runners.InteractiveShellBroker do
     PubSub.subscribe(@pubsub, client_topic(session_id))
   end
 
+  def unsubscribe_client(session_id) when is_integer(session_id) do
+    PubSub.unsubscribe(@pubsub, client_topic(session_id))
+  end
+
   def subscribe_runner(session_id) when is_integer(session_id) do
     PubSub.subscribe(@pubsub, runner_topic(session_id))
   end

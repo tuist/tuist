@@ -7,7 +7,7 @@ defmodule Tuist.MCP.Components.Tools.AmpWorkspaceTools do
   # Connections grant CI access to the whole account, so reading them requires
   # the same account administration permission as the dashboard.
   def authorize_account(arguments, assigns),
-    do: MCPTool.resolve_and_authorize_account(arguments, assigns, :update, :account)
+    do: MCPTool.resolve_and_authorize_account(arguments, assigns, :agent_integrations_update, :account)
 
   def connection_schema do
     %{
@@ -133,13 +133,21 @@ defmodule Tuist.MCP.Components.Tools.ConnectAmpWorkspace do
   def call(conn, arguments) do
     with :ok <- MCPTool.validate_input(__MODULE__, arguments),
          {:ok, account} <- AmpWorkspaceTools.authorize_account(arguments, conn.assigns),
-         {:ok, connection} <-
-           Accounts.create_amp_workspace_connection(account, Map.take(arguments, ["workspace_id", "project_id"])) do
+         {:ok, connection} <- connect(conn.assigns, account, Map.take(arguments, ["workspace_id", "project_id"])) do
       MCPTool.json_response(AmpWorkspaceTools.serialize(connection), __MODULE__)
     else
       {:error, %Ecto.Changeset{} = changeset} -> EMCP.Tool.error(error_message(changeset))
+      {:error, :credentials_revoked} -> EMCP.Tool.error("Your sign-in was revoked. Sign in again and retry.")
       {:error, message} -> EMCP.Tool.error(message)
     end
+  end
+
+  defp connect(assigns, account, attrs) do
+    actor = MCPTool.authenticated_subject(assigns)
+
+    Accounts.issue_account_access(actor, fn ->
+      Accounts.create_amp_workspace_connection(account, attrs, actor)
+    end)
   end
 
   defp error_message(changeset) do
@@ -187,7 +195,8 @@ defmodule Tuist.MCP.Components.Tools.DisconnectAmpWorkspace do
   def call(conn, %{"connection_id" => connection_id} = arguments) do
     with :ok <- MCPTool.validate_input(__MODULE__, arguments),
          {:ok, account} <- AmpWorkspaceTools.authorize_account(arguments, conn.assigns),
-         {:ok, connection} <- Accounts.delete_amp_workspace_connection(account, connection_id) do
+         {:ok, connection} <-
+           Accounts.delete_amp_workspace_connection(account, connection_id, MCPTool.authenticated_subject(conn.assigns)) do
       MCPTool.json_response(AmpWorkspaceTools.serialize(connection), __MODULE__)
     else
       {:error, :not_found} -> EMCP.Tool.error("Amp workspace connection not found: #{connection_id}")

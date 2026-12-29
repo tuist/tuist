@@ -7,8 +7,10 @@ import TuistSupport
 import TuistTesting
 import XcodeGraph
 
+import TestCoverageAttribution
 @testable import TuistGenerator
 
+@Suite(.coverageAttribution)
 struct TestInsightsActionMapperTests {
     private let subject: TestInsightsActionMapper
 

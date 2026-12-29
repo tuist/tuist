@@ -71,6 +71,7 @@ defmodule Tuist.PromEx do
         PromEx.Plugins.Beam,
         Tuist.Storage.PromExPlugin,
         Tuist.Shards.PromExPlugin,
+        Tuist.RuntimeOverrides.PromExPlugin,
         Tuist.CommandEvents.PromExPlugin,
         Tuist.AppBuilds.PromExPlugin,
         Tuist.Tests.PromExPlugin,

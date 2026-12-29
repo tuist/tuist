@@ -171,10 +171,10 @@ defmodule Tuist.ProjectsTest do
       project = ProjectsFixtures.project_fixture(account_id: account.id)
 
       # When
-      got = Projects.get_all_project_accounts(account)
+      got = Projects.get_project_account_by_project_id(project.id)
 
       # Then
-      assert ["#{account.name}/#{project.name}"] == Enum.map(got, & &1.handle)
+      assert got == %ProjectAccount{account: account, project: project, handle: "#{account.name}/#{project.name}"}
     end
   end
 
@@ -355,6 +355,7 @@ defmodule Tuist.ProjectsTest do
 
       # Then
       assert nil == Projects.get_project_by_id(project.id)
+      assert_enqueued(worker: Tuist.OnceEvents.Workers.DeleteDetailsWorker, args: %{project_ids: [project.id]})
     end
   end
 
@@ -915,7 +916,8 @@ defmodule Tuist.ProjectsTest do
         |> Projects.get_project_token()
 
       # When
-      Projects.revoke_project_token(token)
+      assert {:ok, _} = Projects.revoke_project_token(token)
+      assert {:ok, _} = Projects.revoke_project_token(token)
 
       # Then
       assert [] == Projects.get_project_tokens(project)
@@ -1238,6 +1240,29 @@ defmodule Tuist.ProjectsTest do
   end
 
   describe "list_accessible_projects/2 visibility filtering" do
+    test "project credentials follow visibility changes without widening their scope" do
+      account = AccountsFixtures.account_fixture()
+      project = ProjectsFixtures.project_fixture(account_id: account.id, visibility: :private)
+      ProjectsFixtures.project_fixture(account_id: account.id, visibility: :public)
+      token = %AuthenticatedAccount{account: account, scopes: [], all_projects: false, project_ids: [project.id]}
+
+      Enum.reduce([:private, :public, :private], project, fn visibility, previous ->
+        {:ok, current} = Projects.update_project(previous, %{visibility: visibility})
+
+        for subject <- [token, project], filter <- [:private, :public] do
+          projects = Projects.list_accessible_projects(subject, visibility: filter)
+          assert Enum.map(projects, & &1.id) == if(filter == visibility, do: [project.id], else: [])
+        end
+
+        current
+      end)
+
+      other = AccountsFixtures.account_fixture()
+      Repo.update!(Ecto.Changeset.change(project, account_id: other.id))
+      assert Projects.list_accessible_projects(token) == []
+      assert Projects.list_accessible_projects(project) == []
+    end
+
     test "returns only public projects when filtered" do
       # Given
       user = AccountsFixtures.user_fixture()

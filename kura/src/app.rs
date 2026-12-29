@@ -83,7 +83,39 @@ impl ShutdownBudget {
     }
 }
 
-pub async fn run() -> Result<(), String> {
+/// A node that stopped serving but whose background tasks may still be
+/// writing. It keeps the store and its writer lock until they have stopped.
+pub struct StoppedNode {
+    state: SharedState,
+}
+
+impl std::fmt::Debug for StoppedNode {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("StoppedNode")
+            .finish_non_exhaustive()
+    }
+}
+
+impl StoppedNode {
+    /// Stops the runtime, then renews the clean-shutdown stamp over whatever
+    /// the last tasks wrote. Dropping the runtime cancels its tasks and waits
+    /// for the blocking ones, so afterwards only queued commits can write.
+    pub fn finish(self, runtime: tokio::runtime::Runtime) {
+        drop(runtime);
+        self.state.store.wait_for_queued_commits();
+        if let Err(error) = self
+            .state
+            .store
+            .stamp_backfill_maintained_seq_clean_shutdown()
+        {
+            warn!("failed to renew backfill clean-shutdown stamp: {error}");
+        }
+    }
+}
+
+/// Serves until shutdown. Returns no node when shutdown interrupted startup.
+pub async fn run() -> Result<Option<StoppedNode>, String> {
     let _diagnostics = crate::connectivity::start_from_env();
     let nofile_raise_error = raise_nofile_soft_to_hard().err();
 
@@ -125,7 +157,7 @@ async fn run_with_config(
     config: Config,
     node_location: crate::node_location::NodeLocation,
     enrollment: Option<crate::enrollment::EnrollmentOutcome>,
-) -> Result<(), String> {
+) -> Result<Option<StoppedNode>, String> {
     let metrics = Metrics::new(config.region.clone(), config.tenant_id.clone());
     metrics.record_node_geo(&node_location);
     let runtime = RuntimeState::new();
@@ -144,15 +176,15 @@ async fn run_with_bootstrap(
     metrics: Metrics,
     runtime: Arc<RuntimeState>,
     bootstrap: &mut Bootstrap,
-) -> Result<(), String> {
+) -> Result<Option<StoppedNode>, String> {
     match initialize_and_serve(config, enrollment, metrics, runtime, bootstrap).await {
-        Ok(()) => Ok(()),
+        Ok(stopped) => Ok(Some(stopped)),
         Err(RecoveryError::Interrupted) => {
             info!(
                 event.name = "kura.startup.interrupted",
                 "startup recovery stopped after a shutdown request"
             );
-            Ok(())
+            Ok(None)
         }
         Err(RecoveryError::Failed(error)) => {
             bootstrap.recovery.set_phase(Phase::Failed);
@@ -167,7 +199,7 @@ async fn initialize_and_serve(
     metrics: Metrics,
     runtime: Arc<RuntimeState>,
     bootstrap: &mut Bootstrap,
-) -> Result<(), RecoveryError> {
+) -> Result<StoppedNode, RecoveryError> {
     config
         .ensure_data_dir_for_lock()
         .await
@@ -280,7 +312,9 @@ async fn initialize_and_serve(
     bootstrap.recovery.check_running()?;
     bootstrap.recovery.set_phase(Phase::Configuring);
     establish_initial_memory_baseline(&memory).await?;
-    let peer_client_factory = crate::peer_tls::PeerClientFactory::from_config(&config).await?;
+    let peer_client_factory = crate::peer_tls::PeerClientFactory::from_config(&config)
+        .await?
+        .with_dial_policy(config.peer_dial_policy.clone(), metrics.clone());
     let client = peer_client_factory.build()?;
     let internal_tls = match &config.peer_tls {
         Some(peer_tls) => Some(build_internal_rustls_config(peer_tls).await?),
@@ -315,6 +349,7 @@ async fn initialize_and_serve(
         metrics,
         runtime,
         auth,
+        open_on_purpose: crate::auth::config::open_on_purpose(),
         analytics,
         bazel_test_artifacts,
         usage,
@@ -371,6 +406,9 @@ async fn initialize_and_serve(
     spawn_segment_promotion_task(state.clone());
     spawn_supervised("segment_reclamation", state.clone(), |state| async move {
         state.store.run_segment_reclamation_worker().await;
+    });
+    spawn_supervised("index_budget", state.clone(), |state| async move {
+        run_index_budget_worker(state).await;
     });
     spawn_supervised("relaxed_durability", state.clone(), |state| async move {
         state.store.run_relaxed_durability_worker().await;
@@ -691,12 +729,13 @@ async fn initialize_and_serve(
     // Synchronous clean-shutdown stamp for backfill index staleness detection:
     // after it, any sequence gap the next boot observes means an index-unaware
     // binary wrote in between (the drain/roll-back/roll-forward shape) and the
-    // index is rebuilt.
+    // index is rebuilt. Tasks still running can write after it, so
+    // `StoppedNode::finish` renews it; this one covers a kill before then.
     if let Err(error) = state.store.stamp_backfill_maintained_seq_clean_shutdown() {
         warn!("failed to write backfill clean-shutdown stamp: {error}");
     }
 
-    Ok(())
+    Ok(StoppedNode { state })
 }
 
 // The co-hosted HTTP + gRPC router served on the plaintext and TLS listeners.
@@ -1201,7 +1240,11 @@ async fn backfill_index_task_loop(state: SharedState) {
         match tokio::task::spawn_blocking(move || build_state.store.run_backfill_index_build())
             .await
         {
-            Ok(Ok(_)) => break,
+            Ok(Ok(_)) if state.store.backfill_index_built() => break,
+            Ok(Ok(_)) => {
+                info!("backfill index build stopped for shutdown; the next boot rebuilds it");
+                return;
+            }
             Ok(Err(error)) => warn!("backfill index build failed: {error}"),
             Err(error) => warn!("backfill index build task panicked: {error}"),
         }
@@ -1269,6 +1312,50 @@ fn spawn_action_cache_expiry_task(state: Arc<AppState>) {
         }
         .in_current_span(),
     );
+}
+
+/// Rounds compact the index, so each is followed by a pause of its own length,
+/// and one that found nothing to delete by the longest pause. Write admission
+/// is still decided every second: it protects the volume from filling between
+/// rounds.
+async fn run_index_budget_worker(state: Arc<AppState>) {
+    const TICK: Duration = Duration::from_secs(1);
+    const MAX_PAUSE: Duration = Duration::from_secs(60);
+
+    let mut next_round = tokio::time::Instant::now();
+    loop {
+        tokio::time::sleep(TICK).await;
+        match state.store.refresh_index_admission() {
+            Ok(true) if tokio::time::Instant::now() >= next_round => {}
+            Ok(true) => continue,
+            Ok(false) => {
+                // Pauses only separate rounds of one overrun.
+                next_round = tokio::time::Instant::now();
+                continue;
+            }
+            Err(error) => {
+                warn!("index admission check failed: {error}");
+                continue;
+            }
+        }
+        let started = tokio::time::Instant::now();
+        let round_state = state.clone();
+        let round =
+            tokio::task::spawn_blocking(move || round_state.store.enforce_index_budget()).await;
+        let pause = match round {
+            Ok(Ok(deleted)) if deleted > 0 => started.elapsed().clamp(TICK, MAX_PAUSE),
+            Ok(Ok(_)) => MAX_PAUSE,
+            Ok(Err(error)) => {
+                warn!("index budget round failed: {error}");
+                MAX_PAUSE
+            }
+            Err(error) => {
+                warn!("index budget round panicked: {error}");
+                MAX_PAUSE
+            }
+        };
+        next_round = tokio::time::Instant::now() + pause;
+    }
 }
 
 fn spawn_multipart_janitor_task(state: Arc<AppState>) {
@@ -1837,6 +1924,58 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_write_that_outlives_the_drain_does_not_force_an_index_rebuild() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (_temp_dir, state) = runtime.block_on(async {
+            let crate::test_support::TestContext { _temp_dir, state } = test_context(|_| {}).await;
+            (_temp_dir, state)
+        });
+        let config = state.config.clone();
+        assert!(state.store.run_backfill_index_build().unwrap());
+        state
+            .store
+            .stamp_backfill_maintained_seq_clean_shutdown()
+            .unwrap();
+
+        let (started_tx, started) = std::sync::mpsc::channel();
+        let (wrote_tx, wrote) = std::sync::mpsc::channel();
+        let store = state.store.clone();
+        runtime.spawn_blocking(move || {
+            started_tx.send(()).unwrap();
+            std::thread::sleep(Duration::from_millis(100));
+            wrote_tx
+                .send(store.clear_sync_cursor("http://peer"))
+                .unwrap();
+        });
+        started.recv().unwrap();
+        StoppedNode { state }.finish(runtime);
+        wrote
+            .try_recv()
+            .expect("the late write should finish before the node does")
+            .expect("the late write should succeed");
+
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _entered = runtime.enter();
+        let metrics = Metrics::new(config.region.clone(), config.tenant_id.clone());
+        let io = IoController::new(
+            metrics.clone(),
+            config.file_descriptor_pool_size,
+            Duration::from_secs(5),
+            vec![config.tmp_dir.clone(), config.data_dir.clone()],
+        )
+        .unwrap();
+        let memory = MemoryController::with_anon_budget(
+            metrics,
+            config.memory_limit_bytes,
+            config.memory_soft_limit_bytes,
+            config.memory_hard_limit_bytes,
+            config.anon_admission_budget_bytes(),
+        );
+        let store = Store::open(&config, io, memory).unwrap();
+        assert!(store.backfill_index_built());
+    }
+
     #[tokio::test]
     async fn startup_failure_is_not_hidden_by_a_pending_drain() {
         let context = test_context(|_| {}).await;
@@ -2162,6 +2301,18 @@ mod tests {
                 .await
             {
                 Ok(channel) => {
+                    // Warm the page cache before checking the resident path.
+                    let eligible = assert_blob_reads_are_byte_exact(channel.clone()).await;
+                    let before = mapped_serves(&state.metrics);
+                    assert_blob_reads_are_byte_exact(channel.clone()).await;
+                    assert_eq!(
+                        mapped_serves(&state.metrics) - before,
+                        if cfg!(target_os = "linux") {
+                            eligible
+                        } else {
+                            0
+                        }
+                    );
                     grpc_client = Some(CapabilitiesClient::new(channel));
                     break;
                 }
@@ -2809,6 +2960,8 @@ mod tests {
                 .expect("apply client tls");
             match endpoint.connect().await {
                 Ok(channel) => {
+                    assert_blob_reads_are_byte_exact(channel.clone()).await;
+                    assert_eq!(mapped_serves(&state.metrics), 0, "TLS must send copies");
                     grpc_client = Some(CapabilitiesClient::new(channel));
                     break;
                 }
@@ -2831,6 +2984,162 @@ mod tests {
 
         shutdown_tx.send(true).expect("signal shutdown");
         let _ = server.await;
+    }
+
+    /// Uploads blobs around the size where the transport changes how it sends
+    /// them, reads each back whole, as a range and in a batch, and checks every
+    /// byte. One sits exactly on the size a read needs to be sent from the
+    /// mapped segment, the next has a last HTTP/2 frame shorter than what the
+    /// library copies into a frame header, and the last is longer than the
+    /// transport's write queue. Returns how many of the reads were that large.
+    async fn assert_blob_reads_are_byte_exact(channel: tonic::transport::Channel) -> u64 {
+        use bazel_remote_apis::build::bazel::remote::execution::v2::{
+            BatchReadBlobsRequest, BatchUpdateBlobsRequest, Digest,
+            batch_update_blobs_request::Request as BatchUpdateBlobsItem,
+            content_addressable_storage_client::ContentAddressableStorageClient,
+        };
+        use bazel_remote_apis::google::bytestream::{
+            ReadRequest, byte_stream_client::ByteStreamClient,
+        };
+        use sha2::{Digest as _, Sha256};
+
+        /// From this size up, a plaintext read is sent from the mapped segment.
+        const MAPPED_MIN_BYTES: usize = 16 * 1024;
+        // What each ranged read leaves out at both ends of its blob.
+        let (prefix, suffix) = (100, 200);
+        // Put the copy last: on filesystems without RWF_NOWAIT it sends the
+        // rest of the batch to the blocking reader.
+        let sizes = [
+            MAPPED_MIN_BYTES,
+            MAPPED_MIN_BYTES + 7,
+            MAPPED_MIN_BYTES + prefix + suffix,
+            200_000,
+            1024 * 1024 + 3,
+            MAPPED_MIN_BYTES - 1,
+        ];
+        let blobs: Vec<Vec<u8>> = sizes
+            .iter()
+            .enumerate()
+            .map(|(index, &size)| (0..size).map(|byte| (byte * 31 + index) as u8).collect())
+            .collect();
+        let digests: Vec<Digest> = blobs
+            .iter()
+            .map(|blob| Digest {
+                hash: hex::encode(Sha256::digest(blob)),
+                size_bytes: blob.len() as i64,
+            })
+            .collect();
+
+        let mut cas = ContentAddressableStorageClient::new(channel.clone());
+        let updated = cas
+            .batch_update_blobs(BatchUpdateBlobsRequest {
+                instance_name: "default".into(),
+                requests: blobs
+                    .iter()
+                    .zip(&digests)
+                    .map(|(blob, digest)| BatchUpdateBlobsItem {
+                        digest: Some(digest.clone()),
+                        data: blob.clone(),
+                        ..Default::default()
+                    })
+                    .collect(),
+                ..Default::default()
+            })
+            .await
+            .expect("BatchUpdateBlobs should answer")
+            .into_inner();
+        assert_eq!(updated.responses.len(), digests.len());
+        for (response, digest) in updated.responses.iter().zip(&digests) {
+            assert_eq!(
+                response.digest.as_ref().map(|digest| digest.hash.as_str()),
+                Some(digest.hash.as_str())
+            );
+            assert_eq!(response.status.as_ref().map_or(0, |status| status.code), 0);
+        }
+
+        let mut byte_stream = ByteStreamClient::new(channel);
+        for ((blob, digest), &size) in blobs.iter().zip(&digests).zip(&sizes) {
+            let whole = 0..blob.len();
+            let ranged = prefix..blob.len() - suffix;
+            for range in [whole, ranged] {
+                let mut responses = byte_stream
+                    .read(ReadRequest {
+                        resource_name: format!(
+                            "default/blobs/{}/{}",
+                            digest.hash, digest.size_bytes
+                        ),
+                        read_offset: range.start as i64,
+                        read_limit: if range.start == 0 {
+                            0
+                        } else {
+                            range.len() as i64
+                        },
+                    })
+                    .await
+                    .expect("ByteStream.Read should start")
+                    .into_inner();
+                let mut received = Vec::with_capacity(range.len());
+                while let Some(response) = responses
+                    .message()
+                    .await
+                    .expect("a ByteStream.Read chunk should decode")
+                {
+                    received.extend_from_slice(&response.data);
+                }
+                assert_eq!(
+                    received,
+                    blob[range.clone()].to_vec(),
+                    "a {size}-byte blob read from {} for {} bytes",
+                    range.start,
+                    range.len()
+                );
+            }
+        }
+
+        let batch = cas
+            .batch_read_blobs(BatchReadBlobsRequest {
+                instance_name: "default".into(),
+                digests: digests.clone(),
+                ..Default::default()
+            })
+            .await
+            .expect("BatchReadBlobs should answer")
+            .into_inner();
+        assert_eq!(batch.responses.len(), digests.len());
+        for (response, (blob, digest)) in batch.responses.iter().zip(blobs.iter().zip(&digests)) {
+            assert_eq!(
+                response.digest.as_ref().map(|digest| digest.hash.as_str()),
+                Some(digest.hash.as_str())
+            );
+            assert_eq!(response.status.as_ref().map_or(0, |status| status.code), 0);
+            assert_eq!(
+                response.data, *blob,
+                "the BatchReadBlobs item of {}",
+                digest.hash
+            );
+        }
+
+        sizes
+            .iter()
+            .map(|&size| {
+                let mapped = |bytes: usize| u64::from(bytes >= MAPPED_MIN_BYTES);
+                mapped(size) + mapped(size - prefix - suffix) + mapped(size)
+            })
+            .sum()
+    }
+
+    /// Reads sent from a mapped segment so far; nothing is recorded until one is.
+    fn mapped_serves(metrics: &Metrics) -> u64 {
+        metrics
+            .render()
+            .lines()
+            .find(|line| {
+                line.contains("kura_artifact_serving_paths_total")
+                    && line.contains(r#"path="mmap""#)
+            })
+            .and_then(|line| line.rsplit(' ').next())
+            .and_then(|count| count.parse().ok())
+            .unwrap_or(0)
     }
 
     #[tokio::test]

@@ -1,0 +1,88 @@
+[
+  {
+    "uid": "sandboxes-linux-vm-killed",
+    "orgID": 1,
+    "folderUID": "df5dn1g4rckxsf",
+    "ruleGroup": "Sandboxes",
+    "title": "sandboxd killed or gave up on a Linux sandbox VM",
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 900,
+          "to": 0
+        },
+        "datasourceUid": "cg3i1jh2k1v5sb",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "cg3i1jh2k1v5sb"
+          },
+          "editorMode": "code",
+          "expr": "sum by (cluster, env, pod, cause) (increase(sandboxd_sandbox_deaths_total{env=\"production\", container=\"sandboxd\", cause=~\"wedged|unusable\"}[15m]))",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "range": false,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  0
+                ],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "C"
+                ]
+              },
+              "reducer": {
+                "type": "last"
+              }
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "threshold"
+        }
+      }
+    ],
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "0s",
+    "keep_firing_for": "0s",
+    "isPaused": false,
+    "labels": {
+      "severity": "warning"
+    },
+    "annotations": {
+      "summary": "sandboxd on {{ $labels.pod }} lost a Linux sandbox VM ({{ $labels.cause }}) in the last 15 minutes",
+      "description": "wedged: the VM's Firecracker stopped answering its API during a pause, so sandboxd killed it; the sandbox cold boots on its own disks at its next use, without its processes. unusable: sandboxd could not stop or serve the VM and left the sandbox errored.\n\nCheck: the pod's `sandbox died` and `guest stall diagnostics` log lines (the stuck thread's kernel stack names the cause), and whether the sandbox recovered on its next use.",
+      "runbook_url": "https://github.com/tuist/tuist/blob/main/infra/helm/k8s-monitoring/alerts.md#sandboxd-killed-or-gave-up-on-a-linux-sandbox-vm"
+    }
+  }
+]

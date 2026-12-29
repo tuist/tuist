@@ -1,0 +1,11 @@
+id = "tuist.tuist-rex"
+name = "Tuist"
+version = "0.0.0"
+description = "Tuist Mac and Linux sandboxes, and a live iOS simulator, in a pane beside your agent."
+homepage = "https://tuist.dev/en/docs/guides/features/sandboxes/rex"
+license = "MIT"
+
+config = "rex/config.lua"
+
+[[build]]
+run = ["npm", "ci", "--omit=dev", "--no-audit", "--no-fund"]

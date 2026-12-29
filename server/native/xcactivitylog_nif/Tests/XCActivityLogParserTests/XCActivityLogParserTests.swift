@@ -1,5 +1,6 @@
 import FileSystem
 import Foundation
+import Gzip
 import Path
 import Testing
 
@@ -50,6 +51,35 @@ struct XCActivityLogParserTests {
             let last = try #require(lines.last)
             let decoded = try JSONSerialization.jsonObject(with: Data(last.utf8)) as? [String: Any]
             #expect(decoded?["event_id"] as? Int == expected.build_steps.last?.event_id)
+        }
+    }
+
+    // MARK: - Unreadable logs
+
+    @Test func truncatedLog_isReportedAsCorrupt() async throws {
+        let log = try Data(contentsOf: fixtureURL("build-with-warning"))
+
+        try await expectParsing(log.prefix(log.count / 2)) { .corruptLog(path: $0) }
+    }
+
+    @Test func intactLogWithInvalidText_isNotReportedAsCorrupt() async throws {
+        var text = try Data(contentsOf: fixtureURL("build-with-warning")).gunzipped()
+        let warning = try #require(text.range(of: Data("warning: ".utf8)))
+        text[warning.lowerBound] = 0xE9
+
+        try await expectParsing(text.gzipped()) { .invalidTextEncoding(path: $0) }
+    }
+
+    private func expectParsing(_ log: Data, throws error: @Sendable (String) -> XCActivityLogParserError) async throws {
+        try await fileSystem.runInTemporaryDirectory(prefix: "unreadable-log") { tempDir in
+            let path = tempDir.appending(component: "build.xcactivitylog")
+            try log.write(to: URL(fileURLWithPath: path.pathString))
+            await #expect(throws: error(path.pathString)) {
+                try await parser.parse(
+                    xcactivitylogURL: URL(fileURLWithPath: path.pathString),
+                    casAnalyticsDatabasePath: tempDir.appending(component: "cas_analytics.db")
+                )
+            }
         }
     }
 

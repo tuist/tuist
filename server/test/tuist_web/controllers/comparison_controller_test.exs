@@ -102,8 +102,15 @@ defmodule TuistWeb.Marketing.ComparisonControllerTest do
     xml = conn |> get("/sitemap.xml") |> response(200)
     refute xml =~ "<loc>#{Tuist.Environment.app_url(path: "/compare/amp")}</loc>"
 
-    for path <- ["/compare" | Enum.map(@comparisons, fn {slug, _name} -> "/compare/" <> slug end)] do
-      assert xml =~ ~r|<loc>#{Regex.escape(Tuist.Environment.app_url(path: path))}</loc>\s*<lastmod>2026-11-08</lastmod>|
+    for {path, reviewed_on} <- [
+          {"/compare", "2026-11-08"},
+          {"/compare/develocity", "2026-11-08"},
+          {"/compare/namespace", "2026-12-27"},
+          {"/compare/buildkite", "2026-11-08"}
+        ] do
+      assert xml =~
+               ~r|<loc>#{Regex.escape(Tuist.Environment.app_url(path: path))}</loc>\s*<lastmod>#{reviewed_on}</lastmod>|
+
       refute xml =~ "<loc>#{Tuist.Environment.app_url(path: "/de" <> path)}</loc>"
     end
   end

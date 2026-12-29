@@ -4,12 +4,14 @@ on:
   pull_request:
     paths:
       - infra/flux/cloudflare-config/**
+      - infra/marketing-cache/**
       - .github/workflows/cloudflare-config-tests.yml
   push:
     branches:
       - main
     paths:
       - infra/flux/cloudflare-config/**
+      - infra/marketing-cache/**
       - .github/workflows/cloudflare-config-tests.yml
 
 permissions:
@@ -20,6 +22,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Check crawler exemption scope
         run: node --test infra/flux/cloudflare-config/test_skip_sbfm.mjs
+      - name: Check marketing cache
+        run: node --test infra/marketing-cache/worker.test.mjs

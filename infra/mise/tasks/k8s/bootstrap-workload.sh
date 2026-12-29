@@ -58,18 +58,23 @@ esac
 
 # Map env -> 1Password vault name.
 case "$ENV" in
-  staging)    VAULT_NAME="tuist-k8s-staging"    ;  OP_TOKEN_ID="4yaimkh5gcxwopssmkod5er2fm" ;;
-  canary)     VAULT_NAME="tuist-k8s-canary"     ;  OP_TOKEN_ID="6o5lcwgudi6qtt2754svzh7jka" ;;
-  production) VAULT_NAME="tuist-k8s-production" ;  OP_TOKEN_ID="gunhzznxo73w2p3hy6t46nihym" ;;
+  staging)    VAULT_NAME="tuist-k8s-staging" ;;
+  canary)     VAULT_NAME="tuist-k8s-canary" ;;
+  production) VAULT_NAME="tuist-k8s-production" ;;
   # Pentest credentials must be created specifically for this environment;
   # do not reuse another environment's 1Password service account. The item
   # identifier is supplied by the operator after provisioning the vault.
-  pentest)    VAULT_NAME="${PENTEST_VAULT_NAME:-tuist-k8s-pentest}" ; OP_TOKEN_ID="${PENTEST_OP_TOKEN_ID:-}" ;;
+  pentest)    VAULT_NAME="${PENTEST_VAULT_NAME:-tuist-k8s-pentest}" ;;
 esac
-# OP_TOKEN_ID points at the per-env "Service Account Auth Token: tuist-<env>-k8s"
-# 1P item, addressed by UUID because the colon in the title trips up `op read`.
+# The env's ESO service account token. External Secrets syncs the same item into
+# the cluster (infra/helm/platform/templates/onepassword-token-sync.yaml), so
+# this is its only copy.
+OP_TOKEN_REF="op://${VAULT_NAME}/ESO_SERVICE_ACCOUNT_TOKEN/credential"
+if [ "$ENV" = "pentest" ]; then
+  OP_TOKEN_REF="op://Founders/${PENTEST_OP_TOKEN_ID:-}/credential"
+fi
 
-if [ "$ENV" = "pentest" ] && [ -z "$OP_TOKEN_ID" ]; then
+if [ "$ENV" = "pentest" ] && [ -z "${PENTEST_OP_TOKEN_ID:-}" ]; then
   echo "ERROR: PENTEST_OP_TOKEN_ID must identify the pentest-only 1Password service-account token." >&2
   exit 64
 fi
@@ -412,7 +417,7 @@ KUBECONFIG="$WL_KUBECONFIG" kubectl -n capi-system wait \
 # ---------------------------------------------------------------------------
 log "Step 9/13: wire ESO -> 1Password for the per-env vault"
 
-OP_TOKEN=$(op read --account tuist.1password.com "op://Founders/${OP_TOKEN_ID}/credential")
+OP_TOKEN=$(op read --account tuist.1password.com "$OP_TOKEN_REF")
 
 # Wait for ESO's ClusterSecretStore CRD to be Established. The platform
 # chart installs ESO and its CRDs are registered through the chart's

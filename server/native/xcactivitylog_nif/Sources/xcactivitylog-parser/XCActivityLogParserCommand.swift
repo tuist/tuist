@@ -32,6 +32,10 @@ struct XCActivityLogParserCommand {
             )
             try JSONEncoder().encode(parsed).write(to: URL(fileURLWithPath: arguments[4]))
         } catch {
+            // `Tuist.Processor.XCActivityLogParser` reads code 3 as an upload that retries can't heal.
+            if case XCActivityLogParserError.corruptLog = error {
+                fail(error.localizedDescription, code: 3)
+            }
             fail(error.localizedDescription, code: 1)
         }
     }

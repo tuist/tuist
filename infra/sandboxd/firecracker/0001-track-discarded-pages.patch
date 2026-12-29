@@ -1,0 +1,855 @@
+diff --git a/resources/seccomp/aarch64-unknown-linux-musl.json b/resources/seccomp/aarch64-unknown-linux-musl.json
+index 84cce7400..d007b0184 100644
+--- a/resources/seccomp/aarch64-unknown-linux-musl.json
++++ b/resources/seccomp/aarch64-unknown-linux-musl.json
+@@ -583,6 +583,11 @@
+                     }
+                 ]
+             },
++            {
++                "syscall": "ioctl",
++                "args": [{"index": 1, "type": "dword", "op": "eq", "val": 3222843072,
++                          "comment": "KVM_CLEAR_DIRTY_LOG"}]
++            },
+             {
+                 "syscall": "ioctl",
+                 "args": [
+diff --git a/resources/seccomp/x86_64-unknown-linux-musl.json b/resources/seccomp/x86_64-unknown-linux-musl.json
+index 8b0f4036f..216bca357 100644
+--- a/resources/seccomp/x86_64-unknown-linux-musl.json
++++ b/resources/seccomp/x86_64-unknown-linux-musl.json
+@@ -583,6 +583,11 @@
+                     }
+                 ]
+             },
++            {
++                "syscall": "ioctl",
++                "args": [{"index": 1, "type": "dword", "op": "eq", "val": 3222843072,
++                          "comment": "KVM_CLEAR_DIRTY_LOG"}]
++            },
+             {
+                 "syscall": "ioctl",
+                 "args": [
+diff --git a/src/vmm/src/vstate/memory.rs b/src/vmm/src/vstate/memory.rs
+index 3267e54a7..8c82fd026 100644
+--- a/src/vmm/src/vstate/memory.rs
++++ b/src/vmm/src/vstate/memory.rs
+@@ -8,7 +8,8 @@
+ use std::fs::File;
+ use std::io::SeekFrom;
+ use std::ops::Deref;
+-use std::sync::{Arc, Mutex};
++use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd};
++use std::sync::{Arc, Mutex, OnceLock};
+
+ use bitvec::vec::BitVec;
+ use kvm_bindings::{KVM_MEM_LOG_DIRTY_PAGES, kvm_userspace_memory_region};
+@@ -107,6 +108,92 @@ pub struct GuestRegionMmapExt {
+     pub slot_size: usize,
+     /// a bitvec indicating whether slot `i` is plugged into KVM (1) or not (0)
+     pub plugged: Mutex<BitVec>,
++    /// Pages discarded since the last successful snapshot, independent of dirty tracking.
++    pub discarded: AtomicBitmap,
++    /// Manual KVM dirty-log clearing, installed when the region is registered.
++    pub kvm_dirty_log: OnceLock<Arc<KvmDirtyLog>>,
++}
++
++/// A duplicate VM fd for clearing dirty marks before a discard. Adapted from
++/// Firecracker's snapshot-improvements prototype; GET_DIRTY_LOG no longer clears
++/// the log after MANUAL_DIRTY_LOG_PROTECT2 is enabled.
++#[derive(Debug)]
++pub struct KvmDirtyLog {
++    fd: OwnedFd,
++}
++
++mod ioctls {
++    #![allow(missing_docs)]
++    vmm_sys_util::ioctl_iowr_nr!(
++        KVM_CLEAR_DIRTY_LOG,
++        kvm_bindings::KVMIO,
++        0xc0,
++        kvm_bindings::kvm_clear_dirty_log
++    );
++}
++
++impl KvmDirtyLog {
++    /// Duplicate a VM fd before enabling manual dirty-log protection.
++    pub fn new(vm_fd: &impl AsRawFd) -> std::io::Result<Self> {
++        // SAFETY: the fd remains open for this call, and the borrow is not kept.
++        let borrowed = unsafe { BorrowedFd::borrow_raw(vm_fd.as_raw_fd()) };
++        Ok(Self {
++            fd: borrowed.try_clone_to_owned()?,
++        })
++    }
++
++    /// Clear a page mask and write-protect those pages again. The start must be
++    /// 64-page aligned; the end must be aligned or reach the end of the slot.
++    pub fn clear(
++        &self,
++        slot: u32,
++        first_page: u64,
++        num_pages: u32,
++        mask: &[u64],
++    ) -> std::io::Result<()> {
++        assert!(mask.len() >= (num_pages as usize).div_ceil(64));
++        let mut arg = kvm_bindings::kvm_clear_dirty_log {
++            slot,
++            first_page,
++            num_pages,
++            ..Default::default()
++        };
++        arg.__bindgen_anon_1.dirty_bitmap = mask.as_ptr().cast_mut().cast();
++        // SAFETY: fd is a VM fd; arg and its bitmap cover the requested pages.
++        let ret = unsafe {
++            vmm_sys_util::ioctl::ioctl_with_ref(&self.fd, ioctls::KVM_CLEAR_DIRTY_LOG(), &arg)
++        };
++        if ret < 0 {
++            return Err(std::io::Error::last_os_error());
++        }
++        Ok(())
++    }
++
++    /// Clear exactly [first, end), without clearing adjacent pages in a word.
++    pub fn clear_range(
++        &self,
++        slot: u32,
++        first: u64,
++        end: u64,
++        slot_pages: u64,
++    ) -> std::io::Result<()> {
++        if first >= end {
++            return Ok(());
++        }
++        let aligned_first = first & !63;
++        let aligned_end = end.next_multiple_of(64).min(slot_pages);
++        let mut mask = vec![0u64; u64_to_usize((aligned_end - aligned_first).div_ceil(64))];
++        for page in first..end {
++            let bit = u64_to_usize(page - aligned_first);
++            mask[bit / 64] |= 1 << (bit % 64);
++        }
++        self.clear(
++            slot,
++            aligned_first,
++            u32::try_from(aligned_end - aligned_first).unwrap(),
++            &mask,
++        )
++    }
+ }
+
+ /// A guest memory slot, which is a slice of a guest memory region
+@@ -144,12 +231,10 @@ impl<'a> GuestMemorySlot<'a> {
+         writer: &mut T,
+         kvm_bitmap: &[u64],
+         page_size: usize,
++        discarded: &AtomicBitmap,
++        region_offset: usize,
+     ) -> Result<(), MemoryError> {
+         let firecracker_bitmap = self.slice.bitmap();
+-        let mut write_size = 0;
+-        let mut skip_size = 0;
+-        let mut dirty_batch_start = 0;
+-
+         let expected_bitmap_array_len = (self.slice.len() / page_size).div_ceil(64);
+         if kvm_bitmap.len() > expected_bitmap_array_len {
+             return Err(MemoryError::DirtyBitmapTooLarge);
+@@ -157,63 +242,57 @@ impl<'a> GuestMemorySlot<'a> {
+             return Err(MemoryError::DirtyBitmapTooSmall);
+         }
+
+-        for (i, v) in kvm_bitmap.iter().enumerate() {
+-            for j in 0..64 {
+-                let is_kvm_page_dirty = ((v >> j) & 1u64) != 0u64;
+-                let page_offset = ((i * 64) + j) * page_size;
+-                let is_firecracker_page_dirty = firecracker_bitmap.dirty_at(page_offset);
+-
+-                // We process 64 pages at a time, however the number of pages
+-                // in the slot might not be a multiple of 64. We need to break
+-                // once we go past the last page that is actually part of the
+-                // region.
+-                if page_offset >= self.slice.len() {
+-                    // Ensure there are no more dirty bits after this point
+-                    if (v >> j) != 0 {
+-                        return Err(MemoryError::DirtyBitmapTooLarge);
+-                    }
+-                    break;
++        let pages = self.slice.len() / page_size;
++        if !pages.is_multiple_of(64) && kvm_bitmap.last().unwrap() >> (pages % 64) != 0 {
++            return Err(MemoryError::DirtyBitmapTooLarge);
++        }
++        // 0: unchanged, 1: written since the discard (copy), 2: discarded (zero).
++        // Batch each kind separately, so zeroing never reads guest memory and
++        // therefore cannot allocate a discarded memfd page or trigger UFFD.
++        let kind = |page: usize| {
++            let offset = page * page_size;
++            if kvm_bitmap[page / 64] & (1 << (page % 64)) != 0
++                || firecracker_bitmap.dirty_at(offset)
++            {
++                1
++            } else if discarded.dirty_at(region_offset + offset) {
++                2
++            } else {
++                0
++            }
++        };
++        let mut zeros = [0u8; 64 * 1024];
++        let mut first = 0;
++        while first < pages {
++            let current = kind(first);
++            let mut end = first + 1;
++            while end < pages && kind(end) == current {
++                end += 1;
++            }
++            let mut len = (end - first) * page_size;
++            match current {
++                0 => {
++                    writer
++                        .seek(SeekFrom::Current(
++                            i64::try_from(len).map_err(|_| MemoryError::SlotSizeTooLarge)?,
++                        ))
++                        .map_err(MemoryError::SeekError)?;
+                 }
+-
+-                if is_kvm_page_dirty || is_firecracker_page_dirty {
+-                    // We are at the start of a new batch of dirty pages.
+-                    if skip_size > 0 {
+-                        // Seek forward over the unmodified pages.
+-                        let offset = skip_size
+-                            .try_into()
+-                            .map_err(|_| MemoryError::SlotSizeTooLarge)?;
+-                        writer
+-                            .seek(SeekFrom::Current(offset))
+-                            .map_err(MemoryError::SeekError)?;
+-                        dirty_batch_start = page_offset;
+-                        skip_size = 0;
+-                    }
+-                    write_size += page_size;
+-                } else {
+-                    // We are at the end of a batch of dirty pages.
+-                    if write_size > 0 {
+-                        // Dump the dirty pages.
+-                        let slice = &self.slice.subslice(dirty_batch_start, write_size)?;
+-                        writer.write_all_volatile(slice)?;
+-                        write_size = 0;
++                1 => {
++                    writer.write_all_volatile(&self.slice.subslice(first * page_size, len)?)?;
++                }
++                _ => {
++                    // Explicit zero bytes, not a seek: diffs merged into an
++                    // existing file must overwrite its stale bytes.
++                    while len > 0 {
++                        let n = len.min(zeros.len());
++                        writer.write_all_volatile(&VolatileSlice::from(&mut zeros[..n]))?;
++                        len -= n;
+                     }
+-                    skip_size += page_size;
+                 }
+             }
++            first = end;
+         }
+-
+-        if write_size > 0 {
+-            writer.write_all_volatile(&self.slice.subslice(dirty_batch_start, write_size)?)?;
+-        }
+-
+-        // Advance the cursor even if the trailing pages are clean, so that the
+-        // next slot starts writing at the correct offset.
+-        if skip_size > 0 {
+-            writer
+-                .seek(SeekFrom::Current(skip_size.try_into().unwrap()))
+-                .map_err(MemoryError::SeekError)?;
+-        }
+-
+         Ok(())
+     }
+
+@@ -245,6 +324,8 @@ impl GuestRegionMmapExt {
+     pub(crate) fn dram_from_mmap_region(region: GuestRegionMmap, slot: u32) -> Self {
+         let slot_size = u64_to_usize(region.len());
+         GuestRegionMmapExt {
++            discarded: AtomicBitmap::with_len(slot_size),
++            kvm_dirty_log: OnceLock::new(),
+             inner: region,
+             region_type: GuestRegionType::Dram,
+             slot_from: slot,
+@@ -262,6 +343,8 @@ impl GuestRegionMmapExt {
+         let slot_cnt = (u64_to_usize(region.len())) / slot_size;
+
+         GuestRegionMmapExt {
++            discarded: AtomicBitmap::with_len(u64_to_usize(region.len())),
++            kvm_dirty_log: OnceLock::new(),
+             inner: region,
+             region_type: GuestRegionType::Hotpluggable,
+             slot_from,
+@@ -288,6 +371,8 @@ impl GuestRegionMmapExt {
+         }
+
+         Ok(GuestRegionMmapExt {
++            discarded: AtomicBitmap::with_len(region_len),
++            kvm_dirty_log: OnceLock::new(),
+             inner: region,
+             slot_size,
+             region_type: state.region_type,
+@@ -422,7 +507,32 @@ impl GuestRegionMmapExt {
+             ));
+         }
+
+-        match (self.inner.file_offset(), self.inner.flags()) {
++        // Clear before discarding, never after: a write racing after the clear
++        // must stay dirty and take precedence over the discard record.
++        if let Some(bitmap) = (**self).bitmap() {
++            if let Some(log) = self.kvm_dirty_log.get() {
++                let start = caddr.raw_value();
++                let end = start + len as u64;
++                for (slot, plugged) in
++                    self.slots_intersecting_range(self.start_addr().unchecked_add(start), len)
++                {
++                    if !plugged {
++                        continue;
++                    }
++                    let offset = slot.guest_addr.raw_value() - self.start_addr().raw_value();
++                    log.clear_range(
++                        slot.slot,
++                        (start.max(offset) - offset) / page_size,
++                        (end.min(offset + slot.slice.len() as u64) - offset) / page_size,
++                        slot.slice.len() as u64 / page_size,
++                    )
++                    .unwrap_or_else(|err| error!("Cannot clear discarded KVM pages: {err}"));
++                }
++            }
++            bitmap.reset_addr_range(u64_to_usize(caddr.raw_value()), len);
++        }
++
++        let result = match (self.inner.file_offset(), self.inner.flags()) {
+             // If and only if we are resuming from a snapshot file, we have a file and it's mapped
+             // private
+             (Some(_), flags) if flags & libc::MAP_PRIVATE != 0 => {
+@@ -492,15 +602,17 @@ impl GuestRegionMmapExt {
+             }
+             // Match either the case of an anonymous mapping, or the case
+             // of a shared file mapping.
+-            // TODO: madvise(MADV_DONTNEED) doesn't actually work with memfd
+-            // (or in general MAP_SHARED of a fd). In those cases we should use
+-            // fallocate64(FALLOC_FL_PUNCH_HOLE|FALLOC_FL_KEEP_SIZE).
+-            // We keep falling to the madvise branch to keep the previous behaviour.
+             _ => {
+-                // Madvise the region in order to mark it as not used.
++                // MADV_REMOVE actually punches shared-file backing pages and
++                // sends UFFD_EVENT_REMOVE; DONTNEED only unmaps a shared file.
+                 let host_addr = self.get_host_address(caddr)?;
++                let advice = if self.inner.flags() & libc::MAP_SHARED != 0 {
++                    libc::MADV_REMOVE
++                } else {
++                    libc::MADV_DONTNEED
++                };
+                 // SAFETY: The address and length are known to be valid.
+-                let ret = unsafe { libc::madvise(host_addr.cast(), len, libc::MADV_DONTNEED) };
++                let ret = unsafe { libc::madvise(host_addr.cast(), len, advice) };
+                 if ret < 0 {
+                     let os_error = std::io::Error::last_os_error();
+                     error!("discard_range: madvise failed: {:?}", os_error);
+@@ -509,7 +621,18 @@ impl GuestRegionMmapExt {
+                     Ok(())
+                 }
+             }
++        };
++        if result.is_ok() {
++            self.discarded
++                .mark_dirty(u64_to_usize(caddr.raw_value()), len);
++        } else {
++            // Dirty marks were cleared before the attempt. Preserve the range
++            // for retry, even if the kernel only discarded part of it.
++            self.inner
++                .bitmap()
++                .mark_dirty(u64_to_usize(caddr.raw_value()), len);
+         }
++        result
+     }
+ }
+
+@@ -780,24 +903,33 @@ impl GuestMemoryExtension for GuestMemoryMmap {
+     ) -> Result<(), MemoryError> {
+         let page_size = host_page_size();
+
+-        let write_result =
+-            self.iter()
+-                .flat_map(|region| region.slots())
+-                .try_for_each(|(mem_slot, plugged)| {
+-                    if !plugged {
+-                        let ilen = i64::try_from(mem_slot.slice.len())
+-                            .map_err(|_| MemoryError::SlotSizeTooLarge)?;
+-                        writer
+-                            .seek(SeekFrom::Current(ilen))
+-                            .map_err(MemoryError::SeekError)?;
+-                    } else {
+-                        let kvm_bitmap = dirty_bitmap
+-                            .get(&mem_slot.slot)
+-                            .ok_or(MemoryError::DirtyBitmapNotFound(mem_slot.slot))?;
+-                        mem_slot.dump_dirty(writer, kvm_bitmap, page_size)?;
+-                    }
+-                    Ok(())
+-                });
++        let write_result = self
++            .iter()
++            .flat_map(|region| region.slots().map(move |slot| (region, slot)))
++            .try_for_each(|(region, (mem_slot, plugged))| {
++                if !plugged {
++                    let ilen = i64::try_from(mem_slot.slice.len())
++                        .map_err(|_| MemoryError::SlotSizeTooLarge)?;
++                    writer
++                        .seek(SeekFrom::Current(ilen))
++                        .map_err(MemoryError::SeekError)?;
++                } else {
++                    let kvm_bitmap = dirty_bitmap
++                        .get(&mem_slot.slot)
++                        .ok_or(MemoryError::DirtyBitmapNotFound(mem_slot.slot))?;
++                    let offset = u64_to_usize(
++                        mem_slot.guest_addr.raw_value() - region.start_addr().raw_value(),
++                    );
++                    mem_slot.dump_dirty(
++                        writer,
++                        kvm_bitmap,
++                        page_size,
++                        &region.discarded,
++                        offset,
++                    )?;
++                }
++                Ok(())
++            });
+
+         if write_result.is_err() {
+             self.store_dirty_bitmap(dirty_bitmap, page_size);
+@@ -822,7 +954,9 @@ impl GuestMemoryExtension for GuestMemoryMmap {
+         self.iter()
+             .flat_map(|region| region.plugged_slots())
+             .for_each(|mem_slot| {
+-                let kvm_bitmap = dirty_bitmap.get(&mem_slot.slot).unwrap();
++                let Some(kvm_bitmap) = dirty_bitmap.get(&mem_slot.slot) else {
++                    return;
++                };
+                 let firecracker_bitmap = mem_slot.slice.bitmap();
+
+                 for (i, v) in kvm_bitmap.iter().enumerate() {
+@@ -1440,6 +1574,81 @@ mod tests {
+         ($lhs:expr, $rhs:pat) => {{ assert!(matches!($lhs, $rhs)) }};
+     }
+
++    #[test]
++    fn test_discard_diff_without_guest_reads() {
++        let page = host_page_size();
++        let second = GuestAddress((16 * page) as u64);
++        for tracked in [false, true] {
++            for backing in ["anonymous", "file", "memfd"] {
++                let layout = [(GuestAddress(0), 5 * page), (second, 3 * page)];
++                let regions = match backing {
++                    "anonymous" => {
++                        anonymous(layout.into_iter(), tracked, HugePageConfig::None).unwrap()
++                    }
++                    "file" => {
++                        let file = TempFile::new().unwrap().into_file();
++                        file.set_len((8 * page) as u64).unwrap();
++                        snapshot_file(file, layout.into_iter(), tracked).unwrap()
++                    }
++                    _ => memfd_backed(&layout, tracked, HugePageConfig::None).unwrap(),
++                };
++                let mem = into_region_ext(regions);
++                mem.write_slice(&vec![0xa5; 5 * page], GuestAddress(0))
++                    .unwrap();
++                mem.write_slice(&vec![0xa5; 3 * page], second).unwrap();
++                let mut image = TempFile::new().unwrap().into_file();
++                mem.dump(&mut image).unwrap();
++                mem.reset_dirty();
++                mem.discard_range(GuestAddress(page as u64), 3 * page)
++                    .unwrap();
++                mem.discard_range(second, page).unwrap();
++                mem.write_slice(&vec![0xb6; page], GuestAddress((2 * page) as u64))
++                    .unwrap();
++                // Model the post-discard guest write, in both dirty-log modes.
++                let bitmap = HashMap::from([(0, vec![0b00100]), (1, vec![0])]);
++                let protected = [
++                    GuestAddress(page as u64),
++                    GuestAddress((3 * page) as u64),
++                    second,
++                ];
++                for addr in protected {
++                    let ptr = mem.get_host_address(addr).unwrap();
++                    assert_eq!(
++                        unsafe { libc::mprotect(ptr.cast(), page, libc::PROT_NONE) },
++                        0
++                    );
++                }
++                // A failed write must leave discards available for the retry.
++                let mut readonly = File::open("/dev/null").unwrap();
++                assert!(mem.dump_dirty(&mut readonly, &bitmap).is_err());
++                image.rewind().unwrap();
++                mem.dump_dirty(&mut image, &bitmap).unwrap();
++                for addr in protected {
++                    let ptr = mem.get_host_address(addr).unwrap();
++                    assert_eq!(
++                        unsafe {
++                            libc::mprotect(ptr.cast(), page, libc::PROT_READ | libc::PROT_WRITE)
++                        },
++                        0
++                    );
++                }
++                image.rewind().unwrap();
++                let mut actual = Vec::new();
++                image.read_to_end(&mut actual).unwrap();
++                let expected: Vec<u8> = [0xa5, 0, 0xb6, 0, 0xa5, 0, 0xa5, 0xa5]
++                    .into_iter()
++                    .flat_map(|byte| vec![byte; page])
++                    .collect();
++                assert_eq!(actual.len(), expected.len());
++                assert_eq!(
++                    actual.iter().zip(&expected).position(|(a, b)| a != b),
++                    None,
++                    "tracked={tracked}, backing={backing}: first incorrect byte"
++                );
++            }
++        }
++    }
++
+     #[test]
+     fn test_discard_range() {
+         let page_size: usize = 0x1000;
+diff --git a/src/vmm/src/vstate/vm.rs b/src/vmm/src/vstate/vm.rs
+index 768340903..f37944449 100644
+--- a/src/vmm/src/vstate/vm.rs
++++ b/src/vmm/src/vstate/vm.rs
+@@ -34,8 +34,8 @@ use crate::vstate::bus::Bus;
+ use crate::vstate::interrupts::{InterruptError, MsixVector, MsixVectorConfig, MsixVectorGroup};
+ use crate::vstate::kvm::Kvm;
+ use crate::vstate::memory::{
+-    GuestMemory, GuestMemoryExtension, GuestMemoryMmap, GuestMemoryRegion, GuestMemoryState,
+-    GuestRegionMmap, GuestRegionMmapExt, MemoryError,
++    Bitmap, GuestMemory, GuestMemoryExtension, GuestMemoryMmap, GuestMemoryRegion,
++    GuestMemoryState, GuestRegionMmap, GuestRegionMmapExt, KvmDirtyLog, MemoryError,
+ };
+ use crate::vstate::resources::ResourceAllocator;
+ use crate::vstate::vcpu::{StartThreadedError, VcpuError, VcpuHandle};
+@@ -62,6 +62,8 @@ pub struct RoutingEntry {
+ pub struct VmCommon {
+     /// The KVM file descriptor used to access this KvmVm.
+     pub fd: VmFd,
++    /// Manual dirty-log protection, when supported by the host.
++    pub dirty_log: Option<Arc<KvmDirtyLog>>,
+     max_memslots: u32,
+     /// The guest memory of this KvmVm.
+     pub guest_memory: GuestMemoryMmap,
+@@ -97,6 +99,8 @@ pub enum VmError {
+     CreateVm(kvm_ioctls::Error),
+     /// Failed to get KVM's dirty log: {0}
+     GetDirtyLog(kvm_ioctls::Error),
++    /// Failed to clear KVM's dirty log: {0}
++    ClearDirtyLog(std::io::Error),
+     /// {0}
+     Arch(#[from] KvmVmError),
+     /// Error during eventfd operations: {0}
+@@ -180,8 +184,10 @@ impl KvmVm {
+
+         let vcpus_exit_evt = EventFd::new(libc::EFD_NONBLOCK).map_err(VmError::EventFd)?;
+
++        let dirty_log = Self::enable_manual_dirty_log(&fd);
+         Ok(VmCommon {
+             fd,
++            dirty_log,
+             max_memslots: kvm.max_nr_memslots(),
+             guest_memory: GuestMemoryMmap::default(),
+             next_kvm_slot: AtomicU32::new(0),
+@@ -197,6 +203,22 @@ impl KvmVm {
+         })
+     }
+
++    fn enable_manual_dirty_log(fd: &VmFd) -> Option<Arc<KvmDirtyLog>> {
++        if fd.check_extension_raw(u64::from(kvm_bindings::KVM_CAP_MANUAL_DIRTY_LOG_PROTECT2)) <= 0 {
++            return None;
++        }
++        // Duplicate first: after enabling the capability every log read must
++        // explicitly clear the returned mask.
++        let log = KvmDirtyLog::new(fd).ok()?;
++        let mut cap = kvm_bindings::kvm_enable_cap {
++            cap: kvm_bindings::KVM_CAP_MANUAL_DIRTY_LOG_PROTECT2,
++            ..Default::default()
++        };
++        cap.args[0] = 1; // KVM_DIRTY_LOG_MANUAL_PROTECT_ENABLE, without INITIALLY_SET.
++        fd.enable_cap(&cap).ok()?;
++        Some(Arc::new(log))
++    }
++
+     /// Creates the specified number of [`Vcpu`]s.
+     ///
+     /// Each vCPU gets a clone of the `vcpus_exit_evt` EventFd stored on this KvmVm.
+@@ -453,6 +475,9 @@ impl KvmVm {
+     }
+
+     fn register_memory_region(&mut self, region: Arc<GuestRegionMmapExt>) -> Result<(), VmError> {
++        if let Some(log) = &self.common.dirty_log {
++            let _ = region.kvm_dirty_log.set(Arc::clone(log));
++        }
+         let new_guest_memory = self
+             .common
+             .guest_memory
+@@ -559,20 +584,17 @@ impl KvmVm {
+
+     /// Resets the KVM dirty bitmap for each of the guest's memory regions.
+     pub fn reset_dirty_bitmap(&self) {
+-        self.guest_memory()
+-            .iter()
+-            .flat_map(|region| region.plugged_slots())
+-            .for_each(|mem_slot| {
+-                let _ = self.fd().get_dirty_log(mem_slot.slot, mem_slot.slice.len());
+-            });
++        let _ = self.get_dirty_bitmap();
+     }
+
+     /// Retrieves the KVM dirty bitmap for each of the guest's memory regions.
+     pub fn get_dirty_bitmap(&self) -> Result<DirtyBitmap, VmError> {
+-        self.guest_memory()
++        let mut collected = DirtyBitmap::new();
++        let result = self
++            .guest_memory()
+             .iter()
+             .flat_map(|region| region.plugged_slots())
+-            .map(|mem_slot| {
++            .try_for_each(|mem_slot| {
+                 let bitmap = match mem_slot.slice.bitmap() {
+                     Some(_) => self
+                         .fd()
+@@ -583,9 +605,26 @@ impl KvmVm {
+                         mem_slot.slice.len(),
+                     )?,
+                 };
+-                Ok((mem_slot.slot, bitmap))
+-            })
+-            .collect()
++                collected.insert(mem_slot.slot, bitmap);
++                if mem_slot.slice.bitmap().is_some()
++                    && let Some(log) = &self.common.dirty_log
++                {
++                    log.clear(
++                        mem_slot.slot,
++                        0,
++                        u32::try_from(mem_slot.slice.len() / host_page_size()).unwrap(),
++                        &collected[&mem_slot.slot],
++                    )
++                    .map_err(VmError::ClearDirtyLog)?;
++                }
++                Ok(())
++            });
++        if let Err(err) = result {
++            self.guest_memory()
++                .store_dirty_bitmap(&collected, host_page_size());
++            return Err(err);
++        }
++        Ok(collected)
+     }
+
+     /// Takes a snapshot of the virtual machine running inside the given [`Vmm`] and saves it to
+@@ -638,22 +677,45 @@ impl KvmVm {
+         file.set_len(expected_size)
+             .map_err(|e| MemoryBackingFile("set_length", e))?;
+
++        let memory = self.guest_memory();
++        let mut dirty_bitmap = crate::DirtyBitmap::new();
+         match snapshot_type {
+             SnapshotType::Diff => {
+-                let dirty_bitmap = self.get_dirty_bitmap()?;
+-                self.guest_memory().dump_dirty(&mut file, &dirty_bitmap)?;
++                dirty_bitmap = self.get_dirty_bitmap()?;
++                // Keep both sources of written pages until flush and sync have
++                // succeeded, since dump_dirty consumes Firecracker's marks.
++                for slot in memory.iter().flat_map(|region| region.plugged_slots()) {
++                    let words = dirty_bitmap.get_mut(&slot.slot).unwrap();
++                    for page in 0..slot.slice.len() / host_page_size() {
++                        if slot.slice.bitmap().dirty_at(page * host_page_size()) {
++                            words[page / 64] |= 1 << (page % 64);
++                        }
++                    }
++                }
++                memory.dump_dirty(&mut file, &dirty_bitmap)?;
+             }
+             SnapshotType::Full => {
+-                self.guest_memory().dump(&mut file)?;
+-                self.reset_dirty_bitmap();
+-                self.guest_memory().reset_dirty();
++                memory.dump(&mut file)?;
+             }
+         };
+
+-        file.flush()
+-            .map_err(|err| MemoryBackingFile("flush", err))?;
+-        file.sync_all()
+-            .map_err(|err| MemoryBackingFile("sync_all", err))
++        let result = file
++            .flush()
++            .map_err(|err| MemoryBackingFile("flush", err))
++            .and_then(|()| {
++                file.sync_all()
++                    .map_err(|err| MemoryBackingFile("sync_all", err))
++            });
++        if result.is_err() {
++            memory.store_dirty_bitmap(&dirty_bitmap, host_page_size());
++        } else {
++            if snapshot_type == SnapshotType::Full {
++                self.reset_dirty_bitmap();
++            }
++            memory.reset_dirty();
++            memory.iter().for_each(|region| region.discarded.reset());
++        }
++        result
+     }
+
+     /// Register a device IRQ
+@@ -818,6 +880,153 @@ pub(crate) mod tests {
+         vm
+     }
+
++    #[test]
++    #[cfg(target_arch = "x86_64")]
++    fn test_discard_snapshot_kvm_and_uffd() {
++        use crate::vmm_config::machine_config::HugePageConfig;
++        use crate::vstate::memory::{Bytes, anonymous, memfd_backed};
++        use std::os::unix::fs::MetadataExt;
++        use std::sync::atomic::AtomicBool;
++        use userfaultfd::{Event, UffdBuilder};
++        use vmm_sys_util::tempfile::TempFile;
++
++        let page = host_page_size();
++        for tracked in [false, true] {
++            for backing in ["anonymous", "memfd", "uffd"] {
++                let mut vm = setup_vm();
++                assert!(
++                    vm.common.dirty_log.is_some(),
++                    "test needs manual dirty-log protection"
++                );
++                let layout = [(GuestAddress(0), mib_to_bytes(4))];
++                let regions = if backing == "memfd" {
++                    memfd_backed(&layout, tracked, HugePageConfig::None).unwrap()
++                } else {
++                    anonymous(layout.into_iter(), tracked, HugePageConfig::None).unwrap()
++                };
++                vm.register_dram_memory_regions(regions).unwrap();
++                let memory = vm.guest_memory();
++                let mut vcpu = vm.fd().create_vcpu(0).unwrap();
++                let mut sregs = vcpu.get_sregs().unwrap();
++                sregs.cs.base = 0;
++                sregs.cs.selector = 0;
++                sregs.ds.base = (64 * page) as u64;
++                sregs.ds.selector = u16::try_from((64 * page) >> 4).unwrap();
++                vcpu.set_sregs(&sregs).unwrap();
++                let mut write_guest = |writes: &[(usize, u8)]| {
++                    let mut code = Vec::new();
++                    for &(p, byte) in writes {
++                        // Real-mode mov byte [32-bit absolute address], immediate.
++                        code.extend_from_slice(&[0x67, 0xc6, 0x05]);
++                        code.extend_from_slice(
++                            &u32::try_from((p - 64) * page).unwrap().to_le_bytes(),
++                        );
++                        code.push(byte);
++                    }
++                    code.push(0xf4); // hlt
++                    memory.write_slice(&code, GuestAddress(0x1000)).unwrap();
++                    vcpu.set_regs(&kvm_bindings::kvm_regs {
++                        rip: 0x1000,
++                        rflags: 2,
++                        ..Default::default()
++                    })
++                    .unwrap();
++                    assert!(matches!(vcpu.run().unwrap(), kvm_ioctls::VcpuExit::Hlt));
++                };
++                write_guest(&[(64, 0xa5), (65, 0xa5), (66, 0xa5), (67, 0xa5)]);
++                let base = TempFile::new().unwrap();
++                vm.snapshot_memory_to_file(base.as_path(), SnapshotType::Full)
++                    .unwrap();
++                // Leave dirty bits from writes BEFORE the discard, including
++                // an adjacent page in the same KVM dirty-log word.
++                write_guest(&[(64, 0xc7), (65, 0xaa), (66, 0xaa)]);
++                memory
++                    .discard_range(GuestAddress((65 * page) as u64), 2 * page)
++                    .unwrap();
++                write_guest(&[(66, 0xb6), (67, 0xd8)]);
++
++                let backing_blocks = || {
++                    memory
++                        .iter()
++                        .filter_map(|region| region.file_offset())
++                        .map(|offset| offset.file().metadata().unwrap().blocks())
++                        .sum::<u64>()
++                };
++                let blocks_before = backing_blocks();
++                let faults = Arc::new(AtomicU32::new(0));
++                let done = Arc::new(AtomicBool::new(false));
++                let ptr = memory
++                    .get_host_address(GuestAddress((65 * page) as u64))
++                    .unwrap();
++                let handler = if backing == "uffd" {
++                    let uffd = UffdBuilder::new()
++                        .non_blocking(true)
++                        .user_mode_only(false)
++                        .create()
++                        .unwrap();
++                    uffd.register(ptr.cast(), page).unwrap();
++                    let faults = Arc::clone(&faults);
++                    let done = Arc::clone(&done);
++                    Some(std::thread::spawn(move || {
++                        while !done.load(Ordering::Acquire) {
++                            if let Some(Event::Pagefault { addr, .. }) = uffd.read_event().unwrap()
++                            {
++                                faults.fetch_add(1, Ordering::Relaxed);
++                                // Do not hang a buggy snapshot: resolve the
++                                // unexpected read, then fail the assertion.
++                                // SAFETY: addr is the missing page registered above.
++                                unsafe {
++                                    uffd.zeropage(addr, page, true).unwrap();
++                                }
++                            }
++                            std::thread::sleep(std::time::Duration::from_millis(1));
++                        }
++                    }))
++                } else {
++                    None
++                };
++                vm.snapshot_memory_to_file(base.as_path(), SnapshotType::Diff)
++                    .unwrap();
++                assert_eq!(
++                    backing_blocks(),
++                    blocks_before,
++                    "snapshot allocated discarded memfd backing"
++                );
++                done.store(true, Ordering::Release);
++                if let Some(handler) = handler {
++                    handler.join().unwrap();
++                }
++                assert_eq!(
++                    faults.load(Ordering::Relaxed),
++                    0,
++                    "snapshot faulted on a discarded page"
++                );
++                let merged = std::fs::read(base.as_path()).unwrap();
++                assert_eq!(merged[64 * page], 0xc7);
++                assert_eq!(merged[65 * page], 0);
++                assert_eq!(merged[66 * page], 0xb6);
++                assert_eq!(merged[67 * page], 0xd8);
++                let full = TempFile::new().unwrap();
++                vm.snapshot_memory_to_file(full.as_path(), SnapshotType::Full)
++                    .unwrap();
++                assert_eq!(
++                    merged,
++                    std::fs::read(full.as_path()).unwrap(),
++                    "tracked={tracked}, backing={backing}"
++                );
++                // The previous snapshot consumed the discard record. A later
++                // write to that page must not be replaced with an old zero.
++                write_guest(&[(65, 0xe9)]);
++                vm.snapshot_memory_to_file(base.as_path(), SnapshotType::Diff)
++                    .unwrap();
++                assert_eq!(std::fs::read(base.as_path()).unwrap()[65 * page], 0xe9);
++                println!(
++                    "PASS: tracked={tracked} backing={backing}: merged Diff equals Full, rewrite retained, no UFFD faults"
++                );
++            }
++        }
++    }
++
+     #[test]
+     fn test_new() {
+         // Testing with a valid /dev/kvm descriptor.

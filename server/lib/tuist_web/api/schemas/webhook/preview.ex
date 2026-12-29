@@ -1,6 +1,6 @@
 defmodule TuistWeb.API.Schemas.Webhook.Preview do
   @moduledoc """
-  The `object` payload shared by every `preview.*` webhook event.
+  The `object` payload shared by `preview.created` and `preview.deleted`.
 
   Mirrors `Tuist.Webhooks.Dispatcher.preview_snapshot/1` — keep both in
   sync when adding fields. Distinct from the API-facing

@@ -1,0 +1,35 @@
+# tuist.dev request header rule: tell the origin which requests Cloudflare
+# verified as a known bot or agent, and in which category ("AI Assistant",
+# "AI Crawler", "Search Engine Crawler", ...). The server stores the
+# category with each marketing pageview and counts verified agents' page
+# fetches (TuistWeb.RemoteIp.cloudflare_bot_category/1 and
+# TuistWeb.Plugs.AttributionPlug), so Atlas can report humans, verified
+# bots and agents separately.
+#
+# `set` overwrites whatever a client sends under these names, and the
+# server reads them only from requests that came through a trusted
+# Cloudflare hop. cf.client.bot and cf.verified_bot_category are available
+# on the Business plan; the bot score is not, so a scraper presenting as an
+# ordinary browser gets "false" here and is left to Atlas's spike rule.
+#
+# Created in read_only. Activate it in a separate change once the operator
+# reports the expected proposed create and the server change that reads the
+# headers is deployed.
+apiVersion: cloudflare.tuist.dev/v1alpha1
+kind: CloudflareRequestHeaderRule
+metadata:
+  name: bot-classification-headers
+spec:
+  zoneId: 4421110085237b867a891bd0a40da106
+  description: "tuist.dev - pass Cloudflare's verified bot category to the origin"
+  expression: (http.host eq "tuist.dev")
+  headers:
+    - name: X-Tuist-Known-Bot
+      operation: set
+      expression: to_string(cf.client.bot)
+    - name: X-Tuist-Bot-Category
+      operation: set
+      expression: cf.verified_bot_category
+  mode: read_only
+  createNewRule: true
+  retainOnDelete: false

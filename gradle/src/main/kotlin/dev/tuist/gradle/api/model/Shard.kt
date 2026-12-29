@@ -15,6 +15,7 @@
 
 package dev.tuist.gradle.api.model
 
+import dev.tuist.gradle.api.model.SkippedTest
 
 import com.google.gson.annotations.SerializedName
 
@@ -25,10 +26,12 @@ import com.google.gson.annotations.SerializedName
  * @param modules The test modules assigned to this shard.
  * @param shardPlanId The UUID of the shard plan.
  * @param suites The test suites assigned to this shard, grouped by module name.
+ * @param coverageScope The coverage scope the plan's impact run chose from the project's branch rules, as the runs request returned it: `test` or `run`. An open set that may grow: a client treats a value it doesn't know as absent and keeps its own scope. A scope the user set explicitly wins on the client. Absent when the run's project doesn't follow branch rules.
  * @param downloadUrl Presigned URL to download the legacy single test products bundle. Present only for plans uploaded as one bundle; omitted when per-shard artifacts are used.
  * @param skip Test identifiers this shard must skip (`-skip-testing`). Set on the final suite catch-all shard, which runs everything not explicitly assigned to earlier shards so newly added or un-enumerated suites are not dropped. Empty for regular shards.
- * @param testImpactRunId The impact run the plan was created with, whatever its outcome, so the shard's report names it. Absent for other plans.
- * @param skippedTests For plans created with a `test_impact_run_id`: the tests in this shard's suites that coverage-based test selection skipped. The final catch-all shard's list also has the other shards' suites and everything selection skipped outside them. Absent for other plans.
+ * @param skippedTests For plans created with a `test_impact_run_id`: the tests in this shard's suites that coverage-based test selection skipped. The final catch-all shard's list also has the other shards' suites and everything selection skipped outside them. A plan that distributes the selection by module (Mix) gives every shard the run's whole list. Absent for other plans.
+ * @param testImpactFallbackReason When the plan's impact run is a fallback: its reason, as the runs request returned it (an open set that may grow, such as `run_policy_all_tests` when the project's branch rules run every test; a client treats a reason it doesn't know as any other fallback and runs every test). Absent for a selection and for plans without a run.
+ * @param testImpactRunId For plans created with a `test_impact_run_id`, whatever its outcome: the impact run, which the shard reports with its tests. Absent for other plans.
  */
 
 
@@ -50,6 +53,10 @@ data class Shard (
     @SerializedName("suites")
     val suites: kotlin.collections.Map<kotlin.String, kotlin.collections.List<kotlin.String>>,
 
+    /* The coverage scope the plan's impact run chose from the project's branch rules, as the runs request returned it: `test` or `run`. An open set that may grow: a client treats a value it doesn't know as absent and keeps its own scope. A scope the user set explicitly wins on the client. Absent when the run's project doesn't follow branch rules. */
+    @SerializedName("coverage_scope")
+    val coverageScope: kotlin.String? = null,
+
     /* Presigned URL to download the legacy single test products bundle. Present only for plans uploaded as one bundle; omitted when per-shard artifacts are used. */
     @SerializedName("download_url")
     val downloadUrl: kotlin.String? = null,
@@ -58,13 +65,17 @@ data class Shard (
     @SerializedName("skip")
     val skip: kotlin.collections.List<kotlin.String>? = null,
 
-    /* For plans created with a `test_impact_run_id`: the tests in this shard's suites that coverage-based test selection skipped. The final catch-all shard's list also has the other shards' suites and everything selection skipped outside them. Absent for other plans. */
+    /* For plans created with a `test_impact_run_id`: the tests in this shard's suites that coverage-based test selection skipped. The final catch-all shard's list also has the other shards' suites and everything selection skipped outside them. A plan that distributes the selection by module (Mix) gives every shard the run's whole list. Absent for other plans. */
     @SerializedName("skipped_tests")
     val skippedTests: kotlin.collections.List<SkippedTest>? = null,
 
-    /* The impact run the plan was created with, whatever its outcome, so the shard's report names it. Absent for other plans. */
+    /* When the plan's impact run is a fallback: its reason, as the runs request returned it (an open set that may grow, such as `run_policy_all_tests` when the project's branch rules run every test; a client treats a reason it doesn't know as any other fallback and runs every test). Absent for a selection and for plans without a run. */
+    @SerializedName("test_impact_fallback_reason")
+    val testImpactFallbackReason: kotlin.String? = null,
+
+    /* For plans created with a `test_impact_run_id`, whatever its outcome: the impact run, which the shard reports with its tests. Absent for other plans. */
     @SerializedName("test_impact_run_id")
-    val testImpactRunId: kotlin.String? = null
+    val testImpactRunId: java.util.UUID? = null
 
 ) {
 

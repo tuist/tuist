@@ -6,7 +6,6 @@ defmodule TuistWeb.API.MixControllerIntegrationTest do
   use TuistTestSupport.Cases.ConnCase, async: false
 
   import Ecto.Query
-  import Phoenix.ConnTest
 
   alias Tuist.BuildEntities
   alias Tuist.BuildEntities.Identity

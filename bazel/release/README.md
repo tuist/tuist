@@ -113,9 +113,10 @@ Before enabling releases, operators must:
 
 1. Merge the module rename, hermetic Python launcher, these workflows and their
    tests together; source commits predating `rules_tuist` will fail packaging.
-2. Enable Actions and allow its `GITHUB_TOKEN` contents-write permission in the
-   publication job. No release PAT is needed: downstream tag/release-event
-   workflows are intentionally not used.
+2. Give the publication job the main-only `github-automation` environment. It
+   pushes refs and creates releases with a Tuist Automation App token, because
+   tagging a commit whose workflow files differ from main's needs the
+   `workflows` permission, which `GITHUB_TOKEN` never has.
 3. Protect `main`, `releases/rules-tuist-*` and `rules_tuist@*` with reviewed
    branch updates and immutable published tags. Permit the workflow identity
    to create release branches and tags under those rules. Freeze edits to a

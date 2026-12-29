@@ -29,6 +29,10 @@ defmodule Atlas.MCP.Tools.SyncSocialPosts do
               "account" => %{"type" => "string"},
               "kind" => %{"type" => "string"},
               "posts" => %{"type" => "integer"},
+              "days" => %{
+                "type" => "integer",
+                "description" => "Personal LinkedIn accounts: days of totals stored, since their posts cannot be read."
+              },
               "error" => %{"type" => "string"}
             }
           }
@@ -74,9 +78,17 @@ defmodule Atlas.MCP.Tools.SyncSocialPosts do
 
   defp sync(account, user) do
     case SocialPosts.sync_account(account, actor: user, interface: "mcp") do
-      {:ok, count} -> %{account: account.handle, kind: account.kind, posts: count}
-      {:error, :needs_authorization} -> %{account: account.handle, kind: account.kind, error: "needs reconnecting"}
-      {:error, reason} -> %{account: account.handle, kind: account.kind, error: inspect(reason)}
+      {:ok, count} when account.platform == "linkedin" and account.kind == "personal" ->
+        %{account: account.handle, kind: account.kind, days: count}
+
+      {:ok, count} ->
+        %{account: account.handle, kind: account.kind, posts: count}
+
+      {:error, :needs_authorization} ->
+        %{account: account.handle, kind: account.kind, error: "needs reconnecting"}
+
+      {:error, reason} ->
+        %{account: account.handle, kind: account.kind, error: inspect(reason)}
     end
   end
 end

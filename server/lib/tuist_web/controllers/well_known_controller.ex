@@ -218,6 +218,8 @@ defmodule TuistWeb.WellKnownController do
         "urn:ietf:params:oauth:grant-type:jwt-bearer",
         "urn:workos:agent-auth:grant-type:claim"
       ],
+      # draft-carleton-workload-authz-grant section 8
+      authorization_grant_profiles_supported: ["urn:ietf:params:oauth:grant-profile:wag"],
       response_types_supported: ["code"],
       code_challenge_methods_supported: ["S256"],
       scopes_supported: ["mcp"],

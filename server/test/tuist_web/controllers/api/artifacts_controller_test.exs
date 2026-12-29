@@ -14,6 +14,7 @@ defmodule TuistWeb.API.ArtifactsControllerTest do
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
   alias TuistWeb.Authentication
+  alias TuistWeb.BodyDiskLimiter
 
   @png <<137, 80, 78, 71, 13, 10, 26, 10>>
 
@@ -312,6 +313,65 @@ defmodule TuistWeb.API.ArtifactsControllerTest do
     assert json_response(request(context, :get, "/publications/#{key}"), :not_found)
   end
 
+  describe "a large upload from an address at its share of the disk cap" do
+    setup context do
+      test = self()
+
+      start_supervised!({Task,
+       fn ->
+         # Half of the cap, which is all that one address may hold.
+         send(test, {:reserved, BodyDiskLimiter.reserve(4_000_000_000, "203.0.113.60")})
+         Process.sleep(:infinity)
+       end})
+
+      assert_receive {:reserved, :ok}
+
+      stub(Storage, :upload_file, fn path, _key, _account ->
+        held = Map.get(:sys.get_state(BodyDiskLimiter).owners, "203.0.113.61", 0)
+        send(test, {:stored, File.stat!(path).size, held})
+        {:ok, %{status_code: 200}}
+      end)
+
+      key = Package.digest("key")
+      %{upload: fn bytes, ip -> raw_upload(context, key, Package.digest(bytes), bytes, ip) end}
+    end
+
+    test "is refused on hosted, while other addresses and small files pass", %{upload: upload} do
+      stub(Tuist.Environment, :tuist_hosted?, fn -> true end)
+      large = String.duplicate("a", 3_000_000)
+
+      refused = upload.(large, {203, 0, 113, 60})
+      assert json_response(refused, :service_unavailable) == %{"error" => "server_busy"}
+      assert get_resp_header(refused, "retry-after") == ["5"]
+      # A client still sending would not see the response.
+      assert {:ok, "", _conn} = Plug.Conn.read_body(refused)
+      refute_received {:stored, _size, _held}
+
+      assert response(upload.(large, {203, 0, 113, 61}), :no_content)
+      assert_received {:stored, 3_000_000, 3_000_000}
+      refute Map.has_key?(:sys.get_state(BodyDiskLimiter).owners, "203.0.113.61")
+
+      assert response(upload.("small", {203, 0, 113, 60}), :no_content)
+      assert_received {:stored, 5, 0}
+
+      stub(Storage, :upload_file, fn _path, _key, _account -> {:error, :unavailable} end)
+      failed = upload.(large, {203, 0, 113, 61})
+      assert json_response(failed, :service_unavailable)["error"] != "server_busy"
+      refute Map.has_key?(:sys.get_state(BodyDiskLimiter).owners, "203.0.113.61")
+    end
+
+    test "passes on a self-hosted server", %{upload: upload} do
+      stub(Tuist.Environment, :tuist_hosted?, fn -> false end)
+
+      stub(Tuist.License, :get_license, fn ->
+        {:ok, %{valid: true, expiration_date: Date.add(Date.utc_today(), 30)}}
+      end)
+
+      assert response(upload.(String.duplicate("a", 3_000_000), {203, 0, 113, 60}), :no_content)
+      assert_received {:stored, 3_000_000, 0}
+    end
+  end
+
   test "commit-time storage outages remain retryable without acknowledging a publication", context do
     {intent, blobs} = package([{"example.report.v1", %{}}])
     key = Package.key(intent)
@@ -552,6 +612,35 @@ defmodule TuistWeb.API.ArtifactsControllerTest do
     refute Enum.any?(Agent.get(context.store, &Map.keys/1), &String.contains?(&1, "/previews/"))
   end
 
+  test "a former owner's short retention window cannot expire a transferred project", context do
+    old_owner = AccountsFixtures.user_fixture().account
+    key = Package.digest("publication")
+    inserted_at = DateTime.add(DateTime.utc_now(:second), -5, :day)
+
+    publication =
+      Repo.insert!(%Publication{
+        project_id: context.project.id,
+        key: key,
+        intent: %{},
+        contents: %{},
+        inserted_at: inserted_at
+      })
+
+    path = Package.storage_key(%{context.project | account_id: old_owner.id}, key, Package.digest("data"))
+
+    stub(Storage, :list_objects, fn _, _, _ ->
+      {:ok, %{body: %{contents: [%{key: path, last_modified: inserted_at}], is_truncated: false}}}
+    end)
+
+    expect(Storage, :delete_objects, fn [^path], %{id: id} ->
+      assert id == old_owner.id
+      :ok
+    end)
+
+    assert :ok = RetentionWorker.perform(%Oban.Job{args: %{"account_id" => old_owner.id, "retention_days" => 1}})
+    refute Repo.reload!(publication).expired
+  end
+
   test "retention removes expired and abandoned bytes but preserves retained closures", context do
     stub(Tuist.Environment, :tuist_hosted?, fn -> true end)
     {intent, blobs} = package([{"example.report.v1", %{}}])
@@ -662,8 +751,8 @@ defmodule TuistWeb.API.ArtifactsControllerTest do
       else: post(put_req_header(conn, "content-type", "application/json"), path, JSON.encode!(body))
   end
 
-  defp raw_upload(context, key, digest, bytes) do
-    Phoenix.ConnTest.build_conn()
+  defp raw_upload(context, key, digest, bytes, remote_ip \\ {127, 0, 0, 1}) do
+    %{Phoenix.ConnTest.build_conn() | remote_ip: remote_ip}
     |> Authentication.put_current_user(context.user)
     |> put_req_header("content-type", "application/octet-stream")
     |> post(

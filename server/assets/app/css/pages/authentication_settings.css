@@ -547,11 +547,9 @@
 
   & [data-part="sso-card"] [data-part="section"][data-section="login-domain"] {
     flex-wrap: wrap;
-    align-items: center;
 
     @media (max-width: 768px) {
       flex-wrap: nowrap;
-      align-items: stretch;
     }
 
     & > [data-part="label"] > [data-part="title-row"] {
@@ -574,28 +572,6 @@
         opacity: 0.6;
         cursor: progress;
       }
-    }
-  }
-
-  & [data-part="domain-verification-status"] {
-    border-radius: var(--noora-radius-4);
-    padding: var(--noora-spacing-1) var(--noora-spacing-3);
-    font: var(--noora-font-weight-medium) var(--noora-font-body-small);
-
-    &[data-status="verified"],
-    &[data-status="instance"] {
-      background: var(--noora-badge-light-fill-success-background);
-      color: var(--noora-badge-light-fill-success-label);
-    }
-
-    &[data-status="pending"] {
-      background: var(--noora-badge-light-fill-warning-background);
-      color: var(--noora-badge-light-fill-warning-label);
-    }
-
-    &[data-status="expiring"] {
-      background: var(--noora-badge-light-fill-destructive-background);
-      color: var(--noora-badge-light-fill-destructive-label);
     }
   }
 

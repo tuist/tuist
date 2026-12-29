@@ -71,6 +71,11 @@ defmodule TuistWeb.RunnersController do
         # second job.
         conn |> put_status(:gone) |> json(%{error: "drain", reason: "pod already committed"})
 
+      {:error, :pod_retiring} ->
+        # 410 Gone: the controller is deleting this Pod (or already has), so
+        # its guest is halting and would never run a job handed to it.
+        conn |> put_status(:gone) |> json(%{error: "drain", reason: "pod retiring"})
+
       {:error, :missing_bearer} ->
         conn |> put_status(:unauthorized) |> json(%{error: "missing bearer token"})
 
@@ -273,9 +278,25 @@ defmodule TuistWeb.RunnersController do
   # The guest's `sw_vers -productVersion`, which the macOS poll script sends
   # so the runner can be named after it. Anything that is not a dotted
   # version is dropped rather than put in a name customers read.
-  defp guest(%{"os_version" => os_version}) when is_binary(os_version) do
-    if os_version =~ ~r/\A\d{1,3}(\.\d{1,3}){0,2}\z/, do: %{os_version: os_version}, else: %{}
-  end
+  # `execution_grant`: the Linux poller's runner asks for its cache-signing grant
+  # once GitHub has said which job it runs, so dispatch stages none.
+  defp guest(params) do
+    os_version =
+      case params do
+        %{"os_version" => version} when is_binary(version) ->
+          if version =~ ~r/\A\d{1,3}(\.\d{1,3}){0,2}\z/, do: %{os_version: version}, else: %{}
 
-  defp guest(_params), do: %{}
+        _ ->
+          %{}
+      end
+
+    guest = if params["execution_grant"] == true, do: Map.put(os_version, :execution_grant, true), else: os_version
+
+    # The guest's poll count since boot, which the server logs for a runner's
+    # first polls (`Tuist.Runners.dispatch_for_sa/3`).
+    case params["attempt"] do
+      attempt when is_integer(attempt) and attempt > 0 -> Map.put(guest, :attempt, attempt)
+      _ -> guest
+    end
+  end
 end

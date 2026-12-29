@@ -112,21 +112,27 @@ final class CargoInputHasher {
     private let identify: (URL) throws -> Identity
     private let hashFile: (URL) throws -> REAPI.Digest
     private let sharedDirectory: URL?
+    /// Digests of large files that outlive the session, under the cache's `verified` records: a dependency's rlib is
+    /// keyed by every compilation that links it, and on a warm build it is the same file as in the build before.
+    private let persistentDirectory: URL?
     private var entries: [URL: (Identity, REAPI.Digest)] = [:]
     private var supportedSources: Set<REAPI.Digest> = []
     private var loadedTrees: Set<URL> = []
 
     init(
         sessionDirectory: URL? = nil,
+        persistentDirectory: URL? = nil,
         identify: @escaping (URL) throws -> Identity = CargoInputHasher.identity,
         hashFile: @escaping (URL) throws -> REAPI.Digest = REAPI.digest(file:)
     ) {
         sharedDirectory = sessionDirectory?.appendingPathComponent("input-digests-v1")
+        self.persistentDirectory = persistentDirectory?.appendingPathComponent("input-digests-v1")
         self.identify = identify
         self.hashFile = hashFile
     }
 
     func digest(_ file: URL, shared: Bool = false) throws -> REAPI.Digest {
+        let clock = Self.fileClock()
         let before = try identify(file)
         if before.precise, let (identity, digest) = entries[file], identity == before { return digest }
         let memo = shared && before.precise ? sharedDirectory?
@@ -138,13 +144,23 @@ final class CargoInputHasher {
         }
         // Cargo starts many compilers at once: without this lock, each one hashes a large shared input such as
         // `librustc_driver` before any of them has recorded its digest.
-        var lock: Int32 = -1
-        defer { if lock >= 0 { close(lock) } }
+        #if os(Windows)
+            var lock: CargoWindows.Lock?
+            defer { withExtendedLifetime(lock) {} }
+        #else
+            var lock: Int32 = -1
+            defer { if lock >= 0 { close(lock) } }
+        #endif
         let inMemory = memo != nil && inMemory
         if let memo, Int(before.fields[2]).map({ $0 >= 1_000_000 }) == true, inMemory || (try? readEntry(memo)) == nil {
             try? FileManager.default.createDirectory(at: memo.deletingLastPathComponent(), withIntermediateDirectories: true)
-            lock = open(memo.path + ".lock", O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
-            if lock >= 0 { _ = flock(lock, LOCK_EX) }
+            #if os(Windows)
+                lock = CargoWindows.Lock(memo.path + ".lock")
+                _ = lock?.acquire()
+            #else
+                lock = open(memo.path + ".lock", O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+                if lock >= 0 { _ = flock(lock, LOCK_EX) }
+            #endif
         }
         if inMemory, let memo, let entry = Self.processRecords.file(memo), entry.identity == before {
             let digest = REAPI.Digest.with { $0.hash = entry.hash; $0.sizeBytes = entry.size }
@@ -159,12 +175,28 @@ final class CargoInputHasher {
                 return digest
             }
         }
+        let lasting = memo.flatMap { memo in
+            Int(before.fields[2]).map { $0 >= 1_000_000 } == true
+                ? persistentDirectory?.appendingPathComponent(memo.lastPathComponent) : nil
+        }
+        if let lasting, let memo, let entry = try? readEntry(lasting), entry.identity == before {
+            let digest = REAPI.Digest.with { $0.hash = entry.hash; $0.sizeBytes = entry.size }
+            if (try? REAPI.validate(digest)) != nil, try identify(file) == before {
+                entries[file] = (before, digest)
+                if !inMemory, let data = try? JSONEncoder().encode(entry) { try? CargoBlobStore.write(data, to: memo) }
+                Self.processRecords.setFile(memo, entry)
+                return digest
+            }
+        }
         let digest = try hashFile(file)
         guard try identify(file) == before else { throw CargoCacheInvocation.CacheError.unsupported }
-        if before.precise { entries[file] = (before, digest) }
+        guard Self.settled(before, before: clock) else { return digest }
+        entries[file] = (before, digest)
         let entry = Entry(identity: before, hash: digest.hash, size: digest.sizeBytes)
         if let memo {
-            if !inMemory, let data = try? JSONEncoder().encode(entry) { try? CargoBlobStore.write(data, to: memo) }
+            let data = try? JSONEncoder().encode(entry)
+            if !inMemory, let data { try? CargoBlobStore.write(data, to: memo) }
+            if let lasting, let data { try? CargoBlobStore.write(data, to: lasting) }
             Self.processRecords.setFile(memo, entry)
         }
         return digest
@@ -187,8 +219,7 @@ final class CargoInputHasher {
         let directory = sharedDirectory.path
         let inMemory = inMemory
         for (path, digest) in files {
-            var value = stat()
-            guard lstat(path, &value) == 0, value.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) else { continue }
+            guard let value = Self.regularFile(path) else { continue }
             let identity = Self.identity(value)
             guard identity.precise, accepts(identity, digest) else { continue }
             let entry = Entry(identity: identity, hash: digest.hash, size: digest.sizeBytes)
@@ -228,9 +259,15 @@ final class CargoInputHasher {
         // Cargo starts many compilers at once. Without this lock each one hashes the whole toolchain
         // before any of them publishes the memo; with it, one hashes and the rest reuse its records.
         try? FileManager.default.createDirectory(at: sharedDirectory, withIntermediateDirectories: true)
-        let lock = open(memo.path + ".lock", O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
-        if lock >= 0 { _ = flock(lock, LOCK_EX) }
-        defer { if lock >= 0 { close(lock) } }
+        #if os(Windows)
+            let lock = CargoWindows.Lock(memo.path + ".lock")
+            _ = lock?.acquire()
+            defer { withExtendedLifetime(lock) {} }
+        #else
+            let lock = open(memo.path + ".lock", O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+            if lock >= 0 { _ = flock(lock, LOCK_EX) }
+            defer { if lock >= 0 { close(lock) } }
+        #endif
         var previous: [String: Entry] = [:]
         if let handle = try? FileHandle(forReadingFrom: memo) {
             defer { try? handle.close() }
@@ -276,6 +313,7 @@ final class CargoInputHasher {
 
     /// Admission is attached to the exact bytes in the key, not a second, independently read version of the source.
     func sourceDigest(_ file: URL, validate: (Data) throws -> Void) throws -> REAPI.Digest {
+        let clock = Self.fileClock()
         let before = try identify(file)
         if before.precise, let (identity, digest) = entries[file], identity == before, supportedSources.contains(digest) {
             return digest
@@ -291,20 +329,58 @@ final class CargoInputHasher {
             try validate(data)
             supportedSources.insert(digest)
         }
-        if before.precise { entries[file] = (before, digest) }
+        if Self.settled(before, before: clock) { entries[file] = (before, digest) }
         return digest
     }
 
+    static func regularFile(_ path: String) -> CargoFileStatus? {
+        #if os(Windows)
+            guard let value = CargoFileStatus(path), !value.directory else { return nil }
+        #else
+            var value = stat()
+            guard lstat(path, &value) == 0, value.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) else { return nil }
+        #endif
+        return value
+    }
+
     static func identity(_ file: URL) throws -> Identity {
-        var value = stat()
-        guard lstat(file.path, &value) == 0, value.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) else {
+        guard let value = regularFile(file.path) else {
             throw CargoCacheInvocation.CacheError.unsupported
         }
         return identity(value)
     }
 
+    // The clock file times are taken from. Linux stamps files from its coarse real-time clock, which advances once per
+    // tick (4 ms on common kernels), not from the clock's full resolution.
+    #if os(Windows)
+        typealias FileTime = CargoFileStatus.Time
+        static func fileClock() -> FileTime { .now() }
+    #else
+        typealias FileTime = timespec
+        static func fileClock() -> FileTime {
+            var now = timespec()
+            #if os(Linux)
+                clock_gettime(CLOCK_REALTIME_COARSE, &now)
+            #else
+                clock_gettime(CLOCK_REALTIME, &now)
+            #endif
+            return now
+        }
+    #endif
+
+    /// Whether `identity` may stand for what was read from the file: it is precise and the file last changed before
+    /// `clock`, read before its contents were. A later write then gets a later change time; a same-size rewrite within
+    /// the tick the file last changed in leaves every field as it was, so such a read is used once and not remembered,
+    /// as git treats racily clean files. Records of files Tuist wrote itself (`remember`) don't need this.
+    static func settled(_ identity: Identity, before clock: FileTime) -> Bool {
+        guard identity.precise, identity.fields.count == 8, let seconds = Int(identity.fields[6], radix: 10),
+              let nanoseconds = Int(identity.fields[7], radix: 10)
+        else { return false }
+        return (seconds, nanoseconds) < (Int(clock.tv_sec), Int(clock.tv_nsec))
+    }
+
     /// The identity of a regular file whose status the caller already has, such as from a directory walk.
-    static func identity(_ value: stat) -> Identity {
+    static func identity(_ value: CargoFileStatus) -> Identity {
         #if os(Linux)
             let modified = value.st_mtim
             let changed = value.st_ctim

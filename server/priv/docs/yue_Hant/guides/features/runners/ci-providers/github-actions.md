@@ -1,8 +1,8 @@
 ---
 {
   "title": "GitHub Actions",
-  "titleTemplate": ":title · CI 供應商 · Runners · 功能 · 指南 · Tuist",
-  "description": "喺 Tuist Runners 上執行你第一個 GitHub Actions 工作：連接 GitHub，將 runs-on 指向 Tuist 設定檔，然後喺儀表板中監察。"
+  "titleTemplate": ":title · CI providers · Runners · Features · Guides · Tuist",
+  "description": "喺 Tuist Runners 執行你第一個 GitHub Actions job：連接 GitHub，將 runs-on 指向 Tuist profile，然後喺 dashboard 監察進度。"
 }
 ---
 # GitHub Actions {#github-actions}
@@ -10,12 +10,12 @@
 > [!IMPORTANT]
 > **僅限 GitHub 組織**
 >
-> Tuist Runners 只會執行由 GitHub 組織（而非個人帳戶）擁有的儲存庫中的工作。
+> Tuist Runners 只會執行 GitHub 組織擁有的 repository 中的 job，唔會執行個人帳戶的 job。
 
-要在叢集上執行工作，需要進行三項變更：連接 GitHub、將 `runs-on` 指向 Tuist <.localized_link href="/guides/features/runners/profiles">設定檔</.localized_link>，然後推送。
+喺 fleet 上執行 job 需要三個改動：連接 GitHub、將 `runs-on` 指向 Tuist <.localized_link href="/guides/features/runners/profiles">profile</.localized_link>，然後 push。
 
-1. **連接 GitHub。** 請確保你的專案已<.localized_link href="/guides/integrations/gitforge/github">連接到你的 GitHub 組織</.localized_link>。Tuist 會接收該組織的 `workflow_job` 事件，並將相符的工作分派到叢集。如果沒有此連接，工作就無法到達你的 Runner。
-2. **將 `runs-on` 指向 Tuist 設定檔。** 每個已啟用的帳戶都預設提供兩個即用型<.localized_link href="/guides/features/runners/profiles">設定檔</.localized_link>：`linux` 和 `macos`。使用 `tuist-` 前綴來引用它們：
+1. **連接 GitHub** 確保你的 project 已<.localized_link href="/guides/integrations/gitforge/github">連接到你的 GitHub 組織</.localized_link>。Tuist 會接收該組織的 `workflow_job` 事件，並將符合條件的 job 派發到 fleet。如果冇呢個連接，冇任何 job 會到達你的 runner。
+2. **將 `runs-on` 指向 Tuist profile** 每個已啟用的帳戶一開始都有兩個即用的 <.localized_link href="/guides/features/runners/profiles">profile</.localized_link>: `linux` 同 `macos`。使用 `tuist-` 前綴嚟引用佢哋：
 
    ```yaml
    jobs:
@@ -27,19 +27,19 @@
    ```
 
    > [!IMPORTANT]
-   > **透過 Runner 設定檔選擇 Xcode**
+   > **使用 runner profile 選擇 Xcode**
    >
-   > macOS Runner 映像檔包含單一版本的 Xcode，Tuist 會根據設定檔在工作開始前選取該版本。如果你正從 GitHub 託管的 Runner 遷移，請移除使用 `xcode-select --switch`（或 `xcode-select -s`）或其他工具和動作來切換 Xcode 版本的步驟。這些步驟通常引用 GitHub 託管映像檔特有的 Xcode 安裝，在 Tuist Runners 上可能會失敗。
+   > macOS runner image 只包含單一 Xcode 版本，Tuist 會喺 job 開始前根據 profile 選擇。如果你係從 GitHub-hosted runner 遷移，請移除使用 `xcode-select --switch`（或 `xcode-select -s`）或其他工具同 action 嚟切換 Xcode 版本的步驟。呢啲步驟通常會引用 GitHub-hosted image 特有的 Xcode 安裝，喺 Tuist Runners 上可能會失敗。
    >
-   > 如需使用其他 Xcode 版本，請<.localized_link href="/guides/features/runners/profiles#creating-a-profile">建立或選擇</.localized_link>包含該版本的設定檔，並更新 `runs-on`，例如 `runs-on: tuist-xcode-26-4`。`xcodebuild`、`xcrun` 和 `swift` 隨後會使用設定檔所選的 Xcode，無需在工作流程中進行額外設定。
+   > 若要使用其他 Xcode 版本，請<.localized_link href="/guides/features/runners/profiles#creating-a-profile">建立或選擇包含該版本的 profile</.localized_link>，並更新 `runs-on`，例如 `runs-on: tuist-xcode-26-4`. `xcodebuild`, 之後 `xcrun` 同 `swift` 就會使用 profile 所選的 Xcode，workflow 入面唔需要任何額外設定。
 
-3. **推送並觀察。** 工作會被放入佇列、由 Runner 領取，並串流回 Tuist 儀表板的 **Runners** 區段，你可以在那裡追蹤其日誌、步驟和機器指標。
+3. **Push 並監察** Job 會排隊、被 runner 領取，並串流返去 **Runners** Tuist dashboard 嘅 section，你可以喺嗰度追蹤 logs、steps 同 machine metrics。
 
-## 快取卷冊 {#cache-volumes}
+## Cache volumes {#cache-volumes}
 
-使用<.localized_link href="/guides/features/runners/cache-volumes">快取卷冊</.localized_link>在工作之間保留 Xcode、模組和 Gradle 快取以及其他目錄。在 checkout 之後以及在使用它們的命令之前加入這些卷冊。
+使用 <.localized_link href="/guides/features/runners/cache-volumes">cache volumes</.localized_link> 喺 job 之間保留 Xcode、module 同 Gradle cache 及其他目錄。喺 checkout 之後、使用佢哋嘅指令之前加入佢哋。
 
-授予工作 `id-token: write` 權限，以便其快取卷冊和快取的 checkout 能在啟動時立即掛載。如果沒有此權限，Runner 會等待 GitHub 報告正在執行的工作，而 GitHub 延遲報告的工作會以空快取啟動。使用 OpenID Connect 登入 Tuist 的工作流程已自動授予此權限。
+為 job 授予 `id-token: write` 權限，等佢一開始就能掛載 cache volumes 同 cached checkout。如果冇呢個權限，runner 會等待 GitHub 報告佢執行緊邊個 job，而 GitHub 遲遲未報告嘅 job 就會以空 cache 開始。使用 OpenID Connect 登入 Tuist 嘅 workflow 已經授予咗呢個權限。
 
 ```yaml
 permissions:

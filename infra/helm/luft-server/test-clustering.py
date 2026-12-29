@@ -53,6 +53,9 @@ class ChartTests(unittest.TestCase):
         self.assertNotIn("4369", public)
         self.assertNotIn("9100", public)
         self.assertNotIn("kind: Secret\n", result.stdout)
+        for source in ("externalsecret.yaml", "cluster-externalsecret.yaml"):
+            self.assertIn("secretStoreRef:\n    name: onepassword\n    kind: SecretStore\n",
+                          document(result.stdout, source))
         cookie = document(result.stdout, "cluster-externalsecret.yaml")
         for expected in ("name: luft-server-cluster-cookie", "refreshPolicy: OnChange",
                          "deletionPolicy: Retain", "name: onepassword",
@@ -60,6 +63,24 @@ class ChartTests(unittest.TestCase):
                          '"release-cookie":', 'fail "The Luft cluster cookie must not be empty"'):
             self.assertIn(expected, cookie)
         self.assertNotIn("refreshInterval:", cookie)
+
+    def test_replicas_drain_one_at_a_time_and_outlive_the_agent_drain(self):
+        single = render()
+        self.assertEqual(single.returncode, 0, single.stderr)
+        self.assertEqual(document(single.stdout, "poddisruptionbudget.yaml"), "")
+        self.assertNotIn("topologySpreadConstraints", single.stdout)
+        # Above the agent runner's 35 s shutdown in LuftServer.Application.
+        self.assertIn("terminationGracePeriodSeconds: 60", single.stdout)
+
+        result = render(production=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        budget = document(result.stdout, "poddisruptionbudget.yaml")
+        self.assertIn("maxUnavailable: 1", budget)
+        self.assertIn("app.kubernetes.io/instance: luft-check", budget)
+        deployment = document(result.stdout, "deployment.yaml")
+        self.assertIn("terminationGracePeriodSeconds: 60", deployment)
+        self.assertIn("topologyKey: kubernetes.io/hostname", deployment)
+        self.assertIn("whenUnsatisfiable: ScheduleAnyway", deployment)
 
     def test_cluster_cookie_external_secret_is_optional_and_configurable(self):
         result = render("cluster.externalSecret.enabled=false", production=True)
@@ -91,6 +112,39 @@ class ChartTests(unittest.TestCase):
             self.assertEqual(section.count("port: 9100"), 1)
         self.assertIn("except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16]", egress)
         self.assertIn("port: 443", egress)
+
+    def test_production_credential_encryption_keys(self):
+        result = render(production=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        secret = document(result.stdout, "externalsecret.yaml")
+        self.assertIn('CREDENTIAL_ENCRYPTION_KEYS: "{{ .credential_encryption_keys | trim }}"',
+                      secret)
+        self.assertNotIn("CREDENTIAL_ENCRYPTION_LEGACY_FALLBACK", result.stdout)
+        self.assertNotIn("DATA_ENCRYPTION_LEGACY_FALLBACK", result.stdout)
+
+        result = render("credentialEncryption.legacyFallback=true", production=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        deployment = document(result.stdout, "deployment.yaml")
+        self.assertIn("name: CREDENTIAL_ENCRYPTION_LEGACY_FALLBACK", deployment)
+        result = render("credentialEncryption.dataLegacyFallback=true", production=True)
+        self.assertIn("name: DATA_ENCRYPTION_LEGACY_FALLBACK",
+                      document(result.stdout, "deployment.yaml"))
+
+        # Keys from their own item, beside the ChatGPT client ID.
+        result = render("credentialEncryption.item=LUFT_SERVER_KEYS", production=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        secret = document(result.stdout, "externalsecret.yaml")
+        self.assertIn('CREDENTIAL_ENCRYPTION_KEYS: "{{ .dedicated_credential_encryption_keys | trim }}"',
+                      secret)
+        self.assertIn('remoteRef: { key: "LUFT_SERVER_KEYS/credential_encryption_keys" }', secret)
+        self.assertIn("secretKey: chatgpt_client_id", secret)
+        self.assertNotIn("CREDENTIAL_ENCRYPTION_KEYS", render().stdout)
+
+    def test_git_endpoint_is_optional_and_set_in_production(self):
+        self.assertNotIn("LUFT_GIT_ENDPOINT", render().stdout)
+        deployment = document(render(production=True).stdout, "deployment.yaml")
+        self.assertIn('name: LUFT_GIT_ENDPOINT\n              value: "luft-git.luft.svc:50051"',
+                      deployment)
 
     def test_invalid_cluster_settings(self):
         for overrides, message in (

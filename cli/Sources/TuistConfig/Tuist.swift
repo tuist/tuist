@@ -37,9 +37,25 @@ public struct Tuist: Equatable, Hashable, Sendable {
     public struct TestInsights: Equatable, Hashable, Sendable {
         public struct Coverage: Equatable, Hashable, Sendable {
             public let upload: Bool
+            /// The globs coverage and coverage-based selection act on (a `!` pattern excludes), as the configuration
+            /// wrote them. Empty for the whole repository.
+            public let paths: [String]
+            public enum Scope: String, Equatable, Hashable, Sendable {
+                case run, test
+            }
 
-            public init(upload: Bool = false) {
+            /// What a run that uploads coverage records: `.test` adds per-test evidence (`TUIST_TEST_COVERAGE_SCOPE`
+            /// wins). The loaders resolve an unset scope: `.test` with the coverage strategy, `.run` otherwise.
+            public let scope: Scope
+            /// Whether the configuration set `scope` itself rather than the loaders resolving an unset one. An unset
+            /// scope follows the one the project's branch rules choose, when the server answers one.
+            public let scopeIsExplicit: Bool
+
+            public init(upload: Bool = false, paths: [String] = [], scope: Scope = .run, scopeIsExplicit: Bool = false) {
                 self.upload = upload
+                self.paths = paths
+                self.scope = scope
+                self.scopeIsExplicit = scopeIsExplicit
             }
         }
 
@@ -55,9 +71,13 @@ public struct Tuist: Equatable, Hashable, Sendable {
             /// pattern keeps its `!` in front): a change to a file one matches runs every test in scope.
             public let trackedFiles: [String]
 
-            public init(strategy: Strategy? = nil, trackedFiles: [String] = []) {
+            /// Whether the coverage strategy selects outside CI too (`.coverage(local: true)`).
+            public let local: Bool
+
+            public init(strategy: Strategy? = nil, trackedFiles: [String] = [], local: Bool = false) {
                 self.strategy = strategy
                 self.trackedFiles = trackedFiles
+                self.local = local
             }
         }
 

@@ -13,8 +13,10 @@ defmodule LuftServer.Threads.Provider do
   require Logger
 
   alias LuftServer.AISubscriptions.Inference
+  alias LuftServer.ModelRouting
   alias LuftServer.Sessions
   alias LuftServer.Threads.ModelFence
+  alias LuftServer.Threads.PlugAdapter
   alias LuftServer.Tuist.Scope
 
   # Keep in sync with LuftServer.AISubscriptions.Inference. Includes base64
@@ -43,7 +45,9 @@ defmodule LuftServer.Threads.Provider do
          api_key: "luft-delegated-inference",
          base_url: "http://luft-inference.invalid",
          retry: false,
-         llm_request_options: [req_http_options: [plug: {__MODULE__, thread: thread}]]
+         llm_request_options: [
+           req_http_options: PlugAdapter.http_options({__MODULE__, thread: thread})
+         ]
        ]}
     else
       false -> {:error, :model_unavailable}
@@ -79,18 +83,28 @@ defmodule LuftServer.Threads.Provider do
 
   def delegation(_thread, _session_id, _subject), do: {:error, :delegation_unavailable}
 
-  @doc "Fresh catalog using the supplied explicit Luft session."
+  @doc """
+  Fresh catalog using the supplied explicit Luft session, read from the
+  subscription its threads route runs on, with the route's model first: new
+  threads start on the first model listed.
+  """
   def models(session) do
     with live when not is_nil(live) <- Sessions.get_by_id(session.id),
          true <- live.user_sub == session.user_sub do
-      {:ok, Inference.models(live.user_sub)}
+      route = ModelRouting.resolve(live, "threads")
+      catalog = Inference.models(live.user_sub, fn -> true end, route.subscription_id)
+      preferred = route.model || Inference.default_model(:chatgpt)
+      {first, rest} = Enum.split_with(catalog.models, &(&1["id"] == preferred))
+      {:ok, %{catalog | models: first ++ rest}}
     else
       _ -> {:error, :models_unavailable}
     end
   end
 
-  def validate_model(session, provider, model) do
-    with {:ok, catalog} <- models(session),
+  def validate_model(session, provider, model, subscription \\ nil) do
+    with live when not is_nil(live) <- Sessions.get_by_id(session.id),
+         true <- live.user_sub == session.user_sub,
+         catalog = Inference.models(live.user_sub, fn -> true end, subscription),
          true <- Enum.any?(catalog.models, &(&1["provider"] == provider and &1["id"] == model)) do
       :ok
     else
@@ -114,6 +128,7 @@ defmodule LuftServer.Threads.Provider do
         params
         |> Map.take(["messages", "tools"])
         |> Map.merge(%{"model" => thread.model, "provider" => thread.provider, "stream" => false})
+        |> routed(thread)
 
       # Authority is rechecked after credentials refresh and before dispatch.
       authorized? = fn ->
@@ -139,6 +154,17 @@ defmodule LuftServer.Threads.Provider do
       _ -> unavailable(conn, 403)
     end
   end
+
+  # The effort and subscription the thread started with; old threads have
+  # neither and run on the first subscription at the default effort.
+  defp routed(params, thread) do
+    params
+    |> put_present("effort", Map.get(thread, :reasoning_effort))
+    |> put_present("subscription_id", Map.get(thread, :subscription_id))
+  end
+
+  defp put_present(params, _key, nil), do: params
+  defp put_present(params, key, value), do: Map.put(params, key, value)
 
   defp read_request(conn) do
     case read_body(conn, length: @max_request_bytes + 1) do

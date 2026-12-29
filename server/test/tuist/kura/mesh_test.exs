@@ -163,6 +163,63 @@ defmodule Tuist.Kura.MeshTest do
     end
   end
 
+  describe "dialable_from_managed/1" do
+    test "on a hosted deployment, drops URLs naming hosts inside Tuist's network (TUIST-X8-06)" do
+      stub(Tuist.Environment, :tuist_hosted?, fn -> true end)
+
+      internal = [
+        "http://169.254.169.254/latest/meta-data/",
+        "https://kubernetes.default.svc:443",
+        "https://kubernetes.default.svc.cluster.local.:443",
+        "https://10-0-0-1.default.pod",
+        "https://kura.kura-system.cluster",
+        "http://10.0.0.1:6379",
+        "http://127.1:7443",
+        "http://0x7f.0.0.1:7443",
+        "http://2130706433:7443",
+        "http://[::1]:7443",
+        "http://[::ffff:10.0.0.1]:7443",
+        "http://[fd00::1]:7443",
+        "https://localhost:7443",
+        "https://redis:6379",
+        "https://kura.acme.internal:7443",
+        "https://Printer.LOCAL:7443",
+        "not a url",
+        # Fewer than two dots resolves through the cluster's search domains first.
+        "https://kubernetes.default:443",
+        "https://kura.acme:7443",
+        # Plain HTTP sends request bytes before any mTLS check.
+        "http://kura.acme.example:7443",
+        # Strings the pods' URL parser reads as another host than Elixir does.
+        "https://10.0.0.1\\@kura.acme.example/",
+        "https://10.0.0.%31/",
+        "https://169.254.169.%32%35%34/",
+        "https://kubernetes.default.sv%63/",
+        "https://10.0.0.1.\t/",
+        "https://10.0.0.１/",
+        "https://10.0.0.1。/",
+        "https://kubernetes.default.ｓｖｃ/",
+        "https://user@kura.acme.example:7443"
+      ]
+
+      public = [
+        "https://kura.acme.example:7443",
+        "https://KURA.Acme.Example.:7443",
+        "https://203.0.113.9:7443",
+        "https://[2001:db8::1]:7443"
+      ]
+
+      assert Mesh.dialable_from_managed(internal ++ public) == public
+    end
+
+    test "on a self-hosted deployment, keeps every URL since the whole mesh shares the operator's network" do
+      stub(Tuist.Environment, :tuist_hosted?, fn -> false end)
+      urls = ["http://10.0.0.1:7443", "https://kura.acme.internal:7443", "https://kura.acme.example:7443"]
+
+      assert Mesh.dialable_from_managed(urls) == urls
+    end
+  end
+
   describe "heartbeat_node/2" do
     test "refreshes the liveness marker of the heartbeating node only and returns the mesh view" do
       account = AccountsFixtures.organization_fixture().account

@@ -13,7 +13,15 @@ defmodule Tuist.KeyValueStore.LoadLimiter do
   def run(name, key, loader, timeout \\ :infinity) do
     if pid = Process.whereis(name) do
       snapshot = Observability.snapshot()
-      GenServer.call(pid, {:run, key, loader, [self() | Process.get(:"$callers", [])], snapshot}, timeout)
+      callers = [self() | Process.get(:"$callers", [])]
+
+      job = fn on_error ->
+        Process.put(:"$callers", callers)
+        Observability.attach(snapshot)
+        run_loader(loader, on_error)
+      end
+
+      GenServer.call(pid, {:run, key, job}, timeout)
     else
       {:error, :unavailable}
     end
@@ -41,7 +49,7 @@ defmodule Tuist.KeyValueStore.LoadLimiter do
   end
 
   @impl true
-  def handle_call({:run, key, loader, callers, snapshot}, from, state) do
+  def handle_call({:run, key, job}, from, state) do
     case state.loads[key] do
       nil when map_size(state.loads) >= state.max_pending_loads ->
         {:reply, {:error, :overloaded}, state}
@@ -52,9 +60,7 @@ defmodule Tuist.KeyValueStore.LoadLimiter do
 
         load = %{
           id: id,
-          loader: loader,
-          callers: callers,
-          observability: snapshot,
+          job: job,
           waiters: [from],
           timer: timer,
           worker: nil,
@@ -135,19 +141,15 @@ defmodule Tuist.KeyValueStore.LoadLimiter do
   defp start_available(state) do
     case :queue.out(state.queue) do
       {{:value, key}, queue} ->
-        load = Map.fetch!(state.loads, key)
+        %{id: id, job: job} = load = Map.fetch!(state.loads, key)
         cancel_timer(load)
-        timer = Process.send_after(self(), {:load_timeout, key, load.id}, state.load_timeout)
+        timer = Process.send_after(self(), {:load_timeout, key, id}, state.load_timeout)
         parent = self()
         on_error = state.on_error
 
         {worker, monitor} =
           :erlang.spawn_opt(
-            fn ->
-              Process.put(:"$callers", load.callers)
-              Observability.attach(load.observability)
-              send(parent, {:loaded, key, load.id, run_loader(load.loader, on_error)})
-            end,
+            fn -> send(parent, {:loaded, key, id, job.(on_error)}) end,
             [:link, :monitor]
           )
 
@@ -175,6 +177,6 @@ defmodule Tuist.KeyValueStore.LoadLimiter do
 
   defp finish(state, key), do: start_available(%{state | loads: Map.delete(state.loads, key), running: state.running - 1})
   defp cancel_timer(%{timer: nil}), do: :ok
-  defp cancel_timer(%{timer: timer}), do: Process.cancel_timer(timer)
+  defp cancel_timer(%{timer: timer}), do: Process.cancel_timer(timer, info: false)
   defp reply(waiters, result), do: Enum.each(waiters, &GenServer.reply(&1, result))
 end

@@ -37,7 +37,7 @@ defmodule Noora.ButtonGroup do
   attr(:patch, :string, default: nil, doc: "Patches the current LiveView")
 
   attr(:icon_only, :boolean, default: false, doc: "Determines if the button is icon only")
-  attr(:rest, :global)
+  attr(:rest, :global, include: ~w(type))
 
   slot(:icon_left, doc: "Icon displayed on the left of an item")
   slot(:icon_right, doc: "Icon displayed on the right of an item")

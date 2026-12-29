@@ -14,11 +14,14 @@ defmodule Tuist.Projects do
   alias Tuist.Automations
   alias Tuist.Base64
   alias Tuist.CommandEvents
+  alias Tuist.JobClaims
   alias Tuist.Kura.Workers.SeedProjectCacheDemandWorker
+  alias Tuist.OnceEvents.Workers.DeleteDetailsWorker
   alias Tuist.Projects.Project
   alias Tuist.Projects.ProjectToken
   alias Tuist.Projects.VCSConnection
   alias Tuist.Repo
+  alias Tuist.Runners.RemoteBuilds
   alias Tuist.ThreatIndicators
   alias Tuist.VCS.GitHubAppInstallation
 
@@ -75,21 +78,7 @@ defmodule Tuist.Projects do
   end
 
   def get_project_account_by_project_id(project_id) do
-    project = get_project_by_id(project_id)
-
-    case project do
-      nil ->
-        nil
-
-      _ ->
-        {:ok, account} = Accounts.get_account_by_id(project.account_id)
-
-        %ProjectAccount{
-          handle: "#{account.name}/#{project.name}",
-          project: project,
-          account: account
-        }
-    end
+    with %Project{} = project <- get_project_by_id(project_id), do: project_account(project)
   end
 
   def get_project_and_account_handles_from_full_handle(full_handle) do
@@ -256,28 +245,12 @@ defmodule Tuist.Projects do
       |> Accounts.get_user_organization_accounts()
       |> Enum.map(& &1.account.id)
 
-    account_ids = [user_account.id | organization_account_ids]
-    preload = Keyword.get(opts, :preload, [:account])
-
-    from(p in Project,
-      where: p.account_id in ^account_ids,
-      preload: ^preload
-    )
-    |> maybe_filter_visibility(opts)
-    |> Repo.all()
-    |> maybe_filter_recent(opts)
+    account_ids = Enum.uniq([user_account.id | organization_account_ids])
+    accessible_projects(from(p in Project, where: p.account_id in ^account_ids), opts)
   end
 
   def list_accessible_projects(%Account{id: account_id}, opts) do
-    preload = Keyword.get(opts, :preload, [:account])
-
-    from(p in Project,
-      where: p.account_id == ^account_id,
-      preload: ^preload
-    )
-    |> maybe_filter_visibility(opts)
-    |> Repo.all()
-    |> maybe_filter_recent(opts)
+    accessible_projects(from(p in Project, where: p.account_id == ^account_id), opts)
   end
 
   def list_accessible_projects(%AuthenticatedAccount{issued_by: %User{} = user, all_projects: true}, opts) do
@@ -293,37 +266,33 @@ defmodule Tuist.Projects do
         opts
       )
       when is_list(project_ids) do
-    preload = Keyword.get(opts, :preload, [:account])
-
-    from(p in Project,
-      where: p.account_id == ^account_id and p.id in ^project_ids,
-      preload: ^preload
-    )
-    |> Repo.all()
-    |> maybe_filter_recent(opts)
+    accessible_projects(from(p in Project, where: p.account_id == ^account_id and p.id in ^project_ids), opts)
   end
 
-  def list_accessible_projects(%AuthenticatedAccount{all_projects: false}, _opts), do: []
-
-  def list_accessible_projects(%Project{} = project, opts) do
-    project = Repo.preload(project, Keyword.get(opts, :preload, [:account]))
-    [project]
+  def list_accessible_projects(%Project{id: id, account_id: account_id}, opts)
+      when not is_nil(id) and not is_nil(account_id) do
+    accessible_projects(from(p in Project, where: p.account_id == ^account_id and p.id == ^id), opts)
   end
 
   def list_accessible_projects(_, _opts), do: []
 
-  def get_all_project_accounts(resource, opts \\ []) do
-    opts = Keyword.put_new(opts, :preload, [:account])
+  defp accessible_projects(query, opts) do
+    query
+    |> maybe_filter_visibility(opts)
+    |> preload(^Keyword.get(opts, :preload, [:account]))
+    |> Repo.all()
+    |> maybe_filter_recent(opts)
+  end
 
+  def get_all_project_accounts(resource, opts \\ []) do
     resource
     |> list_accessible_projects(opts)
-    |> Enum.map(fn project ->
-      %ProjectAccount{
-        handle: "#{project.account.name}/#{project.name}",
-        project: project,
-        account: project.account
-      }
-    end)
+    |> Repo.preload(:account)
+    |> Enum.map(&project_account/1)
+  end
+
+  defp project_account(%Project{account: account} = project) do
+    %ProjectAccount{handle: "#{account.name}/#{project.name}", project: project, account: account}
   end
 
   defp maybe_filter_visibility(query, opts) do
@@ -410,6 +379,8 @@ defmodule Tuist.Projects do
     Repo.preload(project, preload)
   end
 
+  # This alert stays standalone. The bind_project_automations trigger adds
+  # account-wide rules atomically with the project insert or ownership change.
   defp seed_default_alert(%Project{id: project_id}) do
     Automations.create_alert(Automations.default_alert_attrs(project_id), source: "system")
   end
@@ -426,7 +397,11 @@ defmodule Tuist.Projects do
   # its first cache request. Anything that raises here is schema drift or a
   # dead connection rather than a cache decision, so it is left to surface.
   defp seed_kura_cache_demand(%Project{account_id: account_id}, origin) do
-    case %{account_id: account_id, origin: origin} |> SeedProjectCacheDemandWorker.new() |> Oban.insert() do
+    # One seed per account in five minutes (`Tuist.JobClaims`): an account
+    # creating several projects needs one instance.
+    case %{account_id: account_id, origin: origin}
+         |> SeedProjectCacheDemandWorker.new()
+         |> JobClaims.insert("kura_seed_project_cache_demand:#{account_id}", 300) do
       {:ok, _job} ->
         :ok
 
@@ -444,7 +419,11 @@ defmodule Tuist.Projects do
         CommandEvents.delete_project_events(project.id)
         {:ok, :deleted}
       end)
+      |> Ecto.Multi.run(:delete_remote_build_sources, fn _repo, _changes ->
+        {:ok, RemoteBuilds.delete_project_sources(project.id)}
+      end)
       |> Ecto.Multi.delete(:delete_project, project)
+      |> Oban.insert(:delete_once_details, DeleteDetailsWorker.new(%{project_ids: [project.id]}))
       |> Repo.transaction()
   end
 
@@ -495,7 +474,7 @@ defmodule Tuist.Projects do
   end
 
   def revoke_project_token(%ProjectToken{} = token) do
-    Repo.delete(token)
+    Repo.delete(token, allow_stale: true)
   end
 
   def update_project(%Project{} = project, attrs) do

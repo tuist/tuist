@@ -100,12 +100,16 @@ export const MobileMenu = {
       document.head.appendChild(script);
     };
 
+    const positionPanel = () => {
+      navbar.style.setProperty("--marketing-navbar-height", `${navbar.getBoundingClientRect().bottom}px`);
+    };
+
     const setOpenState = (state) => {
       this.isOpen = state;
       if (state) prefetchMenuLinks();
       // The panel is a fixed overlay that starts under the bar (navbar.css).
       if (state) {
-        navbar.style.setProperty("--marketing-navbar-height", `${navbar.offsetHeight}px`);
+        positionPanel();
         // The panel stays in the tree while closed (so closing animates),
         // which also keeps its scroll offset; reopen from the top.
         const panel = navbar.querySelector('[data-part="mobile-menus"]');
@@ -150,6 +154,13 @@ export const MobileMenu = {
 
     addListener(button, "click", toggleMenu);
     addListener(document, "keydown", handleEscape);
+
+    const banner = document.querySelector(".noora-banner:has(+ #marketing-navbar-root)");
+    if (banner) {
+      addListener(banner, "phx:hide-end", () => {
+        if (this.isOpen) positionPanel();
+      });
+    }
 
     // Following any link in the navbar closes the menu (and releases the
     // scroll lock) before the page changes.

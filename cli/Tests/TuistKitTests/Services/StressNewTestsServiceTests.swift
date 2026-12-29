@@ -12,9 +12,10 @@ import TuistTesting
 import TuistXCResultService
 import XCResultParser
 
+import TestCoverageAttribution
 @testable import TuistKit
 
-@Suite
+@Suite(.coverageAttribution)
 struct StressNewTestsServiceTests {
     private let planService = MockCreateStressPlanServicing()
     private let xcResultService = MockXCResultServicing()
@@ -404,7 +405,7 @@ private actor PassRecorder {
     }
 }
 
-@Suite
+@Suite(.coverageAttribution)
 struct StressPassArgumentsTests {
     @Test
     func xcodebuildStressPassReplacesActionSelectionAndRepetitionOptions() throws {

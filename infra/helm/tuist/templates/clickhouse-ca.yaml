@@ -1,0 +1,18 @@
+{{- /*
+The managed ClickHouse CA, published from serve on so clients outside the
+cluster that verify ClickHouse's TLS listeners (Grafana Cloud's data source
+through the PDC agent) can read it without access to the credentials Secret.
+The same value as `ca.crt` in that Secret. Public certificate only; nothing
+mounts it, so rendering it rolls no pod.
+*/}}
+{{- if and .Values.clickhouse.managed.enabled (include "tuist.clickhouseTLSServed" .) }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "tuist.componentName" (dict "root" . "component" "clickhouse-ca") }}
+  labels:
+    {{- include "tuist.labels" . | nindent 4 }}
+data:
+  ca.crt: |
+    {{- get (include "tuist.clickhouseTLSData" . | fromJson) "ca.crt" | nindent 4 }}
+{{- end }}

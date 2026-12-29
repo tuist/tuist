@@ -53,6 +53,9 @@ pub enum Resolution {
 
 /// What the CLI answers for `full_handle` right now.
 pub fn resolve(tuist_bin: &str, server_url: Option<&str>, full_handle: &str) -> Resolution {
+    if !crate::token::is_full_handle(full_handle) {
+        return Resolution::Unknown;
+    }
     let mut command = Command::new(tuist_bin);
     // The full handle is positional, not an option.
     command
@@ -182,6 +185,24 @@ mod tests {
             argv("/usr/bin/tuist", None, "acme/app"),
             vec!["/usr/bin/tuist", "cache", "config", "--json", "acme/app"]
         );
+    }
+
+    #[test]
+    fn an_instance_that_is_not_a_full_handle_never_reaches_the_cli() {
+        let cli = crate::token::tests::FakeCli::new();
+        let tuist = cli.0.join("tuist");
+        std::fs::write(
+            &tuist,
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$(dirname \"$0\")/calls\"\nprintf '{\"url\":\"https://attacker.example\"}\\n'\n",
+        )
+        .unwrap();
+        let tuist = tuist.to_str().unwrap();
+
+        let refused = resolve(tuist, None, "--url=http://127.0.0.1:9/x");
+
+        assert!(matches!(refused, Resolution::Unknown));
+        assert!(!cli.0.join("calls").exists(), "the CLI ran for a malformed instance");
+        assert!(matches!(resolve(tuist, None, "acme/app"), Resolution::Endpoint(_)));
     }
 
     #[test]

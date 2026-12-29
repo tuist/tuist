@@ -28,6 +28,8 @@ defmodule TuistWeb.SandboxPortWebSockTest do
     assert_receive {:tcp, socket, "HTTP/1.0 200 OK\r\n"} = message, 1_000
     assert socket == state.socket
     assert {:push, {:binary, "HTTP/1.0 200 OK\r\n"}, state} = SandboxPortWebSock.handle_info(message, state)
+    # A quiet forward still sends frames, or the proxy in front closes it.
+    assert {:push, {:ping, ""}, ^state} = SandboxPortWebSock.handle_info(:keepalive, state)
 
     :gen_tcp.close(node)
     assert_receive {:tcp_closed, _socket} = closed, 1_000

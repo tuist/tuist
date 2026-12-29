@@ -2,6 +2,8 @@ defmodule TuistWeb.MCPControllerTest do
   use TuistTestSupport.Cases.ConnCase, async: true
   use Mimic
 
+  alias Tuist.ClickHouseRepo
+  alias Tuist.MCP.Analytics.Event
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistWeb.RateLimit
 
@@ -62,6 +64,7 @@ defmodule TuistWeb.MCPControllerTest do
         |> put_req_header("mcp-protocol-version", "2026-07-28")
         |> put_req_header("mcp-method", "tools/call")
         |> put_req_header("mcp-name", "list_accounts")
+        |> put_req_header("x-tuist-mcp-thread", Ecto.UUID.generate())
         |> post_mcp(%{
           "jsonrpc" => "2.0",
           "id" => 1,
@@ -84,6 +87,10 @@ defmodule TuistWeb.MCPControllerTest do
       assert [%{"handle" => handle}] = result["structuredContent"]["accounts"]
       assert handle == user.account.name
       assert get_resp_header(conn, "mcp-session-id") == []
+
+      assert [%{tool: "list_accounts", outcome: "ok", session: session, input_tag: tag}] = ClickHouseRepo.all(Event)
+      assert byte_size(session) == 64
+      assert byte_size(tag) == 64
     end
 
     test "negotiates the legacy protocol version when requested", %{conn: conn} do

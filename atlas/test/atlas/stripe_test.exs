@@ -8,6 +8,41 @@ defmodule Atlas.StripeTest do
   alias Atlas.Stripe.Invoice
 
   describe "list_invoices_page/1" do
+    test "keeps paid evidence and requires explicit pagination completeness" do
+      request = fn request ->
+        assert request.options.params[:customer] == "cus_evidence"
+
+        {:ok,
+         %Req.Response{
+           status: 200,
+           body: %{
+             "data" => [
+               %{
+                 "id" => "in_evidence",
+                 "customer" => "cus_evidence",
+                 "status" => "paid",
+                 "amount_paid" => 900,
+                 "paid_out_of_band" => false,
+                 "status_transitions" => %{"paid_at" => 1_796_292_000}
+               }
+             ],
+             "has_more" => false
+           }
+         }}
+      end
+
+      assert {:ok, %{invoices: [invoice], has_more: false}} =
+               Stripe.list_invoices_page(api_key: "test-key", customer: "cus_evidence", request: request)
+
+      assert invoice.amount_paid == 900
+      assert invoice.paid_at == 1_796_292_000
+      assert invoice.paid_out_of_band == false
+      assert invoice.customer_id == "cus_evidence"
+
+      incomplete = fn _ -> {:ok, %Req.Response{status: 200, body: %{"data" => []}}} end
+      assert {:error, :incomplete_invoice_page} = Stripe.list_invoices_page(api_key: "test-key", request: incomplete)
+    end
+
     test "requests a Stripe invoice page with cursor params" do
       request = fn %Req.Request{} = request ->
         assert URI.to_string(request.url) == "https://api.stripe.com/v1/invoices"

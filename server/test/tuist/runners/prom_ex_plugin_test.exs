@@ -3,9 +3,12 @@ defmodule Tuist.Runners.PromExPluginTest do
 
   import Ecto.Query
   import TuistTestSupport.Fixtures.AccountsFixtures
+  import TuistTestSupport.Fixtures.BillingFixtures
 
   alias Tuist.Kubernetes.Client, as: K8sClient
   alias Tuist.Repo
+  alias Tuist.Runners.AirShare
+  alias Tuist.Runners.Allowance
   alias Tuist.Runners.Claims
   alias Tuist.Runners.ConcurrencyLimit
   alias Tuist.Runners.Jobs
@@ -300,6 +303,67 @@ defmodule Tuist.Runners.PromExPluginTest do
                      500
 
       assert_in_delta dispatchable, 3 * 60 * 60, 60
+    end
+
+    # A free account past its allowance is refused at every claim, so its
+    # queued jobs wait on the account, not on the fleet, as a capped
+    # account's do. Another account's wait on the same fleet stays visible.
+    test "leaves out an account whose free allowance is spent", %{handler_id: handler_id} do
+      attach_collector(handler_id, Telemetry.event_name_queue_length())
+      stub_pool_list(["linux-allowance"])
+
+      spent = account_fixture()
+      paid = pro_account_fixture()
+      Mimic.stub(Allowance, :exhausted?, fn account -> account.id == spent.id end)
+
+      enqueue_waiting("linux-allowance", [{999_150, spent.id, 240}, {999_151, paid.id, 45}])
+
+      PromExPlugin.execute_queue_length_telemetry_event()
+
+      assert_receive {:telemetry_event, [:tuist, :runners, :queue, :length],
+                      %{count: 2, oldest_dispatchable_age_seconds: dispatchable}, %{fleet: "linux-allowance"}},
+                     500
+
+      assert_in_delta dispatchable, 45 * 60, 60
+    end
+
+    test "leaves out Air accounts once Air accounts hold their share of the fleet",
+         %{handler_id: handler_id} do
+      attach_collector(handler_id, Telemetry.event_name_queue_length())
+      stub_pool_list(["linux-air-full"])
+
+      air = account_fixture()
+      paid = pro_account_fixture()
+      subscription_fixture(account_id: paid.id, plan: :pro)
+      Mimic.stub(AirShare, :remaining_jobs, fn _resources -> 0 end)
+
+      enqueue_waiting("linux-air-full", [{999_160, air.id, 240}, {999_161, paid.id, 45}])
+
+      PromExPlugin.execute_queue_length_telemetry_event()
+
+      assert_receive {:telemetry_event, [:tuist, :runners, :queue, :length],
+                      %{oldest_dispatchable_age_seconds: dispatchable}, %{fleet: "linux-air-full"}},
+                     500
+
+      assert_in_delta dispatchable, 45 * 60, 60
+    end
+
+    test "keeps an Air account's wait while the Air share has room", %{handler_id: handler_id} do
+      attach_collector(handler_id, Telemetry.event_name_queue_length())
+      stub_pool_list(["linux-air-room"])
+
+      air = account_fixture()
+      Mimic.stub(AirShare, :remaining_jobs, fn _resources -> 2 end)
+
+      enqueue_waiting("linux-air-room", [{999_170, air.id, 240}])
+
+      PromExPlugin.execute_queue_length_telemetry_event()
+
+      assert_receive {:telemetry_event, [:tuist, :runners, :queue, :length],
+                      %{oldest_dispatchable_age_seconds: dispatchable}, %{fleet: "linux-air-room"}},
+                     500
+
+      assert_in_delta dispatchable, 240 * 60, 60
     end
 
     # One account queued on two fleets must resolve identically on both;
@@ -628,6 +692,26 @@ defmodule Tuist.Runners.PromExPluginTest do
       Mimic.stub(K8sClient, :list_runner_pools, fn _ns -> {:error, :not_in_cluster} end)
 
       assert :ok = PromExPlugin.execute_pool_replicas_telemetry_event()
+    end
+  end
+
+  defp enqueue_waiting(fleet, jobs) do
+    now = DateTime.utc_now()
+
+    for {id, account_id, minutes} <- jobs do
+      :ok =
+        Jobs.enqueue(%{
+          workflow_job_id: id,
+          account_id: account_id,
+          fleet_name: fleet,
+          repository: "acme/cli",
+          workflow_run_id: id,
+          run_attempt: 1,
+          job_name: "build",
+          head_branch: "main",
+          head_sha: "deadbeef",
+          enqueued_at: DateTime.add(now, -minutes * 60, :second)
+        })
     end
   end
 

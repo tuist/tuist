@@ -1,23 +1,23 @@
 ---
 {
-  "title": "Xcode プロジェクトを移行する",
+  "title": "Xcodeプロジェクトの移行",
   "titleTemplate": ":title · 移行 · 導入 · プロジェクト · 機能 · ガイド · Tuist",
-  "description": "Xcode プロジェクトを Tuist プロジェクトに移行する方法を学びます。"
+  "description": "XcodeプロジェクトをTuistプロジェクトに移行する方法を学びます。"
 }
 ---
-# Xcode プロジェクトの移行 {#migrate-an-xcode-project}
+# Xcodeプロジェクトの移行 {#migrate-an-xcode-project}
 
-<.localized_link href="/guides/features/projects/adoption/new-project">Tuist を使って新しいプロジェクトを作成する</.localized_link>場合を除き、すべてが自動的に構成されます。それ以外の場合は、Tuist のプリミティブを使って Xcode プロジェクトを定義する必要があります。この作業の手間のかかり方は、プロジェクトの複雑さによって異なります。
+新規プロジェクトを <.localized_link href="/guides/features/projects/adoption/new-project">Tuistを使って作成しない限り、</.localized_link>（その場合はすべて自動的に設定されます）、Tuistのプリミティブを使ってXcodeプロジェクトを定義する必要があります。この作業がどれだけ煩雑になるかは、プロジェクトの複雑さに依存します。
 
-ご存知のとおり、Xcode プロジェクトは時間の経過とともに煩雑で複雑になりがちです。ディレクトリ構造と一致しないグループ、複数のターゲットで共有されるファイル、存在しないファイルを指すファイル参照などがその例です。蓄積されたこうした複雑さにより、プロジェクトを確実に移行できるコマンドを提供することが難しくなっています。
+ご存知の通り、Xcodeプロジェクトは時間の経過とともに整理されず、複雑になることがあります。ディレクトリ構造と一致しないグループ、ターゲット間で共有されるファイル、存在しないファイルを指すファイル参照などです。こうした蓄積された複雑さにより、プロジェクトを確実に移行するコマンドを提供することが困難になっています。
 
-さらに、手動での移行はプロジェクトの整理と簡素化を図る優れた機会です。プロジェクトに関わる開発者だけでなく、処理やインデックス作成が高速化されるため Xcode にもメリットがあります。Tuist を完全に導入すれば、プロジェクトの一貫した定義とシンプルさを維持できます。
+さらに、手動での移行は、プロジェクトを整理し、シンプルにする優れた作業です。プロジェクトの開発者だけでなく、処理やインデックス作成が高速化されるXcodeも恩恵を受けるでしょう。Tuistを完全に導入すれば、プロジェクトが一貫して定義され、シンプルに保たれるようになります。
 
-この作業を軽減するため、ユーザーからのフィードバックに基づいたガイドラインを提供します。
+この作業を容易にするために、ユーザーからいただいたフィードバックに基づいたガイドラインを提供します。
 
 ## プロジェクトのスケルトンを作成する {#create-project-scaffold}
 
-まず、以下の Tuist ファイルを使ってプロジェクトのスキャフォールドを作成します。
+まず、以下のTuistファイルを使用してプロジェクトのスケルトンを作成します。
 
 ::: code-group
 
@@ -65,17 +65,17 @@ let package = Package(
 <!-- -->
 :::
 
-`Project.swift` はプロジェクトを定義するマニフェストファイル、`Package.swift` は依存関係を定義するマニフェストファイルです。`Tuist.swift` ファイルでは、プロジェクトスコープの Tuist 設定を定義できます。
+`Project.swift`はプロジェクトを定義するマニフェストファイルであり、`Package.swift`は依存関係を定義するマニフェストファイルです。`Tuist.swift`ファイルでは、プロジェクトスコープのTuist設定を定義できます。
 
 > [!TIP]
-> **プロジェクト名に -Tuist サフィックスを追加**
+> **プロジェクト名に-Tuistサフィックスを付ける**
 >
-> 既存の Xcode プロジェクトとの競合を防ぐため、プロジェクト名に `-Tuist` サフィックスを追加することを推奨します。プロジェクトの Tuist への移行が完了したら、このサフィックスは削除できます。
+> 既存のXcodeプロジェクトとの競合を防ぐため、プロジェクト名に`-Tuist`サフィックスを追加することをお勧めします。プロジェクトをTuistに完全に移行したら、サフィックスを削除できます。
 
 
-## CI で Tuist プロジェクトをビルドおよびテストする {#build-and-test-the-tuist-project-in-ci}
+## CIでTuistプロジェクトをビルドおよびテストする {#build-and-test-the-tuist-project-in-ci}
 
-各変更の移行が有効であることを確認するため、マニフェストファイルから Tuist が生成したプロジェクトをビルドおよびテストするように継続的インテグレーションを拡張することを推奨します。
+各変更の移行が有効であることを確認するため、継続的インテグレーションを拡張して、マニフェストファイルからTuistによって生成されたプロジェクトをビルドおよびテストすることをお勧めします。
 
 ```bash
 tuist install
@@ -83,9 +83,9 @@ tuist generate
 xcodebuild build {xcodebuild flags} # or tuist test
 ```
 
-## プロジェクトのビルド設定を `.xcconfig` ファイルに抽出する {#extract-the-project-build-settings-into-xcconfig-files}
+## プロジェクトのビルド設定を`.xcconfig`ファイルに抽出する {#extract-the-project-build-settings-into-xcconfig-files}
 
-プロジェクトを軽量にして移行しやすくするため、ビルド設定をプロジェクトから `.xcconfig` ファイルに抽出します。プロジェクトのビルド設定を `.xcconfig` ファイルに抽出するには、次のコマンドを使用します。
+プロジェクトをより軽く、移行しやすくするために、ビルド設定を`.xcconfig`ファイルに抽出します。以下のコマンドを使用して、プロジェクトのビルド設定を`.xcconfig`ファイルに抽出できます。
 
 
 ```bash
@@ -93,7 +93,7 @@ mkdir -p xcconfigs/
 tuist migration settings-to-xcconfig -p MyApp.xcodeproj -x xcconfigs/MyApp-Project.xcconfig
 ```
 
-次に、`Project.swift` ファイルを更新して、作成したばかりの `.xcconfig` ファイルを指すようにします。
+次に、作成した`.xcconfig`ファイルを指すように`Project.swift`ファイルを更新します。
 
 ```swift
 import ProjectDescription
@@ -110,15 +110,15 @@ let project = Project(
 )
 ```
 
-さらに、ビルド設定の変更が直接 `.xcconfig` ファイルに行われることを確認するため、次のコマンドを実行するように継続的インテグレーションパイプラインを拡張します。
+次に、ビルド設定の変更が直接`.xcconfig`ファイルに行われるように、以下のコマンドを実行するよう継続的インテグレーションパイプラインを拡張します。
 
 ```bash
 tuist migration check-empty-settings -p Project.xcodeproj
 ```
 
-## パッケージ依存関係を抽出する {#extract-package-dependencies}
+## パッケージの依存関係を抽出する {#extract-package-dependencies}
 
-プロジェクトのすべての依存関係を `Tuist/Package.swift` ファイルに抽出します。
+プロジェクトのすべての依存関係を`Tuist/Package.swift`ファイルに抽出します。
 
 ```swift
 // swift-tools-version: 5.9
@@ -147,37 +147,37 @@ let package = Package(
 ```
 
 > [!TIP]
-> **製品タイプ**
+> **プロダクトタイプ**
 >
-> 特定のパッケージのプロダクトタイプを上書きするには、`PackageSettings` 構造体の `productTypes` ディクショナリに追加します。デフォルトでは、Tuist はすべてのパッケージが静的フレームワークであると想定します。
+> `PackageSettings`構造体の`productTypes`辞書に追加することで、特定のパッケージのプロダクトタイプをオーバーライドできます。デフォルトでは、Tuistはすべてのパッケージを静的フレームワークとみなします。
 
 
 ## 移行順序を決定する {#determine-the-migration-order}
 
-最も依存されているターゲットから順に移行することを推奨します。次のコマンドを使用して、依存関係の数でソートされたプロジェクトのターゲットを一覧表示できます。
+最も依存されているターゲットから、最も依存されていないターゲットの順に移行することをお勧めします。以下のコマンドを使用して、依存関係の数でソートされたプロジェクトのターゲットをリストできます。
 
 ```bash
 tuist migration list-targets -p Project.xcodeproj
 ```
 
-リストの上位からターゲットの移行を開始してください。これらは最も依存されているターゲットです。
+リストの上部からターゲットの移行を開始します。これらは最も依存されているターゲットだからです。
 
 
 ## ターゲットを移行する {#migrate-targets}
 
-ターゲットを一つずつ移行します。各ターゲットごとにプルリクエストを作成し、マージ前に変更内容がレビューおよびテストされることを推奨します。
+ターゲットを1つずつ移行します。変更がマージされる前にレビューおよびテストされることを確認するために、ターゲットごとにプルリクエストを作成することをお勧めします。
 
-### ターゲットのビルド設定を `.xcconfig` ファイルに抽出する {#extract-the-target-build-settings-into-xcconfig-files}
+### ターゲットのビルド設定を`.xcconfig`ファイルに抽出する {#extract-the-target-build-settings-into-xcconfig-files}
 
-プロジェクトのビルド設定と同様に、ターゲットのビルド設定を `.xcconfig` ファイルに抽出して、ターゲットを軽量にして移行しやすくします。ターゲットのビルド設定を `.xcconfig` ファイルに抽出するには、次のコマンドを使用します。
+プロジェクトのビルド設定と同様に、ターゲットをより軽く、移行しやすくするために、ターゲットのビルド設定を`.xcconfig`ファイルに抽出します。以下のコマンドを使用して、ターゲットのビルド設定を`.xcconfig`ファイルに抽出できます。
 
 ```bash
 tuist migration settings-to-xcconfig -p MyApp.xcodeproj -t TargetX -x xcconfigs/TargetX.xcconfig
 ```
 
-### `Project.swift` ファイルでターゲットを定義する {#define-the-target-in-the-projectswift-file}
+### `Project.swift`ファイルでターゲットを定義する {#define-the-target-in-the-projectswift-file}
 
-`Project.targets` でターゲットを定義します。
+`Project.targets`でターゲットを定義する:
 
 ```swift
 import ProjectDescription
@@ -212,19 +212,19 @@ let project = Project(
 > [!NOTE]
 > **テストターゲット**
 >
-> ターゲットに関連付けられたテストターゲットがある場合は、同じ手順を繰り返して `Project.swift` ファイルでも定義する必要があります。
+> ターゲットに関連付けられたテストターゲットがある場合は、同じ手順を繰り返して`Project.swift`ファイルで定義する必要があります。
 
 
 ### ターゲットの移行を検証する {#validate-the-target-migration}
 
-プロジェクトがビルドされることを確認するため `tuist generate` を実行し、続いて `xcodebuild build` を実行します。また、`tuist test` を実行してテストがパスすることを確認します。さらに、[xcdiff](https://github.com/bloomberg/xcdiff) を使用して生成された Xcode プロジェクトと既存のプロジェクトを比較し、変更が正しいことを確認できます。
+プロジェクトがビルドされることを確認するために`tuist generate`の後に`xcodebuild build`を実行し、テストがパスすることを確認するために`tuist test`を実行します。さらに、以下を使用できます [xcdiff](https://github.com/bloomberg/xcdiff) 生成されたXcodeプロジェクトと既存のプロジェクトを比較して、変更が正しいことを確認します。
 
 ### 繰り返す {#repeat}
 
-すべてのターゲットが完全に移行されるまで繰り返します。完了したら、CI および CD パイプラインを更新して、`tuist generate` に続いて `xcodebuild build` および `tuist test` を使用してプロジェクトをビルドおよびテストすることを推奨します。
+すべてのターゲットの移行が完了するまで繰り返します。完了後、CI/CDパイプラインを更新し、`tuist generate`、`xcodebuild build`、`tuist test`の順に実行してプロジェクトのビルドとテストを行うことをお勧めします。.
 
 ## トラブルシューティング {#troubleshooting}
 
-### ファイルの欠落によるコンパイルエラー {#compilation-errors-due-to-missing-files}
+### ファイル不足によるコンパイルエラー {#compilation-errors-due-to-missing-files}
 
-Xcode プロジェクトのターゲットに関連付けられたファイルが、ターゲットを表すファイルシステムディレクトリ内にすべて含まれていない場合、コンパイルできないプロジェクトになってしまう可能性があります。Tuist でプロジェクトを生成した後のファイル一覧が Xcode プロジェクト内のファイル一覧と一致していることを確認し、この機会にファイル構造をターゲット構造に合わせて整えてください。
+Xcodeプロジェクトのターゲットに関連付けられたファイルが、ターゲットに対応するファイルシステム上のディレクトリにすべて含まれていない場合、コンパイルできないプロジェクトになる可能性があります。Tuistでプロジェクトを生成した後のファイルリストがXcodeプロジェクトのものと一致していることを確認し、この機会にファイル構造をターゲット構造に合わせて整理することをお勧めします。

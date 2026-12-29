@@ -9,7 +9,7 @@ defmodule Tuist.Docs.CLI do
   require Logger
 
   @repo "tuist/tuist"
-  @cache_key {:cli_spec_data, 3}
+  @cache_key {:cli_spec_data, 4}
   @ttl to_timeout(hour: 1)
   @headers [{"accept", "application/json"}, {"user-agent", "tuist-server"}]
 
@@ -23,6 +23,17 @@ defmodule Tuist.Docs.CLI do
   def get_page(slug, opts \\ []) do
     case load(opts) do
       %{pages_by_slug: pages_by_slug} -> Map.get(pages_by_slug, slug)
+      nil -> nil
+    end
+  end
+
+  @doc """
+  The newest CLI release, such as `4.220.1`, whose spec the pages show, or nil
+  when GitHub could not be read.
+  """
+  def latest_release(opts \\ []) do
+    case load(opts) do
+      %{release: release} -> release
       nil -> nil
     end
   end
@@ -48,10 +59,11 @@ defmodule Tuist.Docs.CLI do
 
   defp fetch_and_cache(cache) do
     case fetch_spec() do
-      {:ok, spec} ->
+      {:ok, release, spec} ->
         pages = Renderer.build_pages(spec)
 
         data = %{
+          release: release,
           pages: pages,
           pages_by_slug: Map.new(pages, &{&1.slug, &1}),
           sidebar_items: Renderer.build_sidebar(spec)
@@ -67,8 +79,9 @@ defmodule Tuist.Docs.CLI do
   end
 
   defp fetch_spec do
-    with {:ok, tag} <- fetch_latest_cli_tag() do
-      fetch_spec_json(tag)
+    with {:ok, tag} <- fetch_latest_cli_tag(),
+         {:ok, spec} <- fetch_spec_json(tag) do
+      {:ok, tag, spec}
     end
   end
 

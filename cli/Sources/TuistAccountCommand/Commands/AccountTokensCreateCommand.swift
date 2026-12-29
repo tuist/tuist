@@ -1,9 +1,10 @@
 import ArgumentParser
 import Foundation
 import TuistEnvKey
+import TuistNooraExtension
 import TuistServer
 
-public struct AccountTokensCreateCommand: AsyncParsableCommand {
+public struct AccountTokensCreateCommand: AsyncParsableCommand, NooraReadyCommand {
     public init() {}
     public static var configuration: CommandConfiguration {
         CommandConfiguration(
@@ -22,7 +23,7 @@ public struct AccountTokensCreateCommand: AsyncParsableCommand {
     @Option(
         name: .shortAndLong,
         parsing: .upToNextOption,
-        help: "The scopes for the token.",
+        help: "The scopes for the token (\(Components.Schemas.CreateAccountToken.scopesPayloadPayload.allCases.map(\.rawValue).joined(separator: ", "))).",
         envKey: .accountTokensScopes
     )
     var scopes: [Components.Schemas.CreateAccountToken.scopesPayloadPayload]
@@ -60,6 +61,14 @@ public struct AccountTokensCreateCommand: AsyncParsableCommand {
     )
     var path: String?
 
+    @Flag(
+        name: .long,
+        help: "Output the result as JSON."
+    )
+    var json: Bool = false
+
+    public var jsonThroughNoora: Bool = true
+
     public func run() async throws {
         try await AccountTokensCreateCommandService().run(
             accountHandle: accountHandle,
@@ -67,7 +76,8 @@ public struct AccountTokensCreateCommand: AsyncParsableCommand {
             name: name,
             expires: expires,
             projects: projects.isEmpty ? nil : projects,
-            path: path
+            path: path,
+            json: json
         )
     }
 }

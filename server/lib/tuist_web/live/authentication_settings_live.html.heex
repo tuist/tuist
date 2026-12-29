@@ -54,7 +54,7 @@
 
   <.card_section
     :if={
-      is_nil(@organization) and @selected_account.user_id == @current_user.id and
+      @selected_account.user_id == @current_user.id and
         @passkeys_enabled?
     }
     id="passkeys-settings"
@@ -104,7 +104,7 @@
     </div>
   </.card_section>
   <.card_section
-    :if={is_nil(@organization) and @selected_account.user_id == @current_user.id}
+    :if={@selected_account.user_id == @current_user.id}
     id="two-factor-settings"
     data-part="security-card-section"
   >
@@ -227,6 +227,99 @@
       </dialog>
     </div>
   </.card_section>
+  <.card_section
+    :if={
+      @selected_account.user_id == @current_user.id and
+        not is_nil(@ssh_host)
+    }
+    id="ssh-keys-settings"
+    data-part="security-card-section"
+  >
+    <div data-part="header">
+      <span data-part="title">{dgettext("dashboard_account", "SSH keys")}</span>
+      <span data-part="subtitle">{dgettext(
+        "dashboard_account",
+        "Connect to your sandboxes with ssh %{host}, without the Tuist CLI.",
+        host: @ssh_host
+      )}</span>
+    </div>
+    <div data-part="content">
+      <TuistWeb.SSOLinkHTML.reauthentication_notice
+        :if={!@fresh_session?}
+        return_to={~p"/#{@selected_account.name}/settings/authentication"}
+        show_explanation={false}
+        label={dgettext("dashboard_auth", "Add SSH key")}
+      />
+      <.modal
+        :if={@fresh_session?}
+        id="add-ssh-key-modal"
+        title={dgettext("dashboard_auth", "Add SSH key")}
+        description={
+          dgettext(
+            "dashboard_auth",
+            "Paste a public key, such as the contents of ~/.ssh/id_ed25519.pub."
+          )
+        }
+      >
+        <:trigger :let={attrs}>
+          <.button
+            id="ssh-key-add"
+            variant="secondary"
+            size="medium"
+            label={dgettext("dashboard_auth", "Add SSH key")}
+            {attrs}
+          />
+        </:trigger>
+        <.form
+          for={@ssh_key_form}
+          id="ssh-key-form"
+          phx-submit="add_ssh_key"
+          data-part="security-action"
+        >
+          <.text_area
+            field={@ssh_key_form[:public_key]}
+            label={dgettext("dashboard_auth", "Public key")}
+            aria-label={dgettext("dashboard_auth", "Public key")}
+            placeholder="ssh-ed25519 AAAA… you@laptop"
+            rows={4}
+            max_length={16_384}
+            show_character_count={false}
+            autocomplete="off"
+            autocorrect="off"
+          />
+          <.text_input
+            field={@ssh_key_form[:name]}
+            label={dgettext("dashboard_auth", "Name")}
+            placeholder={dgettext("dashboard_auth", "Defaults to the key's comment")}
+            autocomplete="off"
+            data-1p-ignore
+            show_prefix={false}
+          />
+        </.form>
+        <:footer>
+          <.modal_footer>
+            <:action>
+              <.button
+                variant="secondary"
+                label={dgettext("dashboard_auth", "Cancel")}
+                phx-click="close-security-modal"
+                phx-value-id="add-ssh-key-modal"
+              />
+              <.button
+                type="submit"
+                form="ssh-key-form"
+                variant="primary"
+                label={dgettext("dashboard_auth", "Add")}
+              />
+            </:action>
+          </.modal_footer>
+        </:footer>
+      </.modal>
+    </div>
+    <div :if={@ssh_keys != []} data-part="security-details">
+      <TuistWeb.Components.UserSecurity.ssh_keys ssh_keys={@ssh_keys} editable={@fresh_session?} />
+    </div>
+  </.card_section>
 
   <%!-- ============================================================ --%>
   <%!-- Single Sign-On                                                --%>
@@ -303,7 +396,7 @@
           <span data-part="description">
             {dgettext(
               "dashboard_account",
-              "Users signing in with a Google account from this domain will be automatically added to this organization."
+              "Members sign in with Google accounts from this domain. New users need an invitation unless automatic enrollment is on."
             )}
           </span>
         </div>
@@ -493,7 +586,7 @@
       </div>
 
       <div
-        :if={@sso_enabled and oauth2_form_provider?(@selected_provider)}
+        :if={@sso_enabled}
         data-part="section"
         data-section="login-domain"
       >
@@ -505,40 +598,64 @@
             <%= if domain_verification_shown?(@organization, @form) do %>
               <%= cond do %>
                 <% @login_domain_trust == :instance -> %>
-                  <span data-part="domain-verification-status" data-status="instance">
-                    {dgettext("dashboard_account", "Trusted by instance configuration")}
-                  </span>
+                  <.badge
+                    data-part="domain-verification-status"
+                    data-status="instance"
+                    label={dgettext("dashboard_account", "Trusted by instance configuration")}
+                    color="success"
+                    style="light-fill"
+                  />
                 <% Accounts.sso_login_domain_expiring?(@organization) -> %>
-                  <span data-part="domain-verification-status" data-status="expiring">
-                    {dngettext(
-                      "dashboard_account",
-                      "Expires in %{count} day",
-                      "Expires in %{count} days",
-                      Accounts.sso_login_domain_days_until_expiry(@organization)
-                    )}
-                  </span>
+                  <.badge
+                    data-part="domain-verification-status"
+                    data-status="expiring"
+                    label={
+                      dngettext(
+                        "dashboard_account",
+                        "Expires in %{count} day",
+                        "Expires in %{count} days",
+                        Accounts.sso_login_domain_days_until_expiry(@organization)
+                      )
+                    }
+                    color="destructive"
+                    style="light-fill"
+                  />
                 <% @organization.sso_login_domain_verified_at -> %>
-                  <span data-part="domain-verification-status" data-status="verified">
-                    {dgettext("dashboard_account", "Verified")}
-                  </span>
+                  <.badge
+                    data-part="domain-verification-status"
+                    data-status="verified"
+                    label={dgettext("dashboard_account", "Verified")}
+                    color="success"
+                    style="light-fill"
+                  />
                 <% true -> %>
-                  <span data-part="domain-verification-status" data-status="pending">
-                    {dgettext("dashboard_account", "Pending verification")}
-                  </span>
+                  <.badge
+                    data-part="domain-verification-status"
+                    data-status="pending"
+                    label={dgettext("dashboard_account", "Pending verification")}
+                    color="warning"
+                    style="light-fill"
+                  />
               <% end %>
             <% end %>
           </div>
           <span data-part="description">
-            <%= if @login_domain_trust in [:instance, :dns_verified] do %>
-              {dgettext(
-                "dashboard_account",
-                "Used to find your provider and to decide which email addresses to trust."
-              )}
-            <% else %>
-              {dgettext(
-                "dashboard_account",
-                "Once verified, used to find your provider and to decide which email addresses to trust."
-              )}
+            <%= cond do %>
+              <% @selected_provider == "google" -> %>
+                {dgettext(
+                  "dashboard_account",
+                  "Optional. Once verified, SCIM can change email addresses within this domain, and add existing users from it."
+                )}
+              <% @login_domain_trust in [:instance, :dns_verified] -> %>
+                {dgettext(
+                  "dashboard_account",
+                  "Used to find your provider and to decide which email addresses to trust."
+                )}
+              <% true -> %>
+                {dgettext(
+                  "dashboard_account",
+                  "Once verified, used to find your provider and to decide which email addresses to trust."
+                )}
             <% end %>
             <%= if @login_domain_trust != :instance or @login_domain_shared do %>
               {domain_record_instruction(@organization, @form)}
@@ -1264,5 +1381,7 @@
     </div>
   </.card_section>
 
-  <WorkloadIdentities.workload_identities {assigns} />
+  <%= if not Accounts.organization_deleted?(@selected_account) do %>
+    <WorkloadIdentities.workload_identities {assigns} />
+  <% end %>
 </div>

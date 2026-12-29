@@ -14,6 +14,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.Editable
+import android.text.InputFilter
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.InputType
@@ -21,6 +22,7 @@ import android.text.TextWatcher
 import android.text.style.ForegroundColorSpan
 import android.text.style.TtsSpan
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
@@ -56,15 +58,7 @@ class MainActivity : Activity() {
     private var addingProfile = false
     private var ticket = 0L
     private var busy = false
-    private var releaseSurface: String? = null
-    private var releaseList: JSONObject? = null
-    private var releaseDetail: JSONObject? = null
-    private var releaseTicket = 0L
-    private var releaseBusy = false
-    private var releaseFailed = false
-    private var releaseInDetail = false
-    private var releaseConfirmation: AlertDialog? = null
-    private var releaseBack: android.window.OnBackInvokedCallback? = null
+    private var backCallback: android.window.OnBackInvokedCallback? = null
     private var browserPending: Boolean
         get() = AppCore.browserPending
         set(value) { AppCore.browserPending = value }
@@ -80,6 +74,7 @@ class MainActivity : Activity() {
     private var debounce: Runnable? = null
     private var threads = emptyList<JSONObject>()
     private var conversation: JSONObject? = null
+    private var outgoing: JSONObject? = null
     private var reply = ""
     private var follow: Runnable? = null
     private var lounges: JSONObject? = null
@@ -103,7 +98,13 @@ class MainActivity : Activity() {
     private var inboxLiveKey: String? = null
     /** The person's AI subscriptions while Profile shows, kept live by their own socket. */
     private var subscriptions: List<JSONObject>? = null
+    /** Subscription types not connected yet that can be added. */
+    private var availableSubscriptions: List<String> = emptyList()
     private var subscriptionsUnavailable = false
+    /** Model routing as `model_routing` shapes it, or null until loaded or when not offered. */
+    private var modelRouting: JSONObject? = null
+    /** The GitHub login Tuist checks repository access with, or null when none is connected. */
+    private var githubLogin: String? = null
     private var subscriptionsLive: Live? = null
     private var subscriptionsLiveKey: String? = null
     /** MCP servers while Profile shows: the person's own and, keyed by handle, the selected organization's. */
@@ -128,10 +129,7 @@ class MainActivity : Activity() {
             render()
             if (intentConsumed || !consumeIntent(intent)) {
                 if (AppCore.pendingAuthorization != null) launchPendingSignIn()
-                else if (savedInstanceState?.getBoolean("releases_open") == true && active() != null && screen == "ops") {
-                    releaseSurface = java.util.UUID.randomUUID().toString()
-                    requestRelease("releases")
-                } else load()
+                else load()
             }
         }
     }
@@ -140,7 +138,6 @@ class MainActivity : Activity() {
         outState.putBoolean("previews_selected", previewsSelected)
         outState.putBoolean("intent_consumed", intentConsumed)
         outState.putBoolean("adding_profile", addingProfile)
-        outState.putBoolean("releases_open", releaseSurface != null)
         super.onSaveInstanceState(outState)
     }
 
@@ -149,8 +146,8 @@ class MainActivity : Activity() {
         super.onResume()
         visible = true
         getSystemService(android.net.ConnectivityManager::class.java).registerDefaultNetworkCallback(homeNetwork)
-        if (screen == "home") loadHome()
-        if (releaseSurface != null) requestRelease("releases")
+        if (screen == "home") { loadHome(); loadPlugins() }
+        if (openPlugin != null) loadPlugin()
         checkForUpdate()
         // Send what was written offline, such as threads started on a plane.
         if (active() != null) AppCore.submit("flush_outbox", JSONObject(), host) { }
@@ -170,11 +167,9 @@ class MainActivity : Activity() {
         homeLoading = false
         getSystemService(android.net.ConnectivityManager::class.java).unregisterNetworkCallback(homeNetwork)
         homePoll?.let(handler::removeCallbacks)
+        handler.removeCallbacks(pluginsPoll)
+        handler.removeCallbacks(pluginPoll)
         if (screen == "home") render()
-        if (releaseSurface != null) {
-            clearReleases(keepOpen = true)
-            render()
-        }
         poll?.let(handler::removeCallbacks)
         presence?.let(handler::removeCallbacks)
         syncLive()
@@ -241,10 +236,9 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         ticket++
         promptDialogs.keys.toList().forEach { it.dismiss() }
-        clearReleases()
         if (android.os.Build.VERSION.SDK_INT >= 33) {
-            releaseBack?.let { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it) }
-            releaseBack = null
+            backCallback?.let { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it) }
+            backCallback = null
         }
         inboxLive?.stop()
         inboxLive = null
@@ -286,12 +280,12 @@ class MainActivity : Activity() {
     }
 
     private fun navigate(operation: String, args: JSONObject = JSONObject()) {
-        clearReleases()
         call(operation, args) {
             home = null; homeTicket++; homeLoading = false
             homePoll?.let(handler::removeCallbacks)
             previewsSelected = false
             render(); load()
+            if (view.optJSONObject("navigation")?.optBoolean("connect_github") == true && !browserPending) confirmConnectGitHub()
         }
     }
 
@@ -321,8 +315,9 @@ class MainActivity : Activity() {
                     if (nextNavigation?.optLong("revision") != oldNavigation?.optLong("revision")) {
                         follow?.let(handler::removeCallbacks)
                         poll?.let(handler::removeCallbacks)
-                        conversation = null; room = null; readSent = 0; reply = ""
+                        conversation = null; room = null; readSent = 0; reply = ""; outgoing = null
                         older = emptyList(); olderBefore = null
+                        closePlugin()
                     }
                     view = next
                 }
@@ -348,18 +343,18 @@ class MainActivity : Activity() {
         .firstOrNull { it.optString("id") == view.optString("active_profile_id") }
 
     private fun reset() {
-        clearReleases()
         debounce?.let(handler::removeCallbacks)
         follow?.let(handler::removeCallbacks)
         poll?.let(handler::removeCallbacks)
         previewsSelected = false
         project = null; track = null; search = ""; page = 0
         projects = emptyList(); previews.clear(); tracks = null; detail = null
-        threads = emptyList(); threadsSignInRequired = false; threadsAvailable = true; conversation = null; reply = ""
+        threads = emptyList(); threadsSignInRequired = false; threadsAvailable = true; conversation = null; reply = ""; outgoing = null
         home = null; homeTicket++; homeLoading = false; homePoll?.let(handler::removeCallbacks)
         lounges = null; room = null; readSent = 0; older = emptyList(); olderBefore = null
-        subscriptions = null; subscriptionsUnavailable = false
+        subscriptions = null; subscriptionsUnavailable = false; modelRouting = null; githubLogin = null
         mcpServers = null; organizationMcpServers = null
+        closePlugin()
     }
 
     /** Loads the current screen's data. */
@@ -367,7 +362,7 @@ class MainActivity : Activity() {
         if (active() == null) return
         checkForUpdate()
         when (screen) {
-            "home" -> loadHome()
+            "home" -> { loadHome(); loadPlugins() }
             "previews" -> loadProjects()
             "threads" -> threadId?.let { fetchThread(it) } ?: loadThreads()
             "lounges", "dms" -> roomId?.let { fetchLounge(it) } ?: loadLounges()
@@ -376,17 +371,15 @@ class MainActivity : Activity() {
 
     @Deprecated("Activity predates OnBackPressedDispatcher")
     override fun onBackPressed() {
-        if (releaseSurface != null) releaseUp()
-        else if (addingProfile && active() != null) cancelAddingProfile()
+        if (addingProfile && active() != null) cancelAddingProfile()
         else if ((screen == "threads" && threadId != null) || roomId != null) closeConversation()
+        else if (showsPlugin) leavePlugin()
         else @Suppress("DEPRECATION") super.onBackPressed()
     }
 
     private fun render() {
         promptDialogs.toMap().forEach { (dialog, valid) -> if (!valid()) dialog.dismiss() }
-        syncReleaseBack()
-        if (releaseSurface != null) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
-        else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        syncBack()
         val login = active() == null || addingProfile
         // Dark status bar icons, except over the login screen's dark artwork.
         @Suppress("DEPRECATION")
@@ -399,13 +392,14 @@ class MainActivity : Activity() {
         // The threads list reloads as threads change, so it keeps its place too, and so does an
         // open thread while the agent answers.
         val place = if (screen == "lounges" || screen == "dms") "$screen/${roomId.orEmpty()}"
-            else if (screen == "threads") "threads/${threadId.orEmpty()}" else null
+            else if (screen == "threads") "threads/${threadId.orEmpty()}"
+            else if (showsPlugin) "plugin/${openPlugin?.string("id")}/$pluginCollection/$pluginRecord" else null
         val previous = lastScroll?.takeIf { place != null && place == scrolledPlace }
         val previousY = previous?.scrollY ?: 0
         val previousBottom = (previous?.getChildAt(0)?.height ?: 0) - previousY
         val atLatest = previous == null || previousBottom - previous.height <= dp(16)
         // An open thread, lounge or DM: what its newest content is, to notice activity while the reader is away from the end.
-        val chat = releaseSurface == null && (room != null || (screen == "threads" && threadId != null && conversation != null))
+        val chat = room != null || (screen == "threads" && threadId != null && conversation != null)
         val mark = if (!chat) null else room?.let { "room/${it.optLong("last_position")}" } ?: conversation?.let { thread ->
             val messages = thread.optJSONArray("messages").objects()
             "thread/${messages.size}/${messages.lastOrNull()?.string("content")?.length}/${thread.optBoolean("working")}"
@@ -427,20 +421,18 @@ class MainActivity : Activity() {
         val scroll = ScrollView(this).apply { addView(content) }
         val scrollArea = FrameLayout(this).apply { addView(scroll, FrameLayout.LayoutParams(-1, -1)) }
         root.addView(scrollArea, LinearLayout.LayoutParams(-1, 0, 1f))
-        if (releaseSurface != null) releaseText(getString(R.string.releases), heading = true)
-        else if (screen != "home") text(getString(tabLabel(screen) ?: R.string.previews), 28f)
+        if (screen != "home") text(getString(tabLabel(screen) ?: R.string.previews), 28f)
         if (busy) text(getString(R.string.loading))
-        if (releaseSurface != null) releasesScreen() else when (screen) {
-            "home" -> homeScreen()
+        when (screen) {
+            "home" -> if (showsPlugin) pluginScreen() else { homeScreen(); pluginRows() }
             "profile" -> profileScreen()
-            "ops" -> opsScreen()
             "threads" -> threadsScreen()
             "lounges" -> loungesScreen(direct = false)
             "dms" -> loungesScreen(direct = true)
             else -> previewScreen()
         }
         // A conversation takes the whole screen, as on iOS; Back returns to the inbox.
-        if (releaseSurface == null && !(screen == "threads" && threadId != null) && roomId == null) root.addView(tabBar())
+        if (!(screen == "threads" && threadId != null) && roomId == null && !showsPlugin) root.addView(tabBar())
         setContentView(root)
         // Threads, lounges and DMs read like a chat: the newest messages are at the bottom. Follow them
         // only when the reader was already there or just sent one; earlier messages load above the reader.
@@ -469,7 +461,6 @@ class MainActivity : Activity() {
         "dms" -> R.string.dms
         "previews" -> R.string.previews
         "profile" -> R.string.profile
-        "ops" -> R.string.ops
         else -> null
     }
 
@@ -591,221 +582,18 @@ class MainActivity : Activity() {
         return button
     }
 
-    // Releases are online-only, ephemeral review surfaces. Never save them in a Bundle or queue mutations.
-    private fun clearReleases(keepOpen: Boolean = false) {
-        val surface = releaseSurface
-        releaseTicket++
-        releaseConfirmation?.dismiss()
-        releaseConfirmation = null
-        releaseList = null; releaseDetail = null
-        releaseBusy = false; releaseFailed = false; releaseInDetail = false
-        if (surface != null) AppCore.submit("release_close", JSONObject()
-            .put("generation", view.optLong("generation", -1)).put("surface", surface), host) { }
-        releaseSurface = if (keepOpen) java.util.UUID.randomUUID().toString() else null
-    }
-
-    private fun syncReleaseBack() {
+    private fun syncBack() {
         if (android.os.Build.VERSION.SDK_INT < 33) return
-        val handlesBack = releaseSurface != null || (addingProfile && active() != null) ||
-            (screen == "threads" && threadId != null) || roomId != null
-        if (handlesBack && releaseBack == null) {
+        val handlesBack = (addingProfile && active() != null) ||
+            (screen == "threads" && threadId != null) || roomId != null || showsPlugin
+        if (handlesBack && backCallback == null) {
             val callback = android.window.OnBackInvokedCallback { onBackPressed() }
-            releaseBack = callback
+            backCallback = callback
             onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback)
         } else if (!handlesBack) {
-            releaseBack?.let { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it) }
-            releaseBack = null
+            backCallback?.let { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it) }
+            backCallback = null
         }
-    }
-
-    private fun releaseUp() {
-        if (releaseInDetail) {
-            releaseConfirmation?.dismiss(); releaseConfirmation = null
-            releaseTicket++; releaseBusy = false; releaseDetail = null; releaseInDetail = false
-            // Re-fetch instead of leaving an empty detail shell or trusting a pre-mutation list.
-            requestRelease("releases")
-        } else { clearReleases(); render() }
-    }
-
-    private fun requestRelease(operation: String, hash: String? = null) {
-        val surface = releaseSurface ?: return
-        if (!visible || releaseBusy || busy) return
-        val generation = view.optLong("generation", -1)
-        val profile = view.optString("active_profile_id")
-        val request = ++releaseTicket
-        releaseBusy = true; releaseFailed = false
-        releaseInDetail = operation != "releases"
-        releaseDetail = null
-        // Remove protected content immediately on refresh; authority is only restored by core completion.
-        if (operation == "releases") releaseList = null
-        render()
-        val args = JSONObject().put("generation", generation).put("surface", surface)
-        if (hash != null) args.put("hash", hash)
-        AppCore.submit(operation, args, host) { result -> runOnUiThread {
-            if (isDestroyed || !visible || releaseSurface != surface || request != releaseTicket ||
-                generation != view.optLong("generation", -1) || profile != view.optString("active_profile_id")) return@runOnUiThread
-            val next = result.optJSONObject("view")
-            if (next != null && (generation != next.optLong("generation", -1) || profile != next.optString("active_profile_id"))) {
-                reset(); view = next; render(); return@runOnUiThread
-            }
-            releaseBusy = false
-            val data = result.optJSONObject("data")
-            val state = data?.optJSONObject("surface")
-            if ((!result.isNull("error") && result.optString("error").isNotBlank()) ||
-                data == null || !data.isNull("error") || state == null) {
-                clearReleases(keepOpen = true)
-                releaseFailed = true
-            } else {
-                releaseList = state.optJSONObject("list")
-                releaseDetail = state.optJSONObject("detail")
-            }
-            render()
-        } }
-    }
-
-    private fun releaseText(value: String, heading: Boolean = false, code: Boolean = false) {
-        content.addView(TextView(this).apply {
-            text = value; textSize = if (heading) 20f else 16f
-            setPadding(0, dp(8), 0, dp(8))
-            setTextColor(noora("surface-label-primary"))
-            setTextIsSelectable(true)
-            if (code) typeface = Typeface.MONOSPACE
-            if (android.os.Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = heading
-            if (heading) accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-        })
-    }
-
-    private fun releaseButton(label: CharSequence, enabled: Boolean = true, action: () -> Unit) {
-        content.addView(styled(Button(this).apply {
-            text = label; minHeight = dp(48)
-            isEnabled = enabled && !busy && !releaseBusy && visible
-            setOnClickListener { if (!busy && !releaseBusy && visible) action() }
-        }), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
-    }
-
-    /** What the person operates, apart from their Profile. Android has Releases; Collections are Apple-only yet. */
-    private fun opsScreen() {
-        if (active() == null) return text(getString(R.string.sign_in_required))
-        if (!browserPending) button(R.string.releases) {
-            releaseSurface = java.util.UUID.randomUUID().toString()
-            requestRelease("releases")
-        }
-    }
-
-    private fun releasesScreen() {
-        // Up remains available during network work; its ticket invalidates stale completions.
-        content.addView(styled(Button(this).apply {
-            setText(if (releaseInDetail) R.string.release_up_list else R.string.release_up_ops)
-            minHeight = dp(48)
-            setOnClickListener { releaseUp() }
-        }), LinearLayout.LayoutParams(-1, -2))
-        if (releaseBusy) { releaseText(getString(R.string.loading), heading = true); return }
-        if (releaseFailed) releaseText(getString(R.string.release_failed), heading = true)
-        val candidate = releaseDetail
-        if (candidate == null) {
-            releaseButton(getString(R.string.release_reload)) { requestRelease("releases") }
-            val list = releaseList ?: return
-            releaseText(getString(R.string.release_active_hash, list.string("active").ifEmpty { getString(R.string.release_none) }), code = true)
-            val rows = list.optJSONArray("releases").objects()
-            if (rows.isEmpty()) releaseText(getString(R.string.release_empty))
-            rows.forEach { row ->
-                releaseText(row.getString("title"), heading = true)
-                releaseText(row.getString("hash"), code = true)
-                releaseText(getString(R.string.release_state, releaseState(row.getString("state"))))
-                releaseButton(getString(R.string.release_review)) { requestRelease("release_open", row.getString("hash")) }
-            }
-            return
-        }
-        val hash = candidate.getString("hash")
-        releaseText(candidate.getString("title"), heading = true)
-        releaseText(getString(R.string.release_candidate_hash, hash), code = true)
-        releaseText(getString(R.string.release_baseline_hash, candidate.string("baseline").ifEmpty { getString(R.string.release_none) }), code = true)
-        releaseText(getString(R.string.release_state, releaseState(candidate.getString("state"))), heading = true)
-        releaseText(getString(R.string.release_people, candidate.getLong("author").toString(), candidate.string("reviewer").ifEmpty { getString(R.string.release_none) }))
-        releaseText(getString(R.string.release_created, candidate.getString("created_at")))
-        candidate.string("active_at").takeIf { it.isNotEmpty() }?.let { releaseText(getString(R.string.release_activated, it)) }
-        releaseText(getString(if (candidate.getBoolean("compatible")) R.string.release_compatible else R.string.release_incompatible))
-        candidate.optJSONArray("blockers")?.let { blockers ->
-            for (i in 0 until blockers.length()) releaseText(blockers.getString(i))
-        }
-        candidate.optJSONArray("merge_blockers")?.let { blockers ->
-            if (blockers.length() > 0) releaseText(getString(R.string.release_merge_blockers), heading = true)
-            for (i in 0 until blockers.length()) releaseText(blockers.getString(i))
-        }
-        releaseText(getString(R.string.release_changes), heading = true)
-        val changes = candidate.optJSONArray("review_changes").objects()
-        if (changes.isEmpty()) releaseText(getString(R.string.release_no_changes))
-        changes.forEach { change ->
-            releaseText(getString(R.string.release_change, releaseChange(change.getString("kind")), change.getString("path")), heading = true)
-            releaseText(getString(R.string.release_before)); releaseText(change.getString("before"), code = true)
-            releaseText(getString(R.string.release_after)); releaseText(change.getString("after"), code = true)
-        }
-        releaseDefinition(R.string.release_baseline_definition, candidate.getString("baseline_text"))
-        releaseDefinition(R.string.release_candidate_definition, candidate.getString("definition_text"))
-        // These capabilities are core-derived, never inferred from state, author, or role here.
-        val actions = candidate.optJSONArray("actions")
-        val capabilities = (0 until (actions?.length() ?: 0)).map { actions!!.getString(it) }
-        if ("approve" in capabilities) {
-            releaseText(getString(R.string.release_approve_description))
-            releaseButton(getString(R.string.release_approve)) { requestRelease("release_approve", hash) }
-        }
-        if ("merge" in capabilities) {
-            releaseText(getString(R.string.release_merge_description))
-            releaseButton(getString(R.string.release_merge)) { requestRelease("release_merge", hash) }
-        }
-        if ("activate" in capabilities) {
-            releaseButton(getString(R.string.release_activate)) { confirmReleaseActivation(hash) }
-        }
-    }
-
-    private fun releaseState(state: String): String = getString(when (state) {
-        "proposed" -> R.string.release_proposed
-        "approved" -> R.string.release_approved
-        "merging" -> R.string.release_merging
-        "merged" -> R.string.release_merged
-        "merge_conflict" -> R.string.release_merge_conflict
-        "active" -> R.string.release_active
-        "superseded" -> R.string.release_superseded
-        else -> R.string.release_stale
-    })
-
-    private fun releaseChange(kind: String): String = getString(when (kind) {
-        "added" -> R.string.release_added
-        "removed" -> R.string.release_removed
-        else -> R.string.release_changed
-    })
-
-    private fun releaseDefinition(label: Int, value: String) {
-        val definition = TextView(this).apply {
-            text = value; textSize = 16f; typeface = Typeface.MONOSPACE
-            setTextColor(noora("surface-label-primary")); setTextIsSelectable(true)
-            visibility = View.GONE
-        }
-        releaseButton(getString(label)) {
-            definition.visibility = if (definition.visibility == View.GONE) View.VISIBLE else View.GONE
-        }
-        content.addView(definition)
-    }
-
-    private fun confirmReleaseActivation(hash: String) {
-        val surface = releaseSurface
-        val generation = view.optLong("generation", -1)
-        val request = releaseTicket
-        releaseConfirmation = AlertDialog.Builder(this)
-            .setTitle(R.string.release_activate_title)
-            .setMessage(getString(R.string.release_activate_message, hash))
-            .setNegativeButton(R.string.cancel, null)
-            .setPositiveButton(R.string.release_activate) { _, _ ->
-                if (visible && !releaseBusy && surface == releaseSurface && request == releaseTicket &&
-                    generation == view.optLong("generation", -1) && releaseDetail?.optString("hash") == hash) {
-                    requestRelease("release_activate", hash)
-                }
-            }.create().apply {
-                setOnDismissListener { releaseConfirmation = null }
-                window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
-                show()
-                findViewById<TextView>(android.R.id.message)?.setTextIsSelectable(true)
-            }
     }
 
     private fun profileScreen() {
@@ -815,7 +603,13 @@ class MainActivity : Activity() {
             text(profile.optString("server"))
             if (profile.optBoolean("rejected")) text(getString(R.string.sign_in_required))
             else {
+                githubLogin?.let { login ->
+                    text(getString(R.string.github_connected_as, login))
+                    button(R.string.disconnect_github) { confirmDisconnectGitHub(login) }
+                }
+                if (!browserPending) button(if (githubLogin == null) R.string.connect_github else R.string.connect_another_github) { confirmConnectGitHub() }
                 subscriptionsSection()
+                modelRoutingSection()
                 mcpServersSection(null, mcpServers)
                 organizationMcpServers?.let { (handle, list) -> mcpServersSection(handle, list) }
                 selectedOrganization()?.let { handle ->
@@ -943,7 +737,7 @@ class MainActivity : Activity() {
         }, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.START })
         column.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
         column.addView(ImageView(this).apply {
-            setImageResource(R.drawable.tuist_rounded_icon)
+            setImageResource(R.drawable.app_icon)
             contentDescription = getString(R.string.app_name)
         }, LinearLayout.LayoutParams(dp(80), dp(80)).apply { topMargin = dp(32); bottomMargin = dp(32) })
         column.addView(TextView(this).apply {
@@ -1050,13 +844,46 @@ class MainActivity : Activity() {
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
-    private fun launchSignIn(server: String, provider: String) {
+    /** With [profileId], connects [provider] to that saved profile's account; the core refuses any other account. */
+    private fun launchSignIn(server: String, provider: String, profileId: String? = null) {
         val browser = CustomTabsClient.getPackageName(this, null)
         if (browser == null || !CustomTabsClient.isEphemeralBrowsingSupported(this, browser)) {
             toast(R.string.ephemeral_required); return
         }
         browserPending = true
-        call("begin_sign_in", JSONObject().put("server", server).put("provider", provider)) { launchPendingSignIn() }
+        val args = JSONObject().put("server", server).put("provider", provider)
+        profileId?.let { args.put("profile_id", it) }
+        call("begin_sign_in", args) { launchPendingSignIn() }
+    }
+
+    /** Connect GitHub for the active profile, confirmed first so no link starts a sign-in by itself. */
+    private fun confirmConnectGitHub() {
+        val profile = active() ?: return
+        AlertDialog.Builder(this).setTitle(R.string.connect_github).setMessage(R.string.connect_github_message)
+            .setPositiveButton(R.string.connect_github) { _, _ ->
+                if (!browserPending && profile.optString("id") == view.optString("active_profile_id")) {
+                    launchSignIn(profile.getString("server"), "github", profile.getString("id"))
+                }
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .setOnDismissListener {
+                if (view.optJSONObject("navigation")?.optBoolean("connect_github") == true) navigate("navigate", JSONObject().put("url", "/profile"))
+            }
+            .show()
+    }
+
+    private fun confirmDisconnectGitHub(login: String) {
+        val profile = active()?.optString("id") ?: return
+        AlertDialog.Builder(this).setTitle(getString(R.string.disconnect_github_title, login))
+            .setMessage(R.string.disconnect_github_message)
+            .setPositiveButton(R.string.disconnect_github) { _, _ ->
+                // The dialog can outlive a profile switch: only disconnect the one it named.
+                if (profile == view.optString("active_profile_id")) {
+                    call("disconnect_github") { githubLogin = null; render() }
+                }
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
     }
 
     private fun launchPendingSignIn() {
@@ -1162,6 +989,17 @@ class MainActivity : Activity() {
         val generation = view.optLong("generation", -1)
         val profile = view.optString("active_profile_id")
         refreshMcpServers()
+        AppCore.submit("github_connection", JSONObject(), host) { result ->
+            runOnUiThread {
+                if (isDestroyed || screen != "profile" ||
+                    generation != view.optLong("generation", -1) || profile != view.optString("active_profile_id")
+                ) return@runOnUiThread
+                result.optJSONObject("data")?.let {
+                    githubLogin = if (it.optBoolean("connected")) it.optString("login") else null
+                }
+                if (!busy) render()
+            }
+        }
         AppCore.submit("ai_subscriptions", JSONObject(), host) { result ->
             runOnUiThread {
                 if (isDestroyed || screen != "profile" ||
@@ -1169,9 +1007,26 @@ class MainActivity : Activity() {
                 ) return@runOnUiThread
                 val data = result.optJSONObject("data")
                 if (data != null) {
-                    subscriptions = data.optJSONArray("subscriptions").objects()
+                    takeSubscriptions(data)
                     subscriptionsUnavailable = false
                 } else if (subscriptions == null) subscriptionsUnavailable = true
+                if (!busy) render()
+            }
+        }
+        refreshModelRouting()
+    }
+
+    /** Reloads model routing, which picks from the subscriptions and hides while none can run it. */
+    private fun refreshModelRouting() {
+        if (isDestroyed || screen != "profile") return
+        val generation = view.optLong("generation", -1)
+        val profile = view.optString("active_profile_id")
+        AppCore.submit("model_routing", JSONObject(), host) { result ->
+            runOnUiThread {
+                if (isDestroyed || screen != "profile" ||
+                    generation != view.optLong("generation", -1) || profile != view.optString("active_profile_id")
+                ) return@runOnUiThread
+                result.optJSONObject("data")?.let { modelRouting = it }
                 if (!busy) render()
             }
         }
@@ -1179,8 +1034,13 @@ class MainActivity : Activity() {
 
     /** Takes the list a connect or disconnect answered with. */
     private fun showSubscriptions(data: Any?) {
-        (data as? JSONObject)?.optJSONArray("subscriptions")?.let { subscriptions = it.objects() }
+        (data as? JSONObject)?.let { takeSubscriptions(it) }
         render()
+    }
+
+    private fun takeSubscriptions(data: JSONObject) {
+        subscriptions = data.optJSONArray("subscriptions").objects()
+        availableSubscriptions = data.optJSONArray("available").objects().map { it.optString("provider") }
     }
 
     /** Profile's AI subscriptions, which threads run on. */
@@ -1188,22 +1048,24 @@ class MainActivity : Activity() {
         text(getString(R.string.ai_subscriptions), 20f)
         val list = subscriptions
         when {
-            list != null -> list.forEach { item ->
-                val provider = item.optString("provider")
-                val name = subscriptionName(provider)
-                val connected = item.optBoolean("connected")
-                val state = getString(when {
-                    connected -> R.string.subscription_connected
-                    !item.optBoolean("login_available", true) -> R.string.subscription_unavailable
-                    else -> R.string.subscription_not_connected
-                })
-                button("$name · $state") {
-                    when {
-                        connected -> confirmDisconnect(provider, name)
-                        !item.optBoolean("login_available", true) -> Unit
-                        provider == "claude" -> connectClaude()
-                        provider == "chatgpt" -> connectChatGPT()
-                    }
+            // The connected subscriptions, each with the session it is, then the types to add.
+            list != null -> {
+                list.forEach { item ->
+                    val type = subscriptionName(item.optString("provider"))
+                    val name = item.optString("name").takeIf { !item.isNull("name") && it.isNotEmpty() }
+                    val session = item.optString("account").takeIf { !item.isNull("account") && it.isNotEmpty() }
+                        ?: getString(if (item.optString("provider") == "claude") R.string.subscription_token else R.string.subscription_connected)
+                    // The name the person gave it, or its type; then which session it is.
+                    val label = if (name == null) "$type · $session" else "$name · $type · $session"
+                    button(label) { subscriptionActions(item, name ?: type) }
+                }
+                val available = availableSubscriptions
+                if (available.isNotEmpty()) button(R.string.add_subscription) {
+                    AlertDialog.Builder(this).setTitle(R.string.add_subscription)
+                        .setItems(available.map { subscriptionName(it) }.toTypedArray()) { _, index ->
+                            if (available[index] == "claude") connectClaude() else connectChatGPT()
+                        }
+                        .setNegativeButton(R.string.cancel, null).show()
                 }
             }
             subscriptionsUnavailable -> text(getString(R.string.ai_subscriptions_unavailable))
@@ -1211,6 +1073,59 @@ class MainActivity : Activity() {
         }
         text(getString(R.string.ai_subscriptions_footer), 13f)
     }
+
+    /**
+     * Which subscription, model and effort each route runs on; hidden until loaded and while no
+     * ChatGPT subscription is connected for routes to pick from.
+     */
+    private fun modelRoutingSection() {
+        val routing = modelRouting?.takeIf { it.optBoolean("available") } ?: return
+        text(getString(R.string.model_routing), 20f)
+        routing.optJSONArray("routes").objects().forEach { route ->
+            val warning = route.optString("warning").takeIf { !route.isNull("warning") }
+            button("${route.optString("title")} · ${warning?.let { getString(R.string.subscription_disconnected) } ?: route.optString("summary")}") {
+                routeActions(route)
+            }
+        }
+        text(getString(R.string.model_routing_footer), 13f)
+    }
+
+    /** Picks what one route runs on: its subscription, model or reasoning effort. */
+    private fun routeActions(route: JSONObject) {
+        val fields = listOf(
+            Triple(R.string.route_subscription, "subscription_id", "subscriptions"),
+            Triple(R.string.route_model, "model", "models"),
+            Triple(R.string.route_effort, "effort", "efforts"),
+        )
+        val builder = AlertDialog.Builder(this).setTitle(route.optString("title"))
+        route.optString("warning").takeIf { !route.isNull("warning") }?.let { builder.setMessage(it) }
+        builder.setItems(fields.map { (label, key, list) ->
+            val selected = route.optJSONArray(list).objects().firstOrNull {
+                if (route.isNull(key)) it.isNull("id") else it.optString("id") == route.optString(key)
+            }?.let(::choiceLabel).orEmpty()
+            "${getString(label)}: $selected"
+        }.toTypedArray()) { _, index ->
+            val (label, key, list) = fields[index]
+            val choices = route.optJSONArray(list).objects()
+            val checked = choices.indexOfFirst {
+                if (route.isNull(key)) it.isNull("id") else it.optString("id") == route.optString(key)
+            }
+            AlertDialog.Builder(this).setTitle(label)
+                .setSingleChoiceItems(choices.map(::choiceLabel).toTypedArray(), checked) { dialog, picked ->
+                    dialog.dismiss()
+                    val id = choices[picked].let { if (it.isNull("id")) JSONObject.NULL else it.optString("id") }
+                    call("set_model_route", JSONObject().put("route", route.optString("route")).put(key, id)) { data ->
+                        (data as? JSONObject)?.let { modelRouting = it }
+                        render()
+                    }
+                }
+                .setNegativeButton(R.string.cancel, null).show()
+        }.setNegativeButton(R.string.cancel, null).show()
+    }
+
+    /** A routing choice, with a subscription's account after its name. */
+    private fun choiceLabel(choice: JSONObject): String =
+        choice.optString("label") + (choice.optString("detail").takeIf { !choice.isNull("detail") && it.isNotEmpty() }?.let { " · $it" } ?: "")
 
     /** The selected organization's handle in the active profile, or null for the personal account. */
     private fun selectedOrganization(): String? = view.optJSONArray("accounts").objects().firstOrNull {
@@ -1479,10 +1394,41 @@ class MainActivity : Activity() {
         else -> provider
     }
 
-    private fun confirmDisconnect(provider: String, name: String) {
+    /** Rename or disconnect one subscription. */
+    private fun subscriptionActions(item: JSONObject, title: String) {
+        val id = item.optString("id")
+        AlertDialog.Builder(this).setTitle(title)
+            .setItems(arrayOf(getString(R.string.rename_subscription), getString(R.string.disconnect))) { _, index ->
+                if (index == 0) renameSubscription(item, id) else confirmDisconnect(id, title)
+            }
+            .setNegativeButton(R.string.cancel, null).show()
+    }
+
+    private fun renameSubscription(item: JSONObject, id: String) {
+        val input = EditText(this).apply {
+            setText(if (item.isNull("name")) "" else item.optString("name"))
+            hint = subscriptionName(item.optString("provider"))
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
+            filters = arrayOf(InputFilter.LengthFilter(60))
+        }
+        AlertDialog.Builder(this).setTitle(R.string.rename_subscription)
+            .setMessage(R.string.rename_subscription_help)
+            .setView(input)
+            .setPositiveButton(R.string.save) { _, _ ->
+                call("rename_ai_subscription", JSONObject().put("id", id).put("name", input.text.toString())) {
+                    showSubscriptions(it)
+                }
+            }.setNegativeButton(R.string.cancel, null).show()
+    }
+
+    private fun confirmDisconnect(id: String, name: String) {
         AlertDialog.Builder(this).setTitle(getString(R.string.disconnect_subscription, name))
             .setPositiveButton(R.string.disconnect) { _, _ ->
-                call("disconnect_ai_subscription", JSONObject().put("provider", provider)) { showSubscriptions(it) }
+                call("disconnect_ai_subscription", JSONObject().put("id", id)) {
+                    showSubscriptions(it)
+                    // Disconnecting the last ChatGPT subscription hides routing.
+                    refreshModelRouting()
+                }
             }.setNegativeButton(R.string.cancel, null).show()
     }
 
@@ -1579,7 +1525,8 @@ class MainActivity : Activity() {
     private val homeNetwork = object : android.net.ConnectivityManager.NetworkCallback() {
         override fun onLost(network: android.net.Network) {
             runOnUiThread {
-                home = null; homeFailed = true; homeLoading = false; homeTicket++
+                // Keep the last briefing, marked stale, while offline.
+                home?.put("stale", true); homeFailed = true; homeLoading = false; homeTicket++
                 if (visible && screen == "home") render()
             }
         }
@@ -1594,14 +1541,25 @@ class MainActivity : Activity() {
         val generation = view.optLong("generation", -1)
         val profile = view.optString("active_profile_id")
         homeLoading = true
+        if (home == null) {
+            // The last briefing renders at once; the network answer replaces it.
+            AppCore.submit("cached", JSONObject().put("operation", "home").put("args", JSONObject()).put("if_generation", generation), host) { cached ->
+                runOnUiThread {
+                    if (isDestroyed || request != homeTicket || home != null || !cached.isNull("error")) return@runOnUiThread
+                    home = cached.optJSONObject("data") ?: return@runOnUiThread
+                    if (visible && screen == "home") render()
+                }
+            }
+        }
         render()
         AppCore.submit(if (refresh) "refresh_home" else "home", JSONObject().put("if_generation", generation), host) { result ->
             runOnUiThread {
                 if (isDestroyed || !visible || screen != "home" || request != homeTicket ||
                     generation != view.optLong("generation", -1) || profile != view.optString("active_profile_id")) return@runOnUiThread
                 homeLoading = false
-                home = if (result.isNull("error")) result.optJSONObject("data") else null
-                homeFailed = home == null
+                // On failure the core already answers with the last briefing when it has one.
+                homeFailed = !result.isNull("error")
+                if (!homeFailed) home = result.optJSONObject("data")
                 render()
                 var remaining = home?.optInt("refresh_after_seconds", 60) ?: 60
                 homePoll?.let(handler::removeCallbacks)
@@ -1610,9 +1568,9 @@ class MainActivity : Activity() {
                         if (isDestroyed || !visible || screen != "home" || request != homeTicket || generation != view.optLong("generation", -1)) return
                         val connectivity = getSystemService(android.net.ConnectivityManager::class.java)
                         val connected = connectivity.getNetworkCapabilities(connectivity.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
-                        if (!connected || (home?.optLong("expires_at_seconds", Long.MAX_VALUE) ?: Long.MAX_VALUE) <= System.currentTimeMillis() / 1000) {
-                            home = null
-                            homeFailed = !connected
+                        if (!connected && !homeFailed) {
+                            home?.put("stale", true)
+                            homeFailed = true
                             render()
                         }
                         if (--remaining <= 0) loadHome() else handler.postDelayed(this, 1000)
@@ -1622,6 +1580,412 @@ class MainActivity : Activity() {
                 handler.postDelayed(poll, 1000)
             }
         }
+    }
+
+    private var plugins: List<JSONObject> = emptyList()
+    /** The session [plugins] belong to, so another organization never shows them. */
+    private var pluginsGeneration = -1L
+    private val pluginsPoll = Runnable { loadPlugins() }
+
+    /** Keeps the organization's plugins current while Home shows; the core answers with the last list offline. */
+    private fun loadPlugins() {
+        handler.removeCallbacks(pluginsPoll)
+        if (isDestroyed || active() == null || screen != "home" || !visible) return
+        val generation = view.optLong("generation", -1)
+        val args = JSONObject().put("operation", "plugins").put("args", JSONObject()).put("if_generation", generation)
+        fun show(result: JSONObject): JSONObject? {
+            if (isDestroyed || generation != view.optLong("generation", -1)) return null
+            val data = result.optJSONObject("data") ?: return null
+            val next = data.optJSONArray("plugins").objects()
+            if (pluginsGeneration != generation || next.toString() != plugins.toString()) {
+                plugins = next; pluginsGeneration = generation
+                // Follows a rename of the open plugin, and closes it once it is deleted.
+                openPlugin?.let { open ->
+                    val found = next.firstOrNull { it.string("id") == open.string("id") }
+                    if (found == null) closePlugin() else openPlugin = found
+                }
+                if (visible && screen == "home") render()
+            }
+            return data
+        }
+        val read = {
+            AppCore.submit("read", args, host) { result ->
+                runOnUiThread {
+                    val data = show(result)
+                    if (visible && screen == "home") {
+                        handler.removeCallbacks(pluginsPoll)
+                        handler.postDelayed(pluginsPoll, (data?.optLong("refresh_after_seconds", 15) ?: 15) * 1000)
+                    }
+                }
+            }
+        }
+        if (pluginsGeneration == generation) read()
+        else AppCore.submit("cached", args, host) { cached -> runOnUiThread { show(cached); read() } }
+    }
+
+    private fun pluginRows() {
+        if (plugins.isEmpty() || pluginsGeneration != view.optLong("generation", -1)) return
+        content.addView(briefingText(getString(R.string.plugins), 20f, heading = true),
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(32) })
+        plugins.forEach { plugin ->
+            content.addView(briefingText(plugin.string("name"), 16f).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                minHeight = dp(48)
+                compoundDrawablePadding = dp(16)
+                val icon = getDrawable(pluginIcon(plugin.string("icon")))!!.mutate()
+                icon.setTint(noora("surface-label-secondary"))
+                setCompoundDrawablesRelativeWithIntrinsicBounds(icon, null, null, null)
+                pressable(this) {
+                    openPlugin = plugin
+                    render(); loadPlugin()
+                }
+            }, LinearLayout.LayoutParams(-1, -2))
+        }
+    }
+
+    /** A ripple-backed row that reads as a button. */
+    private fun pressable(row: View, action: () -> Unit) {
+        val ripple = android.util.TypedValue()
+        theme.resolveAttribute(android.R.attr.selectableItemBackground, ripple, true)
+        row.setBackgroundResource(ripple.resourceId)
+        row.accessibilityDelegate = object : View.AccessibilityDelegate() {
+            override fun onInitializeAccessibilityNodeInfo(host: View, info: android.view.accessibility.AccessibilityNodeInfo) {
+                super.onInitializeAccessibilityNodeInfo(host, info)
+                info.className = Button::class.java.name
+            }
+        }
+        row.isFocusable = true
+        row.setOnClickListener { action() }
+    }
+
+    /** The plugin showing instead of Home, and the page of it the core last answered with. */
+    private var openPlugin: JSONObject? = null
+    private var pluginPage: JSONObject? = null
+    private var pluginCollection: String? = null
+    private var pluginRecord: String? = null
+    private var pluginSearch = ""
+    private var pluginFailed: String? = null
+    private var pluginRunning = false
+    /** What [pluginPage] answers. Its rows aren't shown for another question. */
+    private var pluginShown: List<String?>? = null
+    /** The session the plugin was opened in, so that nothing it does reaches another account. */
+    private var pluginGeneration = -1L
+    /** Drops the answers to older questions, such as an earlier search. */
+    private var pluginTicket = 0L
+    private val pluginPoll = Runnable { loadPlugin() }
+    private val showsPlugin get() = screen == "home" && openPlugin != null
+
+    private fun closePlugin() {
+        handler.removeCallbacks(pluginPoll)
+        pluginTicket++
+        openPlugin = null; pluginPage = null; pluginCollection = null; pluginRecord = null
+        pluginSearch = ""; pluginFailed = null; pluginRunning = false; pluginShown = null; pluginGeneration = -1L
+    }
+
+    /** Back: from a record to its list, then to Home. */
+    private fun leavePlugin() {
+        if (pluginRecord != null) showPlugin(pluginCollection, null)
+        else { closePlugin(); render(); load() }
+    }
+
+    private fun showPlugin(collection: String?, record: String?) {
+        pluginCollection = collection; pluginRecord = record; pluginFailed = null
+        // Until the answer arrives the old page would show another list's rows.
+        pluginPage?.let { page ->
+            pluginPage = JSONObject(page.toString()).put("record", JSONObject.NULL)
+                .also { if (page.string("collection") != collection) it.put("rows", JSONArray()).put("actions", JSONArray()) }
+        }
+        render(); loadPlugin()
+    }
+
+    /** Reads the open plugin's page, and again every 15 seconds while it shows. */
+    private fun loadPlugin() {
+        handler.removeCallbacks(pluginPoll)
+        val plugin = openPlugin ?: return
+        if (isDestroyed || !visible || !showsPlugin) return
+        if (pluginGeneration < 0) pluginGeneration = view.optLong("generation", -1)
+        val generation = pluginGeneration
+        val ticket = ++pluginTicket
+        val asked = listOf(pluginCollection, pluginRecord, pluginSearch)
+        val args = JSONObject().put("id", plugin.string("id")).put("if_generation", generation)
+            .put("collection", pluginCollection).put("record", pluginRecord).put("search", pluginSearch)
+        AppCore.submit("plugin_page", args, host) { result ->
+            runOnUiThread {
+                if (isDestroyed || ticket != pluginTicket || generation != view.optLong("generation", -1)) return@runOnUiThread
+                val data = result.optJSONObject("data")
+                val failed = pluginError(result)
+                val before = pluginPage?.toString()
+                val failedBefore = pluginFailed
+                if (failed == null) {
+                    pluginPage = data
+                    pluginShown = asked
+                    pluginFailed = null
+                    if (data?.optJSONObject("record") == null) pluginRecord = null
+                }
+                // What was read stays, unless it answers another question.
+                else if (asked != pluginShown) {
+                    pluginFailed = failed
+                    pluginPage?.put("rows", JSONArray())?.put("total", 0)
+                }
+                if (before != pluginPage?.toString() || failedBefore != pluginFailed) render()
+                if (visible && showsPlugin) handler.postDelayed(pluginPoll, 15_000)
+            }
+        }
+    }
+
+    /** Why the core or the plugin refused, or null when it didn't. */
+    private fun pluginError(result: JSONObject): String? {
+        val data = result.optJSONObject("data")
+            ?: return result.string("error").ifBlank { getString(R.string.request_failed) }
+        return data.string("error").ifBlank { null }
+    }
+
+    /** The open plugin's records, one record, or why there is nothing to show. */
+    private fun pluginScreen() {
+        val plugin = openPlugin ?: return
+        button(R.string.back, navigation = true) { leavePlugin() }
+        content.addView(briefingText(plugin.string("name"), 28f, heading = true))
+        pluginFailed?.let {
+            content.addView(briefingText(it, 16f).apply {
+                setTextColor(noora("surface-label-destructive"))
+                accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            })
+        }
+        val page = pluginPage
+        if (page == null) {
+            if (pluginFailed == null) text(getString(R.string.loading))
+            else button(R.string.prompt_retry, navigation = true) { pluginFailed = null; render(); loadPlugin() }
+            return
+        }
+        if (page.optBoolean("empty")) { text(getString(R.string.plugin_empty)); return }
+        val record = page.optJSONObject("record")
+        if (pluginRecord != null) {
+            if (record == null) {
+                if (pluginFailed == null) text(getString(R.string.loading))
+                else button(R.string.prompt_retry, navigation = true) { pluginFailed = null; render(); loadPlugin() }
+                return
+            }
+            content.addView(briefingText(record.string("title"), 20f, heading = true))
+            record.optJSONArray("values").objects().forEach { value ->
+                content.addView(LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    isFocusable = true
+                    addView(briefingText(value.string("title"), 14f, quiet = true).apply { setPadding(0, dp(8), 0, 0) })
+                    addView(briefingText(if (value.has("flag")) getString(if (value.optBoolean("flag")) R.string.yes else R.string.no)
+                        else value.string("text"), 16f).apply { setPadding(0, 0, 0, dp(4)) })
+                })
+            }
+            pluginActions(record, pluginRecord)
+            return
+        }
+        val collections = page.optJSONArray("collections").objects()
+        if (collections.size > 1) content.addView(android.widget.HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(LinearLayout(this@MainActivity).apply {
+                collections.forEach { item ->
+                    val selected = item.string("id") == page.string("collection")
+                    addView(styled(Button(this@MainActivity).apply {
+                        text = item.string("title")
+                        isSelected = selected
+                        setOnClickListener { showPlugin(item.string("id"), null) }
+                    }, selected), LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(8) })
+                }
+            })
+        })
+        pluginActions(page, null)
+        content.addView(EditText(this).apply {
+            id = searchInputId
+            hint = getString(R.string.plugin_search)
+            contentDescription = hint
+            setText(pluginSearch)
+            setSingleLine(true)
+            setTextColor(noora("surface-label-primary")); setHintTextColor(noora("surface-label-secondary"))
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                    pluginSearch = s.toString()
+                    handler.removeCallbacks(pluginPoll)
+                    handler.postDelayed(pluginPoll, 250)
+                }
+                override fun afterTextChanged(s: Editable?) {}
+            })
+        })
+        val rows = page.optJSONArray("rows").objects()
+        if (rows.isEmpty() && pluginFailed != null)
+            button(R.string.prompt_retry, navigation = true) { pluginFailed = null; render(); loadPlugin() }
+        else if (rows.isEmpty()) text(getString(if (pluginSearch.isBlank()) R.string.plugin_no_records else R.string.plugin_no_matches))
+        rows.forEach { row ->
+            content.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = dp(56)
+                setPadding(0, dp(4), 0, dp(4))
+                addView(briefingText(row.string("title"), 16f).apply { setPadding(0, 0, 0, 0) })
+                if (row.string("detail").isNotBlank())
+                    addView(briefingText(row.string("detail"), 14f, quiet = true).apply { setPadding(0, 0, 0, 0) })
+                pressable(this) { showPlugin(page.string("collection"), row.string("id")) }
+            }, LinearLayout.LayoutParams(-1, -2))
+        }
+        val total = page.optInt("total")
+        if (total > rows.size && rows.isNotEmpty())
+            content.addView(briefingText(getString(R.string.plugin_more_records, rows.size, total), 14f, quiet = true))
+    }
+
+    private fun pluginActions(owner: JSONObject, record: String?) = owner.optJSONArray("actions").objects().forEach { action ->
+        button(action.string("title"), navigation = true) {
+            if (pluginRunning) return@button
+            if (action.optJSONArray("fields").objects().isNotEmpty()) pluginForm(action, record)
+            else if (action.optBoolean("destructive")) promptDialog(AlertDialog.Builder(this).setTitle(action.string("title"))
+                .setMessage(pluginQuestion(owner, record)).setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(action.string("title")) { _, _ -> runPlugin(action, JSONObject(), record) }.create(), pluginContext())
+            else runPlugin(action, JSONObject(), record)
+        }
+    }
+
+    /** What a destructive action is about to happen to. */
+    private fun pluginQuestion(owner: JSONObject, record: String?): String {
+        val name = openPlugin?.string("name").orEmpty()
+        return if (record == null) getString(R.string.plugin_confirm, name)
+        else getString(R.string.plugin_confirm_record, owner.string("title"), name)
+    }
+
+    /** Whether the plugin and session a dialog was opened for are still the ones showing. */
+    private fun pluginContext(): () -> Boolean {
+        val generation = view.optLong("generation", -1)
+        val id = openPlugin?.string("id")
+        return { !isDestroyed && generation == view.optLong("generation", -1) && showsPlugin && id == openPlugin?.string("id") }
+    }
+
+    /** Runs an action. [done] gets why it failed, or null; without it the page shows that. */
+    private fun runPlugin(action: JSONObject, values: JSONObject, record: String?, done: ((String?) -> Unit)? = null) {
+        val valid = pluginContext()
+        if (pluginRunning || !valid()) return
+        pluginRunning = true
+        val args = JSONObject().put("id", openPlugin?.string("id")).put("if_generation", pluginGeneration)
+            .put("action", action).put("values", values).put("record", record)
+        AppCore.submit("plugin_form", args, host) { result ->
+            runOnUiThread {
+                if (!valid()) return@runOnUiThread
+                pluginRunning = false
+                val failed = pluginError(result)
+                if (done != null) done(failed) else { pluginFailed = failed; render() }
+                if (failed == null) { pluginFailed = null; loadPlugin() }
+            }
+        }
+    }
+
+    /** An action's form. It stays open, with what the person typed, until the action has run. */
+    private fun pluginForm(action: JSONObject, record: String?) {
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(8), dp(24), dp(8))
+        }
+        val error = TextView(this).apply {
+            visibility = View.GONE
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            column.addView(this)
+        }
+        if (action.optBoolean("destructive")) column.addView(TextView(this).apply { setText(R.string.plugin_no_undo) })
+        val controls = action.optJSONArray("fields").objects().map { field ->
+            val label = if (field.optBoolean("required")) field.string("title") else getString(R.string.plugin_optional, field.string("title"))
+            fun titled(control: View) {
+                val title = TextView(this).apply { text = label; setPadding(0, dp(12), 0, 0) }
+                if (control.id == View.NO_ID) control.id = View.generateViewId()
+                title.labelFor = control.id
+                column.addView(title); column.addView(control)
+            }
+            val read: () -> Any = when (val type = field.string("type")) {
+                "boolean" -> android.widget.CheckBox(this).run {
+                    text = field.string("title"); isChecked = field.optBoolean("value"); minHeight = dp(48)
+                    column.addView(this); { isChecked }
+                }
+                "enum", "reference" -> android.widget.Spinner(this).run {
+                    // The first choice is none, also for a required field that has no value yet.
+                    val options = listOf("" to getString(R.string.plugin_none)) +
+                        field.optJSONArray("options").objects().map { it.string("id") to it.string("title") }
+                    adapter = android.widget.ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_item, options.map { it.second })
+                        .apply { setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+                    setSelection(options.indexOfFirst { it.first == field.string("value") }.coerceAtLeast(0))
+                    minimumHeight = dp(48)
+                    titled(this); { options[selectedItemPosition.coerceAtLeast(0)].first }
+                }
+                "date" -> Button(this).run {
+                    var day = field.string("value")
+                    fun show() { text = day.ifBlank { getString(R.string.plugin_none) } }
+                    show()
+                    setOnClickListener {
+                        val shown = day.split("-").mapNotNull { it.toIntOrNull() }.takeIf { it.size == 3 }
+                        val now = java.util.Calendar.getInstance()
+                        android.app.DatePickerDialog(this@MainActivity, { _, year, month, date ->
+                            day = String.format(java.util.Locale.ROOT, "%04d-%02d-%02d", year, month + 1, date); show()
+                        }, shown?.get(0) ?: now.get(java.util.Calendar.YEAR), shown?.get(1)?.minus(1) ?: now.get(java.util.Calendar.MONTH),
+                            shown?.get(2) ?: now.get(java.util.Calendar.DAY_OF_MONTH)).apply {
+                            if (!field.optBoolean("required"))
+                                setButton(AlertDialog.BUTTON_NEUTRAL, getString(R.string.plugin_none)) { _, _ -> day = ""; show() }
+                        }.show()
+                    }
+                    titled(this); { day }
+                }
+                else -> EditText(this).run {
+                    inputType = when (type) {
+                        "integer" -> InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED
+                        "number" -> InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED or InputType.TYPE_NUMBER_FLAG_DECIMAL
+                        "text" -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                        else -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+                    }
+                    if (type == "text") { minLines = 3; gravity = Gravity.TOP or Gravity.START }
+                    setText(field.string("value"))
+                    titled(this); { text.toString() }
+                }
+            }
+            field to read
+        }
+        val dialog = AlertDialog.Builder(this).setTitle(action.string("title"))
+            .setView(ScrollView(this).apply { addView(column) })
+            .setNegativeButton(R.string.cancel, null).setPositiveButton(action.string("title"), null).create()
+        val valid = pluginContext()
+        promptDialog(dialog, valid)
+        val submit = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+        fun fail(message: String) { error.text = message; error.visibility = View.VISIBLE; (column.parent as? ScrollView)?.scrollTo(0, 0) }
+        submit.setOnClickListener {
+            if (!valid() || pluginRunning) return@setOnClickListener
+            val values = JSONObject()
+            controls.forEach { (field, read) -> values.put(field.string("name"), read()) }
+            controls.firstOrNull { (field, read) -> field.optBoolean("required") && read().toString().isBlank() }?.let { (field, _) ->
+                fail(getString(R.string.plugin_required, field.string("title")))
+                return@setOnClickListener
+            }
+            // Leaving now wouldn't stop the action, only hide what became of it.
+            val cancel = dialog.getButton(AlertDialog.BUTTON_NEGATIVE)
+            submit.isEnabled = false; cancel.isEnabled = false
+            dialog.setCancelable(false)
+            error.visibility = View.GONE
+            runPlugin(action, values, record) { failed ->
+                submit.isEnabled = true; cancel.isEnabled = true
+                dialog.setCancelable(true)
+                if (failed == null) dialog.dismiss() else fail(failed)
+            }
+        }
+    }
+
+    /** The core only passes on icons from its own list. */
+    private fun pluginIcon(name: String) = when (name) {
+        "chart" -> R.drawable.plugin_chart
+        "calendar" -> R.drawable.plugin_calendar
+        "chat" -> R.drawable.plugin_chat
+        "check" -> R.drawable.plugin_check
+        "document" -> R.drawable.plugin_document
+        "folder" -> R.drawable.plugin_folder
+        "globe" -> R.drawable.plugin_globe
+        "heart" -> R.drawable.plugin_heart
+        "lightbulb" -> R.drawable.plugin_lightbulb
+        "money" -> R.drawable.plugin_money
+        "people" -> R.drawable.plugin_people
+        "star" -> R.drawable.plugin_star
+        "support" -> R.drawable.plugin_support
+        "tag" -> R.drawable.plugin_tag
+        "wrench" -> R.drawable.plugin_wrench
+        else -> R.drawable.plugin_puzzle
     }
 
     private fun homeScreen() {
@@ -1653,12 +2017,30 @@ class MainActivity : Activity() {
             active()?.let { profile -> button(R.string.sign_in_again) { launchSignIn(profile.getString("server"), "tuist") } }
             return
         }
-        if (data.optString("status") == "unavailable") { text(getString(R.string.home_unavailable)); return }
-        if (data.optString("status") == "refreshing") content.addView(briefingText(getString(R.string.home_refreshing), 14f, quiet = true))
+        val reason = data.optString("reason")
+        val chatgpt = reason == "chatgpt_not_connected" || reason == "chatgpt_reconnect"
         val snapshot = data.optJSONObject("snapshot")
-        if (snapshot == null || data.optLong("expires_at_seconds") <= System.currentTimeMillis() / 1000) {
-            text(getString(R.string.home_preparing)); return
+        if (data.optString("status") == "unavailable" || snapshot == null && reason.isNotEmpty()) {
+            text(getString(when (reason) {
+                "chatgpt_not_connected" -> R.string.home_chatgpt_not_connected
+                "chatgpt_reconnect" -> R.string.home_chatgpt_reconnect
+                else -> R.string.home_unavailable
+            }))
+            if (chatgpt) button(R.string.home_open_profile) { navigate("navigate", JSONObject().put("url", "/profile")) }
+            return
         }
+        val stale = data.optBoolean("stale") ||
+            data.optLong("expires_at_seconds", Long.MAX_VALUE) <= System.currentTimeMillis() / 1000
+        val note = when {
+            reason == "chatgpt_not_connected" -> R.string.home_stale_chatgpt_not_connected
+            reason == "chatgpt_reconnect" -> R.string.home_stale_chatgpt_reconnect
+            reason == "generation_failed" -> R.string.home_stale_failed
+            data.optString("status") == "refreshing" -> R.string.home_refreshing
+            stale -> R.string.home_stale
+            else -> null
+        }
+        note?.let { content.addView(briefingText(getString(it), 14f, quiet = true)) }
+        if (snapshot == null) { text(getString(R.string.home_preparing)); return }
         val generated = runCatching {
             java.time.OffsetDateTime.parse(snapshot.optString("generated_at"))
                 .atZoneSameInstant(java.time.ZoneId.systemDefault())
@@ -1666,6 +2048,9 @@ class MainActivity : Activity() {
         }.getOrDefault(snapshot.optString("generated_at"))
         content.addView(briefingText(getString(R.string.home_generated, generated), 14f, quiet = true))
         val briefing = snapshot.optJSONObject("briefing")
+        briefing?.string("opener")?.takeIf { it.isNotEmpty() }?.let {
+            content.addView(briefingText(it, 20f))
+        }
         val lead = briefing?.optJSONObject("lead")
         val asks = briefing?.optJSONArray("asks").objects()
         val updates = briefing?.optJSONArray("updates").objects()
@@ -1679,6 +2064,12 @@ class MainActivity : Activity() {
                 }, LinearLayout.LayoutParams(dp(3), -1).apply { marginEnd = dp(16) })
                 addView(LinearLayout(this@MainActivity).apply {
                     orientation = LinearLayout.VERTICAL
+                    val leadLabel = when (row.optString("lead_kind")) {
+                        "decision" -> R.string.home_review_decision
+                        "blocker" -> R.string.home_unblock
+                        else -> null
+                    }
+                    leadLabel?.let { addView(briefingText(getString(it), 14f, quiet = true)) }
                     addView(briefingText(row.string("title"), 28f, heading = true))
                     addView(briefingText(row.string("summary"), 18f))
                     addView(briefingText(briefingReason(row), 14f, quiet = true))
@@ -1752,6 +2143,10 @@ class MainActivity : Activity() {
     /** The inbox, or one conversation. Conversations run on the server; there is nothing to pick. */
     private fun threadsScreen() {
         if (active() == null) return
+        if (outgoing?.optString("operation") == "start_thread") {
+            outgoingReceipt()
+            return
+        }
         if (threadId != null && conversation == null) {
             button(R.string.back, navigation = true) { closeConversation() }
             if (!busy) button(R.string.refresh) { load() }
@@ -1796,9 +2191,9 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     if (isDestroyed || result.has("error")) return@runOnUiThread
                     update = next
-                    if (!busy && screen == "profile" && releaseSurface == null) render()
+                    if (!busy && screen == "profile") render()
                     // The core suggests each newer build once per launch; Profile keeps the Update row.
-                    if (visible && releaseSurface == null && next != null && data?.optBoolean("suggest") == true) suggestUpdate(next.string("install_url"))
+                    if (visible && next != null && data?.optBoolean("suggest") == true) suggestUpdate(next.string("install_url"))
                 }
             }
         }.start()
@@ -1874,12 +2269,7 @@ class MainActivity : Activity() {
                     profile != view.optString("active_profile_id") || screen != "threads" || threadId != null) return@setPositiveButton
                 val text = input.text.toString()
                 if (text.isBlank()) return@setPositiveButton
-                call("start_thread", JSONObject().put("content", text), onFailure = {
-                    toast(R.string.start_failed); render()
-                }) { data ->
-                    val id = (data as? JSONObject)?.string("id")
-                    if (!id.isNullOrBlank()) openThread(id) else { render(); load() }
-                }
+                sendMessage("start_thread", JSONObject().put("content", text))
             }.setNegativeButton(R.string.cancel, null)
             .apply { if (selectedOrganization() != null) setNeutralButton(R.string.prompt_pick, null) }
             .create()
@@ -1938,6 +2328,45 @@ class MainActivity : Activity() {
         navigate("navigation_back")
     }
 
+    /** Show a receipt before networking, keeping its arguments separate from the next draft. */
+    private fun sendMessage(operation: String, args: JSONObject = JSONObject(), retry: Boolean = false) {
+        if (busy || (!retry && outgoing != null)) return
+        val pending = if (retry) outgoing ?: return else try {
+            JSONObject(AppCore.compose(JSONObject().put("submission", args).toString())).put("operation", operation)
+        } catch (_: Exception) { toast(R.string.request_failed); return }
+        outgoing = pending
+        pending.put("failed", false)
+        if (!retry) reply = ""
+        scrollToLatest = true
+        window.decorView.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+        call(operation, pending.getJSONObject("args"), onFailure = {
+            if (outgoing === pending) {
+                pending.put("failed", true)
+                if (android.os.Build.VERSION.SDK_INT >= 30) window.decorView.performHapticFeedback(HapticFeedbackConstants.REJECT)
+                render()
+            }
+        }) { data ->
+            if (outgoing !== pending) return@call
+            outgoing = null
+            when (operation) {
+                "start_thread" -> (data as? JSONObject)?.string("id")?.let { openThread(it) }
+                "send_message" -> show(data as? JSONObject)
+                "send_lounge_message" -> showRoom(data as? JSONObject)
+            }
+        }
+        render()
+    }
+
+    private fun outgoingReceipt() {
+        val pending = outgoing ?: return
+        val message = pending.getJSONObject("message")
+        text(message.string("content"))
+        if (pending.optBoolean("failed")) {
+            text(getString(R.string.message_not_sent))
+            button(R.string.retry_send) { sendMessage(pending.getString("operation"), retry = true) }
+        } else text(getString(R.string.sending_message))
+    }
+
     private fun conversationScreen(thread: JSONObject) {
         button(R.string.back, navigation = true) { closeConversation() }
         text(thread.string("title").ifBlank { thread.string("goal") }, 22f)
@@ -1970,6 +2399,7 @@ class MainActivity : Activity() {
                 })
             }
         }
+        outgoingReceipt()
         if (thread.optBoolean("reauthorization_required")) {
             text(getString(R.string.reauthorization_required))
             if (thread.optBoolean("can_reauthorize")) {
@@ -2048,10 +2478,8 @@ class MainActivity : Activity() {
             })
         }
         button(R.string.send, primary = true) {
-            if (reply.isBlank()) return@button
-            call("send_message", JSONObject().put("id", thread.optString("id")).put("content", reply)) { data ->
-                reply = ""; scrollToLatest = true; show(data as? JSONObject)
-            }
+            if (reply.isBlank() || outgoing != null) return@button
+            sendMessage("send_message", JSONObject().put("id", thread.optString("id")).put("content", reply))
         }
     }
 
@@ -2305,6 +2733,7 @@ class MainActivity : Activity() {
                 setTextColor(noora("surface-label-primary"))
             })
         }
+        outgoingReceipt()
         content.addView(EditText(this).apply {
             id = replyInputId
             setTextColor(noora("surface-label-primary"))
@@ -2318,15 +2747,9 @@ class MainActivity : Activity() {
             })
         })
         button(R.string.send, primary = true) {
-            if (reply.isBlank()) return@button
+            if (reply.isBlank() || outgoing != null) return@button
             val id = lounge.optString("id")
-            val generation = view.optLong("generation", -1)
-            val profile = view.optString("active_profile_id")
-            val revision = view.optJSONObject("navigation")?.optLong("revision")
-            call("send_lounge_message", JSONObject().put("id", id).put("content", reply)) { data ->
-                if (!showing(id, generation, profile, revision)) return@call
-                reply = ""; scrollToLatest = true; showRoom(data as? JSONObject)
-            }
+            sendMessage("send_lounge_message", JSONObject().put("id", id).put("content", reply))
         }
     }
 

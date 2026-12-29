@@ -1,9 +1,10 @@
 defmodule Atlas.MCP.Tools.TuistPostgres do
   @moduledoc """
-  Shared guard for the Tuist server database MCP tools. Access is governed by the
-  "observability" tool group (same as the Grafana/ClickHouse tools), enforced at
-  the `tools/list`/dispatch layer; this only checks that the internal Tuist API
-  is configured for the environment.
+  Shared guard for the Tuist server database MCP tools. Access needs the
+  `engineering:read` scope and, in sessions restricted to tool groups, the
+  "observability" group; `Atlas.MCP.Server` enforces both at the
+  `tools/list`/dispatch layer. This only checks that the internal Tuist API is
+  configured for the environment.
   """
 
   alias Atlas.TuistServer

@@ -10,9 +10,11 @@
     import TuistConstants
     import TuistRootDirectoryLocator
 
+    import TestCoverageAttribution
     @testable import TuistConfigLoader
     @testable import TuistLoader
 
+    @Suite(.coverageAttribution)
     struct SwiftConfigLoaderTests {
         private let rootDirectoryLocator: MockRootDirectoryLocating
         private let manifestLoader: MockManifestLoading

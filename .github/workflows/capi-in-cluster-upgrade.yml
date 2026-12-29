@@ -43,6 +43,9 @@ jobs:
     name: ${{ inputs.mode }} (${{ inputs.environment }})
     if: github.repository == 'tuist/tuist' && github.ref == 'refs/heads/main'
     runs-on: tuist-linux
+    permissions:
+      contents: read
+      id-token: write
     environment:
       name: server-k8s-${{ inputs.environment }}
     # Same lane as server-deployment.yml and the kube-system add-on workflows,
@@ -61,15 +64,11 @@ jobs:
         with:
           install_args: "--locked kubectl jq"
           cache: "false"
-      - uses: 1password/install-cli-action@9a0c9dd934086b7ab1d90115d455bda1c53c2bdb # v2.0.2
-      - name: Load kubeconfig from 1Password
-        env:
-          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
-        run: |
-          mkdir -p "$(dirname "$KUBECONFIG")"
-          op document get "kubeconfig: tuist-${{ inputs.environment }}" \
-            --vault "tuist-k8s-${{ inputs.environment }}" --output "$KUBECONFIG"
-          chmod 600 "$KUBECONFIG"
+      - name: Authenticate to the cluster with GitHub OIDC
+        # No stored credential: see infra/k8s/ci-deployers.md.
+        uses: ./.github/actions/kube-oidc
+        with:
+          cluster: tuist-${{ inputs.environment }}
       - name: Verify cluster reachability
         run: kubectl --request-timeout=10s get --raw /version
       - name: Install clusterctl

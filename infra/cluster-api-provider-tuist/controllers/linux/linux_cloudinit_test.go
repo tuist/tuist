@@ -431,6 +431,8 @@ func TestRenderLinux_KataRuntime(t *testing.T) {
 		kataVirtiofsDropIn,
 		// Kata 4.x defaults to host emptyDirs over virtiofs.
 		"disable_guest_empty_dir = false",
+		// CVE-2026-137688: runner VMs must not use vhost-net.
+		kataDisableVhostNetDropIn,
 		kataNeedrestartConf,
 		// Set on the handler itself: the earlier rewrite only touches what the
 		// generated default emitted, and this block is appended after it.
@@ -469,7 +471,7 @@ func TestRenderLinux_KataRuntime(t *testing.T) {
 
 	// Cache fleets: nothing kata anywhere, including the node labels.
 	withoutKata := renderLinuxBootstrapScript(opts)
-	for _, unwanted := range []string{"kata-static", "kata-qemu", "katacontainers.io/kata-runtime", "tuist-kata-shared-memory", "tuist-kata-virtiofs", "tuist-virtiofs", kataNeedrestartConfPath} {
+	for _, unwanted := range []string{"kata-static", "kata-qemu", "katacontainers.io/kata-runtime", "tuist-kata-shared-memory", "tuist-kata-virtiofs", "tuist-virtiofs", kataNeedrestartConfPath, kataDisableVhostNetDropInPath} {
 		if strings.Contains(withoutKata, unwanted) {
 			t.Errorf("cache-fleet render must not contain %q", unwanted)
 		}
@@ -640,6 +642,107 @@ func TestSSHStartLimitDropInsWriteBothUnits(t *testing.T) {
 	}
 }
 
+// The no-passwords drop-in runs against a real sshd (TUIST_TEST_SSHD, an
+// openssh-server sshd binary; it need not run as root) with Ubuntu's layout:
+// sshd_config.d included first, and cloud-init's 50-cloud-init.conf turning
+// passwords on, as an install with ssh_pwauth leaves it.
+func TestSSHNoPasswordsDropInTurnsPasswordLoginOff(t *testing.T) {
+	sshd := os.Getenv("TUIST_TEST_SSHD")
+	if sshd == "" {
+		t.Skip("TUIST_TEST_SSHD is not set")
+	}
+	for _, tc := range []struct {
+		name       string
+		mainConfig string // after the Include
+		extra      string // another drop-in
+		wantErr    string
+	}{
+		{name: "cloud-init turned passwords on"},
+		// A Match block overrides the global value for whoever it matches, so
+		// the drop-in alone does not hold and the node must not be stamped.
+		{name: "a Match block turns them back on", mainConfig: "Match all\n\tPasswordAuthentication yes\n", wantErr: `does not apply "passwordauthentication no" to root`},
+		{name: "sshd rejects the config", extra: "NotAKeyword yes\n", wantErr: "sshd rejects its config"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			dropInDir := filepath.Join(root, "sshd_config.d")
+			bin := filepath.Join(root, "bin")
+			for _, dir := range []string{dropInDir, bin} {
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			hostKey := filepath.Join(root, "host_key")
+			if out, err := exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", hostKey).CombinedOutput(); err != nil {
+				t.Fatalf("%s: %v", out, err)
+			}
+			config := filepath.Join(root, "sshd_config")
+			write := func(path, content string) {
+				t.Helper()
+				if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write(config, "Include "+dropInDir+"/*.conf\nHostKey "+hostKey+"\nKbdInteractiveAuthentication yes\n"+tc.mainConfig)
+			write(filepath.Join(dropInDir, "50-cloud-init.conf"), "PasswordAuthentication yes\n")
+			if tc.extra != "" {
+				write(filepath.Join(dropInDir, "60-extra.conf"), tc.extra)
+			}
+			wrapper := filepath.Join(root, "sshd")
+			write(wrapper, "#!/usr/bin/env bash\nexec "+shellSingleQuote(sshd)+" -f "+shellSingleQuote(config)+` "$@"`+"\n")
+			calls := filepath.Join(root, "systemctl.log")
+			write(filepath.Join(bin, "systemctl"), "#!/usr/bin/env bash\necho \"$*\" >> "+shellSingleQuote(calls)+"\n")
+			for _, path := range []string{wrapper, filepath.Join(bin, "systemctl")} {
+				if err := os.Chmod(path, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			script := "set -euo pipefail\n" + strings.NewReplacer(
+				"/usr/sbin/sshd", wrapper,
+				"/etc/ssh/sshd_config.d", dropInDir,
+			).Replace(sshNoPasswordsDropIn("", writeFileFunc("")))
+			cmd := exec.Command("bash", "-c", script)
+			cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"))
+			out, err := cmd.CombinedOutput()
+			reloads, _ := os.ReadFile(calls)
+			dropIn := filepath.Join(dropInDir, filepath.Base(sshNoPasswordsDropInPath))
+
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(string(out), tc.wantErr) {
+					t.Fatalf("expected the script to fail with %q, got %v:\n%s", tc.wantErr, err, out)
+				}
+				if strings.Contains(string(reloads), "reload") {
+					t.Fatalf("expected no sshd reload after a failure, got: %s", reloads)
+				}
+				if tc.extra != "" {
+					if _, statErr := os.Stat(dropIn); !os.IsNotExist(statErr) {
+						t.Fatalf("expected the rejected drop-in removed, stat: %v", statErr)
+					}
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("%s: %v", out, err)
+			}
+			for _, user := range []string{"root", "ubuntu"} {
+				effective, err := exec.Command(wrapper, "-T", "-C", "user="+user+",host=localhost,addr=203.0.113.7").CombinedOutput()
+				if err != nil {
+					t.Fatalf("%s: %v", effective, err)
+				}
+				for _, want := range []string{"passwordauthentication no", "kbdinteractiveauthentication no"} {
+					if !strings.Contains("\n"+string(effective), "\n"+want+"\n") {
+						t.Fatalf("expected sshd to apply %q to %s, got:\n%s", want, user, effective)
+					}
+				}
+			}
+			if !strings.Contains(string(reloads), "reload ssh.service") {
+				t.Fatalf("expected sshd reloaded, systemctl calls: %q", reloads)
+			}
+		})
+	}
+}
+
 func TestRenderLinux_SSHStartLimitDropIns(t *testing.T) {
 	cloudInit := renderLinuxCloudInit("node-a", "apiVersion: v1\nkind: Config\n", "v1.34", nil)
 	script := renderLinuxBootstrapScript(linuxCloudInitOptions{
@@ -655,6 +758,9 @@ func TestRenderLinux_SSHStartLimitDropIns(t *testing.T) {
 		}
 		if reexec := strings.Index(out, "systemctl daemon-reexec"); reexec < dropIns {
 			t.Fatalf("expected the drop-ins before the daemon-reexec that loads them, got:\n%s", out)
+		}
+		if !strings.Contains(out, sshNoPasswordsDropInPath) {
+			t.Fatalf("expected the no-passwords sshd drop-in in the self-join, got:\n%s", out)
 		}
 	}
 }

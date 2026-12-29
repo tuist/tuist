@@ -14,18 +14,26 @@ defmodule Tuist.Automations.ActionExecutor do
   them sequentially could revert earlier writes when the read had not yet
   observed them.
   """
+  alias Tuist.Automations.Actions.SendEmailAction
   alias Tuist.Automations.Actions.SendSlackAction
+  alias Tuist.Automations.Actions.SendWebhookAction
   alias Tuist.Tests
 
   require Logger
 
-  def execute_actions([], _automation, _entity), do: :ok
+  @doc """
+  Runs `actions` for `entity`. `phase` is `:triggered` for trigger actions and
+  `:recovered` for recovery actions; webhook actions send it as the event type.
+  """
+  def execute_actions(actions, automation, entity, phase \\ :triggered)
 
-  def execute_actions(actions, automation, entity) when is_list(actions) do
+  def execute_actions([], _automation, _entity, _phase), do: :ok
+
+  def execute_actions(actions, automation, entity, phase) when is_list(actions) do
     {merged_attrs, remaining_actions} = partition_actions(actions, entity)
 
     with :ok <- apply_merged_attrs(entity, merged_attrs, automation) do
-      run_remaining(remaining_actions, automation, entity)
+      run_remaining(remaining_actions, automation, entity, phase)
     end
   end
 
@@ -65,9 +73,14 @@ defmodule Tuist.Automations.ActionExecutor do
     end
   end
 
-  defp run_remaining(actions, automation, entity) do
-    Enum.reduce_while(actions, :ok, fn action, _acc ->
-      case execute_action(action, automation, entity) do
+  defp run_remaining(actions, automation, entity, phase) do
+    initial = if entity.type == :spend, do: {:ok, :skipped}, else: :ok
+
+    Enum.reduce_while(actions, initial, fn action, result ->
+      case execute_action(action, automation, entity, phase) do
+        {:ok, :skipped} ->
+          {:cont, result}
+
         :ok ->
           {:cont, :ok}
 
@@ -79,15 +92,23 @@ defmodule Tuist.Automations.ActionExecutor do
     end)
   end
 
-  defp execute_action(%{"type" => "send_slack"} = action, automation, entity) do
-    SendSlackAction.execute(automation, entity, action)
+  defp execute_action(%{"type" => "send_email"} = action, automation, entity, phase) do
+    SendEmailAction.execute(automation, entity, action, phase)
   end
 
-  defp execute_action(%{"type" => type}, _automation, _entity) when type in ["add_label", "remove_label"] do
+  defp execute_action(%{"type" => "send_slack"} = action, automation, entity, phase) do
+    SendSlackAction.execute(automation, entity, action, phase)
+  end
+
+  defp execute_action(%{"type" => "send_webhook"} = action, automation, entity, phase) do
+    SendWebhookAction.execute(automation, entity, action, phase)
+  end
+
+  defp execute_action(%{"type" => type}, _automation, _entity, _phase) when type in ["add_label", "remove_label"] do
     :ok
   end
 
-  defp execute_action(unknown_action, _automation, _entity) do
+  defp execute_action(unknown_action, _automation, _entity, _phase) do
     Logger.warning("Unknown automation action type: #{inspect(unknown_action)}")
     :ok
   end

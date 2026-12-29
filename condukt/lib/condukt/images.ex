@@ -23,9 +23,10 @@ defmodule Condukt.Images do
   without decoding or fitting committed images again. Old attachments without
   receipts require explicit host repair when enabling a policy.
 
-  Without a policy, attachment and tool-result behavior is unchanged. Tool
-  images keep their JSON-text transport; this module does not introduce
-  multimodal tool results or interpret images hidden inside strings.
+  Without a policy, attachment and tool-result behavior is unchanged. A
+  structured tool image result reaches the model as an image; MCP images keep
+  their JSON-text transport, and this module does not interpret images hidden
+  inside strings.
   """
 
   alias Condukt.Message

@@ -49,12 +49,12 @@ func (r *AutoscalerReconciler) publishSandboxAllocations(ctx context.Context, po
 	}
 	// Include every Pod, not just runners: pending resizes and RuntimeClass
 	// overhead consume scheduling capacity too. This read must be uncached.
-	var pods corev1.PodList
-	if err := reader.List(ctx, &pods); err != nil {
+	pods, err := r.clusterPods.list(ctx, reader)
+	if err != nil {
 		return err
 	}
 	if pool.Spec.OS == "darwin" {
-		return r.publishMacosGrants(ctx, nodes.Items, pods.Items, fleet, observed)
+		return r.publishMacosGrants(ctx, nodes.Items, pods, fleet, observed)
 	}
 	daemons, err := listSandboxDaemons(ctx, reader, r.SandboxesNamespace)
 	if err != nil {
@@ -62,15 +62,19 @@ func (r *AutoscalerReconciler) publishSandboxAllocations(ctx context.Context, po
 	}
 	// A failed taint write must not hold up the grants, which expire.
 	taintErr := r.markSandboxGrowthNodes(ctx, nodes.Items, daemons, r.now())
-	avoided := sandboxFloorHosts(nodes.Items, pods.Items, daemons, fleetPools(fleet))
-	taintErr = errors.Join(taintErr, r.markSandboxFloorHosts(ctx, nodes.Items, avoided))
+	queued := map[string]int32{}
+	for name, member := range fleet.members {
+		queued[name] = member.queued
+	}
+	avoided, yielded := r.steadySandboxFloorHosts(nodes.Items, pods, daemons, fleetPools(fleet), queued, r.now())
+	taintErr = errors.Join(taintErr, r.markSandboxFloorHosts(ctx, nodes.Items, avoided, yielded))
 	for i := range nodes.Items {
 		node := &nodes.Items[i]
 		for _, daemon := range daemons {
 			if daemon.node != node.Name {
 				continue
 			}
-			allocation := planSandboxAllocation(node, daemon, pods.Items, fleet)
+			allocation := planSandboxAllocation(node, daemon, pods, fleet)
 			allocation.Avoid = !allocation.Reclaim && avoided[node.Name] != ""
 			allocation.ObservedAt = observed
 			allocation.SiblingMemoryBytes = siblingMemory(daemon, daemons)
@@ -101,6 +105,17 @@ func (r *AutoscalerReconciler) reportsSandboxAllocations(pool *tuistv1.RunnerPoo
 func planSandboxAllocation(node *corev1.Node, daemon sandboxDaemon, pods []corev1.Pod, fleet *fleetAllocation) scaling.SandboxAllocation {
 	guarded := hasDiskGuardTaint(node)
 	allocation := scaling.SandboxAllocation{Node: daemon.grantNode(), Pod: daemon.name, DiskGuard: guarded, Reclaim: fleet == nil || isReserved(node) || node.Spec.Unschedulable || guarded || daemon.terminating}
+	// The encryption rollout's maintenance takes agent sandboxes off the
+	// node; the remote execution worker beside them keeps its grant.
+	if !daemon.execution && hasSandboxMaintenance(node) {
+		allocation.Reclaim = true
+	}
+	// A large-shape host is kept for whole-host runners, so agent
+	// sandboxes are reclaimed from it as under maintenance. Remote
+	// execution is pinned to its own hosts, which are never labelled.
+	if !daemon.execution && isLargeShapeHost(node) {
+		allocation.Reclaim = true
+	}
 	ready := false
 	for _, condition := range node.Status.Conditions {
 		if condition.Type == corev1.NodeReady && condition.Status == corev1.ConditionTrue {
@@ -342,7 +357,10 @@ func (r *AutoscalerReconciler) publishMacosGrant(ctx context.Context, node *core
 }
 
 func macosGrant(node *corev1.Node, control *corev1.Pod, pods []corev1.Pod, fleet *fleetAllocation, observed time.Time) string {
-	allow := fleet != nil && nodeFilterReason(node) == "" && !isReserved(node) && control.DeletionTimestamp.IsZero()
+	// A host in sandbox maintenance (the encryption rollout) takes no new
+	// sandboxes, and the server moves its paused ones off, as for a CI
+	// reservation. CI keeps the host.
+	allow := fleet != nil && nodeFilterReason(node) == "" && !isReserved(node) && !hasSandboxMaintenance(node) && control.DeletionTimestamp.IsZero()
 	for _, condition := range node.Status.Conditions {
 		if (condition.Type == corev1.NodeMemoryPressure || condition.Type == corev1.NodeDiskPressure || condition.Type == corev1.NodePIDPressure) && condition.Status != corev1.ConditionFalse {
 			allow = false

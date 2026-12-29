@@ -20,6 +20,7 @@ defmodule TuistWeb.RunnerJobLive do
   alias Tuist.Runners.Jobs
   alias Tuist.Runners.JobSteps
   alias Tuist.Runners.LogFormatter
+  alias Tuist.Runners.RemoteBuilds
   alias Tuist.Utilities.ByteFormatter
   alias Tuist.Utilities.DateFormatter
   alias TuistWeb.Errors.NotFoundError
@@ -56,6 +57,14 @@ defmodule TuistWeb.RunnerJobLive do
 
     workflow_run_id = parse_id(workflow_run_id_param)
     workflow_job_id = parse_id(workflow_job_id_param)
+
+    if not RemoteBuilds.job_readable?(current_user, selected_account, workflow_job_id) do
+      raise NotFoundError,
+            dgettext(
+              "dashboard_runners",
+              "The page you are looking for doesn't exist or has been moved."
+            )
+    end
 
     case Jobs.get_for_account(selected_account.id, workflow_job_id) do
       # Mirrors GitHub's 404 on `/actions/runs/<run>/job/<job>` when
@@ -1368,6 +1377,9 @@ defmodule TuistWeb.RunnerJobLive do
     Authorization.authorize(:runners_interactive_access, current_user, selected_account) == :ok
   end
 
+  defp secrets_allow?(job, account, user),
+    do: InteractiveSessions.authorize_secrets(job.workflow_job_id, account, user) == :ok
+
   defp interactive_state(selected_account, current_user, job, vnc_session_token \\ nil, shell_session_token \\ nil) do
     platform = Catalog.fleet_platform(job.fleet_name)
     macos? = platform == :macos
@@ -1375,7 +1387,7 @@ defmodule TuistWeb.RunnerJobLive do
     running? = job.status in ["claimed", "running"]
     pod_available? = is_binary(job.pod_name) and job.pod_name != ""
 
-    can_attach? = can_attach?(current_user, selected_account)
+    can_attach? = can_attach?(current_user, selected_account) and secrets_allow?(job, selected_account, current_user)
 
     vnc_requestable? = can_attach? and InteractiveSessions.vnc_requestable?(job)
     vnc_dev_placeholder? = Environment.dev?() and vnc_requestable?

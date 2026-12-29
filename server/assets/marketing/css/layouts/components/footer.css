@@ -190,6 +190,16 @@
       display: flex;
       align-items: center;
       gap: var(--noora-spacing-4);
+
+      /* 20px icons; the trimmed padding keeps the buttons at 32px. */
+      & > .noora-button {
+        padding: var(--noora-spacing-3);
+
+        & svg {
+          width: 20px;
+          height: 20px;
+        }
+      }
     }
   }
 

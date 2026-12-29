@@ -1,7 +1,7 @@
 ---
 {
   "title": "Руководство",
-  "titleTemplate": ":title · Code · Contributors · Tuist",
+  "titleTemplate": ":title · Код · Участники · Tuist",
   "description": "Внесите свой вклад в Руководство Tuist."
 }
 ---
@@ -11,11 +11,11 @@
 
 ## Для чего это нужно {#what-it-is-for}
 
-В руководстве описано, как Tuist работает как компания: ценности, политики и инженерные практики. Это сайт на VitePress.
+В руководстве описано, как работает компания Tuist: ценности, политики и инженерные практики. Это сайт на базе VitePress.
 
 ## Как внести вклад {#how-to-contribute}
 
-### Локальная настройка {#set-up-locally}
+### Настройка локально {#set-up-locally}
 
 ```bash
 cd handbook

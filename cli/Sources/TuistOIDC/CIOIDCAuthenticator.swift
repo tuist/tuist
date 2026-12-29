@@ -18,7 +18,7 @@ enum CIOIDCAuthenticatorError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .unsupportedCIEnvironment:
-            return "OIDC authentication is not supported in this environment. Use GitHub Actions, CircleCI, Bitrise, an Amp orb, or supply a workload identity token through TUIST_OIDC_TOKEN."
+            return "OIDC authentication is not supported in this environment. Use GitHub Actions, CircleCI, Bitrise, an Amp orb, a Devin session on a Tuist outpost, or supply a workload identity token through TUIST_OIDC_TOKEN."
         case .emptyOIDCToken:
             return "TUIST_OIDC_TOKEN is empty. Fetch an OIDC token with audience 'tuist' from your workload identity provider."
         case .missingGitHubActionsOIDCPermissions:
@@ -47,7 +47,7 @@ public struct CIOIDCAuthenticator: CIOIDCAuthenticating {
 
     /// Whether this environment offers a workload identity to exchange, read from the environment alone
     /// without minting anything: a supplied `TUIST_OIDC_TOKEN`, GitHub Actions with `id-token: write`,
-    /// CircleCI or Bitrise with OIDC enabled, or an Amp orb.
+    /// CircleCI or Bitrise with OIDC enabled, an Amp orb, or a Devin session Tuist runs on an outpost.
     public var hasWorkloadIdentity: Bool {
         let variables = Environment.current.variables
         if variables["TUIST_OIDC_TOKEN"] != nil { return true }
@@ -60,7 +60,7 @@ public struct CIOIDCAuthenticator: CIOIDCAuthenticating {
         if isBitriseEnvironment {
             return variables["BITRISE_OIDC_ID_TOKEN"] != nil || variables["BITRISE_IDENTITY_TOKEN"] != nil
         }
-        return Environment.current.isAmpOrb
+        return Environment.current.isAmpOrb || Environment.current.devinOutpostStateDirectory != nil
     }
 
     public func fetchOIDCToken() async throws -> String {
@@ -87,6 +87,14 @@ public struct CIOIDCAuthenticator: CIOIDCAuthenticating {
         // Amp recommends an audience that names the relying service.
         if Environment.current.isAmpOrb {
             return try await oidcTokenFetcher.fetchAmpOrbToken(audience: "https://tuist.dev")
+        }
+
+        if let stateDirectory = Environment.current.devinOutpostStateDirectory {
+            return try await oidcTokenFetcher.fetchDevinSessionToken(
+                stateDirectory: stateDirectory,
+                exchangeURL: Environment.current.variables["DEVIN_OIDC_EXCHANGE_URL"] ?? "https://app.devin.ai/api/oidc/token",
+                audience: "tuist"
+            )
         }
 
         throw CIOIDCAuthenticatorError.unsupportedCIEnvironment
@@ -118,7 +126,7 @@ public struct CIOIDCAuthenticator: CIOIDCAuthenticating {
                     statusCode: statusCode,
                     body: body
                 )
-            case .invalidTokenRequestURL, .ampOrbTokenCommandFailed:
+            case .invalidTokenRequestURL, .ampOrbTokenCommandFailed, .missingDevinSessionToken:
                 throw error
             }
         }

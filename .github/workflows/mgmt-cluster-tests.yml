@@ -14,6 +14,13 @@ on:
       - '.github/workflows/mgmt-cluster-*.yml'
       - 'infra/k8s/mgmt/ci-deployers*.yaml'
       - 'infra/mise/tasks/k8s/test-ci-deployers.sh'
+      - 'infra/mise/tasks/k8s/cluster-maintenance.sh'
+      - 'infra/mise/tasks/k8s/internal-tls-cap.sh'
+      - '.github/workflows/cluster-maintenance.yml'
+      - 'infra/helm/pomerium/**'
+      - '.github/workflows/ci-deployers-apply.yml'
+      - '.github/scripts/ci-deployers-manifest.sh'
+      - 'infra/mise/tasks/k8s/*etcd-snapshot.sh'
   push:
     branches: [main]
     paths:
@@ -28,6 +35,13 @@ on:
       - '.github/workflows/mgmt-cluster-*.yml'
       - 'infra/k8s/mgmt/ci-deployers*.yaml'
       - 'infra/mise/tasks/k8s/test-ci-deployers.sh'
+      - 'infra/mise/tasks/k8s/cluster-maintenance.sh'
+      - 'infra/mise/tasks/k8s/internal-tls-cap.sh'
+      - '.github/workflows/cluster-maintenance.yml'
+      - 'infra/helm/pomerium/**'
+      - '.github/workflows/ci-deployers-apply.yml'
+      - '.github/scripts/ci-deployers-manifest.sh'
+      - 'infra/mise/tasks/k8s/*etcd-snapshot.sh'
 
 permissions:
   contents: read
@@ -45,6 +59,9 @@ jobs:
       - run: infra/mise/tasks/mgmt/test-health.sh
       - run: node --test infra/mise/tasks/mgmt/test-hetzner.cjs
       - run: node --test infra/mise/tasks/mgmt/test-ha-followups.cjs
+      # The workload clusters' etcd snapshot task against a local etcd: the
+      # copy verifies, and no host-network process can read the restored etcd.
+      - run: infra/mise/tasks/k8s/test-etcd-snapshot.sh
       - uses: actions/setup-go@v5
         with:
           go-version-file: infra/certificate-trust/go.mod
@@ -55,18 +72,23 @@ jobs:
         run: go -C infra/certificate-trust test -run TestReplacementGuard -count=1 ./...
       # These linters are not in the repository's mise.lock. Pin their
       # versions explicitly instead of asking --locked to resolve them.
-      - run: CI=1 mise exec shellcheck@0.11.0 -- shellcheck infra/mise/tasks/mgmt/{test-health,check-pod-network,reconcile-flannel,reconcile-talos,reconcile-hetzner,cleanup-ha-secrets,verify-etcd-snapshot}.sh
-      - run: CI=1 mise exec actionlint@1.7.12 -- actionlint .github/workflows/mgmt-cluster-{apply,tests}.yml
+      - run: CI=1 mise exec shellcheck@0.11.0 -- shellcheck infra/mise/tasks/mgmt/{test-health,check-pod-network,reconcile-flannel,reconcile-talos,reconcile-hetzner,cleanup-ha-secrets,verify-etcd-snapshot}.sh infra/mise/tasks/k8s/{etcd-snapshot,test-etcd-snapshot}.sh
+      - run: CI=1 mise exec actionlint@1.7.12 -- actionlint .github/workflows/mgmt-cluster-{apply,tests}.yml .github/workflows/{ci-deployers-apply,cluster-maintenance}.yml
 
   # The GitHub Actions deployer RBAC and admission policies, checked against a
   # disposable kube-apiserver: no deployer below cluster-admin may impersonate,
   # mint tokens, add ephemeral containers, write RBAC or SecretStores, or name
-  # another app's 1Password item, and each can still deploy its chart.
+  # another app's 1Password item, and each can still deploy its chart. The
+  # write-tier fence runs in Deny there too, whichever environments enable it.
   ci-deployers:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/mise
+        with:
+          install_args: "--locked helm yq"
+          cache: "false"
       - uses: actions/setup-go@v5
         with:
           go-version-file: infra/certificate-trust/go.mod
@@ -75,4 +97,6 @@ jobs:
         run: |
           go install sigs.k8s.io/controller-runtime/tools/setup-envtest@release-0.22
           echo "KUBEBUILDER_ASSETS=$(setup-envtest use 1.36.0 --bin-dir /tmp/envtest -p path)" >> "$GITHUB_ENV"
+      # The runner cache checks grow and remove a loop-mounted XFS.
+      - run: sudo apt-get update -q && sudo apt-get install -y -q xfsprogs
       - run: infra/mise/tasks/k8s/test-ci-deployers.sh

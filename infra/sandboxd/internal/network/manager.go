@@ -11,6 +11,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
+
+	"github.com/tuist/tuist/infra/sandboxd/internal/egress"
+	"github.com/tuist/tuist/infra/sandboxd/pkg/protocol"
 )
 
 // Interface is what the sandbox manager and template builder need. The
@@ -28,6 +32,17 @@ type Interface interface {
 	Adopt(ctx context.Context, ns string, pid int) error
 	// Namespaces lists the sandbox netns names present in the pod.
 	Namespaces(ctx context.Context) ([]string, error)
+	// SetEgress restricts what the guest in ns reaches (see egress.go).
+	// Called after Setup and after Adopt; nil leaves the guest open.
+	// resolved are the addresses a resuming guest still holds
+	// (ResolvedEgress), nil for one that starts afresh.
+	SetEgress(ctx context.Context, ns string, slot int, policy *protocol.Egress, resolved map[netip.Addr]string) error
+	// ResolvedEgress are the addresses the guest in ns may reach because it
+	// resolved them, by name. Teardown forgets them.
+	ResolvedEgress(ns string) map[netip.Addr]string
+	// ChangeEgress replaces the policy of the live guest in ns; nil opens
+	// it.
+	ChangeEgress(ctx context.Context, ns string, slot int, policy *protocol.Egress) error
 }
 
 // Runner executes a command and returns its combined output.
@@ -59,7 +74,25 @@ type Manager struct {
 	// network sees guest traffic before the Service is translated, so both
 	// the target port and the Service address need a rule.
 	DaemonOnlyEndpoints []netip.AddrPort
-	configureLinks      func(context.Context, string, Addresses) error
+	// DNSFilter, when set, answers restricted sandboxes' DNS on
+	// DNSFilterPort of their slot's pod address; without it SetEgress
+	// refuses policies.
+	DNSFilter     *egress.Filter
+	DNSFilterPort int
+	// Traffic receives restricted guests' new connections, which their
+	// chains log to EgressLogGroup; nil logs none.
+	Traffic *egress.Log
+	// RunInput runs iptables-restore; nil is ExecInputRunner.
+	RunInput InputRunner
+	// UIDBase is the jail uid base: slot n's tap0 is owned by UIDBase+n, the
+	// uid its jailed Firecracker runs as. Kernels with CVE-2026-99281's fix
+	// refuse an unprivileged attach to a tap that has no owner.
+	UIDBase        int
+	configureLinks func(context.Context, string, Addresses) error
+	// nflogOff is set once the node failed to build logged chains.
+	nflogOff atomic.Bool
+	watchMu  sync.Mutex
+	watchers map[string]context.CancelFunc
 
 	natOnce sync.Once
 	natErr  error
@@ -140,6 +173,15 @@ func (m *Manager) ensurePodNAT(ctx context.Context) error {
 	if err := m.ensureRuleFirst(ctx, "filter", "INPUT", "-s", SlotNetwork, "-j", "DROP"); err != nil {
 		return err
 	}
+	// Restricted guests' DNS is the one thing they reach on the pod, and
+	// only the filter answers there. Inserted after the drop, so before it.
+	if m.DNSFilter != nil {
+		for _, proto := range []string{"udp", "tcp"} {
+			if err := m.ensureRuleFirst(ctx, "filter", "INPUT", "-s", SlotNetwork, "-p", proto, "--dport", strconv.Itoa(m.DNSFilterPort), "-j", "ACCEPT"); err != nil {
+				return err
+			}
+		}
+	}
 	if err := m.ensureRuleFirst(ctx, "filter", "FORWARD", "-s", SlotNetwork, "-d", SlotNetwork, "-j", "DROP"); err != nil {
 		return err
 	}
@@ -206,6 +248,11 @@ func (m *Manager) Setup(ctx context.Context, ns string, slot int) error {
 	return m.ensureRule(ctx, prefix, "mangle", "FORWARD", "-p", "tcp", "--tcp-flags", "SYN,RST", "SYN", "-j", "TCPMSS", "--clamp-mss-to-pmtu")
 }
 
+// tapOwner is the uid the slot's jailed Firecracker runs as.
+func (m *Manager) tapOwner(addrs Addresses) string {
+	return strconv.Itoa(m.UIDBase + addrs.Slot)
+}
+
 func (m *Manager) setupIPLinks(ctx context.Context, ns string, addrs Addresses) error {
 	host := VethHostName(addrs.Slot)
 	exists := []string{"File exists", "already exists"}
@@ -218,7 +265,7 @@ func (m *Manager) setupIPLinks(ctx context.Context, ns string, addrs Addresses) 
 			return err
 		}
 	}
-	if err := m.runTolerant(ctx, exists, "ip", "-n", ns, "tuntap", "add", "name", TapName, "mode", "tap"); err != nil {
+	if err := m.runTolerant(ctx, exists, "ip", "-n", ns, "tuntap", "add", "name", TapName, "mode", "tap", "user", m.tapOwner(addrs)); err != nil {
 		return err
 	}
 	// The veth pair is recreated from scratch so its peer is guaranteed to
@@ -245,6 +292,10 @@ func (m *Manager) setupIPLinks(ctx context.Context, ns string, addrs Addresses) 
 }
 
 func (m *Manager) Teardown(ctx context.Context, ns string, slot int) error {
+	if m.DNSFilter != nil {
+		m.DNSFilter.Unregister(ns)
+	}
+	m.unwatchEgress(ns)
 	var errs []error
 	absent := []string{"No such file", "Cannot find device", "does not exist", "Cannot remove namespace"}
 	if err := m.runTolerant(ctx, absent, "ip", "netns", "del", ns); err != nil {

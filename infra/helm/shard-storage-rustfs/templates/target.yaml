@@ -15,8 +15,11 @@
 {{- if and .Values.snapshots.bucket (le (int64 .Values.snapshots.maxGB) 0) }}
 {{- fail "snapshots.bucket needs a maxGB quota" }}
 {{- end }}
+{{- if and .Values.previews.bucket (le (int64 .Values.previews.maxGB) 0) }}
+{{- fail "previews.bucket needs a maxGB quota" }}
+{{- end }}
 {{- $reader := printf "%s-target-reader" .Release.Name }}
-{{- $inCluster := printf "http://%s-s3.%s.svc.cluster.local:9000" .Release.Name .Release.Namespace }}
+{{- $inCluster := include "rustfs.inClusterEndpoint" . }}
 {{- /* Without a public ingress the store is private: the server and the runners
   its entrances admit are its only callers. */}}
 {{- $config := dict
@@ -33,6 +36,12 @@
 {{- if $public }}
 {{- $_ := set $config "private_endpoint" $inCluster }}
 {{- end }}
+{{- /* The server moves in-cluster callers here only while its probes pass
+  (Tuist.Shards.PrivateTLS), so publishing it before the pods restart onto
+  the listener is harmless. */}}
+{{- if eq (include "rustfs.tlsListenerReady" .) "true" }}
+{{- $_ := set $config "private_tls_endpoint" (printf "https://%s:19443" .Values.tls.host) }}
+{{- end }}
 {{- with .Values.archiveBucket }}
 {{- $_ := set $config "archive_bucket" . }}
 {{- $_ := set $config "archive_budget_bytes" (mul (int64 $.Values.archiveBudgetGiB) 1073741824) }}
@@ -44,6 +53,10 @@
 {{- end }}
 {{- with .Values.snapshots.bucket }}
 {{- $_ := set $config "snapshots_bucket" . }}
+{{- $_ := set $config "snapshots_bytes" (mul (int64 $.Values.snapshots.maxGB) 1000000000) }}
+{{- end }}
+{{- with .Values.previews.bucket }}
+{{- $_ := set $config "previews_bucket" . }}
 {{- end }}
 {{- end }}
 {{- /* Every entrance at once: a plan placed at the store's site is read by shard
@@ -74,8 +87,9 @@
 {{- fail "target.aliases needs privateNetwork.enabled" }}
 {{- end }}
 {{- /* A retired store's ID, whose objects were copied here: rows that name it
-  resolve to the same buckets in-cluster, and it never takes placements. */}}
-{{- $alias := merge (dict "access" "private" "endpoint" $inCluster "private_network_ready" false) (omit $config "access" "endpoint" "private_endpoint" "private_network_ready") }}
+  resolve to the same buckets in-cluster, and it never takes placements.
+  `alias_of` lets the server count and offload those rows with this store. */}}
+{{- $alias := merge (dict "access" "private" "endpoint" $inCluster "private_network_ready" false "alias_of" $.Values.target.id) (omit $config "access" "endpoint" "private_endpoint" "private_network_ready") }}
 {{- $_ := set $targets . $alias }}
 {{- end }}
 # Publishes this store to the server as Secret <release>-targets (key

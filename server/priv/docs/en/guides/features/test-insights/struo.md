@@ -40,7 +40,7 @@ Test identity uses the native target, suite, and case name. Sharding batch IDs a
 
 Ordinary `struo test` reporting preserves outcomes and retry attempts but does not currently include failure messages in shared test history. Hosted sharded reports can include failure messages, but neither reporting path supplies source locations. Keep your CI logs for diagnostics that are not available in Tuist.
 
-Not every test target provides the same detail. Some runners report individual cases, others only summaries; exact file or case execution is a separate capability. See [Struo's test ecosystem coverage](https://struo.run/docs/guide/graph/testing#understand-current-ecosystem-coverage) before relying on per-case analytics or fine-grained scheduling.
+Not every test target provides the same detail. Some runners report individual cases, others only summaries; exact file or case execution is a separate capability. See [Struo's test ecosystem coverage](https://struo.run/docs/guide/graph/testing?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=docs-test-insights#understand-current-ecosystem-coverage) before relying on per-case analytics or fine-grained scheduling.
 
 ## Flaky tests {#flaky-tests}
 
@@ -48,13 +48,7 @@ Tuist uses reported attempts and CI history to identify inconsistent results. Re
 
 ## Selection and code coverage {#selection-and-code-coverage}
 
-Struo can select tests conservatively from its local graph with `--changed-path`. That is Struo's own selection, not Tuist's hosted coverage-based test selection:
-
-```bash
-struo test --changed-path src/library.rs
-```
-
-Native Struo reporting does not currently upload code coverage to Tuist. A successful test report or shard plan does not populate the Code Coverage dashboard.
+Struo selects tests conservatively from its local graph with `--changed-path`. Test targets with `coverage_per_test = True` can also upload their coverage with `struo test --all --coverage-report`, and narrow the graph's selection to the tests a change can affect with `--coverage-selection`. See <.localized_link href="/guides/features/test-code-coverage/struo">Struo code coverage</.localized_link> and <.localized_link href="/guides/features/selective-testing/struo">selective testing for Struo</.localized_link>. An ordinary test report or shard plan doesn't populate the Code Coverage dashboard.
 
 ## Troubleshooting {#troubleshooting}
 

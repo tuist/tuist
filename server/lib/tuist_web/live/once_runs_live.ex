@@ -843,12 +843,17 @@ defmodule TuistWeb.OnceRunsLive do
             <.filter_dropdown
               id="once-invocations-filter-dropdown"
               label={dgettext("dashboard_projects", "Filter")}
+              all_used_label={dgettext("dashboard_projects", "All filters in use")}
               available_filters={@available_filters}
               active_filters={@active_filters}
             />
           </div>
           <div :if={!@once_summary_card && Enum.any?(@active_filters)} data-part="active-filters">
             <.active_filter :for={filter <- @active_filters} filter={filter} />
+            <.clear_filters
+              active_filters={@active_filters}
+              label={dgettext("dashboard_projects", "Clear filters")}
+            />
           </div>
           <div :if={Enum.any?(@invocations)} data-part="bazel-invocations-table">
             <.table
@@ -1340,6 +1345,7 @@ defmodule TuistWeb.OnceRunsLive do
         id: "status",
         field: :status,
         display_name: dgettext("dashboard_projects", "Status"),
+        searchable: false,
         type: :option,
         options: ["success", "failure"],
         options_display_names: %{

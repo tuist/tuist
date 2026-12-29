@@ -3,8 +3,10 @@ import FileSystemTesting
 import Foundation
 import Testing
 
+import TestCoverageAttribution
 @testable import TuistCargoCommand
 
+@Suite(.coverageAttribution)
 struct CargoCacheReportTests {
     @Test(.inTemporaryDirectory)
     func sumsOnlyVersionedBoundedMeasurements() throws {

@@ -20,10 +20,10 @@ defmodule LuftServerWeb.AISubscriptionsChannel do
          {:ok, _scope} <- Scope.load(session, session.handle || ""),
          # Subscribe before reading: a change cannot disappear between the two.
          :ok <- Phoenix.PubSub.subscribe(LuftServer.PubSub, AISubscriptions.topic(session)),
-         {:ok, subscriptions} <- AISubscriptions.list(session) do
+         {:ok, index} <- AISubscriptions.index(session) do
       Process.send_after(self(), :poll, @poll_ms)
 
-      {:ok, %{subscriptions: subscriptions}, assign(socket, :subscriptions, subscriptions)}
+      {:ok, index, assign(socket, :subscriptions, index)}
     else
       _ -> {:error, %{reason: "not_found"}}
     end
@@ -31,9 +31,9 @@ defmodule LuftServerWeb.AISubscriptionsChannel do
 
   def handle_in(_event, _payload, socket), do: {:noreply, socket}
 
-  def handle_info({:ai_subscriptions, subscriptions}, socket) do
+  def handle_info({:ai_subscriptions, index}, socket) do
     case ConversationsSocket.authenticate(socket) do
-      {:ok, _session} -> {:noreply, show(socket, subscriptions)}
+      {:ok, _session} -> {:noreply, show(socket, index)}
       _ -> {:stop, :normal, socket}
     end
   end
@@ -49,10 +49,8 @@ defmodule LuftServerWeb.AISubscriptionsChannel do
     end
   end
 
-  defp show(socket, subscriptions) do
-    if subscriptions != socket.assigns.subscriptions,
-      do: push(socket, "snapshot", %{subscriptions: subscriptions})
-
-    assign(socket, :subscriptions, subscriptions)
+  defp show(socket, index) do
+    if index != socket.assigns.subscriptions, do: push(socket, "snapshot", index)
+    assign(socket, :subscriptions, index)
   end
 end

@@ -81,7 +81,9 @@ struct CardView: View {
             ) { failed = true }
                 .frame(height: card.height)
                 .clipShape(shape)
-                .glass(in: shape)
+                // Cards are content, so they sit on a content surface; Liquid Glass is for controls.
+                .background(Noora.backgroundSecondary, in: shape)
+                .overlay(shape.stroke(Noora.border.opacity(0.6), lineWidth: 0.5))
                 .accessibilityIdentifier("conversation-card")
         }
         #else

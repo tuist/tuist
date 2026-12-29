@@ -163,7 +163,7 @@ defmodule Condukt.Sandbox.Lazy.Server do
   end
 
   @impl GenServer
-  def handle_info(:idle, %{sandbox: %Sandbox{} = sandbox} = state) do
+  def handle_info({:timeout, ref, :idle}, %{timer: ref, sandbox: %Sandbox{} = sandbox} = state) do
     if Sandbox.supports?(sandbox, :activity, 2) do
       _ = Sandbox.activity(sandbox, :idle)
       {:noreply, %{state | timer: nil, idle: true}}
@@ -197,7 +197,7 @@ defmodule Condukt.Sandbox.Lazy.Server do
   defp started(state), do: {:ok, state}
 
   defp rearm(state) do
-    if state.timer, do: Process.cancel_timer(state.timer)
-    Process.send_after(self(), :idle, state.idle_after)
+    if state.timer, do: Process.cancel_timer(state.timer, info: false)
+    :erlang.start_timer(state.idle_after, self(), :idle)
   end
 end

@@ -74,7 +74,7 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: infra/mdm/enroller/go.mod
-          cache-dependency-path: infra/mdm/enroller/go.sum
+          cache: false
       - name: Test enroller
         working-directory: infra/mdm/enroller
         run: go test ./...
@@ -101,6 +101,10 @@ jobs:
     name: Deploy
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
     timeout-minutes: 30
     environment:
       name: server-k8s-production
@@ -115,15 +119,19 @@ jobs:
         with:
           install_args: "--locked helm kubectl"
           cache: "false"
-      - uses: 1password/install-cli-action@9a0c9dd934086b7ab1d90115d455bda1c53c2bdb # v2.0.2
-      - name: Load kubeconfig from 1Password
-        env:
-          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
-        run: |
-          mkdir -p "$(dirname "$KUBECONFIG")"
-          op document get "kubeconfig: tuist-production" \
-            --vault "tuist-k8s-production" --output "$KUBECONFIG"
-          chmod 600 "$KUBECONFIG"
+      # The deployed ref can predate the action, so check it out from the
+      # workflow's own commit.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .kube-oidc
+          sparse-checkout: .github/actions/kube-oidc
+          persist-credentials: false
+      - name: Authenticate to the cluster with GitHub OIDC
+        # No stored credential: see infra/k8s/ci-deployers.md.
+        uses: ./.kube-oidc/.github/actions/kube-oidc
+        with:
+          cluster: tuist-production
       - name: Verify cluster reachability
         run: |
           set -euo pipefail

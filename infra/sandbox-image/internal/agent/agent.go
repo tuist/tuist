@@ -76,6 +76,17 @@ func (h *Handler) HandleConn(ctx context.Context, conn net.Conn) {
 		_ = w.Send(protocol.Error("", err.Error()))
 		return
 	}
+	if req.Op == protocol.OpPTY || req.Op == protocol.OpConnect {
+		serve := h.pty
+		if req.Op == protocol.OpConnect {
+			serve = h.connect
+		}
+		if err := serve(ctx, req, conn, w); err != nil {
+			h.logger().Warn("request failed", slog.String("id", req.ID), slog.String("op", req.Op), slog.Any("error", err))
+			_ = w.Send(protocol.Error(req.ID, err.Error()))
+		}
+		return
+	}
 	h.handle(ctx, req, w)
 }
 

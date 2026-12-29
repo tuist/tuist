@@ -7,6 +7,8 @@ defmodule Tuist.MCP.Components.Tools.GetBazelIntegrationGuide do
     name: "get_bazel_integration_guide",
     title: "Get Bazel Integration Guide",
     read_only_hint: true,
+    # Returns Tuist's own setup workflow, which the agent is meant to follow.
+    untrusted_output: false,
     schema: %{
       "type" => "object",
       "properties" => %{

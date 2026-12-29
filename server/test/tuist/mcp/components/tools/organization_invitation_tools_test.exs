@@ -52,6 +52,20 @@ defmodule Tuist.MCP.Components.Tools.OrganizationInvitationToolsTest do
       refute text =~ invitation.token
     end
 
+    test "refuses to invite an admin for a member who is only allowed to invite people", %{organization: organization} do
+      member = AccountsFixtures.user_fixture()
+      Accounts.add_user_to_organization(member, organization, role: :user)
+      role = organization |> Accounts.organization_roles() |> Enum.find(&(&1.preset == :user))
+      {:ok, _} = Accounts.update_organization_role(role, %{permissions: ["account:invitations:write" | role.permissions]})
+      conn = %Plug.Conn{assigns: %{current_user: member}}
+      args = %{"organization_handle" => organization.account.name, "email" => "new.person@example.com"}
+
+      assert %{"isError" => true, "content" => [%{"text" => "Only an admin" <> _}]} =
+               InviteOrganizationMember.call(conn, Map.put(args, "role", "admin"))
+
+      refute Map.has_key?(InviteOrganizationMember.call(conn, args), "isError")
+    end
+
     test "invites an existing Tuist user who is not a member", %{conn: conn, organization: organization} do
       stub(Environment, :mail_configured?, fn -> false end)
       invitee = AccountsFixtures.user_fixture()

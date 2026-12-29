@@ -14,6 +14,8 @@ defmodule LuftServer.AISubscriptions.EncryptedBinary do
 
   @salt "luft ai subscription credential v1"
 
+  def salt, do: @salt
+
   def type, do: :binary
 
   def cast(value) when is_binary(value), do: {:ok, value}

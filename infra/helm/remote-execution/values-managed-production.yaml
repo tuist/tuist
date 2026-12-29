@@ -4,6 +4,11 @@
 # runners controller deploy. Set to false to stop installing or upgrading it.
 enabled: true
 serverURL: http://tuist-tuist-server.tuist.svc.cluster.local:80
+# Call the server's internal API over TLS once the tuist release's
+# server.internalTLS.mode is serve; false first when stepping it back to off.
+# See "Internal API" in infra/helm/tuist/README.md.
+serverTLS:
+  enabled: false
 serverNamespace: tuist
 gateway:
   # Beside the workers and eu-west Kura, all in OVH Gravelines, instead of
@@ -27,27 +32,47 @@ workers:
   # 316-363 GiB free on /data, and a worker's VMs held at most 16 GiB, in the
   # week to 2026-11-25.
   diskGiB: 300
-  # Every runners-linux host: up to 6 VMs each (25 GiB) ahead of queued CI.
-  # No VM per host is held always: the fleet-wide floor
-  # (sandboxes.remoteExecutionFloorSlots in infra/helm/tuist) is packed onto
-  # as few workers as it fits, so a host without warm slots keeps only the
-  # daemon's 250m and 1 GiB and has the 15 whole cores a 16 vCPU runner
-  # needs. Ten hosts give 60 slots (250 GiB). In the
-  # week to 2026-11-13, busy runners peaked at 608 GiB, which left about
-  # 224 GiB of the autoscaler's budget with one host down, about what the
-  # other nine hosts' 225 GiB of ceilings take; a growth that does not fit is
-  # deferred, never evicting a running job. A host whose worker holds warm
-  # slots or a build's VMs cannot also hold a 16 vCPU runner; the
-  # runners controller reserves another host for it. Builds grew
-  # every host to a 4-slot ceiling within their first minute (November 2026).
+  # Only the runners-linux hosts labelled tuist.dev/remote-execution-host=true,
+  # six of them (56pmr, cgggm, jdkg4, 48j4d, rn6f7, xt4zw): up to 6 VMs each
+  # (25 GiB) ahead of queued CI, 36 slots.
+  # A host whose worker holds warm slots or a build's VMs cannot also hold a
+  # 16 vCPU runner, which pins 30 of its 31 CPUs. On every host, the learned
+  # floor's bursts (60 slots on 2026-12-08 10:25 to 11:00) left none of the
+  # fleet's hosts able to seat one, and the 16vcpu-32gb jobs waited 1,415 to
+  # 2,357 s. Pinned, the other hosts stay free for them. Busy workers held
+  # more than 18 slots about 1% of the week to 2026-12-10; a build past that
+  # waits for slots instead of runners waiting for hosts. 6 slots is what
+  # diskGiB above holds.
+  #
+  # Label the hosts before deploying a change to this selector: the
+  # DaemonSet removes a worker, and the VMs in it, as soon as its host stops
+  # matching. A reinstalled host loses the label; label a replacement. A host
+  # labelled tuist.dev/large-shape-host cannot also be one. On 2026-12-20
+  # three hosts lost the label (one became a large-shape host) and the fleet
+  # ran on 18 slots for two days unnoticed; the "Remote execution workers
+  # missing" alert now watches the count.
+  #
+  # One slot per worker always held (2 vCPUs, 5 GiB), so every host can start
+  # a VM at once. With 0, the runners controller packs the fleet's warm floor
+  # onto the busiest workers, and on 2026-12-19 four of six sat at 100m and
+  # 1 GiB with CI holding the rest of the host, so a build's first actions
+  # waited for runner jobs to end before their carve-outs could grow. 0 kept
+  # 15 whole cores for a 16 vCPU runner, which these hosts no longer take.
   sharedHosts:
     enabled: true
     nodeSelector:
       node.cluster.x-k8s.io/pool: runners-linux
-    floorSlots: 0
+      tuist.dev/remote-execution-host: "true"
+    floorSlots: 1
     ceilingSlots: 6
+    # The runners-controller's floor and reservation taints are tolerated so
+    # neither ever counts a worker as misscheduled: under OnDelete, a deleted
+    # worker would not come back while its host carried one. The controller
+    # keeps 16 vCPU runners and their floors off these hosts.
     tolerations:
       - {key: tuist.dev/runner-tier, operator: Equal, value: bare-metal, effect: NoSchedule}
+      - {key: tuist.dev/floor-for, operator: Exists, effect: NoSchedule}
+      - {key: tuist.dev/reserved-for, operator: Exists, effect: NoSchedule}
   # Firecracker in its own vmm container and in-place daemon upgrades,
   # qualified on staging and canary: the deploy restarts only the daemon
   # container and the workers' VMs survive (infra/sandbox-image/
@@ -58,11 +83,10 @@ workers:
     inPlaceUpgrades: true
     # vmm holds Firecracker under the running VMs; moving it replaces every
     # worker, so it moves only on purpose.
-    tag: sha-70ff16fcc8b8
-    # 100m, not the chart's 250m: with floorSlots 0 this and vmm's 100m are
-    # all a worker without warm slots reserves, so a host keeps room for a
-    # 16 vCPU runner on 15 dedicated cores. The daemon used 16m on average
-    # in the week to 2026-11-30; it bursts into idle cores above it.
+    tag: sha-70ff16fcc8b8@sha256:a27e762ea9c342879ff3cb7e36b21ae350ec95108768ae9b105d89c69bae1335
+    # 100m, not the chart's 250m: it comes out of the floor slot's 2 vCPUs.
+    # The daemon used 16m on average in the week to 2026-11-30; it bursts
+    # into idle cores above it.
     daemonResources:
       requests: {cpu: 100m, memory: 512Mi}
       limits: {memory: 2Gi}

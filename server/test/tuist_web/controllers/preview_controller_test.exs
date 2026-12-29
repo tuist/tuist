@@ -335,6 +335,39 @@ defmodule TuistWeb.PreviewControllerTest do
       refute plist_response =~ "/app.ipa</string>"
     end
 
+    test "escapes uploader-controlled fields so they cannot inject markup or script", %{conn: conn, user: user} do
+      # Given
+      payload =
+        ~s(x</string><script xmlns="http://www.w3.org/1999/xhtml" src="https://cdn.jsdelivr.net/gh/a/b/p.js"></script><string>y)
+
+      preview =
+        [
+          project: ProjectsFixtures.project_fixture(account_id: user.account.id),
+          type: :ipa,
+          display_name: "App",
+          version: "1.0 & <b>2</b>",
+          bundle_identifier: payload
+        ]
+        |> AppBuildsFixtures.preview_fixture()
+        |> Tuist.Repo.preload(project: :account)
+
+      AppBuildsFixtures.app_build_fixture(preview: preview, type: :ipa)
+      stub(Storage, :object_exists?, fn _object_key, _actor -> true end)
+      stub(Storage, :generate_download_url, fn _object_key, _actor, _opts -> "https://storage.tuist.dev/build.ipa" end)
+
+      # When
+      conn =
+        get(conn, ~p"/#{preview.project.account.name}/#{preview.project.name}/previews/#{preview.id}/manifest.plist")
+
+      # Then
+      plist_response = response(conn, 200)
+
+      refute plist_response =~ "<script"
+      assert plist_response =~ "<string>x&lt;/string&gt;&lt;script xmlns=&quot;"
+      assert plist_response =~ "<string>1.0 &amp; &lt;b&gt;2&lt;/b&gt;</string>"
+      assert get_resp_header(conn, "content-security-policy") == ["default-src 'none'; sandbox"]
+    end
+
     test "raises not found error when the preview does not exist", %{conn: conn, user: user} do
       # Given
       # Create a project so we have a valid account/project path
@@ -649,6 +682,96 @@ defmodule TuistWeb.PreviewControllerTest do
 
       assert_raise NotFoundError, fn ->
         get(conn, "/#{own_project.account.name}/#{own_project.name}/previews/#{preview.id}")
+      end
+    end
+  end
+
+  describe "previews of remote builds of a public project" do
+    setup %{user: user} do
+      project = ProjectsFixtures.project_fixture(account_id: user.account.id, visibility: :public, preload: [:account])
+      preview = AppBuildsFixtures.remote_build_preview_fixture(project: project)
+      AppBuildsFixtures.app_build_fixture(preview: preview, type: :ipa)
+      AppBuildsFixtures.app_build_fixture(preview: preview, type: :apk, supported_platforms: [:android])
+
+      stub(Storage, :object_exists?, fn _object_key, _actor -> true end)
+      stub(Storage, :stream_object, fn _object_key, _actor -> ["app"] end)
+
+      stub(Storage, :generate_download_url, fn _object_key, _actor, _opts ->
+        "https://storage.tuist.dev/previews/build.zip?X-Amz-Signature=abc"
+      end)
+
+      outsider = log_in_user(build_conn(), AccountsFixtures.user_fixture(preload: [:account]))
+
+      %{
+        project: project,
+        preview: preview,
+        outsider: outsider,
+        base_path: "/#{project.account.name}/#{project.name}/previews"
+      }
+    end
+
+    for path <- ["", "/download", "/app.ipa", "/app.apk", "/manifest.plist", "/icon.png"] do
+      @path path
+      test "#{path} opens for the project's members only", %{
+        conn: conn,
+        outsider: outsider,
+        preview: preview,
+        base_path: base_path
+      } do
+        url = "#{base_path}/#{preview.id}#{@path}"
+
+        assert redirected_to(get(build_conn(), url)) == ~p"/users/log_in?#{%{return_to: url}}"
+        assert_raise NotFoundError, fn -> get(outsider, url) end
+        assert get(conn, url).status in [200, 302]
+      end
+    end
+
+    test "latest never sends outsiders to one", %{
+      conn: conn,
+      outsider: outsider,
+      project: project,
+      preview: preview,
+      base_path: base_path
+    } do
+      assert redirected_to(get(build_conn(), "#{base_path}/latest")) ==
+               ~p"/users/log_in?#{%{return_to: "#{base_path}/latest"}}"
+
+      assert_raise NotFoundError, fn -> get(outsider, "#{base_path}/latest") end
+
+      shared =
+        AppBuildsFixtures.preview_fixture(
+          project: project,
+          git_branch: "feature",
+          inserted_at: DateTime.add(preview.inserted_at, -60)
+        )
+
+      assert redirected_to(get(build_conn(), "#{base_path}/latest")) == "#{base_path}/#{shared.id}"
+      assert redirected_to(get(outsider, "#{base_path}/latest")) == "#{base_path}/#{shared.id}"
+      assert redirected_to(get(conn, "#{base_path}/latest")) == "#{base_path}/#{preview.id}"
+    end
+
+    # Published packages store the project's default visibility, private unless changed.
+    test "shared previews stay public, also after a remote build of the same app adopts them", %{
+      project: project,
+      base_path: base_path
+    } do
+      for visibility <- [nil, :private] do
+        shared =
+          AppBuildsFixtures.preview_fixture(
+            project: project,
+            visibility: visibility,
+            bundle_identifier: "dev.tuist.shared-#{visibility}",
+            inserted_at: DateTime.add(DateTime.utc_now(:second), -60)
+          )
+
+        AppBuildsFixtures.app_build_fixture(preview: shared, type: :ipa)
+        assert get(build_conn(), "#{base_path}/#{shared.id}/manifest.plist").status == 200
+
+        AppBuildsFixtures.remote_build_preview_fixture(project: project, preview: shared)
+        assert get(build_conn(), "#{base_path}/#{shared.id}/manifest.plist").status == 200
+
+        assert redirected_to(get(build_conn(), "#{base_path}/latest?bundle-id=#{shared.bundle_identifier}")) ==
+                 "#{base_path}/#{shared.id}"
       end
     end
   end

@@ -1,10 +1,12 @@
 import FileSystem
 import FileSystemTesting
 import Foundation
+import TestCoverageAttribution
 import Testing
 import TuistServer
 @testable import TuistKit
 
+@Suite(.coverageAttribution)
 struct TestImpactSkipListTests {
     @Test func splits_whole_modules_from_single_tests() {
         let skipList = TestImpactSkipList([
@@ -49,14 +51,5 @@ struct TestImpactSkipListTests {
             .environment(directory: directory, fileSystem: FileSystem())
 
         #expect(environment.isEmpty)
-    }
-
-    @Test func narrows_the_modules_some_of_whose_tests_are_skipped() {
-        let skipList = TestImpactSkipList([
-            SkippedTest(module: "AppUITests", suite: nil, name: nil),
-            SkippedTest(module: "CoreTests", suite: "MoneyTests", name: "testAdd()"),
-        ])
-
-        #expect(skipList.narrowedModules == ["CoreTests"])
     }
 }

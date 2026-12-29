@@ -1,4 +1,4 @@
-//go:build darwin
+//go:build darwin || linux
 
 // sbx-macos is a stdin-only bridge over Tart's host-local vsock transport.
 // Credentials travel through stdin and process environments, never argv or journals.
@@ -19,6 +19,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -94,7 +95,7 @@ func main() {
 }
 func root() string {
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, "Library", "Application Support", "TuistSandbox")
+	return filepath.Join(home, stateDir)
 }
 func statePath() string { return filepath.Join(root(), "worker.json") }
 func save(r response) error {
@@ -139,19 +140,82 @@ func status() (response, error) {
 	}
 	return r, nil
 }
+
+// maxExecMarkerAge bounds how long an exec marker can stand for a running
+// exec: the longest exec timeout plus the group fence and some slack.
+const maxExecMarkerAge = time.Hour + 2*time.Minute
+
+// busy reports whether an exec or the worker still runs. Each exec marker
+// holds the PID of the bridge that wrote it, and only counts while that bridge
+// lives: a bridge that dies mid-exec (killed, or SIGPIPE once the host's
+// `tart exec` is gone) never removes its marker, and one such marker kept a
+// production sandbox past its lifetime for five days (2026-12-01). A marker
+// without a PID, from an older bridge, counts until no exec could still run.
 func busy() (bool, error) {
 	entries, err := os.ReadDir(root())
 	if err != nil {
 		return true, err
 	}
 	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), "exec-") {
+		if !strings.HasPrefix(entry.Name(), "exec-") {
+			continue
+		}
+		path := filepath.Join(root(), entry.Name())
+		if execMarkerLive(path) {
 			return true, nil
 		}
+		_ = os.Remove(path)
 	}
 	s, err := status()
 	return s.Running, err
 }
+
+func execMarkerLive(path string) bool {
+	info, err := os.Lstat(path)
+	if err != nil {
+		// Gone already, or unreadable: an unreadable one counts as live.
+		return !os.IsNotExist(err)
+	}
+	if !info.Mode().IsRegular() {
+		return true
+	}
+	if time.Since(info.ModTime()) > maxExecMarkerAge {
+		return false
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return true
+	}
+	text := strings.TrimSpace(string(data))
+	if text == "" {
+		// Written by an older bridge, or this one between create and write.
+		return true
+	}
+	pid, err := strconv.Atoi(text)
+	if err != nil || pid < 1 {
+		return true
+	}
+	return bridgeAlive(pid)
+}
+
+// bridgeAlive reports whether pid is still a running copy of this binary, so
+// a reused PID does not keep a dead bridge's marker live.
+var bridgeAlive = func(pid int) bool {
+	if err := syscall.Kill(pid, 0); err == syscall.ESRCH {
+		return false
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		return true
+	}
+	out, err := exec.Command("/bin/ps", "-p", strconv.Itoa(pid), "-o", "comm=").Output()
+	if err != nil {
+		// ps exits 1 for a PID that is gone.
+		return len(bytes.TrimSpace(out)) > 0
+	}
+	return filepath.Base(strings.TrimSpace(string(out))) == filepath.Base(executable)
+}
+
 func validID(id string) bool {
 	if len(id) < 1 || len(id) > 255 {
 		return false
@@ -198,7 +262,14 @@ func dispatch(req request) error {
 		if err != nil {
 			return err
 		}
-		marker.Close()
+		_, err = marker.WriteString(strconv.Itoa(os.Getpid()))
+		if closeErr := marker.Close(); err == nil {
+			err = closeErr
+		}
+		if err != nil {
+			_ = os.Remove(marker.Name())
+			return err
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), time.Duration(req.TimeoutMS)*time.Millisecond)
 		defer cancel()
 		cmd.Stdout = &streamWriter{kind: "stdout"}
@@ -356,7 +427,7 @@ func connect(port int, in io.Reader, out io.Writer) error {
 		return errors.New("nothing is listening on the port")
 	}
 	defer conn.Close()
-	return spliceStdio(conn, in, out)
+	return spliceStdio(conn, in, out, 0)
 }
 
 // waitNetwork waits for the guest's default route. A guest restored from a
@@ -603,10 +674,6 @@ func orbBootstrap() error {
 	}
 	return nil
 }
-
-// The guest can read, but not execute, the share after a resume, so the CLI
-// runs from a copy in the place Amp's installer uses.
-var sharedAmp = "/Volumes/My Shared Files/sandbox-tools/amp"
 
 func copyAmpBinary(home, source string) (string, error) {
 	in, err := os.Open(source)

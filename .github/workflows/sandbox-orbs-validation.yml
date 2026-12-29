@@ -26,6 +26,10 @@ on:
         description: Experiment - swap a cache image into a sandbox restored from the template snapshot
         type: boolean
         default: false
+      memory_snapshot:
+        description: Fork running sandboxes from a disk snapshot saved with memory, against disk-only clones
+        type: boolean
+        default: false
       runner_cache_master:
         description: Measure a runner-cache master, filled by the Linux runner image, attached to sandboxes
         type: boolean
@@ -46,8 +50,16 @@ on:
         description: Resume a real guest whose memory image was taken while its agent hung
         type: boolean
         default: false
+      diff_freed_pages:
+        description: Verify the shipped Firecracker frees discarded memory in Diff snapshots (against stock Diff and Full)
+        type: boolean
+        default: false
       tools_drive:
         description: Boot the default and ci templates with their guest binaries only on the read-only tools drive
+        type: boolean
+        default: false
+      tools_pmem:
+        description: With tools_drive, attach the tools drive as a DAX-mounted virtio-pmem device (TOOLS_PMEM)
         type: boolean
         default: false
 
@@ -99,7 +111,7 @@ jobs:
           load: true
           push: false
           tags: sandbox-orbs-daemon:validation
-          cache-from: type=gha,scope=sandboxd-image
+          cache-from: type=registry,ref=ghcr.io/tuist/sandboxd:buildcache-v2
       - name: Real VM lifecycle and guest bootstrap
         run: |
           sudo apt-get update -qq
@@ -152,7 +164,7 @@ jobs:
           load: true
           push: false
           tags: sandbox-orbs-daemon:validation
-          cache-from: type=gha,scope=sandboxd-image
+          cache-from: type=registry,ref=ghcr.io/tuist/sandboxd:buildcache-v2
       - name: CI cache image on a real sandbox
         run: |
           sudo apt-get update -qq
@@ -216,7 +228,7 @@ jobs:
           load: true
           push: false
           tags: sandbox-orbs-daemon:validation
-          cache-from: type=gha,scope=sandboxd-image
+          cache-from: type=registry,ref=ghcr.io/tuist/sandboxd:buildcache-v2
       - name: ci template on real sandboxes
         run: |
           docker buildx prune -af >/dev/null || true
@@ -288,7 +300,7 @@ jobs:
           load: true
           push: false
           tags: sandbox-orbs-daemon:validation
-          cache-from: type=gha,scope=sandboxd-image
+          cache-from: type=registry,ref=ghcr.io/tuist/sandboxd:buildcache-v2
       # The same KVM checks the Dockerfile's templates pass, on the rootfs
       # sbx-imagebuild made.
       - name: Boot the sbx-imagebuild template
@@ -354,7 +366,7 @@ jobs:
           load: true
           push: false
           tags: sandbox-orbs-daemon:validation
-          cache-from: type=gha,scope=sandboxd-image
+          cache-from: type=registry,ref=ghcr.io/tuist/sandboxd:buildcache-v2
       - name: Resume a hung guest's memory image
         run: |
           sudo apt-get update -qq
@@ -366,6 +378,85 @@ jobs:
         with:
           name: hung-resume-validation-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/hung-resume-evidence/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  diff-freed-pages:
+    name: Real Firecracker Diff pause after the guest frees memory
+    if: github.event_name == 'workflow_dispatch' && inputs.diff_freed_pages && !inputs.live_amp
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require hardware virtualization
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          sudo test -r /dev/kvm
+          sudo test -w /dev/kvm
+          df -h /
+      - uses: docker/setup-buildx-action@v3
+      - name: Build guest template
+        uses: docker/build-push-action@v6
+        with:
+          context: infra/sandbox-image
+          file: infra/sandbox-image/Dockerfile
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: sandbox-orbs-template:validation
+          cache-from: |
+            type=gha,scope=sandbox-orbs-validation
+            type=gha,scope=sandbox-image
+      - name: Build sandboxd
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: infra/sandboxd/Dockerfile
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: sandbox-orbs-daemon:validation
+          cache-from: type=registry,ref=ghcr.io/tuist/sandboxd:buildcache-v2
+      - name: Export stock Firecracker for the negative control
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: infra/sandboxd/Dockerfile
+          target: firecracker-stock-binary
+          platforms: linux/amd64
+          outputs: type=local,dest=${{ runner.temp }}/firecracker-stock
+          cache-from: type=registry,ref=ghcr.io/tuist/sandboxd:buildcache-v2
+      - name: Export Firecracker regression tests
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: infra/sandboxd/Dockerfile
+          target: firecracker-validation-tests
+          platforms: linux/amd64
+          outputs: type=local,dest=${{ runner.temp }}/firecracker-tests
+      - name: Discard tracking with real KVM writes and an active UFFD handler
+        run: |
+          mkdir -p "$RUNNER_TEMP/diff-freed-evidence"
+          set -o pipefail
+          sudo timeout 180s "$RUNNER_TEMP/firecracker-tests/vmm-tests" \
+            vstate::vm::tests:: --test-threads=1 --nocapture \
+            | tee "$RUNNER_TEMP/diff-freed-evidence/firecracker-kvm-tests.log"
+      - name: Diff and Full pauses after the guest frees 2 GiB
+        env:
+          STOCK_FIRECRACKER: ${{ runner.temp }}/firecracker-stock/firecracker
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y xfsprogs
+          bash infra/sandboxd/validation/validate-diff-freed-pages.sh
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: diff-freed-pages-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/diff-freed-evidence/
           if-no-files-found: ignore
           retention-days: 7
 
@@ -407,7 +498,7 @@ jobs:
           load: true
           push: false
           tags: sandbox-orbs-daemon:validation
-          cache-from: type=gha,scope=sandboxd-image
+          cache-from: type=registry,ref=ghcr.io/tuist/sandboxd:buildcache-v2
       - name: Cache image swapped into a restored sandbox
         run: |
           sudo apt-get update -qq
@@ -419,6 +510,59 @@ jobs:
         with:
           name: cache-snapshot-validation-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/cache-snapshot-evidence/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  memory-snapshot:
+    name: Real Firecracker forks from a memory snapshot
+    if: github.event_name == 'workflow_dispatch' && inputs.memory_snapshot && !inputs.live_amp
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require hardware virtualization
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          sudo test -r /dev/kvm
+          sudo test -w /dev/kvm
+          df -h /
+      - uses: docker/setup-buildx-action@v3
+      - name: Build guest template
+        uses: docker/build-push-action@v6
+        with:
+          context: infra/sandbox-image
+          file: infra/sandbox-image/Dockerfile
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: sandbox-orbs-template:validation
+          cache-from: |
+            type=gha,scope=sandbox-orbs-validation
+            type=gha,scope=sandbox-image
+      - name: Build sandboxd
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: infra/sandboxd/Dockerfile
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: sandbox-orbs-daemon:validation
+          cache-from: type=registry,ref=ghcr.io/tuist/sandboxd:buildcache-v2
+      - name: Fork running sandboxes from a memory snapshot
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y xfsprogs
+          bash infra/sandboxd/validation/validate-memory-snapshot.sh
+      - name: Upload memory snapshot evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: memory-snapshot-validation-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/memory-snapshot-evidence/
           if-no-files-found: ignore
           retention-days: 7
 
@@ -460,7 +604,7 @@ jobs:
           load: true
           push: false
           tags: sandbox-orbs-daemon:validation
-          cache-from: type=gha,scope=sandboxd-image
+          cache-from: type=registry,ref=ghcr.io/tuist/sandboxd:buildcache-v2
       - name: Runner-cache master on real sandboxes
         run: |
           sudo apt-get update -qq
@@ -512,7 +656,7 @@ jobs:
           load: true
           push: false
           tags: sandbox-orbs-daemon:validation
-          cache-from: type=gha,scope=sandboxd-image
+          cache-from: type=registry,ref=ghcr.io/tuist/sandboxd:buildcache-v2
       - name: Checkout-relative cache binds on real sandboxes
         run: |
           sudo apt-get update -qq
@@ -585,11 +729,12 @@ jobs:
           load: true
           push: false
           tags: sandbox-orbs-daemon:validation
-          cache-from: type=gha,scope=sandboxd-image
+          cache-from: type=registry,ref=ghcr.io/tuist/sandboxd:buildcache-v2
       - name: Guest binaries from the tools drive on real sandboxes
         env:
           TEMPLATE: ${{ matrix.template }}
           TEMPLATE_IMAGE: sandbox-tools-template:validation
+          TOOLS_PMEM: ${{ inputs.tools_pmem }}
         run: |
           docker buildx prune -af >/dev/null || true
           df -h /
@@ -714,7 +859,7 @@ jobs:
           platforms: linux/amd64
           load: true
           tags: sandbox-orbs-daemon:validation
-          cache-from: type=gha,scope=sandboxd-image
+          cache-from: type=registry,ref=ghcr.io/tuist/sandboxd:buildcache-v2
       - name: Authenticated Amp lifecycle (waits for two manual turns)
         env:
           AMP_ORB_PROVIDER_TOKEN: ${{ secrets.AMP_ORB_ISOLATED_VALIDATION_TOKEN }}

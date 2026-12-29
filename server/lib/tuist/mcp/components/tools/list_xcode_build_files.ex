@@ -49,7 +49,7 @@ defmodule Tuist.MCP.Components.Tools.ListXcodeBuildFiles do
               "target" => %{"type" => "string"},
               "project" => %{"type" => "string"},
               "path" => %{"type" => "string"},
-              "compilation_duration" => %{"type" => "integer"}
+              "compilation_duration" => %{"type" => "integer", "description" => "Duration in milliseconds."}
             },
             "required" => ["type", "target", "project", "path", "compilation_duration"],
             "additionalProperties" => false
@@ -67,7 +67,7 @@ defmodule Tuist.MCP.Components.Tools.ListXcodeBuildFiles do
   @impl EMCP.Tool
   def description,
     do:
-      "List compiled files for a specific Xcode build run. Only available for projects with build_system=xcode. The build_run_id can also be a Tuist dashboard URL, e.g. #{Tuist.Environment.app_url()}/{account}/{project}/builds/build-runs/{id}."
+      "Find slow files in one Xcode build, longest compilation duration (ms) first by default. Filter by target or file type."
 
   def execute(conn, args) do
     build_run_id = MCPTool.resource_id(Map.get(args, "build_run_id"))

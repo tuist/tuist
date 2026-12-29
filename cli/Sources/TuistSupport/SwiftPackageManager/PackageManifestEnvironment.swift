@@ -1,4 +1,5 @@
 import Foundation
+import SwifterPMCore
 
 public enum PackageManifestEnvironment {
     public struct Configuration: Sendable {
@@ -19,6 +20,10 @@ public enum PackageManifestEnvironment {
 
     @TaskLocal public static var configuration = Configuration()
 
+    /// The variables SwiftPM reads credentials from. `swift package dump-package` runs without them: evaluating a
+    /// manifest needs none, and a dependency's manifest must not read them.
+    public static let swiftPMCredentialVariables = SwifterPM.credentialVariables
+
     public static func withConfiguration<T>(
         _ configuration: Configuration,
         operation: () async throws -> T
@@ -36,7 +41,10 @@ public enum PackageManifestEnvironment {
         guard !excludedVariablePatterns.isEmpty else { return nil }
 
         return variables.filter { key, _ in
-            (!matches(key: key, patterns: automaticPatterns) ||
+            // A project may exclude PATH to keep it out of manifest fingerprints, but native
+            // resolution still needs it to find git and unzip.
+            if forDependencyResolution, key == "PATH" { return true }
+            return (!matches(key: key, patterns: automaticPatterns) ||
                 automaticallyRetained(key, forDependencyResolution: forDependencyResolution)) &&
                 !matches(key: key, patterns: configuration.excludedVariablePatterns) ||
                 matches(key: key, patterns: configuration.includedVariablePatterns)
@@ -48,7 +56,9 @@ public enum PackageManifestEnvironment {
         guard forDependencyResolution else { return false }
         return [
             "TUIST_OIDC_TOKEN",
+            "TUIST_TOKEN",
             "SSH_AUTH_SOCK",
+            "SSH_AGENT_PID",
             "GITHUB_TOKEN",
             "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
             "ACTIONS_ID_TOKEN_REQUEST_URL",
@@ -73,6 +83,9 @@ public enum PackageManifestEnvironment {
             // so a machine restored from a disk snapshot never matched the manifests
             // its snapshot cached. Native resolution keeps it for fetching.
             "SSH_AUTH_SOCK",
+            // Every ssh-agent start, such as one per CI job, gets a new PID, so warm
+            // installs evaluated every manifest and validated the lockfile again.
+            "SSH_AGENT_PID",
             "__MISE_*",
             // mise sets these for the hooks and tasks it runs, such as a
             // postinstall hook running `tuist install`, and the shell lacks them.
@@ -85,11 +98,16 @@ public enum PackageManifestEnvironment {
             "TUIST_CACHE_ENDPOINT",
             "TUIST_CACHE_MAX_BYTES",
             "TUIST_CACHE_SIGNING_GRANT",
-            "TUIST_RUNNER_POD_NAME",
-            "TUIST_RUNNER_POD_UID",
+            // Tuist Runners' per-host and per-job values (pool, image, pod, dispatch,
+            // the API job's ID, name and commit), which change between runs of one job.
+            "TUIST_RUNNER_*",
+            "TUIST_JOB_*",
             // A Tuist sandbox sets these afresh for every command.
             "TUIST_COMMAND_ID",
             "TUIST_OIDC_TOKEN",
+            // A remote build gets a new account token and presigned source URLs for every job.
+            "TUIST_TOKEN",
+            "TUIST_REMOTE_BUILD_*",
             "STRUO_PROGRESS",
             "ONCE_PROGRESS",
             // Set only on the Mac that builds a repository's disk snapshot, so with it

@@ -10,6 +10,8 @@ TMPDIR_SHARDS=$(mktemp -d)
 
 trap "rm -rf $TMPDIR_AUTH $TMPDIR_SHARDS" EXIT
 
+# The spec is past swagger-parser's default 3 MiB YAML limit; the wrapper passes JAVA_OPTS to java.
+export JAVA_OPTS="${JAVA_OPTS:-} -DmaxYamlCodePoints=16777216"
 GENERATOR="mise x npm:@openapitools/openapi-generator-cli@2.30.1 --"
 GENERATOR_VERSION="7.12.0"
 

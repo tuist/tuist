@@ -155,7 +155,10 @@ enum ManifestLoader {
             "/usr/bin/swift",
             args,
             workingDirectory: packageDir,
-            customEnvironment: Environment.manifestValues
+            // Evaluating a manifest needs no credentials, and a dependency's manifest must not read them.
+            // An unset manifest environment means the process's, which the child inherits.
+            customEnvironment: Environment.normalized(Environment.manifestValues ?? ProcessInfo.processInfo.environment)
+                .filter { !NativeRegistryAuthentication.credentialVariables.contains($0.key) }
         )
         if let inputs,
            (try? await ManifestCache.inputs(packageDir: packageDir, disableSandbox: disableSandbox)) == inputs
@@ -319,7 +322,7 @@ enum ManifestFileSystemDependencyGraph {
         parentPackageDir: URL,
         dependency: ManifestFileSystemDependency
     ) -> URL {
-        if dependency.path.hasPrefix("/") {
+        if dependency.path.isAbsoluteFilePath {
             return URL(fileURLWithPath: dependency.path).syntacticallyStandardizedFileURL
         }
         return parentPackageDir

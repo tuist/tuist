@@ -9,7 +9,8 @@ defmodule TuistCommon.Ingestion.Buffer do
   `Ch.RowBinary` iodata; flushes go through `repo.query/3` as a
   single `INSERT ... FORMAT RowBinaryWithNamesAndTypes`, so the
   pool's queue sees one checkout per interval rather than one per
-  row.
+  row. `Bufferable.insert/3` also covers a table whose column types a
+  newer release's migration has changed.
 
   Defaults for `flush_interval_ms` / `max_buffer_size` / `sync_writes`
   are read from the caller's `Application.get_env(otp_app, repo, [])`.
@@ -28,6 +29,8 @@ defmodule TuistCommon.Ingestion.Buffer do
   use GenServer, shutdown: :infinity
 
   require Logger
+
+  alias TuistCommon.Ingestion.Bufferable
 
   @dropped_event [:tuist_common, :ingestion, :buffer, :dropped]
   @shutdown_retry_event [:tuist_common, :ingestion, :buffer, :shutdown_retry]
@@ -72,7 +75,7 @@ defmodule TuistCommon.Ingestion.Buffer do
     flush_interval_ms = opts[:flush_interval_ms] || default_flush_interval_ms(repo_config)
 
     Process.flag(:trap_exit, true)
-    timer = Process.send_after(self(), :tick, flush_interval_ms)
+    timer = :erlang.start_timer(flush_interval_ms, self(), :tick)
 
     {:ok,
      %{
@@ -81,6 +84,7 @@ defmodule TuistCommon.Ingestion.Buffer do
        timer: timer,
        name: Keyword.fetch!(opts, :name),
        insert_sql: Keyword.fetch!(opts, :insert_sql),
+       converting_insert_sql: opts[:converting_insert_sql],
        insert_opts: Keyword.fetch!(opts, :insert_opts),
        header: Keyword.fetch!(opts, :header),
        buffer_size: IO.iodata_length(buffer),
@@ -150,8 +154,8 @@ defmodule TuistCommon.Ingestion.Buffer do
   @impl true
   def handle_call(:flush, _from, state) do
     %{timer: timer, flush_interval_ms: flush_interval_ms} = state
-    Process.cancel_timer(timer)
-    new_timer = Process.send_after(self(), :tick, flush_interval_ms)
+    Process.cancel_timer(timer, info: false)
+    new_timer = :erlang.start_timer(flush_interval_ms, self(), :tick)
 
     case do_flush(state) do
       :ok ->
@@ -164,8 +168,8 @@ defmodule TuistCommon.Ingestion.Buffer do
   end
 
   @impl true
-  def handle_info(:tick, state) do
-    timer = Process.send_after(self(), :tick, state.flush_interval_ms)
+  def handle_info({:timeout, ref, :tick}, %{timer: ref} = state) do
+    timer = :erlang.start_timer(state.flush_interval_ms, self(), :tick)
 
     case do_flush(state) do
       :ok ->
@@ -176,6 +180,8 @@ defmodule TuistCommon.Ingestion.Buffer do
         {:noreply, %{state | timer: timer, flush_deferred?: true}}
     end
   end
+
+  def handle_info({:timeout, _, :tick}, state), do: {:noreply, state}
 
   @impl true
   def terminate(_reason, %{name: name} = state) do
@@ -280,9 +286,6 @@ defmodule TuistCommon.Ingestion.Buffer do
       repo: repo,
       buffer: buffer,
       buffer_size: buffer_size,
-      insert_opts: insert_opts,
-      insert_sql: insert_sql,
-      header: header,
       name: name,
       memory_retries: memory_retries
     } = state
@@ -295,7 +298,7 @@ defmodule TuistCommon.Ingestion.Buffer do
         Logger.notice("Flushing #{buffer_size} byte(s) RowBinary from #{name}")
 
         operation = fn ->
-          repo.query(insert_sql, [header | buffer], insert_opts)
+          Bufferable.insert(repo, state, buffer)
         end
 
         flush_result =

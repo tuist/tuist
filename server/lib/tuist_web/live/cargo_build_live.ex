@@ -12,6 +12,7 @@ defmodule TuistWeb.CargoBuildLive do
   alias Tuist.ReportActor
   alias Tuist.Utilities.ByteFormatter
   alias Tuist.Utilities.DateFormatter
+  alias TuistWeb.Components.BuildDependencies
   alias TuistWeb.Helpers.CargoCache
   alias TuistWeb.Utilities.Query
 
@@ -25,6 +26,7 @@ defmodule TuistWeb.CargoBuildLive do
          socket
          |> assign(:head_title, "Cargo build · Tuist")
          |> assign(:build, ReportActor.preload(build))
+         |> BuildDependencies.assign_snapshot("cargo", build)
          |> assign(:cache_metrics, CacheMetrics.read(build))
          |> assign(:failure_category, Tuist.BuildMetrics.failure_category(project.id, "cargo", build.id))
          |> assign_async(:compilations, fn ->

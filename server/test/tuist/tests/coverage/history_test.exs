@@ -5,7 +5,9 @@ defmodule Tuist.Tests.Coverage.HistoryTest do
 
   alias Tuist.GitHistory
   alias Tuist.Repo
+  alias Tuist.TestImpactAnalysis.RunPolicy
   alias Tuist.Tests.Coverage.Commits
+  alias Tuist.Tests.Coverage.GapReasons
   alias Tuist.Tests.Coverage.History
   alias Tuist.Tests.CoverageCommit
   alias TuistTestSupport.Fixtures.AccountsFixtures
@@ -510,6 +512,50 @@ defmodule Tuist.Tests.Coverage.HistoryTest do
       # The branch page describes its newest listed commit, as it does any incomplete one.
       assert History.head_commit(project, "main").git_commit_sha == "c1"
     end
+
+    test "leave out a commit whose runs selective testing skipped whole without carrying its tests, so the branch's head keeps its targets and files",
+         %{project: project, account: account} do
+      CoverageFixtures.seed_history(
+        account,
+        [CoverageFixtures.commit("c0", [], 0), CoverageFixtures.commit("c1", ["c0"], 1)],
+        branch_heads: [{"main", "c1"}]
+      )
+
+      run(project, account, %{git_commit_sha: "c0"}, [1, 1, 0, 0])
+      Commits.signal_complete(project, "c0")
+
+      # Selective testing skipped every test of c1 and their evidence couldn't
+      # carry them: no run of c1 measured a line, and its published figure is a
+      # lower bound with nothing to list, as main's head was on production.
+      now = DateTime.utc_now()
+
+      Repo.insert!(%CoverageCommit{
+        project_id: project.id,
+        git_commit_sha: "c1",
+        git_branch: "main",
+        committed_at: now,
+        ran_at: DateTime.add(now, 60),
+        complete: true,
+        reported_kind: "partial",
+        reported_executable_lines: 4,
+        skipped_tests_count: 2,
+        gap_reasons: GapReasons.encode([:no_evidence, :not_linked]),
+        inserted_at: DateTime.truncate(now, :second),
+        updated_at: DateTime.truncate(now, :second)
+      })
+
+      head = History.head_commit(project, "main")
+      assert head.git_commit_sha == "c0"
+      assert Commits.targets(project.id, head.git_commit_sha) != []
+
+      assert Enum.map(branch_commits(project, "main"), &{&1.git_commit_sha, Commits.status(&1)}) == [
+               {"c1", :not_measured},
+               {"c0", :complete}
+             ]
+
+      assert Enum.map(History.commit_cursor_page(project, "main", status: "incomplete").commits, & &1.git_commit_sha) ==
+               []
+    end
   end
 
   describe "a branch whose only commits measured no product line" do
@@ -757,7 +803,7 @@ defmodule Tuist.Tests.Coverage.HistoryTest do
   end
 
   describe "branches/2" do
-    test "lists the branches whose runs never named a pull request, the default branch first, then the most recently measured",
+    test "without a run policy, lists the branches whose runs never named a pull request, the default branch first, then the most recently measured",
          %{project: project, account: account} do
       run(project, account, %{git_commit_sha: "a", git_branch: "release", ran_at: ~N[2026-09-01 10:00:00]}, [1, 0])
       run(project, account, %{git_commit_sha: "b", git_branch: "develop", ran_at: ~N[2026-09-03 10:00:00]}, [1, 0])
@@ -781,6 +827,43 @@ defmodule Tuist.Tests.Coverage.HistoryTest do
       run(project, account, %{git_commit_sha: "e", ran_at: ~N[2026-09-02 10:00:00]}, [1, 0])
       assert History.branches(project) == ["main", "develop", "release"]
       assert History.branches(project, limit: 1) == ["main", "develop"]
+    end
+
+    test "adds the branches the run policy's long-lived patterns match, pull requests or not, ahead of the others",
+         %{project: project, account: account} do
+      FunWithFlags.enable(:test_selection_run_policy, for_actor: project)
+
+      for {branch, day} <- [{"release/1.0", 1}, {"release/2.0", 3}, {"release/2.0/fix", 4}, {"develop", 5}] do
+        run(
+          project,
+          account,
+          %{git_commit_sha: branch, git_branch: branch, ran_at: NaiveDateTime.new!(2026, 9, day, 10, 0, 0)},
+          [1, 0]
+        )
+      end
+
+      run(
+        project,
+        account,
+        %{
+          git_commit_sha: "pr",
+          git_branch: "release/1.0",
+          is_pull_request: true,
+          pull_request_number: 7,
+          ran_at: ~N[2026-09-02 10:00:00]
+        },
+        [1, 0]
+      )
+
+      assert History.branches(project) == ["main", "develop", "release/2.0/fix", "release/2.0"]
+
+      rules = [%{branches: ["*"], mode: "select"}]
+      {:ok, _policy} = RunPolicy.update(project, %{long_lived_branches: ["release/*"], rules: rules})
+      assert History.branches(project) == ["main", "release/2.0", "release/1.0", "develop", "release/2.0/fix"]
+      assert History.branches(project, limit: 1) == ["main", "release/2.0"]
+
+      {:ok, _policy} = RunPolicy.update(project, %{long_lived_branches: ["release/**", "develop"], rules: rules})
+      assert History.branches(project) == ["main", "develop", "release/2.0/fix", "release/2.0", "release/1.0"]
     end
   end
 

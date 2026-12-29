@@ -1,0 +1,45 @@
+{
+  "name": "@tuist/orca-sandbox",
+  "version": "0.0.0",
+  "description": "Run Orca workspaces on Tuist macOS sandboxes",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "bin": {
+    "tuist-orca-sandbox": "./dist/cli.js"
+  },
+  "exports": {
+    ".": "./dist/recipe.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/node": "22",
+    "@types/ws": "^8.18.2",
+    "typescript": "5",
+    "vitest": "^5.1.2"
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "prepack": "aube run build",
+    "test": "vitest run"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tuist/tuist.git",
+    "directory": "orca-sandbox"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  }
+}

@@ -29,14 +29,24 @@ smaller one applies after the volume is next cleared or expires. Sizes above
 `20gb` may not be enabled for every account yet. Runner images without size
 support keep the current size and warn.
 
+Steps that build different projects of one repository can keep separate caches
+with `key`, up to 64 letters, digits, `.`, `_` or `-`. Steps without a key share
+one cache:
+
+```yaml
+    plugins:
+      - tuist/gradle-cache#v1:
+          key: app
+```
+
 Set `GRADLE_USER_HOME` in the step's `env` if you use one. The directories must
 be empty when the hook runs, so remove other caches of them.
 
 Gradle cleans its cache only when its daemon stops, which a CI job rarely
 reaches. The hook installs an init script in `$GRADLE_USER_HOME/init.d` that
-cleans after every build and removes entries unused for seven days. The plugin
-keeps local caches only; the Tuist Gradle plugin shares build outputs through
-Tuist's remote cache.
+cleans after the step's first build and removes entries unused for seven days.
+The plugin keeps local caches only; the Tuist Gradle plugin shares build
+outputs through Tuist's remote cache.
 
 Successful webhook and schedule builds of your pipeline's repository save the
 cache, including its pull requests; fork pull requests, tags and API or dashboard

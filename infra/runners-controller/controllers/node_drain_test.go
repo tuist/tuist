@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-logr/logr"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -12,6 +13,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/event"
 
 	tuistv1 "github.com/tuist/tuist/infra/runners-controller/api/v1alpha1"
+	"github.com/tuist/tuist/infra/runners-controller/internal/podtemplate"
+	"github.com/tuist/tuist/infra/runners-controller/internal/scaling"
 )
 
 func cordonedNode(name string) *corev1.Node {
@@ -241,6 +244,77 @@ func TestNodeFilterReason_PowerHeldNodeIsNoCapacity(t *testing.T) {
 	}
 	if !drainingNodePredicate().Update(event.UpdateEvent{ObjectOld: schedulableNode("node-a"), ObjectNew: powerHeldNode("node-a")}) {
 		t.Fatal("a Node newly held by its power budget does not wake the pools")
+	}
+}
+
+// A host with a shard storage site it cannot reach yet starts no jobs: it is
+// no capacity and its idle runner goes, while a running job finishes and its
+// sandboxes stay, which a cordon would have the server move off.
+func TestReconcile_HostAwaitingPrivateNetworkTakesNoJobs(t *testing.T) {
+	scheme := mustScheme(t)
+	waiting := schedulableNode("node-a")
+	waiting.Labels = map[string]string{podtemplate.ShardStorageSiteLabel: "gra"}
+	enrolled := schedulableNode("node-b")
+	enrolled.Labels = map[string]string{podtemplate.ShardStorageSiteLabel: "gra", podtemplate.PrivateNetworkLabel: "pn-1"}
+	if reason := nodeFilterReason(waiting); reason != nodeFilteredPrivateNetwork {
+		t.Fatalf("nodeFilterReason = %q, want %q", reason, nodeFilteredPrivateNetwork)
+	}
+	if reason := nodeFilterReason(enrolled); reason != "" {
+		t.Fatalf("nodeFilterReason = %q, want capacity once enrolled", reason)
+	}
+	fleet := &fleetAllocation{members: map[string]fleetMember{}}
+	if allocation := planSandboxAllocation(waiting, sandboxDaemon{node: "node-a", name: "sandboxd"}, nil, fleet); allocation.Reclaim {
+		t.Fatal("a host awaiting its private network reclaims its sandboxes")
+	}
+
+	pool := newPool("p", "img", 3)
+	idle := podOnNode(newRunnerPod("p-runner-idle", "img", corev1.PodPending, "p"), "node-a")
+	busy := podOnNode(claimedViaPollerExit(newRunnerPod("p-runner-busy", "img", corev1.PodRunning, "p")), "node-a")
+	warm := podOnNode(newRunnerPod("p-runner-warm", "img", corev1.PodPending, "p"), "node-b")
+	c := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(pool, idle, busy, warm, waiting, enrolled).
+		WithStatusSubresource(&tuistv1.RunnerPool{}).
+		Build()
+	r := &RunnerPoolReconciler{Client: c, Scheme: scheme, DispatchURL: "http://dispatch"}
+	if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: nn(pool.Namespace, pool.Name)}); err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+	if err := c.Get(context.Background(), nn(idle.Namespace, idle.Name), &corev1.Pod{}); err == nil {
+		t.Fatal("idle Pod survived on a host awaiting its private network")
+	}
+	for _, pod := range []*corev1.Pod{busy, warm} {
+		if err := c.Get(context.Background(), nn(pod.Namespace, pod.Name), &corev1.Pod{}); err != nil {
+			t.Fatalf("%s must survive: %v", pod.Name, err)
+		}
+	}
+}
+
+// On a fleet whose only host awaits its private network, no runner is funded,
+// but the sandboxes and execution worker there keep their allocation.
+func TestAllocate_OnlyHostAwaitingPrivateNetworkKeepsSandboxGrants(t *testing.T) {
+	for _, enrolled := range []bool{false, true} {
+		pool := linuxFleetPool("warm", 1, 8192, 1, 30)
+		node := linuxNode("node-a", 128)
+		node.Labels[podtemplate.ShardStorageSiteLabel] = "gra"
+		if enrolled {
+			node.Labels[podtemplate.PrivateNetworkLabel] = "pn-1"
+		}
+		worker := sandboxDaemonPod("worker", node.Name, 1, 1, false)
+		worker.Labels = map[string]string{executionDaemonLabel: "true"}
+		r, _ := sandboxFixture(t, pool, node, worker)
+		target, fleet := r.allocate(context.Background(), pool, scaling.Signals{Queued: 2},
+			scaling.PolicyKnobs{MinWarmPoolFloor: 1, MaxReplicas: 30}, 3, logr.Discard())
+		if !r.reportsSandboxAllocations(pool, fleet) {
+			t.Errorf("enrolled=%v: sandbox grants stop", enrolled)
+		}
+		if (target > 0) != enrolled {
+			t.Errorf("enrolled=%v: %d runners funded", enrolled, target)
+		}
+		workers, err := r.executionWorkers(context.Background(), pool)
+		if err != nil || len(workers) != 1 {
+			t.Errorf("enrolled=%v: execution workers = %v, %v, want the host's worker", enrolled, workers, err)
+		}
 	}
 }
 

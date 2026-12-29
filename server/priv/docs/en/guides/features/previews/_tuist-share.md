@@ -36,7 +36,9 @@ Once your Tuist project is connected with your Git platform, add <.localized_lin
 
 ## Automations {#automations}
 
-Use `--json` to get JSON output from `tuist share`:
+To notify testers without adding a CI step, choose **Preview published** in <.localized_link href="/guides/features/automations#project-events">Automations</.localized_link> and add a Slack or webhook action.
+
+For a custom CI workflow, use `--json` to get JSON output from `tuist share`:
 
 ```bash
 tuist share --json

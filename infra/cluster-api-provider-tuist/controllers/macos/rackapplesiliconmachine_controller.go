@@ -60,7 +60,9 @@ const RackMachineFinalizer = "rackapplesilicon.cluster.x-k8s.io/finalizer"
 type RackAppleSiliconMachineReconciler struct {
 	client.Client
 	// credentialRepush re-pushes a quiet host's kubeconfig; see its doc.
-	credentialRepush   credentialRepush
+	credentialRepush credentialRepush
+	// stagingHold holds a host config push during a staging pull; see its doc.
+	stagingHold        stagingHold
 	Scheme             *runtime.Scheme
 	CredentialsManager *credentials.Manager
 	Recorder           record.EventRecorder
@@ -84,6 +86,11 @@ type RackAppleSiliconMachineReconciler struct {
 	// FleetConfig.TartVersion.
 	TartReleases map[string][]byte
 
+	// TailscaleReleases are the Tailscale tarballs the operator image carries,
+	// by version. A Machine pinned to one with TailscaleVersionAnnotation runs
+	// it instead of FleetConfig.TailscaleBinaries.
+	TailscaleReleases map[string][]byte
+
 	// VMCacheGatewayCIDRs are the rack's runner-cache gateways, which a rack
 	// host's Tart VMs may reach on TCP 443. Overlaid by rackFleetConfig, so
 	// the rented fleets sharing FleetConfig never pass them.
@@ -100,10 +107,24 @@ type RackAppleSiliconMachineReconciler struct {
 	// hosts it names drift when it changes.
 	ImageMirrorHosts []string
 
+	// SiteImageMirrors are, by site, the image caches only the rack hosts
+	// there reach, such as one at its storage node's machines address. A host
+	// ImageMirrorHosts names tries its site's before ImageMirrors.
+	SiteImageMirrors map[string][]string
+
 	// ActionsCacheStores is, by site, the store holding the GitHub Actions
 	// cache entries of the rack hosts there. A host at a site with one serves
 	// the Actions cache to its VMs, unless it is lent to another env.
 	ActionsCacheStores map[string]string
+
+	// VMNetworkGuards is, by RackHost name or `*` for the rest, how each
+	// host's tart-kubelet guards its VMs' addresses (observe or enforce), so
+	// one host can enforce before the others. A host it does not name is off.
+	VMNetworkGuards map[string]string
+
+	// MetricsJobRepairHosts are the RackHosts that get
+	// bootstrap.Config.RepairMetricsJobs ahead of the other hosts.
+	MetricsJobRepairHosts []string
 
 	// DefaultGuestCapacity is the fleet-wide fallback for a Machine that does
 	// not set spec.guestCapacity.
@@ -175,6 +196,9 @@ type RackAppleSiliconMachineReconciler struct {
 	// handOverRuntime moves a host's runtime owner and lease key; nil is
 	// bootstrap.HandOverRuntime.
 	handOverRuntime func(ctx context.Context, cfg bootstrap.Config, owner, leaseKey string) (string, error)
+	// sandboxState lists a host's macOS sandbox journals and VMs; nil is
+	// bootstrap.SandboxState.
+	sandboxState func(ctx context.Context, cfg bootstrap.Config) ([]string, string, error)
 }
 
 func (r *RackAppleSiliconMachineReconciler) powerCycleSettle() time.Duration {
@@ -342,7 +366,7 @@ func (r *RackAppleSiliconMachineReconciler) reconcileNormal(
 		return ctrl.Result{}, err
 	}
 	if gate.stop {
-		if _, byLease := machine.Annotations[leaseOSUpdateAnnotation]; !byLease && osUpdatePending(machine) {
+		if _, byLease := machine.Annotations[leaseOSUpdateAnnotation]; !byLease && osUpdatePending(machine) && !awaitingErase(host) {
 			r.Recorder.Eventf(machine, corev1.EventTypeWarning, "OSUpdateWhileLent",
 				"Not updating %s's macOS while it is lent: the borrower asks for it with %s on its RackHostLease", host.Name, OSUpdateAnnotation)
 		}
@@ -411,6 +435,11 @@ func (r *RackAppleSiliconMachineReconciler) reconcileNormal(
 			return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
 		}
 		perHost.TakeOver = gate.takeOver
+		// The fleet MDM creates the service account with a throwaway
+		// password (infra/mdm/README.md, "Service account password"), so a
+		// newly enrolled Mac gets the fleet password here. A host whose
+		// password already matches is left alone.
+		perHost.ResetUserPassword = true
 
 		fingerprint, runErr := bootstrap.Run(ctx, r.hostConfig(machine, host, perHost))
 		// Persist whatever fingerprint Run captured even on the error path, so
@@ -496,6 +525,7 @@ func (r *RackAppleSiliconMachineReconciler) reconcileHostConfigDrift(
 	logger := log.FromContext(ctx)
 
 	reportUnavailableTartPin(machine, r.FleetConfig, r.TartReleases, r.Recorder)
+	reportUnavailableTailscalePin(machine, r.TailscaleReleases, r.Recorder)
 	desiredHash := r.desiredHostConfigHash(machine, host)
 	drift := hostConfigDrift(desiredHash, machine.Status.HostConfigHash)
 	terminal := machine.Status.FailureReason != nil
@@ -531,6 +561,16 @@ func (r *RackAppleSiliconMachineReconciler) reconcileHostConfigDrift(
 	}
 	if !drift && !credentialStale {
 		return ctrl.Result{}, nil
+	}
+	if !credentialStale {
+		hold, err := r.stagingHold.holds(ctx, r.Client, machine.Name, time.Now())
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		if hold {
+			logger.Info("holding the host config push while the host stages a runner image", "host", host.Name)
+			return ctrl.Result{}, nil
+		}
 	}
 
 	perHost, prepErr := r.perHostConfig(ctx, machine, host, sshKey, sudoPassword, knownFingerprint)
@@ -583,6 +623,7 @@ func (r *RackAppleSiliconMachineReconciler) reconcileHostConfigDrift(
 	machine.Status.HostConfigHash = desiredHash
 	machine.Status.TartKubeletUpdateAttempts = 0
 	r.credentialRepush.pushed(machine.Name, time.Now())
+	r.stagingHold.pushed(machine.Name)
 	if credentialStale {
 		r.Recorder.Eventf(machine, corev1.EventTypeNormal, "CredentialRepushed",
 			"Pushed a fresh kubeconfig: the Node had not heartbeat for half the token lifetime")
@@ -1134,6 +1175,7 @@ func (r *RackAppleSiliconMachineReconciler) hostSizing(machine *infrav1.RackAppl
 		sizing.RunnerCacheVolumeGiB = *gib
 	}
 	sizing.TartVersion, sizing.TartTarball = hostTart(machine, r.FleetConfig, r.TartReleases)
+	sizing.TailscaleBinaries = hostTailscale(machine, r.FleetConfig, r.TailscaleReleases)
 	return sizing
 }
 
@@ -1159,7 +1201,7 @@ func (r *RackAppleSiliconMachineReconciler) rackFleetConfig(host *infrav1.RackHo
 	cfg.SSHIngressAllowCIDRs = append(slices.Clone(r.FleetConfig.SSHIngressAllowCIDRs), host.Spec.SSHIngressAllowCIDRs...)
 	cfg.VMCacheGatewayCIDRs = slices.Clone(r.VMCacheGatewayCIDRs)
 	if slices.Contains(r.ImageMirrorHosts, "*") || slices.Contains(r.ImageMirrorHosts, host.Name) {
-		cfg.ImageMirrors = slices.Clone(r.ImageMirrors)
+		cfg.ImageMirrors = append(slices.Clone(r.SiteImageMirrors[host.Spec.Location.Site]), r.ImageMirrors...)
 	}
 	// A lent host's custom cache volumes are the other cluster's server's,
 	// which keeps no Actions cache in this env's stores.
@@ -1168,7 +1210,16 @@ func (r *RackAppleSiliconMachineReconciler) rackFleetConfig(host *infrav1.RackHo
 	} else {
 		cfg.ActionsCacheStoreURL = r.ActionsCacheStores[host.Spec.Location.Site]
 	}
+	cfg.VMNetworkGuard = vmNetworkGuard(r.VMNetworkGuards, host.Name)
+	cfg.RepairMetricsJobs = slices.Contains(r.MetricsJobRepairHosts, host.Name)
 	return cfg
+}
+
+func vmNetworkGuard(guards map[string]string, host string) string {
+	if mode, named := guards[host]; named {
+		return mode
+	}
+	return guards["*"]
 }
 
 func (r *RackAppleSiliconMachineReconciler) hostConfig(

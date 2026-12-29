@@ -156,6 +156,8 @@ public enum EnvKey: String, CaseIterable {
 
     case runnerSSHJobRef = "TUIST_RUNNER_SSH_JOB_REF"
     case runnerSSHPath = "TUIST_RUNNER_SSH_PATH"
+    case runnerVNCJobRef = "TUIST_RUNNER_VNC_JOB_REF"
+    case runnerVNCPath = "TUIST_RUNNER_VNC_PATH"
 
     // SCAFFOLD
 
@@ -467,6 +469,10 @@ public enum EnvKey: String, CaseIterable {
 
     case registrySetUpPath = "TUIST_REGISTRY_SETUP_PATH"
 
+    // SETUP CACHE
+
+    case setupCacheKeepRunning = "TUIST_SETUP_CACHE_KEEP_RUNNING"
+
     // AUTH
 
     case authPath = "TUIST_AUTH_PATH"
@@ -546,6 +552,15 @@ public enum EnvKey: String, CaseIterable {
     public func envValue<T: ExpressibleByArgument>() -> T? {
         guard let envValueString else {
             return nil
+        }
+        // ArgumentParser reads only `true` and `false`; the other clients (and our docs) also take `1`/`0`
+        // and `yes`/`no`, as in `TUIST_TEST_SELECTIVE_TESTING=0`, which would otherwise be ignored.
+        if T.self == Bool.self {
+            switch envValueString.lowercased() {
+            case "1", "true", "yes": return true as? T
+            case "0", "false", "no": return false as? T
+            default: return nil
+            }
         }
         return T(argument: envValueString)
     }

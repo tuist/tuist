@@ -6,6 +6,20 @@ defmodule Atlas.GTM.Email do
   alias Atlas.GTM.Broadcast
   alias Atlas.GTM.Delivery
 
+  @doc """
+  The addresses mail may leave from or take replies at. Mail speaks for the company, so
+  an operator chooses them, not the sender: another sender could pose as someone, and
+  another reply-to collect replies.
+  """
+  def configured_addresses(settings \\ email_defaults()) do
+    # Trimmed like submitted addresses, so a stray newline in the setting refuses nobody.
+    for {key, address} when key in [:from_email, :reply_to_email] and is_binary(address) <- settings,
+        address = String.trim(address),
+        address != "",
+        uniq: true,
+        do: address
+  end
+
   def broadcast(%Broadcast{} = broadcast, %Delivery{} = delivery, unsubscribe_url) do
     body_markdown =
       broadcast.body_markdown <>

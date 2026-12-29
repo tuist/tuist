@@ -28,6 +28,7 @@ defmodule LuftServer.AISubscriptions do
   alias LuftServer.AISubscriptions.ChatGPT
   alias LuftServer.Audit
   alias LuftServer.MCPServers
+  alias LuftServer.ModelRouting
   alias LuftServer.AISubscriptions.Subscription
   alias LuftServer.Repo
   alias LuftServer.SignInLimit
@@ -35,6 +36,7 @@ defmodule LuftServer.AISubscriptions do
 
   @providers [:claude, :chatgpt]
   @login_lifetime 900
+  @name_max 60
   @login_limit 5
   @login_window 300
   @refresh_margin 60
@@ -48,56 +50,118 @@ defmodule LuftServer.AISubscriptions do
   def topic(%{user_sub: user_sub}), do: "ai_subscriptions:" <> user_sub
 
   @doc """
-  Connection metadata for every provider, in display order, as clients see it.
-  Never includes credentials.
+  What clients see, never credentials: `connections`, each subscription in the
+  order it was added with its ID, provider, name, account and whether it is
+  connected and runs threads; `providers`, what can be added; and
+  `subscriptions`, the per-provider summary `list/1` gives, for clients that
+  predate several subscriptions per provider.
   """
-  def list(%{user_sub: user_sub}) when is_binary(user_sub) do
-    connected =
-      Repo.all(
-        from s in Subscription,
-          where: s.user_sub == ^user_sub and not is_nil(s.access_token),
-          select: {s.provider, s.updated_at}
-      )
+  def index(%{user_sub: user_sub}) when is_binary(user_sub) do
+    with {:ok, rows} <- rows(user_sub) do
+      pinned = ModelRouting.resolve(%{user_sub: user_sub}, "threads").subscription_id
 
-    {:ok,
-     Enum.map(@providers, fn provider ->
-       updated_at = connected |> List.keyfind(provider, 0, {provider, nil}) |> elem(1)
-
+      {:ok,
        %{
-         "provider" => Atom.to_string(provider),
-         "connected" => not is_nil(updated_at),
-         "updated_at" => updated_at && DateTime.to_iso8601(updated_at),
-         "login_available" => provider == :claude or match?({:ok, _}, ChatGPT.client_id()),
-         "runs_threads" => Provider.runs_threads?(Atom.to_string(provider))
-       }
-     end)}
-  rescue
-    _error in [DBConnection.ConnectionError, Postgrex.Error] -> {:error, :storage_unavailable}
-  end
-
-  @doc "Tells the person's open channels what their subscriptions are now."
-  def broadcast(session) do
-    with {:ok, subscriptions} <- list(session) do
-      Phoenix.PubSub.broadcast(
-        LuftServer.PubSub,
-        topic(session),
-        {:ai_subscriptions, subscriptions}
-      )
-
-      {:ok, subscriptions}
+         subscriptions: summary(rows),
+         connections: Enum.map(rows, &connection(&1, rows, pinned)),
+         providers:
+           Enum.map(@providers, fn provider ->
+             %{"provider" => Atom.to_string(provider), "login_available" => login?(provider)}
+           end)
+       }}
     end
   end
 
   @doc """
-  Saves a Claude subscription token from `claude setup-token`. This validates
-  the token's format only; it does not prove the subscription can serve
-  inference.
+  One entry per provider, in display order: whether any of its subscriptions
+  is connected and, for the one threads use, the account it signed in as.
+  Never includes credentials.
+  """
+  def list(%{user_sub: user_sub}) when is_binary(user_sub) do
+    with {:ok, rows} <- rows(user_sub), do: {:ok, summary(rows)}
+  end
+
+  # Every subscription but sign-ins that never finished, oldest first. Selected
+  # without the credential columns, so listing never decrypts them.
+  defp rows(user_sub) do
+    {:ok,
+     Repo.all(
+       from s in Subscription,
+         where:
+           s.user_sub == ^user_sub and
+             (not is_nil(s.access_token) or is_nil(s.pending_login)),
+         order_by: [asc: s.inserted_at, asc: s.id],
+         select: %{
+           id: s.id,
+           provider: s.provider,
+           name: s.name,
+           account: s.account,
+           connected: not is_nil(s.access_token)
+         }
+     )}
+  rescue
+    _error in [DBConnection.ConnectionError, Postgrex.Error] -> {:error, :storage_unavailable}
+  end
+
+  defp summary(rows) do
+    Enum.map(@providers, fn provider ->
+      used = Enum.find(rows, &(&1.provider == provider and &1.connected))
+
+      %{
+        "provider" => Atom.to_string(provider),
+        "connected" => not is_nil(used),
+        "account" => used && used.account,
+        "login_available" => login?(provider),
+        "runs_threads" => Provider.runs_threads?(Atom.to_string(provider))
+      }
+    end)
+  end
+
+  defp connection(row, rows, pinned) do
+    %{
+      "id" => row.id,
+      "provider" => Atom.to_string(row.provider),
+      "name" => row.name,
+      "account" => row.account,
+      "connected" => row.connected,
+      "runs_threads" => runs_threads?(row, rows, pinned)
+    }
+  end
+
+  # New threads run on the subscription their route pins. Without one, they
+  # run on the oldest connected subscription of a provider that runs them, the
+  # one `credentials/2` picks. A pin that was disconnected runs nothing.
+  defp runs_threads?(row, _rows, pinned) when is_binary(pinned),
+    do: row.connected and row.id == pinned
+
+  defp runs_threads?(row, rows, nil) do
+    row.connected and Provider.runs_threads?(Atom.to_string(row.provider)) and
+      Enum.find(rows, &(&1.provider == row.provider and &1.connected)).id == row.id
+  end
+
+  defp login?(:claude), do: true
+  defp login?(:chatgpt), do: match?({:ok, _}, ChatGPT.client_id())
+
+  @doc "Tells the person's open channels what their subscriptions are now."
+  def broadcast(session) do
+    with {:ok, index} <- index(session) do
+      Phoenix.PubSub.broadcast(LuftServer.PubSub, topic(session), {:ai_subscriptions, index})
+      {:ok, index}
+    end
+  end
+
+  @doc """
+  Saves a Claude subscription token from `claude setup-token` as a new
+  subscription. This validates the token's format only; it does not prove the
+  subscription can serve inference.
   """
   def connect_claude(%{user_sub: user_sub}, token) do
     if valid_claude_token?(token) do
       locked(user_sub, fn ->
         with {:ok, saved} <-
-               user_sub |> get_or_build(:claude) |> save(%{access_token: String.trim(token)}) do
+               save(%Subscription{user_sub: user_sub, provider: :claude}, %{
+                 access_token: String.trim(token)
+               }) do
           record!(saved, "ai_subscription.connected")
           :ok
         end
@@ -108,9 +172,10 @@ defmodule LuftServer.AISubscriptions do
   end
 
   @doc """
-  Starts a ChatGPT device sign-in, replacing any sign-in still pending. Returns
-  the opaque login ID to poll with and the code the person enters on OpenAI's
-  verification page. At most five sign-ins start per person every 5 minutes.
+  Starts a ChatGPT device sign-in for a new subscription, replacing any
+  sign-in still pending. Returns the opaque login ID to poll with (the new
+  subscription's ID) and the code the person enters on OpenAI's verification
+  page. At most five sign-ins start per person every 5 minutes.
   """
   def start_chatgpt(%{user_sub: user_sub}) do
     # Counted before OpenAI is called, and per person, so disconnecting
@@ -118,13 +183,19 @@ defmodule LuftServer.AISubscriptions do
     with {:ok, _client_id} <- ChatGPT.client_id(),
          :ok <- SignInLimit.hit("chatgpt:" <> user_sub, @login_limit, @login_window),
          {:ok, login} <- ChatGPT.start() do
-      login = Map.put(login, "id", Ecto.UUID.generate())
+      id = Ecto.UUID.generate()
+      login = Map.put(login, "id", id)
 
       locked(user_sub, fn ->
+        Repo.delete_all(
+          from s in Subscription,
+            where:
+              s.user_sub == ^user_sub and s.provider == :chatgpt and is_nil(s.access_token) and
+                not is_nil(s.pending_login)
+        )
+
         with {:ok, saved} <-
-               user_sub
-               |> get_or_build(:chatgpt)
-               |> save(%{
+               save(%Subscription{id: id, user_sub: user_sub, provider: :chatgpt}, %{
                  pending_login: Jason.encode!(login),
                  pending_expires_at: DateTime.add(now(), @login_lifetime, :second),
                  next_poll_at: DateTime.add(now(), login["interval"], :second)
@@ -159,7 +230,7 @@ defmodule LuftServer.AISubscriptions do
 
   defp claim_poll(user_sub, login_id) do
     locked(user_sub, fn ->
-      with %Subscription{} = subscription <- get(user_sub, :chatgpt),
+      with %Subscription{provider: :chatgpt} = subscription <- get(user_sub, login_id),
            {:ok, login} <- pending_login(subscription, login_id) do
         claim_poll_slot(subscription, login)
       else
@@ -171,7 +242,7 @@ defmodule LuftServer.AISubscriptions do
   defp claim_poll_slot(subscription, login) do
     cond do
       not DateTime.after?(subscription.pending_expires_at, now()) ->
-        with {:ok, _} <- save(subscription, cleared_login()), do: {:error, :login_expired}
+        with :ok <- discard(subscription), do: {:error, :login_expired}
 
       DateTime.after?(subscription.next_poll_at, now()) ->
         {:ok, :pending}
@@ -188,7 +259,7 @@ defmodule LuftServer.AISubscriptions do
   end
 
   defp finish_poll(user_sub, login, result) do
-    with %Subscription{} = subscription <- get(user_sub, :chatgpt),
+    with %Subscription{} = subscription <- get(user_sub, login["id"]),
          {:ok, _login} <- pending_login(subscription, login["id"]) do
       save_poll_result(subscription, login, result)
     else
@@ -197,12 +268,19 @@ defmodule LuftServer.AISubscriptions do
   end
 
   defp save_poll_result(subscription, login, {:ok, tokens}) do
+    # A new sign-in may be another account; keep none from the last one.
     attrs =
-      tokens
+      %{account: nil}
+      |> Map.merge(tokens)
       |> Map.merge(cleared_login())
       |> Map.merge(%{client_id: login["client_id"], refreshing_until: nil})
 
-    with {:ok, saved} <- save(subscription, attrs) do
+    # Signing in again to an account already connected renews that
+    # subscription, keeping its name, instead of adding a second one.
+    target = same_account(subscription, attrs.account) || subscription
+
+    with {:ok, saved} <- save(target, attrs) do
+      if target.id != subscription.id, do: Repo.delete!(subscription)
       record!(saved, "ai_subscription.connected")
       {:ok, :connected}
     end
@@ -212,16 +290,16 @@ defmodule LuftServer.AISubscriptions do
     if reason == :authorization_pending or transient?(reason) do
       {:ok, :pending}
     else
-      with {:ok, _} <- save(subscription, cleared_login()), do: {:error, :chatgpt_login_failed}
+      with :ok <- discard(subscription), do: {:error, :chatgpt_login_failed}
     end
   end
 
   @doc "Cancels a pending ChatGPT sign-in, keeping any saved credentials."
   def cancel_chatgpt(%{user_sub: user_sub}, login_id) do
     locked(user_sub, fn ->
-      with %Subscription{} = subscription <- get(user_sub, :chatgpt),
+      with %Subscription{} = subscription <- get(user_sub, login_id),
            {:ok, _login} <- pending_login(subscription, login_id),
-           {:ok, _} <- save(subscription, cleared_login()) do
+           :ok <- discard(subscription) do
         :ok
       else
         _ -> {:error, :not_found}
@@ -230,38 +308,80 @@ defmodule LuftServer.AISubscriptions do
   end
 
   @doc """
-  Deletes the provider's saved credentials and any pending sign-in. Upstream
-  authorization is not revoked; people revoke it at the provider.
+  Deletes a subscription, given its ID, or every subscription to a provider,
+  given the provider (as clients that predate several per provider do), with
+  their credentials and any pending sign-in. Upstream authorization is not
+  revoked; people revoke it at the provider.
   """
   def disconnect(%{user_sub: user_sub}, provider) when provider in @providers do
+    delete(user_sub, dynamic([s], s.provider == ^provider))
+  end
+
+  def disconnect(%{user_sub: user_sub}, id) when is_binary(id) do
+    case Ecto.UUID.cast(id) do
+      {:ok, id} -> delete(user_sub, dynamic([s], s.id == ^id))
+      :error -> :ok
+    end
+  end
+
+  defp delete(user_sub, condition) do
     locked(user_sub, fn ->
       query =
         from s in Subscription,
-          where: s.user_sub == ^user_sub and s.provider == ^provider,
+          where: s.user_sub == ^user_sub,
+          where: ^condition,
           select: struct(s, [:id, :user_sub, :provider])
 
       # Disconnecting what isn't connected changes nothing and records nothing.
-      with {1, [deleted]} <- Repo.delete_all(query) do
-        record!(deleted, "ai_subscription.disconnected")
-      end
-
+      {_count, deleted} = Repo.delete_all(query)
+      Enum.each(deleted, &record!(&1, "ai_subscription.disconnected"))
       :ok
     end)
   end
 
   @doc """
-  Server-side use only: a usable access token for the person's subscription
-  to `provider`, refreshing an expiring ChatGPT token first. Concurrent
+  Names a subscription so the person can tell it apart; an empty name goes
+  back to the provider's. At most #{@name_max} characters on one line.
+  """
+  def rename(%{user_sub: user_sub}, id, name) when is_binary(id) and is_binary(name) do
+    name = String.trim(name)
+
+    if valid_name?(name),
+      do: locked(user_sub, fn -> save_name(get(user_sub, id), name) end),
+      else: {:error, :invalid_name}
+  end
+
+  def rename(_session, _id, _name), do: {:error, :invalid_name}
+
+  defp valid_name?(name) do
+    String.length(name) <= @name_max and String.printable?(name) and
+      not String.contains?(name, ["\n", "\r", "\t"])
+  end
+
+  defp save_name(nil, _name), do: {:error, :not_found}
+
+  defp save_name(subscription, name) do
+    with {:ok, _} <- save(subscription, %{name: if(name == "", do: nil, else: name)}), do: :ok
+  end
+
+  @doc """
+  Server-side use only: a usable access token for the person's oldest
+  connected subscription to `provider`, or for the subscription with ID `id`, refreshing an expiring ChatGPT token first. Concurrent
   callers share one refresh. Never render, log or serialize the result.
   """
   def credentials(user_sub, provider) when is_binary(user_sub) and provider in @providers,
     do: credentials(user_sub, provider, System.monotonic_time(:millisecond) + @refresh_wait_ms)
 
+  # One subscription, by ID: the one a route or thread pinned. It never falls
+  # back to another subscription.
+  def credentials(user_sub, id) when is_binary(user_sub) and is_binary(id),
+    do: credentials(user_sub, id, System.monotonic_time(:millisecond) + @refresh_wait_ms)
+
   defp credentials(user_sub, provider, deadline) do
     case claim_credentials(user_sub, provider) do
-      {:refresh, refresh_token, client_id} ->
+      {:refresh, id, refresh_token, client_id} ->
         result = ChatGPT.refresh(refresh_token, client_id)
-        locked(user_sub, fn -> finish_refresh(user_sub, refresh_token, result) end)
+        locked(user_sub, fn -> finish_refresh(user_sub, id, refresh_token, result) end)
 
       :wait ->
         if System.monotonic_time(:millisecond) < deadline do
@@ -283,8 +403,8 @@ defmodule LuftServer.AISubscriptions do
         when is_binary(token) ->
           claim_chatgpt_refresh(subscription)
 
-        %Subscription{access_token: token} when is_binary(token) ->
-          {:ok, %{provider: provider, access_token: token}}
+        %Subscription{access_token: token} = subscription when is_binary(token) ->
+          {:ok, %{provider: subscription.provider, access_token: token}}
 
         _ ->
           {:error, :not_connected}
@@ -305,12 +425,12 @@ defmodule LuftServer.AISubscriptions do
                save(subscription, %{
                  refreshing_until: DateTime.add(now(), @refresh_lease, :second)
                }),
-             do: {:refresh, subscription.refresh_token, subscription.client_id}
+             do: {:refresh, subscription.id, subscription.refresh_token, subscription.client_id}
     end
   end
 
-  defp finish_refresh(user_sub, refresh_token, result) do
-    case get(user_sub, :chatgpt) do
+  defp finish_refresh(user_sub, id, refresh_token, result) do
+    case get(user_sub, id) do
       # Still the credentials this refresh started from.
       %Subscription{refresh_token: ^refresh_token} = subscription ->
         save_refresh(subscription, result)
@@ -385,11 +505,48 @@ defmodule LuftServer.AISubscriptions do
 
   defp now, do: DateTime.utc_now(:second)
 
-  defp get(user_sub, provider),
-    do: Repo.get_by(Subscription, user_sub: user_sub, provider: provider)
+  # A provider names its oldest connected subscription, the one threads use;
+  # an ID names that subscription.
+  defp get(user_sub, provider) when provider in @providers do
+    Repo.one(
+      from s in Subscription,
+        where: s.user_sub == ^user_sub and s.provider == ^provider and not is_nil(s.access_token),
+        order_by: [asc: s.inserted_at, asc: s.id],
+        limit: 1
+    )
+  end
 
-  defp get_or_build(user_sub, provider),
-    do: get(user_sub, provider) || %Subscription{user_sub: user_sub, provider: provider}
+  defp get(user_sub, id) when is_binary(id) do
+    case Ecto.UUID.cast(id) do
+      {:ok, id} -> Repo.get_by(Subscription, user_sub: user_sub, id: id)
+      :error -> nil
+    end
+  end
+
+  # A sign-in that never connected leaves nothing behind; one that signed in
+  # again to a connected subscription keeps its credentials.
+  defp discard(%Subscription{access_token: nil} = subscription) do
+    Repo.delete!(subscription)
+    :ok
+  end
+
+  defp discard(subscription) do
+    with {:ok, _} <- save(subscription, cleared_login()), do: :ok
+  end
+
+  # Another of the person's ChatGPT subscriptions signed in as `account`.
+  defp same_account(_subscription, nil), do: nil
+
+  defp same_account(subscription, account) do
+    Repo.one(
+      from s in Subscription,
+        where:
+          s.user_sub == ^subscription.user_sub and s.provider == ^subscription.provider and
+            s.account == ^account and s.id != ^subscription.id,
+        order_by: [asc: s.inserted_at],
+        limit: 1
+    )
+  end
 
   defp save(subscription, attrs) do
     case subscription |> Subscription.changeset(attrs) |> Repo.insert_or_update() do

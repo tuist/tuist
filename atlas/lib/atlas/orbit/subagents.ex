@@ -11,6 +11,7 @@ defmodule Atlas.Orbit.Subagents do
 
   import Ecto.Query
 
+  alias Atlas.LLMs.PlugAdapter
   alias Atlas.Orbit.Access
   alias Atlas.Orbit.Agent
   alias Atlas.Orbit.Message
@@ -100,7 +101,7 @@ defmodule Atlas.Orbit.Subagents do
           load_project_instructions: false,
           subagents: [],
           session_store: nil,
-          compactor: {ToolResultPrune, keep_recent: 2, max_size: 4_000},
+          compactor: {ToolResultPrune, keep_recent: 2, batch: 0, max_size: 4_000},
           llm_request_options: child_request_options(context, guardian, run, message.id),
           timeout: @timeout,
           max_turns: 6
@@ -138,10 +139,7 @@ defmodule Atlas.Orbit.Subagents do
   end
 
   defp fenced_context?(context) do
-    match?(
-      {ModelFence, _opts},
-      get_in(context, [:llm_request_options, :req_http_options, :plug])
-    )
+    match?({ModelFence, _opts}, context_plug(context))
   end
 
   defp authorize(run, parent_message_id) do
@@ -164,15 +162,25 @@ defmodule Atlas.Orbit.Subagents do
 
   defp child_request_options(context, guardian, run, parent_message_id) do
     Keyword.update!(context.llm_request_options, :req_http_options, fn options ->
-      Keyword.update!(options, :plug, fn inner ->
+      PlugAdapter.update_plug(options, fn {ModelFence, fence_opts} ->
+        # The worker stops only the root loop; this child dies through its
+        # guardian after the parent's tool call, never before it.
+        inner = {ModelFence, Keyword.put(fence_opts, :research_child, true)}
         {__MODULE__, guardian: guardian, run: run, parent_message_id: parent_message_id, inner: inner}
       end)
     end)
   end
 
+  defp context_plug(context) do
+    case get_in(context, [:llm_request_options, :req_http_options]) do
+      http_options when is_list(http_options) -> PlugAdapter.plug(http_options)
+      _ -> nil
+    end
+  end
+
   @doc false
   def register_tool(context) do
-    case get_in(context, [:llm_request_options, :req_http_options, :plug]) do
+    case context_plug(context) do
       {__MODULE__, opts} -> register_model(Keyword.fetch!(opts, :guardian))
       _ -> :ok
     end

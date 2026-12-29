@@ -47,6 +47,16 @@ defmodule TuistWeb.MCPAtlasIdentityTest do
   # then the call, on separate connections, forwarding `mcp-session-id` only when
   # the server returns one.
   defp get_project(conn, token, project, headers) do
+    call_tool(
+      conn,
+      token,
+      "get_project",
+      %{"account_handle" => project.account.name, "project_handle" => project.name},
+      headers
+    )
+  end
+
+  defp call_tool(conn, token, name, arguments, headers) do
     headers = [{"mcp-protocol-version", "2025-03-26"} | headers]
 
     init_conn =
@@ -63,10 +73,10 @@ defmodule TuistWeb.MCPAtlasIdentityTest do
         }
       })
 
-    if init_conn.status == 200, do: call_after_initialize(init_conn, token, project, headers), else: init_conn
+    if init_conn.status == 200, do: call_after_initialize(init_conn, token, name, arguments, headers), else: init_conn
   end
 
-  defp call_after_initialize(init_conn, token, project, headers) do
+  defp call_after_initialize(init_conn, token, name, arguments, headers) do
     assert %{"protocolVersion" => "2025-03-26"} = tool_result(init_conn)
 
     headers =
@@ -88,10 +98,7 @@ defmodule TuistWeb.MCPAtlasIdentityTest do
       "jsonrpc" => "2.0",
       "id" => 2,
       "method" => "tools/call",
-      "params" => %{
-        "name" => "get_project",
-        "arguments" => %{"account_handle" => project.account.name, "project_handle" => project.name}
-      }
+      "params" => %{"name" => name, "arguments" => arguments}
     })
   end
 
@@ -131,6 +138,21 @@ defmodule TuistWeb.MCPAtlasIdentityTest do
     refute result["isError"]
     assert result["structuredContent"]["full_handle"] == "#{project.account.name}/#{project.name}"
     assert Logger.metadata()[:atlas_operator_email] == operator.email
+    assert Logger.metadata()[:atlas_operator_read_account_id] == project.account_id
+  end
+
+  test "an operator reads a customer's sandbox usage through Atlas", %{conn: conn, project: project, operator: operator} do
+    stub_identity({:ok, %{namespace: "atlas-production", name: "atlas", uid: "uid"}})
+    stub(Tuist.FeatureFlags, :sandboxes_enabled?, fn _account -> true end)
+
+    conn =
+      call_tool(conn, oauth_token(operator), "get_sandbox_usage", %{"account_handle" => project.account.name}, [
+        @atlas_header
+      ])
+
+    result = tool_result(conn)
+    refute result["isError"]
+    assert %{"currency" => "USD", "macos" => %{"minutes" => 0}} = result["structuredContent"]
     assert Logger.metadata()[:atlas_operator_read_account_id] == project.account_id
   end
 

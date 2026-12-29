@@ -1,63 +1,63 @@
 ---
 {
   "title": "Что такое Tuist?",
-  "description": "Tuist — это платформа сборки для инженерных команд и их агентов написания кода. Она поддерживает рабочие процессы сборки и тестирования в Xcode, Gradle, Bazel, Elixir и Rust; поддержка Struo доступна в канареечном канале. Возможности зависят от инструментария, а кэширование компиляции Rust является экспериментальным."
+  "description": "Tuist — это платформа сборки, созданная для инженерных команд и их агентов для написания кода. Она поддерживает процессы сборки и тестирования в Xcode, Gradle, Bazel, Elixir и Rust; поддержка Struo находится на стадии canary. Набор функций зависит от используемого инструментария, а кэширование компиляции для Rust носит экспериментальный характер."
 }
 ---
 
-# Платформа сборки для команд и их агентов программирования
+# Платформа сборки для команд и их агентов для написания кода
 
-**Tuist — это платформа сборки для инженерных команд и их агентов программирования.** Она поддерживает рабочие процессы сборки и тестирования в Xcode, Gradle, Bazel, Elixir и Rust; поддержка Struo доступна в канареечном выпуске. Tuist работает с уже используемыми вами системами сборки, не заменяя их. Доступные возможности зависят от вашего инструментария: проекты на Rust получают аналитику по сборкам и тестам Cargo, включая doctests, обнаружение нестабильных тестов и экспериментальное кэширование компиляции. Struo обеспечивает нативную интеграцию для общего кэша, аналитики сборок и тестов, шардирования и поддерживаемых превью приложений.
+**Tuist — это платформа сборки для инженерных команд и их агентов для написания кода.** Она поддерживает процессы сборки и тестирования в Xcode, Gradle, Bazel, Elixir и Rust; поддержка Struo находится на стадии canary. Она работает с уже используемыми вами системами сборки, а не заменяет их. Доступные функции зависят от инструментария: проекты на Rust получают аналитику сборки и тестирования Cargo, включая doctests, обнаружение нестабильных тестов и экспериментальное кэширование компиляции. Struo подключается нативно для общего кэширования, аналитики сборки и тестирования, шардирования и предварительного просмотра поддерживаемых приложений.
 
-Выберите один из <.localized_link href="/guides/get-started">путей начала работы</.localized_link> для вашей системы сборки. Struo подключается напрямую без CLI Tuist; другие пути объясняют, какие инструменты Tuist нужно установить.
+Выберите один из <.localized_link href="/guides/get-started">путей начала работы</.localized_link> для вашей системы сборки. Struo подключается напрямую без использования CLI Tuist; другие пути объясняют, какие инструменты Tuist необходимо установить.
 
 <br/>
 
 <.home_cards>
   <.home_card
-    title="Кэш"
-    details="Делитесь результатами сборки между членами команды и CI. Работает с кэшем компиляции Xcode, модульным кэшем Tuist, кэшем сборки Gradle, удалённым кэшем Bazel, кэшем зависимостей Elixir, экспериментальным кэшем компиляции Rust и общим кэшем действий Struo."
+    title="Cache"
+    details="Share build outputs across your team and CI. Works with Xcode's compilation cache, Tuist's module cache, Gradle's build cache, Bazel's remote cache, Elixir's dependency cache, Rust's experimental compilation cache, and Struo's shared action cache."
     supported_for="apple,gradle,bazel,elixir,rust,struo"
     link="/guides/features/cache"
 />
   <.home_card
-    title="Аналитика сборок и тестов"
-    details="Отслеживайте длительность сборок и тестов, сбои, нестабильность и регрессии в проектах Xcode, Gradle, Bazel, Elixir, Rust и Struo."
+    title="Build & test insights"
+    details="Track build and test duration, failures, flakiness, and regressions across Xcode, Gradle, Bazel, Elixir, Rust, and Struo projects."
     supported_for="apple,gradle,bazel,elixir,rust,struo"
     link="/guides/features/build-insights"
 />
   <.home_card
-    title="Выборочное тестирование"
-    details="Пропускайте неизменённые цели тестирования в сгенерированных проектах Xcode с ранним доступом к стратегии покрытия для индивидуального выбора XCTest/XCUITest."
+    title="Selective testing"
+    details="Skip unchanged test targets in generated Xcode projects, with an early-access coverage strategy for individual XCTest/XCUITest selection."
     link="/guides/features/selective-testing"
 />
   <.home_card
-    title="Раннеры"
-    details="Запускайте CI на управляемых раннерах macOS и Linux, использующих тот же кэш, что и машины разработчиков."
+    title="Runners"
+    details="Run CI on managed macOS and Linux runners, close to the same cache your developer machines use."
     link="/guides/features/runners"
 />
   <.home_card
-    title="Превью"
-    details="Делитесь поддерживаемыми мобильными приложениями, приложениями macOS и инструментами командной строки macOS/Linux через URL. Применяются требования к сборке, подписи и совместимости получателя."
+    title="Previews"
+    details="Share supported mobile apps, macOS apps, and macOS/Linux command-line tools through a URL. Build, signing, and recipient compatibility requirements apply."
     link="/guides/features/previews"
 />
   <.home_card
-    title="Сгенерированные проекты"
-    details="Описывайте проекты Xcode на Swift и генерируйте их единообразно. Уменьшайте конфликты файлов проекта и разблокируйте модульный кэш."
+    title="Generated projects"
+    details="Describe Xcode projects in Swift and generate them consistently. Reduce project-file conflicts and unlock the module cache."
     link="/guides/features/projects"
 />
   <.home_card
-    title="Реестр пакетов"
-    details="Получайте поддерживаемые пакеты Swift через протокол реестра вместо клонирования их Git-репозиториев."
+    title="Package Registry"
+    details="Retrieve supported Swift packages through the registry protocol instead of cloning their Git repositories."
     link="/guides/features/package-registries/swift"
 />
   <.home_card
-    title="Размер бандла"
-    details="Отслеживайте размеры поддерживаемых бандлов Apple и Android со временем и исследуйте регрессии размера."
+    title="Bundle size"
+    details="Track supported Apple and Android bundle sizes over time and investigate size regressions."
     link="/guides/features/bundle-insights"
 />
 </.home_cards>
 
-## Нам доверяют команды, выпускающие продукты в масштабе
+## Нам доверяют команды, выпускающие продукты в промышленных масштабах
 
-Читайте [истории клиентов](https://tuist.dev/customers), чтобы узнать о внедрённых рабочих процессах и полученных результатах.
+Читайте [истории клиентов](https://tuist.dev/customers) о рабочих процессах, которые внедрили команды, и о результатах, которых они достигли.

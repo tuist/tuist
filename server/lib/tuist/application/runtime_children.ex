@@ -10,6 +10,33 @@ defmodule Tuist.Application.RuntimeChildren do
   default and has to opt in.
   """
 
+  alias Tuist.Oban.RuntimeConfig
+  alias Tuist.Processor.XCResultTempDirs
+  alias Tuist.Tests.TestCaseRun
+
+  # Each test report flush fans out to many materialized views. Coalesce
+  # concurrent pods' writes before they fill the fetch pool that Struo's
+  # quorum inserts need. Attachment authorization still waits for the flush.
+  def test_case_run_buffer(hosted?) do
+    opts =
+      if hosted? do
+        [
+          settings: [
+            async_insert: 1,
+            wait_for_async_insert: 1,
+            async_insert_use_adaptive_busy_timeout: 0,
+            async_insert_busy_timeout_ms: 750,
+            async_insert_deduplicate: 1,
+            deduplicate_blocks_in_dependent_materialized_views: 1
+          ]
+        ]
+      else
+        []
+      end
+
+    Supervisor.child_spec({TestCaseRun.Buffer, opts}, id: TestCaseRun.Buffer)
+  end
+
   def cluster([]), do: []
 
   def cluster(topologies) do
@@ -101,4 +128,32 @@ defmodule Tuist.Application.RuntimeChildren do
   end
 
   def readiness_server(_), do: []
+
+  @doc """
+  Oban Met, which feeds Oban Web, on the pod modes that run it.
+
+  Started in `Tuist.Supervisor` right after Oban instead of by oban_met's
+  auto-start, so it stops before Oban. Auto-started, it outlived Oban for a
+  moment on every shutdown, and a reporter check in that gap raised "No Oban
+  instance named `Oban` is running".
+  """
+  def oban_met(mode) do
+    if RuntimeConfig.met_enabled?(mode),
+      do: [%{id: Oban.Met, type: :supervisor, start: {__MODULE__, :start_oban_met, []}}],
+      else: []
+  end
+
+  # Reads the config once Oban is up; it doesn't exist when children are built.
+  def start_oban_met, do: Oban.Met.start_link(conf: Oban.config())
+
+  @doc """
+  Child spec for the sweeper of stale xcresult extraction directories.
+
+  Returns `Tuist.Processor.XCResultTempDirs` wherever the `process_xcresult`
+  queue runs: the xcresult processor, and the web tier when it does not
+  delegate that queue. Empty for every other mode.
+  """
+  def xcresult_temp_dirs(:xcresult_processor, _delegated?), do: [XCResultTempDirs]
+  def xcresult_temp_dirs(:web, false), do: [XCResultTempDirs]
+  def xcresult_temp_dirs(_mode, _delegated?), do: []
 end

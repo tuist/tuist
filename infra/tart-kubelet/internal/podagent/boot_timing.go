@@ -3,6 +3,8 @@ package podagent
 import (
 	"context"
 	"math"
+	"strconv"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -21,7 +23,63 @@ const (
 	bootListenerFile   = "boot-listener"
 	bootJobMessageFile = "boot-job-message"
 	bootJobStartedFile = "boot-job-started"
+
+	// curl's phase timings, as `http=200 dns=0.004 connect=0.031 …`: of the
+	// guest's first dispatch poll, and of the request inject-env.sh sends the
+	// dispatch host at boot to warm its name lookup.
+	firstPollTimingFile = "first-poll-timing"
+	prewarmTimingFile   = "prewarm-timing"
 )
+
+// firstPollTimingGrace is how long after the first-poll marker the host waits
+// for the poll's timings before logging the boot without them. The guest
+// writes the marker before the request and the timings after it, and an image
+// older than the timings never writes them.
+const firstPollTimingGrace = 15 * time.Second
+
+// curlTimingKeys maps the guest's timing keys to the `runner boot` field
+// suffixes, in the order they are logged.
+var curlTimingKeys = []struct{ key, field string }{
+	{"http", "HTTP"},
+	{"dns", "DNS"},
+	{"connect", "Connect"},
+	{"tls", "TLS"},
+	{"ttfb", "TTFB"},
+	{"total", "Total"},
+}
+
+// curlTimingFields reads a guest-written curl timing file as log key-value
+// pairs named prefix+suffix: the HTTP status as a string, the phases as
+// seconds. Anything malformed is left out, since the file is guest-written.
+func curlTimingFields(statusDir, name, prefix string) []any {
+	b, ok := readGuestFile(statusDir, name, guestMarkerMaxBytes)
+	if !ok {
+		return nil
+	}
+	values := map[string]string{}
+	for _, pair := range strings.Fields(string(b)) {
+		if k, v, ok := strings.Cut(pair, "="); ok {
+			values[k] = v
+		}
+	}
+	var fields []any
+	for _, t := range curlTimingKeys {
+		v, ok := values[t.key]
+		if !ok {
+			continue
+		}
+		if t.key == "http" {
+			if _, err := strconv.Atoi(v); err == nil && len(v) == 3 {
+				fields = append(fields, prefix+t.field, v)
+			}
+			continue
+		}
+		if s, err := strconv.ParseFloat(v, 64); err == nil && s >= 0 && s < 3600 {
+			fields = append(fields, prefix+t.field, math.Round(s*1000)/1000)
+		}
+	}
+	return fields
+}
 
 func readBootMark(statusDir, name string) (time.Time, bool) {
 	f, fi, ok := openGuestFile(statusDir, name)
@@ -117,10 +175,23 @@ func (r *Reconciler) logBootTiming(ctx context.Context, pod *corev1.Pod) {
 		return
 	}
 	fields, ok := bootTimingFields(pod.CreationTimestamp.Time, entry.StartTS.Time, entry.IPAt, entry.StatusDir)
-	if !ok {
+	if !ok || !firstPollTimingSettled(entry.StatusDir, time.Now()) {
 		return
 	}
 	entry.BootTimingLogged = true
+	fields = append(fields, curlTimingFields(entry.StatusDir, firstPollTimingFile, "firstPoll")...)
+	fields = append(fields, curlTimingFields(entry.StatusDir, prewarmTimingFile, "prewarm")...)
 	fields = append(fields, "vm", entry.VMName, "pool", pod.Labels["tuist.dev/runner-pool"])
 	log.FromContext(ctx).Info("runner boot", fields...)
+}
+
+// firstPollTimingSettled reports whether the boot can be logged: the guest wrote
+// its first poll's timings, or firstPollTimingGrace passed since the first-poll
+// marker without them.
+func firstPollTimingSettled(statusDir string, now time.Time) bool {
+	if _, ok := readBootMark(statusDir, firstPollTimingFile); ok {
+		return true
+	}
+	firstPoll, ok := readBootMark(statusDir, bootFirstPollFile)
+	return !ok || now.Sub(firstPoll) >= firstPollTimingGrace
 }

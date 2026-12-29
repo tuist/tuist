@@ -402,7 +402,9 @@ defmodule LuftServerWeb.NativeAuthTest do
 
         # Check the listener first: a late rejection after fetching is not safe.
         :gen_tcp.close(listener)
-        assert {:error, :closed} = Task.await(server)
+        # `:einval` when the listener closed before the task reached `accept`.
+        assert {:error, reason} = Task.await(server)
+        assert reason in [:closed, :einval]
         assert json_response(response, 400)["error"] == "invalid_request"
 
         for route <- ["authorize", "apple", "google", "github"] do

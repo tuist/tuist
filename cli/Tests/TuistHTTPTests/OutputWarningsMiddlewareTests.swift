@@ -3,8 +3,10 @@ import HTTPTypes
 import OpenAPIRuntime
 import Testing
 
+import TestCoverageAttribution
 @testable import TuistHTTP
 
+@Suite(.coverageAttribution)
 struct OutputWarningsMiddlewareTests {
     private let url = URL(string: "https://test.tuist.dev")!
     private let request = HTTPRequest(method: .get, scheme: nil, authority: nil, path: "/test")

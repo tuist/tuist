@@ -229,8 +229,10 @@ defmodule Tuist.Slack.Client do
     :ok
   end
 
-  # Any 4xx from Slack is a client-side error: the same request will fail
-  # the same way on retry. Split it into "the webhook is permanently dead"
+  # Rate limits are temporary. Keep the destination and let Oban retry.
+  defp handle_webhook_response({:ok, %Req.Response{status: 429}}, _request_body), do: {:error, :rate_limited}
+
+  # Split other 4xx responses into "the webhook is permanently dead"
   # (caller clears the destination) and "we sent something Slack rejected"
   # (caller discards the job without touching the destination, so we still
   # see the failure once for investigation, along with the request body we

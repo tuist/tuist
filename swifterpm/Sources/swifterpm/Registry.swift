@@ -533,9 +533,7 @@ enum RegistryClient {
             try await fileSystem.atomicWrite(data, to: archivePath)
         }
 
-        try await SystemProcess.run(
-            "/usr/bin/unzip", ["-q", archivePath.path, "-d", destination.path]
-        )
+        try await SystemProcess.unzip(archivePath, into: destination)
         try? await fileSystem.removePath(archivePath)
         try await fileSystem.flattenSingleDirectory(destination)
     }

@@ -1,10 +1,10 @@
 # Linux runner image releases
 
-The production release job in `server-production-deployment.yml` imports and
-exports `ghcr.io/tuist/tuist-linux-runner:buildcache` with BuildKit's `mode=max`.
+The release job in `linux-runner-image-release.yml` imports and
+exports `ghcr.io/tuist/tuist-linux-runner:buildcache-v3` with BuildKit's `mode=max`.
 This retains the Android SDK and Go builder stages across ephemeral builders.
 Only the serialized main release writes this tag. PR and manual builds can read
-it, but export their cache to their existing GHA scope. The first release seeds
+it, but never export to a shared cache. The first release seeds
 the registry cache; it cannot reuse layers that previous releases never saved.
 
 The release job previously had no cache at all. GHA caching was configured only
@@ -13,7 +13,8 @@ in the PR/manual workflow. On 2026-10-27 the GitHub cache usage API reported
 to PR and branch refs. This establishes the missing release cache; it does not
 establish historical eviction or a 10 GB repository limit.
 
-Ubuntu and Temurin are digest-pinned. Renovate routes their updates through the
+Ubuntu, Temurin, the golang builders and the `# syntax=` frontend are
+digest-pinned. Renovate routes their updates through the
 Linux image release component. apt, Docker/CLI tools, and the Android SDK precede
 the runner tarball, compiled clients, and scripts. `RUNNER_VERSION` is declared
 immediately before its download, so bumping it does not invalidate earlier RUN
@@ -54,6 +55,24 @@ check creates. Only then does it dispatch Server Production Deployment, which
 finds them ready and moves the pools. A deploy that runs first, for another
 change, holds and stages as below. The job only warns on failure or timeout and
 dispatches the deploy anyway, as macOS does.
+
+In production the default Ubuntu release's shape pools do not move with that
+deploy. The `rollout` job lists them (`linux-runner-image-rollout-lines.sh`, one
+line `linux.<shape>` per shape) and reports the release to
+`POST /api/internal/runners/image-releases`, which pins each line to the image it
+runs in the `tuist-runner-line-images` ConfigMap (the chart renders the pin over
+the values and any staging hold) and starts a Linux rollout
+(`Tuist.Runners.ImageRollouts`): wave 0 (Tuist's own accounts) soaks 15 minutes,
+waves 1 to 3 soak 5, each judged by its candidate's job failures against the
+line's, and completion patches the pools. If the report fails, the deploy is not
+dispatched. As on macOS, the `probe` job then dispatches one line probe per
+candidate (`runner-image-line-probes.yml`, `platform=linux`: the expected digest
+and `linux-runtime.sh`), and wave 0 does not soak before every line's probe
+passed. The candidates keep no warm runner and start no Pod while their line has
+a queued job, so a rollout never takes a seat a customer job is waiting for; a
+probe that cannot get a seat waits, and the wave deadline pauses the rollout.
+See `server/lib/tuist/runners/AGENTS.md`. The
+Ubuntu 22.04 pools, account image pools and canary still move with the deploy.
 
 One temporary DaemonSet per unique namespace/fleet/preparation-runtime/image starts only
 `/bin/sleep`, with no dispatch token, host mounts, or job registration. Managed
@@ -118,7 +137,7 @@ Runner Profiles pick an Ubuntu release (`os_version`), listed in
 OS_VERSION`; each sets its own `ImageOS`, the runtime package names come from
 the base's `/etc/os-release`, and `runner` is UID 1000 on every base. Each
 non-default release keeps its own registry build cache
-(`buildcache-ubuntu-22.04`), so the two builds do not evict each other.
+(`buildcache-v3-ubuntu-22.04`), so the two builds do not evict each other.
 
 One release version publishes all of them from the same commit: the default as
 `<semver>` (and `latest`), every other release as `<semver>-<os-tag>`

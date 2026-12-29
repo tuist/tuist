@@ -1,29 +1,30 @@
 ---
 {
-  "title": "シェルの補完",
+  "title": "シェル補完",
   "titleTemplate": ":title · CLI · Tuist",
-  "description": "Tuist コマンドを自動補完するためのシェル設定方法を学びます。"
+  "description": "Tuistコマンドを自動補完するようにシェルを設定する方法について学びます。"
 }
 ---
-# シェルの補完 {#shell-completions}
+# シェル補完 {#shell-completions}
 
-Tuist を **グローバルにインストール** している場合（例: Homebrew 経由）、Zsh、Bash、Fish のシェル補完をインストールして、コマンドやオプションの自動補完を有効にできます。
+Tuistを **グローバルにインストールしており** （例：Homebrew経由）、
+Zsh、Bash、Fish用のシェル補完をインストールして、コマンドとオプションを自動補完できます。
 
 > [!NOTE]
 > **グローバルインストールとは**
 >
-> グローバルインストールとは、シェルの `$PATH` 環境変数で利用可能なインストールのことです。これにより、ターミナル内の任意のディレクトリから `tuist` を実行できます。これは Homebrew のデフォルトのインストール方法です。
+> グローバルインストールとは、シェルの `$PATH` 環境変数にパスが通っているインストールのことです。これにより、 `tuist` ターミナルの任意のディレクトリから実行できます。これはHomebrewでのデフォルトのインストール方法です。
 
 
 ## Zsh {#zsh}
 
-[oh-my-zsh](https://ohmyz.sh/) をインストールしている場合、補完スクリプトを自動的に読み込むディレクトリ `.oh-my-zsh/completions` がすでに存在します。新しい補完スクリプトをそのディレクトリ内の `_tuist` という名前のファイルにコピーしてください。
+もし [oh-my-zsh](https://ohmyz.sh/) がインストールされている場合、補完スクリプトを自動的に読み込むディレクトリがすでに存在します。 `.oh-my-zsh/completions`。新しい補完スクリプトを、そのディレクトリ内の新しいファイルにコピーします。ファイル名は `_tuist`:
 
 ```bash
 tuist --generate-completion-script > ~/.oh-my-zsh/completions/_tuist
 ```
 
-`oh-my-zsh` を使用しない場合は、関数パスに補完スクリプト用のパスを追加し、補完スクリプトの自動読み込みを有効にする必要があります。まず、次の行を `~/.zshrc` に追加してください。
+もし `oh-my-zsh`の場合、補完スクリプトのパスを関数パスに追加し、補完スクリプトの自動読み込みを有効にする必要があります。まず、次の行を `~/.zshrc`:
 
 ```bash
 fpath=(~/.zsh/completion $fpath)
@@ -31,7 +32,7 @@ autoload -U compinit
 compinit
 ```
 
-次に、`~/.zsh/completion` にディレクトリを作成し、補完スクリプトを新しいディレクトリにコピーします。ここでもファイル名は `_tuist` とします。
+に追加します。次に、 `~/.zsh/completion` にディレクトリを作成し、補完スクリプトを新しいディレクトリにコピーします。再度、ファイル名は `_tuist`.
 
 ```bash
 tuist --generate-completion-script > ~/.zsh/completion/_tuist
@@ -39,20 +40,20 @@ tuist --generate-completion-script > ~/.zsh/completion/_tuist
 
 ## Bash {#bash}
 
-[bash-completion](https://github.com/scop/bash-completion) をインストールしている場合は、新しい補完スクリプトを bash-completion のディレクトリにコピーするだけです。
+もし [bash-completion](https://github.com/scop/bash-completion) がインストールされている場合、新しい補完スクリプトをbash-completionのディレクトリにコピーするだけです。
 
 ```bash
 tuist --generate-completion-script bash > "$(brew --prefix)/etc/bash_completion.d/_tuist"
 ```
 
-bash-completion を使用しない場合は、補完スクリプトを直接ソースとして読み込む必要があります。`~/.bash_completions/` などのディレクトリに書き込んでください。
+bash-completionがない場合、補完スクリプトを直接ソースする必要があります。次のようなディレクトリに書き込みます。 `~/.bash_completions/`:
 
 ```bash
 mkdir -p ~/.bash_completions
 tuist --generate-completion-script bash > ~/.bash_completions/tuist.bash
 ```
 
-その後、次の行を `~/.bash_profile` または `~/.bashrc` に追加してください。
+次に、次の行を `~/.bash_profile` または `~/.bashrc`:
 
 ```bash
 source ~/.bash_completions/tuist.bash
@@ -60,7 +61,7 @@ source ~/.bash_completions/tuist.bash
 
 ## Fish {#fish}
 
-[fish shell](https://fishshell.com) を使用している場合は、新しい補完スクリプトを `~/.config/fish/completions/tuist.fish` にコピーできます。
+もし [fish shell](https://fishshell.com)を使用している場合、新しい補完スクリプトを `~/.config/fish/completions/tuist.fish`:
 
 ```bash
 mkdir -p ~/.config/fish/completions

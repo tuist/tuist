@@ -1,0 +1,19 @@
+@import "./base.css";
+
+.tuist-app [data-part="analysis-section"] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noora-spacing-5);
+}
+
+/* The sunburst beside the table of what it shows, as on the page; stacked when narrow. */
+.tuist-app [data-part="analysis"] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: var(--noora-spacing-6);
+
+  @media (max-width: 560px) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

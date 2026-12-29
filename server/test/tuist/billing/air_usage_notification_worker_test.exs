@@ -72,7 +72,7 @@ defmodule Tuist.Billing.Workers.AirUsageNotificationWorkerTest do
     Accounts.add_user_to_organization(admin, organization, role: :admin)
     {:ok, _} = AirUsageNotifications.enqueue(organization.account.id, DateTime.utc_now())
     notification = Repo.get_by!(AirUsageNotification, account_id: organization.account.id, user_id: admin.id)
-    Accounts.update_user_role_in_organization(admin, organization, :user)
+    Accounts.update_user_role_in_organization(admin, organization, :user, may_change_admins: true)
 
     reject(UserNotifier, :deliver_air_usage_notification, 3)
     assert :ok = perform_job(AirUsageNotificationWorker, %{notification_id: notification.id})
@@ -129,7 +129,7 @@ defmodule Tuist.Billing.Workers.AirUsageNotificationWorkerTest do
     Accounts.add_user_to_organization(admin, organization, role: :admin)
     {:ok, _} = AirUsageNotifications.enqueue(organization.account.id, DateTime.utc_now())
     notification = Repo.get_by!(AirUsageNotification, account_id: organization.account.id, user_id: admin.id)
-    Accounts.update_user_role_in_organization(admin, organization, :user)
+    Accounts.update_user_role_in_organization(admin, organization, :user, may_change_admins: true)
     stub(UserNotifier, :deliver_air_usage_notification, fn _, _, _ -> flunk("suppressed notification was delivered") end)
     assert :ok = perform_job(AirUsageNotificationWorker, %{notification_id: notification.id})
     complete_job(notification)

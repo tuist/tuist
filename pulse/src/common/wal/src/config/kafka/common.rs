@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Modified by Tuist; see pulse/FORK.md.
+
 use std::fmt;
 use std::io::Cursor;
 use std::sync::Arc;
@@ -133,7 +135,16 @@ pub struct KafkaClientTls {
 impl KafkaClientTls {
     /// Builds the [`ClientConfig`].
     pub async fn to_tls_config(&self) -> Result<Arc<ClientConfig>> {
-        let builder = ClientConfig::builder();
+        // Tuist: offer hybrid post-quantum key exchange first, so brokers that
+        // support X25519MLKEM768 use it. A broker without it still picks
+        // X25519 from the same ClientHello, with no extra round trip.
+        let mut provider = rustls::crypto::aws_lc_rs::default_provider();
+        provider
+            .kx_groups
+            .sort_by_key(|group| group.name() != rustls::NamedGroup::X25519MLKEM768);
+        let builder = ClientConfig::builder_with_provider(Arc::new(provider))
+            .with_safe_default_protocol_versions()
+            .context(error::BuildTlsConfigSnafu)?;
         let mut roots = RootCertStore::empty();
 
         if let Some(server_ca_cert_path) = &self.server_ca_cert_path {
@@ -244,5 +255,32 @@ impl Default for KafkaTopicConfig {
             create_topic_timeout: Duration::from_secs(30),
             topic_name_prefix: TOPIC_NAME_PREFIX.to_string(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rustls::NamedGroup;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn tls_config_offers_hybrid_post_quantum_key_exchange_first() {
+        let tls = KafkaClientTls {
+            server_ca_cert_path: None,
+            client_cert_path: None,
+            client_key_path: None,
+        };
+
+        let config = tls.to_tls_config().await.unwrap();
+        let groups: Vec<_> = config
+            .crypto_provider()
+            .kx_groups
+            .iter()
+            .map(|group| group.name())
+            .collect();
+
+        assert_eq!(groups[0], NamedGroup::X25519MLKEM768);
+        assert!(groups.contains(&NamedGroup::X25519));
     }
 }

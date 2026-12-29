@@ -6,9 +6,14 @@ defmodule TuistWeb.RunDetailLiveTest do
   import Phoenix.LiveViewTest
 
   alias Tuist.CommandEvents
+  alias Tuist.IngestRepo
+  alias Tuist.Projects
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.CommandEventsFixtures
+  alias TuistTestSupport.Fixtures.ProjectsFixtures
   alias TuistTestSupport.Fixtures.XcodeFixtures
+  alias TuistWeb.Authentication
+  alias TuistWeb.Errors.NotFoundError
 
   setup %{conn: conn} do
     user = AccountsFixtures.user_fixture()
@@ -17,13 +22,86 @@ defmodule TuistWeb.RunDetailLiveTest do
   end
 
   describe "run detail" do
+    test "does not show another project's run under a public project's URL", %{
+      organization: organization,
+      project: project
+    } do
+      {:ok, public_project} = Projects.update_project(project, %{visibility: :public})
+      victim_organization = AccountsFixtures.organization_fixture()
+
+      victim_project =
+        ProjectsFixtures.project_fixture(account_id: victim_organization.account.id, visibility: :private)
+
+      victim_run =
+        CommandEventsFixtures.command_event_fixture(
+          project_id: victim_project.id,
+          name: "test",
+          command_arguments: ["test", "--key", "VICTIMKEY123"],
+          git_branch: "victim-branch"
+        )
+
+      own_run = CommandEventsFixtures.command_event_fixture(project_id: public_project.id, name: "test")
+
+      assert {:ok, _lv, _html} =
+               live(build_conn(), ~p"/#{organization.account.name}/#{public_project.name}/runs/#{own_run.id}")
+
+      assert_raise NotFoundError, fn ->
+        live(build_conn(), ~p"/#{organization.account.name}/#{public_project.name}/runs/#{victim_run.id}")
+      end
+    end
+
+    test "hides secrets in command lines stored before they were redacted", %{
+      organization: organization,
+      project: project
+    } do
+      {:ok, project} = Projects.update_project(project, %{visibility: :public})
+      id = UUIDv7.generate()
+      now = DateTime.utc_now()
+
+      IngestRepo.insert_all(CommandEvents.Event, [
+        CommandEvents.Event.changeset(%{
+          id: id,
+          name: "auth",
+          subcommand: "login",
+          command_arguments: "auth login --email a@tuist.dev --password S3CRET two-S3CRET",
+          error_message: "The command 'login S3CRET' terminated with the code 1",
+          status: :failure,
+          duration: 1,
+          client_id: "client-id",
+          tuist_version: "4.200.0",
+          swift_version: "6.0",
+          macos_version: "26.0",
+          project_id: project.id,
+          ran_at: now,
+          created_at: now
+        })
+      ])
+
+      handles = "#{organization.account.name}/#{project.name}"
+
+      {:ok, _lv, html} = live(build_conn(), "/#{handles}/runs/#{id}")
+      assert html =~ "tuist auth login"
+      refute html =~ "S3CRET"
+
+      stranger = AccountsFixtures.user_fixture(preload: [:account])
+
+      assert %{"runs" => [run]} =
+               build_conn()
+               |> Authentication.put_current_user(stranger)
+               |> get("/api/projects/#{handles}/runs")
+               |> json_response(200)
+
+      assert run["command_arguments"] =~ "auth login"
+      refute inspect(run) =~ "S3CRET"
+    end
+
     test "JSON comparison retains individual hash inputs and historical unknowns", %{
       conn: conn,
       organization: organization,
       project: project,
       user: user
     } do
-      run = CommandEventsFixtures.command_event_fixture(project: project, name: "test", user_id: user.id)
+      run = CommandEventsFixtures.command_event_fixture(project_id: project.id, name: "test", user_id: user.id)
       graph = XcodeFixtures.xcode_graph_fixture(command_event_id: run.id)
       xcode_project = XcodeFixtures.xcode_project_fixture(xcode_graph_id: graph.id)
 
@@ -89,7 +167,7 @@ defmodule TuistWeb.RunDetailLiveTest do
       for {version, expected} <- [{"4.207.0", nil}, {"4.208.0", []}] do
         run =
           CommandEventsFixtures.command_event_fixture(
-            project: project,
+            project_id: project.id,
             name: "test",
             user_id: user.id,
             tuist_version: version
@@ -129,7 +207,7 @@ defmodule TuistWeb.RunDetailLiveTest do
       # Given
       test_run =
         CommandEventsFixtures.command_event_fixture(
-          project: project,
+          project_id: project.id,
           name: "test",
           command_arguments: ["test", "App"],
           test_targets: ["AppTests"],
@@ -166,7 +244,7 @@ defmodule TuistWeb.RunDetailLiveTest do
       # Given
       cache_run =
         CommandEventsFixtures.command_event_fixture(
-          project: project,
+          project_id: project.id,
           name: "cache",
           command_arguments: ["cache"],
           cacheable_targets: ["Framework"],
@@ -206,7 +284,7 @@ defmodule TuistWeb.RunDetailLiveTest do
       # Given
       ci_run =
         CommandEventsFixtures.command_event_fixture(
-          project: project,
+          project_id: project.id,
           name: "cache",
           is_ci: true,
           user_id: nil,
@@ -236,7 +314,7 @@ defmodule TuistWeb.RunDetailLiveTest do
       test_run =
         with_flushed_ingestion_buffers(fn ->
           CommandEventsFixtures.command_event_fixture(
-            project: project,
+            project_id: project.id,
             name: "test",
             cacheable_targets: ["Framework"],
             user_id: user.id
@@ -260,7 +338,7 @@ defmodule TuistWeb.RunDetailLiveTest do
       # Given
       test_run =
         CommandEventsFixtures.command_event_fixture(
-          project: project,
+          project_id: project.id,
           name: "test",
           command_arguments: ["test", "App"],
           test_targets: ["AppTests", "FrameworkTests", "UtilsTests"],
@@ -327,7 +405,7 @@ defmodule TuistWeb.RunDetailLiveTest do
       project: project,
       user: user
     } do
-      run = CommandEventsFixtures.command_event_fixture(project: project, name: "test", user_id: user.id)
+      run = CommandEventsFixtures.command_event_fixture(project_id: project.id, name: "test", user_id: user.id)
       base = ~p"/#{organization.account.name}/#{project.name}/runs/#{run.id}"
       {:ok, lv, _html} = live(conn, base <> "?tab=test-optimizations")
       unique = "sort_order_#{System.unique_integer([:positive])}"
@@ -353,7 +431,7 @@ defmodule TuistWeb.RunDetailLiveTest do
 
       test_run =
         CommandEventsFixtures.command_event_fixture(
-          project: project,
+          project_id: project.id,
           name: "test",
           cacheable_targets: ["Framework"],
           user_id: user.id

@@ -6,6 +6,9 @@ defmodule TuistTestSupport.Fixtures.AccountsFixtures do
   alias Tuist.Accounts
   alias Tuist.Accounts.Account
   alias Tuist.Accounts.Oauth2Identity
+  alias Tuist.Accounts.Organization
+  alias Tuist.Accounts.Role
+  alias Tuist.Accounts.UserRole
 
   @doc """
   A user access JWT, the credential the CLI sends after `tuist auth login`.
@@ -40,6 +43,24 @@ defmodule TuistTestSupport.Fixtures.AccountsFixtures do
     Tuist.Repo.preload(user, Keyword.get(opts, :preload, [:account]))
   end
 
+  @doc """
+  A user whose account is not an organization, as sign-up created them before
+  `Tuist.Accounts.convert_personal_account_to_organization/1`.
+  """
+  def personal_user_fixture(opts \\ []) do
+    user = opts |> Keyword.delete(:preload) |> user_fixture()
+    organization_id = user.account.organization_id
+
+    Tuist.Repo.update_all(from(a in Account, where: a.id == ^user.account.id), set: [organization_id: nil])
+
+    roles = from(r in Role, where: r.resource_type == "Organization" and r.resource_id == ^organization_id)
+    Tuist.Repo.delete_all(from(u in UserRole, where: u.role_id in subquery(from(r in roles, select: r.id))))
+    Tuist.Repo.delete_all(roles)
+    Tuist.Repo.delete_all(from(o in Organization, where: o.id == ^organization_id))
+
+    Tuist.Repo.preload(user, Keyword.get(opts, :preload, [:account]), force: true)
+  end
+
   def oauth2_identity_fixture(opts \\ []) do
     user = Keyword.get_lazy(opts, :user, fn -> user_fixture() end)
     provider = Keyword.get(opts, :provider, :google)
@@ -66,6 +87,13 @@ defmodule TuistTestSupport.Fixtures.AccountsFixtures do
   end
 
   defp email_domain(email), do: email |> String.split("@") |> List.last()
+
+  @doc "Adds `permissions` to the organization's `preset` role (`:admin`, `:user` or `:viewer`)."
+  def grant_role_permissions(organization, preset, permissions) do
+    role = organization |> Accounts.organization_roles() |> Enum.find(&(&1.preset == preset))
+    {:ok, role} = Accounts.update_organization_role(role, %{permissions: permissions ++ role.permissions})
+    role
+  end
 
   def organization_fixture(opts \\ []) do
     name = Keyword.get(opts, :name, "#{TuistTestSupport.Utilities.unique_integer(6)}")

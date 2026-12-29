@@ -1,0 +1,153 @@
+<%!-- Runners and sandboxes draw from the same monthly allowance per platform. --%>
+<% platforms =
+  for platform <- @platforms do
+    case platform.id do
+      "linux" ->
+        Map.merge(platform, %{free: dgettext("marketing", "2,500 Linux minutes"), free_value: 6.0})
+
+      "macos" ->
+        Map.merge(platform, %{free: dgettext("marketing", "100 macOS minutes"), free_value: 5.0})
+    end
+  end
+
+default_platform = hd(platforms)
+default_machine = Enum.find(default_platform.machines, &(&1.id == default_platform.default))
+default_hours = 100
+money = &("$" <> :erlang.float_to_binary(&1, decimals: 2))
+rate = :erlang.float_to_binary(default_machine.hourly, decimals: 3) |> String.replace(~r/0$/, "")
+compute = default_machine.hourly * default_hours
+credit = min(compute, default_platform.free_value)
+
+# The detail line is filled in by the hook, so its placeholders are kept
+# as {hours} and {rate} tokens for it to replace.
+compute_detail =
+  dgettext("marketing", "%{hours} hours at %{rate} an hour", hours: "{hours}", rate: "{rate}") %>
+<section data-part="pricing" aria-labelledby={@id <> "-title"}>
+  <div data-part="text">
+    <h2 data-part="title" id={@id <> "-title"}>
+      {dgettext("marketing", "How much will it cost?")}
+    </h2>
+    <p data-part="description">{@description}</p>
+  </div>
+  <div
+    id={@id}
+    data-part="calculator"
+    phx-hook="ComputePricing"
+    phx-update="ignore"
+    data-platforms={JSON.encode!(platforms)}
+    data-compute-detail={compute_detail}
+  >
+    <div data-part="inputs" role="group" aria-label={@usage_label}>
+      <div data-part="control">
+        <span data-part="control-label">{dgettext("marketing", "Platform")}</span>
+        <.button_group
+          size="medium"
+          role="group"
+          aria-label={dgettext("marketing", "Platform")}
+        >
+          <.button_group_item
+            :for={platform <- platforms}
+            label={platform.name}
+            data-platform-option={platform.id}
+            data-selected={platform == default_platform}
+            aria-pressed={if platform == default_platform, do: "true", else: "false"}
+          />
+        </.button_group>
+      </div>
+      <div data-part="control">
+        <span data-part="control-label">{dgettext("marketing", "Machine")}</span>
+        <div
+          :for={platform <- platforms}
+          :if={@machine_select}
+          data-platform={platform.id}
+          data-active={platform == default_platform}
+        >
+          <.dropdown
+            id={"#{@id}-machine-#{platform.id}"}
+            label={Enum.find(platform.machines, &(&1.id == platform.default)).label}
+          >
+            <.menu_item
+              :for={machine <- platform.machines}
+              value={machine.id}
+              label={machine.label}
+              selected={machine.id == platform.default}
+              data-machine-option={machine.id}
+            />
+          </.dropdown>
+        </div>
+        <.button_group
+          :for={platform <- platforms}
+          :if={!@machine_select}
+          size="medium"
+          role="group"
+          aria-label={dgettext("marketing", "Memory")}
+          data-platform={platform.id}
+          data-active={platform == default_platform}
+        >
+          <.button_group_item
+            :for={machine <- platform.machines}
+            label={machine.label}
+            data-machine-option={machine.id}
+            data-selected={machine.id == platform.default}
+            aria-pressed={if machine.id == platform.default, do: "true", else: "false"}
+          />
+        </.button_group>
+        <span data-part="spec" data-out="spec">{default_machine.spec}</span>
+      </div>
+      <%!-- The hours slider is seed's tick scrubber: the hook draws the
+          ticks under the range input, which stays the control. --%>
+      <div data-part="control">
+        <label data-part="control-label" for={@id <> "-hours"}>
+          {dgettext("marketing", "Running hours per month")}
+        </label>
+        <div data-part="slider">
+          <span data-part="slider-value" data-out="hours" aria-hidden="true">
+            {default_hours}
+          </span>
+          <input
+            id={@id <> "-hours"}
+            type="range"
+            min="0"
+            max="500"
+            step="5"
+            value={default_hours}
+            data-stops="0,100,200,300,400,500"
+          />
+        </div>
+      </div>
+    </div>
+    <dl data-part="breakdown">
+      <div data-part="row">
+        <dt>
+          <span data-part="row-label">{dgettext("marketing", "Compute")}</span>
+          <span data-part="row-detail" data-out="compute-detail">
+            {compute_detail
+            |> String.replace("{hours}", to_string(default_hours))
+            |> String.replace("{rate}", "$" <> rate)}
+          </span>
+        </dt>
+        <dd data-part="figure" data-out="compute">{money.(compute)}</dd>
+      </div>
+      <div data-part="row">
+        <dt>
+          <span data-part="row-label">{dgettext("marketing", "Included free minutes")}</span>
+          <span
+            :for={platform <- platforms}
+            data-part="row-detail"
+            data-platform={platform.id}
+            data-active={platform == default_platform}
+          >
+            {platform.free}
+          </span>
+        </dt>
+        <dd data-part="figure" data-out="credit">−{money.(credit)}</dd>
+      </div>
+      <div data-part="row" data-total>
+        <dt>
+          <span data-part="row-label">{dgettext("marketing", "Estimated monthly cost")}</span>
+        </dt>
+        <dd data-part="figure" data-out="total">{money.(compute - credit)}</dd>
+      </div>
+    </dl>
+  </div>
+</section>

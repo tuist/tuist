@@ -127,12 +127,15 @@ defmodule TuistEx.Analytics.ExUnitFormatter do
         do: [identity | state.skipped_but_ran],
         else: state.skipped_but_ran
 
-    {identities, test_files} =
+    identities =
       if state.evidence?,
-        do:
-          {Map.put(state.identities, {test.module, test.name}, identity),
-           put_test_file(state.test_files, test)},
-        else: {state.identities, state.test_files}
+        do: Map.put(state.identities, {test.module, test.name}, identity),
+        else: state.identities
+
+    # Every coverage run lists its test files, recording or not: evidence
+    # recorded earlier names them, and it matches a run used as a baseline
+    # only when that run reported their blobs.
+    test_files = put_test_file(state.test_files, test)
 
     {:noreply,
      %{
@@ -383,6 +386,8 @@ defmodule TuistEx.Analytics.ExUnitFormatter do
   defp merge_failures(:timeout, :timeout), do: :timeout
   defp merge_failures(_failures, _kind), do: :other
 
+  @submit_timeout 60_000
+
   @doc """
   Sends a test run. A failure is reported through the shell and never raised.
   """
@@ -390,7 +395,11 @@ defmodule TuistEx.Analytics.ExUnitFormatter do
     submit = Keyword.get(opts, :submit, &HTTP.submit_test_run/2)
     shell = Keyword.get(opts, :shell, &Report.debug/1)
 
-    case Isolated.run(fn -> submit.(payload, opts) end, 60_000) do
+    # ExUnit starts formatters with its own options, whose `:timeout` is how
+    # long a test may take, not how long the report may.
+    opts = Keyword.put(opts, :timeout, @submit_timeout)
+
+    case Isolated.run(fn -> submit.(payload, opts) end, @submit_timeout) do
       :ok -> :ok
       {:error, reason} -> shell.("tuist analytics: failed to submit test run: #{inspect(reason)}")
     end

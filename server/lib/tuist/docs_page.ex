@@ -14,7 +14,6 @@ defmodule Tuist.Docs.Page do
     :source_path,
     :markdown,
     :last_modified,
-    headings: [],
-    code_blocks: []
+    headings: []
   ]
 end

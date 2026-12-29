@@ -5,7 +5,9 @@ defmodule Tuist.Marketing.Attribution.Pageview do
   another site or without a `Referer`. No IP address or user agent is
   stored; `visitor_hash` (see `Tuist.Marketing.Attribution.visitor_hash/4`)
   only tells whether two views of the same UTC day came from the same browser
-  and address, and is '' when the day's salt was unavailable.
+  and address, and is '' when the day's salt was unavailable. `bot_category`
+  is the verified bot category Cloudflare gave the browser, '' for everyone
+  else (`TuistWeb.RemoteIp.cloudflare_bot_category/1`).
   """
   use Ecto.Schema
   use Tuist.Ingestion.Bufferable
@@ -23,6 +25,7 @@ defmodule Tuist.Marketing.Attribution.Pageview do
     field :campaign, Ch, type: "String"
     field :content, Ch, type: "String"
     field :visitor_hash, Ch, type: "String"
+    field :bot_category, Ch, type: "LowCardinality(String)"
     field :inserted_at, Ch, type: "DateTime64(6)"
   end
 end

@@ -49,12 +49,12 @@ workflow is not delivered here.
    Store only identifiers in the change record, never key material.
 2. Prepend the new root to `KURA_VOLUME_ROOT_KEYS`, keeping every old root, and
    deploy. Wait until every web replica runs with the new configuration.
-3. On the release, inspect `Tuist.Kura.VolumeKeys.Rotation.inventory/0`.
+3. On the release, inspect `Tuist.AccountKeys.Rotation.inventory/0`.
    It reports provider, wrapping identifier, active/retired state and counts.
 4. Run a single batch pinned to the expected destination, initially with limit 1:
 
    ```elixir
-   Tuist.Kura.VolumeKeys.Rotation.batch({"tuist_root", "<new-root-id>"}, limit: 1)
+   Tuist.AccountKeys.Rotation.batch({"tuist_root", "<new-root-id>"}, limit: 1)
    ```
 
    Each operation unwraps, rewraps and verifies the same plaintext before
@@ -71,8 +71,8 @@ workflow is not delivered here.
    and re-stage an existing disposable replica, preserving a healthy sibling.
    Check stored-object checksums, unchanged LUKS UUID and issuance version.
 7. Remove the old root from the item, deploy, and restart **all** consumers of
-   the shared server-config Secret (web, migration/processor workloads as
-   applicable). Removing a Secret entry does not erase a running process's
+   the shared server-config Secret (web, migration and registry sync
+   workloads as applicable). Removing a Secret entry does not erase a running process's
    environment. Verify references/rollout completion without printing
    environments or keys.
 8. Keep old roots in restricted offline recovery custody until every backup,
@@ -85,7 +85,9 @@ For recovery, restore a selected backup into an isolated environment, restore
 its matching roots, and verify a known volume's derived passphrase through an
 actual re-stage/checksum probe. Never connect a restored database to production
 controllers. A pre-rewrap backup still requires the old root. Losing a root and
-its recoverable copies makes the volumes whose shares it wraps unrecoverable.
+its recoverable copies makes the volumes whose shares it wraps unrecoverable,
+and with them the account secrets and sealed sandbox archives of the same
+accounts (`Tuist.AccountKeys`).
 Already-open mappings continue through a key-service outage; new/re-staged
 volumes fail closed. Removing a root does not revoke mounted plaintext.
 
@@ -121,25 +123,43 @@ be observed a few seconds late; a claim without that label is not covered
 (the controller's claim templates always carry it). Local kind 1.34 harness
 only; not yet installed on a hosted cluster.
 
-**Key-service transport (implemented, not yet deployed):** the key service no
-longer trusts the TLS terminators on the public edge. Each fetch mints a
-pod-bound token whose only audience is the SHA-256 of that request's X25519 key,
-so a terminator replaying the token with its own key fails TokenReview, and a
-replay with the original key yields only a response sealed to the plugin. The
-response is additionally keyed by a static server X25519 key that the plugin
-pins, and the AAD binds volume id and key version, so a terminator cannot forge
-or relabel a passphrase. A terminator still sees request metadata (volume ids,
-timing) and can deny service. A compromised node plugin can still fetch keys for
-volumes pinned to its own node; that boundary is unchanged.
+**Key-service transport (hybrid v3, the only transport):** the key service
+does not trust the TLS terminators on the public edge. Each fetch carries a
+fresh X25519 key and a fresh ML-KEM-768 key and mints a pod-bound token whose
+only audience is the SHA-256 of both, so a terminator replaying the token with
+its own keys fails TokenReview, and a replay with the original keys yields
+only a response sealed to the plugin. The sealing key is derived from the
+ML-KEM shared secret and two X25519 secrets, one with a static server key the
+plugin pins, so recorded traffic stays secret unless both X25519 and ML-KEM-768
+break, and only the key service can produce a response that opens. The AAD
+binds volume id and key version, so a terminator cannot forge or relabel a
+passphrase. A client refuses an answer without the ML-KEM ciphertext. A
+terminator still sees request metadata (volume ids, timing) and can deny
+service. A compromised node plugin can still fetch keys for volumes pinned to
+its own node; that boundary is unchanged. The server's ML-KEM encapsulation is
+pure Elixir and not constant time; its secrets are single-use, and a leak of
+them leaves the transport as strong as X25519 alone (see
+`Tuist.Kura.VolumeKeys.MLKEM768`). The Kura CSI plugin, Linux sandboxd's
+data-key init container and the macOS tart-kubelet hosts all speak it, and the
+server answers a request without an ML-KEM key with 400
+`v2_transport_refused`.
 
-Enabling it per environment requires an operator, in order: generate an X25519
-keypair offline; store the base64 private key in the environment vault as item
-`KURA_VOLUME_TRANSPORT_KEYS`, field `value`; set
+The classical X25519-only v2 transport and the `v3-fallback` client mode were
+removed on 19 Dec 2026, after every client in staging, canary and production
+ran strict v3 and the server refused v2. The clients no longer read
+`KEY_TRANSPORT` or `KEY_TRANSPORT_PERCENT`, and the charts no longer pass the
+`kura-volumes-csi-key-transport` and `sandboxd-key-transport` ConfigMaps that
+used to select the transport. A client image from before the removal reads
+the missing setting as v2, which the server refuses, so never roll the CSI
+driver or sandboxd back past that change.
+
+Enabling the transport per environment requires an operator, in order:
+generate an X25519 keypair offline; store the base64 private key in the
+environment vault as item `KURA_VOLUME_TRANSPORT_KEYS`, field `value`; set
 `server.config.kuraVolumeTransportKeys.enabled` and deploy the server; then set
 `kuraVolumesCSI.keyServicePublicKey` and explicitly upgrade the CSI digest.
-Server and plugin speak only the v2 protocol, so stages fail between the
-server deploy and the CSI upgrade; mounted volumes are unaffected. To rotate,
-prepend the new private key, deploy, re-pin the plugin, then remove the old key.
+Mounted volumes are unaffected by any step. To rotate, prepend the new private
+key, deploy, re-pin the plugin, then remove the old key.
 
 RBAC still lets the distributed provisioner manage cluster-scoped PVs, which
 cannot be namespace-scoped. Five fail-closed ValidatingAdmissionPolicies (the claim/node policy above and four below) add

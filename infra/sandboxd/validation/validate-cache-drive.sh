@@ -25,7 +25,7 @@ work=$(mktemp -d "${RUNNER_TEMP:?}/cache-drive.XXXXXX")
 evidence="$RUNNER_TEMP/cache-drive-evidence"
 mkdir -p "$evidence" "$work/data" "$work/cache-mnt"
 daemon="cache-drive-${GITHUB_RUN_ID:?}-${GITHUB_RUN_ATTEMPT:-1}"
-go_version=1.26.10
+go_version=1.26.12
 go_url="https://go.dev/dl/go${go_version}.linux-amd64.tar.gz"
 loop=''
 cleanup() {
@@ -71,7 +71,7 @@ docker run --rm --network host --user 1000:1000 \
   -v /etc/ssl/certs:/etc/ssl/certs:ro \
   -e HOME=/tmp -e GOTOOLCHAIN=local -e CGO_ENABLED=0 -e GOFLAGS="-buildvcs=false -mod=readonly" \
   -e GOMODCACHE=/cache/go/mod -e GOCACHE=/cache/go/build \
-  -w /src/infra/sandboxd ubuntu:24.04@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852 \
+  -w /src/infra/sandboxd ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 \
   bash -euc '/usr/local/go/bin/go build -x ./... 2> /tmp/x; grep -c "/compile -o" /tmp/x' > "$evidence/ci-compiles.txt"
 ci_ms=$(( ($(date +%s%N) - ci_start) / 1000000 ))
 sudo du -sh "$work/cache-mnt/go/mod" "$work/cache-mnt/go/build" | tee "$evidence/ci-cache-size.txt"

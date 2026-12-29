@@ -213,30 +213,38 @@ defmodule TuistWeb.ConnectLive do
         <:tab
           id="mix-dependency-snippet"
           label="mix.exs"
-          command={~s({:tuist_ex, "~> 0.3", runtime: false})}
+          command={~s({:tuist_ex, "~> 1.1", runtime: false})}
         />
       </.terminal>
     </div>
     <div data-part="step">
-      <span data-part="title">{dgettext("dashboard_auth", "Point it at this project")}</span>
-      <span data-part="description">
-        {dgettext("dashboard_auth", "Add this to the project options in the same file.")}
-      </span>
-      <.terminal id="mix-project">
-        <:tab id="mix-project-snippet" label="mix.exs" command={~s(tuist: [project: "#{@handle}"])} />
-      </.terminal>
-    </div>
-    <div data-part="step">
-      <span data-part="title">{dgettext("dashboard_auth", "Log in and run your tests")}</span>
+      <span data-part="title">{dgettext("dashboard_auth", "Set up this project")}</span>
       <span data-part="description">
         {dgettext(
           "dashboard_auth",
-          "The test run shows up in the dashboard when it finishes."
+          "Setup configures your project, enables dependency caching, and installs compile and test aliases. Commit the updated mix.exs for your team."
+        )}
+      </span>
+      <.terminal id="mix-project">
+        <:tab
+          id="mix-project-snippet"
+          label="mix tuist.setup"
+          command={"mix tuist.setup --project #{@handle}"}
+        />
+      </.terminal>
+    </div>
+    <div data-part="step">
+      <span data-part="title">{dgettext("dashboard_auth", "Log in, build, and test")}</span>
+      <span data-part="description">
+        {dgettext(
+          "dashboard_auth",
+          "Keep using your usual commands. Builds and test runs appear in the dashboard when they finish."
         )}
       </span>
       <.terminal id="mix-run">
         <:tab id="mix-login" label="mix tuist.login" command="mix tuist.login" />
-        <:tab id="mix-test" label="mix tuist.test" command="mix tuist.test" />
+        <:tab id="mix-compile" label="mix compile" command="mix compile" />
+        <:tab id="mix-test" label="mix test" command="mix test" />
       </.terminal>
     </div>
     <div data-part="step">

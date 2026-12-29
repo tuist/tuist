@@ -2,22 +2,22 @@
 {
   "title": "Bir Xcode projesini taşıma",
   "titleTemplate": ":title · Taşıma · Benimseme · Projeler · Özellikler · Kılavuzlar · Tuist",
-  "description": "Bir Xcode projesinin nasıl Tuist projesine taşınacağını öğrenin."
+  "description": "Bir Xcode projesinin Tuist projesine nasıl taşınacağını öğrenin."
 }
 ---
 # Bir Xcode projesini taşıma {#migrate-an-xcode-project}
 
-<.localized_link href="/guides/features/projects/adoption/new-project">Tuist kullanarak yeni bir proje oluşturmuyorsanız</.localized_link>, bu durumda her şey otomatik olarak yapılandırılır, Xcode projelerinizi Tuist'in temel yapı taşlarını kullanarak tanımlamanız gerekir. Bu sürecin ne kadar zahmetli olduğu, projelerinizin karmaşıklığına bağlıdır.
+Eğer <.localized_link href="/guides/features/projects/adoption/new-project">Tuist ile yeni bir proje oluşturmuyorsanız</.localized_link>, bu durumda her şey otomatik olarak yapılandırılır, Xcode projelerinizi Tuist'in temel yapı taşlarını kullanarak tanımlamanız gerekir. Bu sürecin ne kadar zahmetli olduğu, projelerinizin ne kadar karmaşık olduğuna bağlıdır.
 
-Muhtemelen bildiğiniz gibi, Xcode projeleri zamanla dağınık ve karmaşık hale gelebilir: dizin yapısıyla eşleşmeyen gruplar, hedefler arasında paylaşılan dosyalar veya var olmayan dosyalara işaret eden dosya referansları (bazı örnekler). Biriken tüm bu karmaşıklık, projeyi güvenilir bir şekilde taşıyan bir komut sunmamızı zorlaştırıyor.
+Muhtemelen bildiğiniz gibi, Xcode projeleri zamanla karmaşıklaşabilir ve dağınık bir hal alabilir: dizin yapısıyla eşleşmeyen gruplar, hedefler arasında paylaşılan dosyalar veya var olmayan dosyalara işaret eden dosya referansları (sadece birkaçını saymak gerekirse). Tüm bu birikmiş karmaşıklık, projeyi güvenilir bir şekilde taşıyacak bir komut sunmamızı zorlaştırıyor.
 
-Ayrıca, manuel taşıma projelerinizi temizlemek ve basitleştirmek için mükemmel bir alıştırmadır. Buna sadece projenizdeki geliştiriciler değil, onları daha hızlı işleyip indeksleyen Xcode da teşekkür edecektir. Tuist'i tamamen benimsediğinizde, projelerin tutarlı bir şekilde tanımlandığını ve basit kaldığını garanti eder.
+Ayrıca, manuel taşıma, projelerinizi temizlemek ve basitleştirmek için mükemmel bir alıştırmadır. Bundan dolayı sadece projenizdeki geliştiriciler değil, onları daha hızlı işleyip indeksleyecek olan Xcode da memnun kalacaktır. Tuist'i tam olarak benimsediğinizde, projelerin tutarlı bir şekilde tanımlanmasını ve basit kalmasını sağlayacaktır.
 
-Bu işi kolaylaştırmak amacıyla, kullanıcılardan aldığımız geri bildirimlere dayalı bazı yönergeler sunuyoruz.
+Bu çalışmayı kolaylaştırmak amacıyla, kullanıcılardan aldığımız geri bildirimlere dayanarak size bazı yönergeler sunuyoruz.
 
-## Proje iskeletini oluşturma {#create-project-scaffold}
+## Proje iskelesi oluşturma {#create-project-scaffold}
 
-İlk olarak, aşağıdaki Tuist dosyalarını kullanarak projeniz için bir iskelet oluşturun:
+Öncelikle, aşağıdaki Tuist dosyalarıyla projeniz için bir iskele oluşturun:
 
 ::: code-group
 
@@ -68,9 +68,9 @@ let package = Package(
 `Project.swift`, projenizi tanımlayacağınız manifest dosyasıdır ve `Package.swift`, bağımlılıklarınızı tanımlayacağınız manifest dosyasıdır. `Tuist.swift` dosyası, projeniz için proje kapsamındaki Tuist ayarlarını tanımlayabileceğiniz yerdir.
 
 > [!TIP]
-> **-Tuist sonekli proje adı**
+> **-Tuist son ekine sahip proje adı**
 >
-> Mevcut Xcode projesiyle çakışmaları önlemek için, proje adına `-Tuist` son ekini eklemenizi öneririz. Projenizi Tuist'e tamamen taşıdığınızda bu eki kaldırabilirsiniz.
+> Mevcut Xcode projesiyle çakışmaları önlemek için proje adına `-Tuist` son ekini eklemenizi öneririz. Projenizi Tuist'e tamamen taşıdıktan sonra bu son eki kaldırabilirsiniz.
 
 
 ## Tuist projesini CI'da derleme ve test etme {#build-and-test-the-tuist-project-in-ci}
@@ -93,7 +93,7 @@ mkdir -p xcconfigs/
 tuist migration settings-to-xcconfig -p MyApp.xcodeproj -x xcconfigs/MyApp-Project.xcconfig
 ```
 
-Ardından, az önce oluşturduğunuz `.xcconfig` dosyasını işaret etmesi için `Project.swift` dosyanızı güncelleyin:
+Ardından, `Project.swift` dosyanızı az önce oluşturduğunuz `.xcconfig` dosyasını işaret edecek şekilde güncelleyin:
 
 ```swift
 import ProjectDescription
@@ -110,7 +110,7 @@ let project = Project(
 )
 ```
 
-Ardından, derleme ayarlarında yapılan değişikliklerin doğrudan `.xcconfig` dosyalarına yapılmasını sağlamak için sürekli entegrasyon hattınızı aşağıdaki komutu çalıştıracak şekilde genişletin:
+Ardından, derleme ayarlarında yapılan değişikliklerin doğrudan `.xcconfig` dosyalarına yapılmasını sağlamak için aşağıdaki komutu çalıştıracak şekilde sürekli entegrasyon hattınızı genişletin:
 
 ```bash
 tuist migration check-empty-settings -p Project.xcodeproj
@@ -149,23 +149,23 @@ let package = Package(
 > [!TIP]
 > **Ürün türleri**
 >
-> Belirli bir paket için ürün türünü, `PackageSettings` yapısındaki `productTypes` sözlüğüne ekleyerek geçersiz kılabilirsiniz. Varsayılan olarak, Tuist tüm paketlerin statik çerçeveler olduğunu varsayar.
+> Belirli bir paket için ürün türünü, `PackageSettings` yapısındaki `productTypes` sözlüğüne ekleyerek geçersiz kılabilirsiniz. Varsayılan olarak Tuist, tüm paketlerin statik framework'ler olduğunu varsayar.
 
 
 ## Taşıma sırasını belirleme {#determine-the-migration-order}
 
-Hedefleri, en çok bağımlı olunanlardan en az bağımlı olanlara doğru taşımanızı öneririz. Bir projenin hedeflerini bağımlılık sayısına göre sıralanmış olarak listelemek için aşağıdaki komutu kullanabilirsiniz:
+Hedefleri, en çok bağımlılık duyulandan en aza doğru taşımanızı öneririz. Bir projenin hedeflerini bağımlılık sayısına göre sıralanmış olarak listelemek için aşağıdaki komutu kullanabilirsiniz:
 
 ```bash
 tuist migration list-targets -p Project.xcodeproj
 ```
 
-En çok bağımlı olunanlar listede en üstte yer aldığından, hedefleri listenin başından itibaren taşımaya başlayın.
+Listenin en üstünden itibaren hedefleri taşımaya başlayın, çünkü en çok bağımlılık duyulanlar bunlardır.
 
 
 ## Hedefleri taşıma {#migrate-targets}
 
-Hedefleri tek tek taşıyın. Değişikliklerin birleştirilmeden önce incelenip test edilmesini sağlamak için her hedef için bir pull request açmanızı öneririz.
+Hedefleri tek tek taşıyın. Değişikliklerin birleştirilmeden önce incelenmesini ve test edilmesini sağlamak için her hedef için bir pull request açmanızı öneririz.
 
 ### Hedef derleme ayarlarını `.xcconfig` dosyalarına çıkarma {#extract-the-target-build-settings-into-xcconfig-files}
 
@@ -212,19 +212,19 @@ let project = Project(
 > [!NOTE]
 > **Test hedefleri**
 >
-> Hedefin ilişkili bir test hedefi varsa, aynı adımları tekrarlayarak onu da `Project.swift` dosyasında tanımlamalısınız.
+> Eğer hedefin ilişkili bir test hedefi varsa, aynı adımları tekrarlayarak onu da `Project.swift` dosyasında tanımlamalısınız.
 
 
-### Hedef taşımalarını doğrulama {#validate-the-target-migration}
+### Hedef taşımasını doğrulama {#validate-the-target-migration}
 
-Projenin derlendiğinden emin olmak için `tuist generate`'i ardından `xcodebuild build`'i çalıştırın ve testlerin geçtiğinden emin olmak için `tuist test`'i çalıştırın. Ek olarak, değişikliklerin doğru olduğundan emin olmak için oluşturulan Xcode projesini mevcut olanla karşılaştırmak üzere [xcdiff](https://github.com/bloomberg/xcdiff) kullanabilirsiniz.
+Projenin derlendiğinden emin olmak için `tuist generate` ardından `xcodebuild build` komutlarını, testlerin geçtiğinden emin olmak için ise `tuist test` komutunu çalıştırın. Ayrıca, şunları da kullanabilirsiniz [xcdiff](https://github.com/bloomberg/xcdiff) oluşturulan Xcode projesini mevcut olanla karşılaştırmak ve değişikliklerin doğru olduğundan emin olmak için.
 
-### Tekrarlama {#repeat}
+### Tekrarla {#repeat}
 
-Tüm hedefler tamamen taşınana kadar tekrarlayın. İşiniz bittiğinde, projeyi `tuist generate`'i ardından `xcodebuild build` ve `tuist test`'ü kullanarak derleyip test etmek için CI ve CD hatlarınızı güncellemenizi öneririz.
+Tüm hedefler tamamen taşınana kadar tekrarlayın. İşlemler tamamlandığında, CI ve CD pipeline'larınızı projeyi derlemek ve test etmek için önce `tuist generate`, ardından `xcodebuild build` ve `tuist test` komutlarını kullanacak şekilde güncellemenizi öneririz..
 
-## Sorun giderme {#troubleshooting}
+## Sorun Giderme {#troubleshooting}
 
-### Eksik dosyalardan kaynaklanan derleme hataları. {#compilation-errors-due-to-missing-files}
+### Eksik dosyalar nedeniyle derleme hataları {#compilation-errors-due-to-missing-files}
 
-Xcode proje hedeflerinizle ilişkili dosyaların tamamı, hedefi temsil eden bir dosya sistemi dizininde bulunmuyorsa, derlenmeyen bir projeyle karşılaşabilirsiniz. Tuist ile projeyi oluşturduktan sonraki dosya listesinin Xcode projesindeki dosya listesiyle eşleştiğinden emin olun ve dosya yapısını hedef yapısıyla hizalama fırsatını değerlendirin.
+Xcode projesi hedefleriyle ilişkilendirilen dosyaların tamamı, hedefi temsil eden bir dosya sistemi dizininde bulunmuyorsa, derlenemeyen bir proje elde edebilirsiniz. Tuist ile projeyi oluşturduktan sonra dosya listesinin Xcode projesindeki dosya listesiyle eşleştiğinden emin olun ve bu fırsatı dosya yapısını hedef yapısıyla hizalamak için değerlendirin.

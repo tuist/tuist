@@ -3,10 +3,30 @@ enabled: false
 serverURL: ""
 serverNamespace: tuist
 serverPort: 8080
+# Call serverURL's Service over TLS (https on 443) instead, trusting the CA
+# the tuist chart publishes in this namespace as `caConfigMap` once its
+# server.internalTLS.mode is serve. Move it after the tuist release reaches
+# serve, and back to false before that release steps down to off; both charts
+# refuse the other order. Gateways and workers move in one deploy: gateways
+# roll, and workers restart in place (vmm) because only their ConfigMap moves.
+serverTLS:
+  enabled: false
+  caConfigMap: tuist-tuist-server-internal-ca
+  serverTLSPort: 8443
+  # The tuist release's runtime overrides, in serverNamespace. While its
+  # TUIST_INTERNAL_TLS_CAP key exists, this release calls the server in
+  # plaintext (internal-tls-cap.sh).
+  overrideConfigMap: tuist-tuist-server-overrides
+  # CI renders only (values-ci.yaml): a CA used instead of reading the
+  # ConfigMap and the live server, which offline renders cannot reach.
+  ciCA: ""
 gateway:
   replicas: 2
   image: ghcr.io/tuist/tuist-remote-execution
   tag: ""
+  # The digest whose provenance the deploy verified; nodes pull it, and the
+  # tag only names the version. Empty pulls the tag. Likewise below.
+  digest: ""
   resources:
     requests: {cpu: 100m, memory: 128Mi}
     limits: {cpu: "1", memory: 512Mi}
@@ -30,8 +50,10 @@ gateway:
 workers:
   image: ghcr.io/tuist/sandboxd
   tag: ""
+  digest: ""
   templateImage: ghcr.io/tuist/tuist-sandbox-template
   templateTag: ""
+  templateDigest: ""
   perNodeConcurrency: 4
   # Opt into native link/address/route setup after qualifying the daemon image.
   # Both backends retain fresh namespaces and the same firewall/teardown path.
@@ -44,6 +66,11 @@ workers:
   # reports the rest as the sandboxes' budget) and also leaves 20% of the data
   # filesystem free. 0 disables it.
   blobCacheGiB: 20
+  # Run each action inside the guest agent, which already holds the CAS
+  # connection the VM prepared, instead of starting sbx-executor for it
+  # (infra/sandbox-image/remote-execution.md). Changing it rebuilds the
+  # workers' template snapshots.
+  embeddedExecutor: true
   # Firecracker in its own container, so the daemon restarts without its VMs
   # (infra/sandboxd/AGENTS.md, "Process model"). Turning it on, or changing
   # vmm.tag, changes the Pod layout: each worker must be drained and replaced
@@ -54,7 +81,9 @@ workers:
     # stay in vmm (.github/scripts/sandboxd-upgrade.sh). Needs vmm.tag.
     inPlaceUpgrades: false
     # vmm's own sandboxd image tag, pinned apart from workers.tag once
-    # upgrades are in place. Empty: workers.tag.
+    # upgrades are in place, as sha-<commit>@sha256:<digest>: no deploy
+    # verifies this image, so the digest keeps a moved tag from changing it.
+    # Empty: workers.tag.
     tag: ""
     # The daemon container's own, fixed resources; the VMs' capacity is
     # vmm's.

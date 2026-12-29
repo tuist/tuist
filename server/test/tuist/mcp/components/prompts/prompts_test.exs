@@ -391,6 +391,7 @@ defmodule Tuist.MCP.Components.Prompts.PromptsTest do
       assert text =~ "truncated=true"
       assert text =~ "Never describe a truncated result as exhaustive"
       assert text =~ "Answer the question directly"
+      assert text =~ "ask the user to restate it before you search"
     end
   end
 end

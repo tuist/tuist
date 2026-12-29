@@ -20,7 +20,7 @@ defmodule Tuist.Tests.Coverage.Schemas do
           type: :string,
           enum: ["measured", "reported", "partial", "observed"],
           description:
-            "`measured`: the runs skipped nothing. `reported`: every skipped test was carried, so this is what a full run would measure. `partial`: the figure is a lower bound: some skipped tests or files could not be carried, a selective run's skipped tests could not be listed, or a scheme's coverage only came from runs on a dirty checkout, which don't count. `observed`: the runs listed no candidate tests, so what they skipped is unknown."
+            "`measured`: the runs skipped nothing. `reported`: every skipped test was carried, so this is what a full run would measure. `partial`: the figure is a lower bound: some skipped tests or files could not be carried or a selective run's skipped tests could not be listed. `observed`: the runs listed no candidate tests, so what they skipped is unknown."
         },
         coverage: %Schema{type: :number},
         covered_lines: %Schema{type: :integer},
@@ -41,7 +41,7 @@ defmodule Tuist.Tests.Coverage.Schemas do
           type: :array,
           items: %Schema{type: :string},
           description:
-            "Why the figure is a lower bound, empty when it is whole. `dirty_run_excluded`: runs from a checkout with uncommitted changes measured code that isn't the commit's and were left out, either for a scheme only such CI runs measured or for every scheme when only such runs, local or CI, gathered coverage (so nothing is measured). Other values name why skipped tests' coverage couldn't be carried; new values may be added, so treat unknown ones as a generic gap."
+            "Why the figure is a lower bound, empty when it is whole. `dirty_run_excluded` appears only on figures published before runs from a checkout with uncommitted changes counted. Other values name why skipped tests' coverage couldn't be carried; new values may be added, so treat unknown ones as a generic gap."
         }
       },
       required: [
@@ -222,7 +222,7 @@ defmodule Tuist.Tests.Coverage.Schemas do
         status: %Schema{
           type: :string,
           description:
-            "`complete`: its pipeline signalled it finished and its figure is whole. `incomplete`: signalled, its figure a lower bound. `in_progress`: measured, not signalled yet. `not_measured`: on the branch, no run measured it. More values can be added."
+            "`complete`: its pipeline signalled it finished, or no run reported for two hours, and its figure is whole. `incomplete`: finished the same way, its figure a lower bound. `in_progress`: measured, not finished yet. `not_measured`: on the branch, no run measured it. More values can be added."
         },
         coverage: %Schema{
           type: :number,
@@ -272,7 +272,12 @@ defmodule Tuist.Tests.Coverage.Schemas do
         status: %Schema{
           type: :string,
           description:
-            "`full`: the run measured everything it was asked to. `partial`: it skipped tests on purpose, such as through selective testing, so it measured only what it ran. A run selective testing skipped whole is `partial` with no lines and a `coverage` of 0. `discarded`: it ran from a dirty checkout, so its coverage doesn't join its commit's. More values can be added."
+            "`full`: the run measured everything it was asked to. `partial`: it skipped tests on purpose, such as through selective testing, so it measured only what it ran. A run selective testing skipped whole is `partial` with no lines and a `coverage` of 0. More values can be added."
+        },
+        git_dirty: %Schema{
+          type: :boolean,
+          description:
+            "Whether the run's checkout had uncommitted changes. Its coverage counts toward its commit like any other run's."
         },
         covered_lines: %Schema{type: :integer},
         executable_lines: %Schema{type: :integer},
@@ -302,7 +307,7 @@ defmodule Tuist.Tests.Coverage.Schemas do
       title: "CoverageBranches",
       type: :object,
       description:
-        "The branches with coverage: those whose runs never named a pull request, the most recently measured first, the default branch leading.",
+        "The branches with coverage that are long-lived or whose runs never named a pull request. The default branch leads, then the long-lived ones, then the others, the most recently measured first.",
       properties: %{
         default_branch: %Schema{type: :string},
         branches: %Schema{type: :array, items: %Schema{type: :string}}
@@ -363,7 +368,8 @@ defmodule Tuist.Tests.Coverage.Schemas do
         },
         git_dirty: %Schema{
           type: :boolean,
-          description: "Whether the run ran from a dirty checkout, whose coverage never joins its commit's."
+          description:
+            "Whether the run's checkout had uncommitted changes. Its coverage counts toward its commit like any other run's."
         },
         measured: %Schema{type: :boolean, description: "Whether the run reported any coverage."},
         partial: %Schema{type: :boolean, description: "Whether the run skipped tests on purpose."},
@@ -400,7 +406,8 @@ defmodule Tuist.Tests.Coverage.Schemas do
       },
       completeness: %Schema{
         type: :string,
-        description: "`signal` when the client signalled completion, or empty."
+        description:
+          "`signal` when the client signalled completion, `inferred` when no run reported for two hours, or empty."
       },
       reported: reported(),
       test_run_ids: %Schema{type: :array, items: %Schema{type: :string, format: :uuid}},

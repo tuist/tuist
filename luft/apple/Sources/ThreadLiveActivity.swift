@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 #if os(iOS)
     import ActivityKit
 #endif
@@ -18,10 +19,15 @@ import Foundation
 /// server starting one at the same moment), the one registered last stays,
 /// which is also the one the server keeps. One profile's activity and
 /// push-to-start token go when another profile becomes active or it signs out.
+/// People can turn Live Activities off in the app (`LiveActivitiesToggle`): then none
+/// starts, running ones end and the server forgets the push-to-start token.
 /// macOS has no Live Activities.
 @MainActor
 final class ThreadLiveActivity {
     static let shared = ThreadLiveActivity()
+    /// The `UserDefaults` key of the in-app preference; on unless turned off.
+    static let enabledKey = "live-activities-enabled"
+    static var enabled: Bool { UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true }
 
     #if os(iOS)
         private var client: AppClient?
@@ -73,6 +79,11 @@ final class ThreadLiveActivity {
             guard [.active, .stale].contains(activity.activityState), !dismissing.contains(activity.id)
             else { return }
             let profile = activity.attributes.profileID
+            // Turned off in the app: end what the server started before it heard.
+            guard Self.enabled else {
+                end(activity, unregister: true)
+                return
+            }
             guard profile == client?.view.active?.id else {
                 end(activity, unregister: true)
                 // Started by a server this device no longer listens to as that profile.
@@ -88,7 +99,7 @@ final class ThreadLiveActivity {
         }
 
         private func registerStarter() async {
-            guard !unavailable, let client, let token = startToken, let profile = client.view.active?.id,
+            guard !unavailable, Self.enabled, let client, let token = startToken, let profile = client.view.active?.id,
                   let environment = PushNotifications.environment else { return }
             let hex = token.map { String(format: "%02x", $0) }.joined()
             if let previous = registeredStarter {
@@ -110,7 +121,7 @@ final class ThreadLiveActivity {
 
         /// Called whenever the app sees one of the active profile's threads working.
         func threadsWorking() {
-            guard !unavailable, let profile = client?.view.active, PushNotifications.environment != nil,
+            guard !unavailable, Self.enabled, let profile = client?.view.active, PushNotifications.environment != nil,
                   ActivityAuthorizationInfo().areActivitiesEnabled else { return }
             profileChanged()
             let running = Activity<LuftActivityAttributes>.activities.contains {
@@ -126,6 +137,21 @@ final class ThreadLiveActivity {
             guard let activity = try? Activity.request(attributes: attributes, content: content, pushType: .token)
             else { return }
             adopt(activity)
+        }
+
+        /// Called when the in-app preference changes. Turning it off ends the active
+        /// profile's activities and unregisters its push-to-start token, so the server
+        /// stops starting them; turning it on registers the token again.
+        func enabledChanged() {
+            guard Self.enabled else {
+                if let profile = client?.view.active?.id {
+                    registeredStarter = nil
+                    Task { await unregisterStarter(profile) }
+                }
+                for activity in Activity<LuftActivityAttributes>.activities { end(activity, unregister: true) }
+                return
+            }
+            Task { await registerStarter() }
         }
 
         /// Before signing out: the server would otherwise keep pushing and
@@ -201,5 +227,22 @@ final class ThreadLiveActivity {
         func profileChanged() {}
         func threadsWorking() {}
         func signOut() async {}
+        func enabledChanged() {}
     #endif
+}
+
+/// The in-app switch for the threads Live Activity, for the settings screens to embed.
+/// iOS only; the Mac has no Live Activities.
+struct LiveActivitiesToggle: View {
+    @AppStorage(ThreadLiveActivity.enabledKey) private var enabled = true
+
+    var body: some View {
+        #if os(iOS)
+            Toggle(isOn: $enabled) {
+                Text("Live Activities")
+                Text("Show working threads on the Lock Screen and in the Dynamic Island.")
+            }
+            .onChange(of: enabled) { _, _ in ThreadLiveActivity.shared.enabledChanged() }
+        #endif
+    }
 }

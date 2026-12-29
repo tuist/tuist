@@ -7,9 +7,11 @@ import TuistEnvironment
 import TuistSupport
 import TuistTestSupport
 
+import TestCoverageAttribution
 @testable import TuistTesting
 @testable import TuistXCActivityLog
 
+@Suite(.coverageAttribution)
 struct XCActivityLogControllerTests {
     private let fileSystem = FileSystem()
     private let subject: XCActivityLogController

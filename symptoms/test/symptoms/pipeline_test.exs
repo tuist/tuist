@@ -73,6 +73,90 @@ defmodule Symptoms.PipelineTest do
     assert symptoms() == []
   end
 
+  test "window marking preserves run boundaries and does not rewrite unchanged associations" do
+    other = %{@route | key: "GET /other"}
+    idle = %{@route | key: "GET /idle"}
+    FakeSource.seed_history([other, idle], @t0)
+    for i <- 0..3, do: run(i, 100, [@route, other])
+    associations = Map.new(symptoms(), &{&1.entity_id, &1.id})
+    first_id = Store.entity_id(@route)
+    other_id = Store.entity_id(other)
+    idle_id = Store.entity_id(idle)
+
+    # Different degraded-run boundaries must not be collapsed into one batch-wide start.
+    for {id, start} <- [{first_id, 1}, {other_id, 2}] do
+      Repo.update_all(from(d in Store.DegradedRun, where: d.entity_id == ^id), set: [since: window(start)])
+    end
+
+    rows =
+      for id <- [first_id, other_id, idle_id], seconds <- [60, 300], i <- 0..5 do
+        %{
+          entity_id: id,
+          source: "marking.control",
+          phenomenon: "request_errors",
+          window_seconds: seconds,
+          window_start: window(i),
+          statistic: 0.0,
+          e: 1.0,
+          inserted_at: @t0,
+          open_symptom: i in [1, 2, 3],
+          symptom_id: if(i in [2, 4], do: associations[id], else: if(i == 3, do: Log.uuid7(@t0)))
+        }
+      end
+
+    Store.insert_windows(rows)
+
+    # PostgreSQL gives an updated row a new tuple location, even if its values
+    # are unchanged. Check that already-correct rows were not physically rewritten.
+    snapshot = fn ->
+      Map.new(
+        Repo.all(
+          from(w in Store.StreamWindow,
+            where: w.source == "marking.control",
+            select: {w.id, {w.open_symptom, w.symptom_id, fragment("ctid::text")}}
+          )
+        )
+      )
+    end
+
+    controls = Repo.all(from(w in Store.StreamWindow, where: w.source == "marking.control"))
+    before = snapshot.()
+    run(4, 100, [@route, other])
+    after_marking = snapshot.()
+
+    for w <- controls do
+      since = if w.entity_id == first_id, do: window(1), else: window(2)
+
+      if w.entity_id != idle_id and w.window_seconds == 60 and
+           DateTime.compare(w.window_start, since) != :lt and DateTime.compare(w.window_start, window(4)) != :gt do
+        {true, symptom_id, tuple} = after_marking[w.id]
+        assert symptom_id == associations[w.entity_id]
+        {was_open, previous_id, previous_tuple} = before[w.id]
+
+        if was_open and previous_id == symptom_id,
+          do: assert(tuple == previous_tuple),
+          else: refute(tuple == previous_tuple)
+      else
+        assert after_marking[w.id] == before[w.id]
+      end
+    end
+
+    # Quiet entities lose their degraded-run row. Only the current window
+    # should then be marked, not their earlier history or the other pipeline.
+    run(5, 0.5, [@route, other])
+    after_quiet = snapshot.()
+
+    for w <- controls do
+      if w.entity_id != idle_id and w.window_seconds == 60 and w.window_start == window(5) do
+        {open, symptom_id, _tuple} = after_quiet[w.id]
+        assert open
+        assert symptom_id == associations[w.entity_id]
+      else
+        assert after_quiet[w.id] == after_marking[w.id]
+      end
+    end
+  end
+
   test "a failure writing completion rolls back detection and recovery applies the window once" do
     stub(Repo, :insert_all, fn schema, rows, opts ->
       if schema == Store.PipelineRun and Process.get(:fail_completion) do
@@ -494,6 +578,28 @@ defmodule Symptoms.PipelineTest do
 
     assert Pipeline.pending_windows(60, now) ==
              Enum.map(0..4, &DateTime.shift(~U[2026-11-16 10:00:00.000000Z], minute: &1))
+  end
+
+  test "a record with n = 0 does not keep its entity expected" do
+    quiet = %{service: "tuist-server", kind: "k8s_event", key: "FailedScheduling"}
+
+    run_with_n = fn at, n ->
+      Process.put(:fake_source, fn window ->
+        {:ok, [%{hd(FakeSource.records(window, [quiet], 0.5)) | n: n} | FakeSource.records(window, [@route], 0.5)]}
+      end)
+
+      Pipeline.run_window(60, at, sources: [FakeSource])
+    end
+
+    expected_keys = fn at -> "fake" |> Store.expected_entities(at) |> Enum.map(& &1.key) end
+
+    # Seen at 10:00, then only filled in as quiet at 10:30 the next day. At
+    # 11:00 the next day the last sighting is 25 hours old, past the one-day
+    # window; @route (n absent) was reported at 10:30 and stays.
+    run_with_n.(window(0), 3)
+    run_with_n.(DateTime.shift(@t0, day: 1, minute: 30), 0)
+
+    assert expected_keys.(DateTime.shift(@t0, hour: 25)) == ["POST /api/runs"]
   end
 
   test "an unknown entity is marked, not quiet" do

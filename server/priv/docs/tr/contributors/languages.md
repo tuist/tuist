@@ -7,9 +7,9 @@
 ---
 # Diller {#translate}
 
-Diller, anlamayı engelleyebilir. Tuist'in mümkün olduğunca çok kişi tarafından erişilebilir olmasını istiyoruz. Tuist'in henüz desteklemediği bir dili konuşuyorsanız, İngilizce kaynak metni ve [Glossia](https://glossia.ai)'nın çeviri için kullandığı yerelleştirme bağlamını iyileştirerek Tuist'in o dili konuşmasına yardımcı olabilirsiniz.
+Diller anlaşmanın önünde bir engel olabilir. Tuist'in mümkün olduğunca çok kişiye ulaşmasını sağlamak istiyoruz. Tuist'in henüz desteklemediği bir dili konuşuyorsanız, İngilizce kaynağı ve [Glossia](https://glossia.ai) onun çeviri için kullandığı yerelleştirme bağlamını iyileştirerek Tuist'in o dili konuşmasına yardımcı olabilirsiniz.
 
-Dil desteği sürekli bir çaba gerektirdiğinden, bu dillerin bakımına yardımcı olmak isteyen katkıda bulunanlar gördükçe yeni diller ekliyoruz. Şu anda aşağıdaki diller desteklenmektedir:
+Dil desteği sürekli bir çaba gerektirdiğinden, dilleri yalnızca onları sürdürmemize yardımcı olmaya istekli katkıda bulunanlar gördükçe ekliyoruz. Şu anda aşağıdaki diller desteklenmektedir:
 
 - İngilizce
 - Arapça
@@ -25,31 +25,31 @@ Dil desteği sürekli bir çaba gerektirdiğinden, bu dillerin bakımına yardı
 > [!TIP]
 > **Yeni bir dil talep edin**
 >
-> Tuist'in yeni bir dili desteklemesinin faydalı olacağını düşünüyorsanız, lütfen toplulukla tartışmak üzere [topluluk forumunda yeni bir konu](https://community.tuist.io/c/general/4) açın.
+> Tuist'in yeni bir dili desteklemesinden fayda geleceğine inanıyorsanız, lütfen yeni bir [topluluk forumunda yeni bir konu](https://community.tuist.io/c/general/4) toplulukla tartışmak üzere.
 
 
-## Nasıl yardımcı olunur {#how-to-translate}
+## Nasıl yardımcı olabilirsiniz {#how-to-translate}
 
-Tuist dil desteği depodan yönetilir. Katkıda bulunanlar İngilizce kaynak metni ve çeviri bağlamını günceller; [Glossia](https://glossia.ai) ise yerelleştirilmiş dosyaları otomatik olarak oluşturur.
+Tuist dil desteği depo üzerinden yürütülür. Katkıda bulunanlar İngilizce kaynağı ve çeviri bağlamını günceller ve [Glossia](https://glossia.ai) yerelleştirilmiş dosyaları otomatik olarak oluşturur.
 
-İş akışı şöyledir:
+İş akışı şu şekildedir:
 
-1. İngilizce kaynak içeriğini güncelleyin.
-2. Çevirmenlerin daha fazla rehberliğe ihtiyacı varsa ilgili `L10N.md` bağlamını güncelleyin.
-3. Bu kaynak değişikliklerini içeren bir çekme isteği (pull request) açın.
-4. Değişiklikler `main` dalına birleştirildikten sonra Glossia değişen kısımları çevirir ve güncellenmiş yerelleştirilmiş dosyalarla açık bir çeviri çekme isteği tutar.
+1. İngilizce kaynak içeriği güncelleyin.
+2. Çevirmenlerin daha fazla yönlendirmeye ihtiyacı varsa ilgili `L10N.md` bağlamı güncelleyin.
+3. Bu kaynak değişikliklerini içeren bir çekme isteği açın.
+4. Değişiklikler `main`,
 
-> [!WARNING]
-> **Oluşturulan yerelleştirilmiş içeriği değiştirmeyin**
+> [ üzerine geldikten sonra Glossia değişenleri çevirir ve güncellenmiş yerelleştirilmiş dosyalarla açık bir çeviri çekme isteği tutar.]
+> **!WARNING**
 >
-> Oluşturulan yerelleştirilmiş içeriği doğrudan düzenlemeyin. Bunun yerine İngilizce kaynak metni ve dil bağlamını güncelleyin.
+> Oluşturulan yerelleştirilmiş içeriği değiştirmeyin
 
 
-## L10N.md yapısı {#l10n-md-structure}
+## Oluşturulan yerelleştirilmiş içeriği doğrudan düzenlemeyin. Bunun yerine İngilizce kaynağı ve dil bağlamını güncelleyin. {#l10n-md-structure}
 
-`L10N.md` dosyaları, Glossia'nın çeviri sırasında kullandığı bağlamı tanımlar. Bunları farklı dizin seviyelerinde bulunabilen kapsamlı dil talimatları olarak düşünmek en kolay yoldur.
+`L10N.md` dosyalarına ulaştıktan sonra, Glossia'nın çeviri yaparken kullandığı bağlamı ilgili dosyalar tanımlar. Bunları, farklı dizin seviyelerinde bulunabilen kapsamlı dil talimatları olarak düşünmek en kolay yoldur.
 
-Örneğin:
+ dosyaları, Glossia'nın çeviri sırasında kullandığı bağlamı tanımlar. Bunları, farklı dizin seviyelerinde bulunabilen kapsamlı dil talimatları olarak düşünmek en kolay yoldur.
 
 ```text
 .
@@ -64,18 +64,18 @@ Tuist dil desteği depodan yönetilir. Katkıda bulunanlar İngilizce kaynak met
 ```
 
 
-## Dizin bağlamı {#directory-context}
+## Örneğin: {#directory-context}
 
-Glossia, depo kökünden çevrilen dizine kadar inerek bu yol üzerinde bulduğu her `L10N.md` dosyasını birleştirir.
+Glossia, depo kökünden çevrilen dizine kadar ilerler ve bu yolda bulduğu her `L10N.md` dosyayı birleştirir.
 
 Yukarıdaki örnekte:
 
-- `L10N.md` genel olarak uygulanır.
-- `server/L10N.md` sunucuya özel bağlam ekler.
+- `L10N.md` genel düzeyde uygulanır.
+- `server/L10N.md` sunucuya özgü bağlam ekler.
 - `server/L10N/es.md` aynı alan için yalnızca İspanyolcaya özgü geçersiz kılmalar ekler.
 
 Bu, bağlamı ait olduğu yere yerleştirebileceğiniz anlamına gelir:
 
-- kök dizinde depo genelinde geçerli rehberlik
-- alt dizinde alana özel rehberlik
-- `L10N/<locale>.md` içinde dile özel rehberlik
+- kök dizinde depo genelinde yönergeler
+- alt dizinde alana özgü yönergeler
+- için dile özgü yönergeler `L10N/<locale>.md`

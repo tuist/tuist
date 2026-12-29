@@ -22,6 +22,10 @@ defmodule Tuist.Runners.APIJobs.Job do
     field :repository_url, :string
     field :ref, :string, default: ""
     field :commit_sha, :string
+    # The caller's word on the repository's default branch, which decides
+    # whether the job moves its cached checkout (`CacheVolumes.Identity`).
+    field :default_branch, :string
+    field :cached_checkout, :boolean, default: true
     field :payload, Binary, redact: true
     field :cancel_requested_at, :utc_datetime
 
@@ -32,8 +36,22 @@ defmodule Tuist.Runners.APIJobs.Job do
 
   def changeset(job, attrs) do
     job
-    |> cast(attrs, [:account_id, :idempotency_key, :name, :repository, :repository_url, :ref, :commit_sha, :payload])
+    |> cast(attrs, [
+      :account_id,
+      :idempotency_key,
+      :name,
+      :repository,
+      :repository_url,
+      :ref,
+      :commit_sha,
+      :default_branch,
+      :cached_checkout,
+      :payload
+    ])
     |> validate_required([:account_id, :name, :repository, :repository_url, :commit_sha, :payload])
+    |> validate_required(:cached_checkout)
+    |> validate_format(:default_branch, ~r/\A[A-Za-z0-9._\/-]{1,255}\z/)
+    |> validate_change(:default_branch, &validate_branch/2)
     |> validate_length(:idempotency_key, min: 1, max: 255)
     |> validate_length(:name, min: 1, max: 255)
     |> validate_length(:repository, min: 1, max: 255)
@@ -51,5 +69,13 @@ defmodule Tuist.Runners.APIJobs.Job do
       %URI{scheme: "https", host: host, userinfo: nil} when is_binary(host) and host != "" -> []
       _ -> [{field, "must be an https URL without credentials"}]
     end
+  end
+
+  # The hosts accept only branch names git itself would (runner-cache's
+  # `checkoutBranch`), and the name reaches their `update-ref`.
+  defp validate_branch(field, branch) do
+    if String.contains?(branch, "..") or String.starts_with?(branch, ["-", "/"]) or String.ends_with?(branch, "/"),
+      do: [{field, "must be a branch name"}],
+      else: []
   end
 end

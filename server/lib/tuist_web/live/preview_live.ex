@@ -10,13 +10,16 @@ defmodule TuistWeb.PreviewLive do
   alias Tuist.AppBuilds
   alias Tuist.AppBuilds.AppBuild
   alias Tuist.Authorization
+  alias Tuist.FeatureFlags
+  alias Tuist.Sandboxes.Query
+  alias Tuist.Sandboxes.Simulators
   alias TuistWeb.Errors.NotFoundError
   alias TuistWeb.Helpers.OpenGraph
   alias TuistWeb.Helpers.PreviewInstallURLs
   alias TuistWeb.Utilities.SHA
 
   def mount(%{"id" => preview_id} = _params, _session, %{assigns: %{selected_project: selected_project}} = socket) do
-    preview = get_current_preview(preview_id, selected_project)
+    preview = get_current_preview(preview_id, selected_project, socket.assigns[:current_user])
 
     layout =
       if TuistWeb.Authentication.authenticated?(socket.assigns) or
@@ -76,7 +79,14 @@ defmodule TuistWeb.PreviewLive do
         :mobile_app_href,
         {:tuist, "//app#{preview_path}?#{URI.encode_query(%{"server" => String.trim_trailing(url(~p"/"), "/")})}"}
       )
-      |> assign(:can_delete_preview, can_delete_preview),
+      |> assign(:can_delete_preview, can_delete_preview)
+      # Phones install the app instead, so they get no browser option.
+      |> assign(
+        :simulator_run,
+        if(user_agent.os.family not in ["iOS", "Android"], do: simulator_run(preview, current_user))
+      )
+      |> assign(:starting_simulator, false)
+      |> assign(:simulator_error, nil),
       layout: layout
     }
   end
@@ -133,7 +143,79 @@ defmodule TuistWeb.PreviewLive do
     end
   end
 
-  defp get_current_preview(preview_id, selected_project) do
+  # Runs the preview on one of the person's own simulators of its platform
+  # when one is ready or booting, else on a new one, which answers as soon as
+  # its row exists. Either way the simulator's page follows the boot,
+  # installs and launches the preview (`?preview=`), then streams the device.
+  # Access is rechecked, since an open page can outlive it.
+  def handle_event("run_in_simulator", _params, %{assigns: %{starting_simulator: false}} = socket) do
+    %{preview: preview} = socket.assigns
+    user = Map.get(socket.assigns, :current_user)
+    account = preview.project.account
+
+    case simulator_run(preview, user) do
+      platform when platform in [:ios, :android] ->
+        {:noreply,
+         socket
+         |> assign(starting_simulator: true, simulator_error: nil)
+         |> start_async(:run_in_simulator, fn ->
+           case Simulators.reusable(account, user, platform) do
+             nil ->
+               body = %{
+                 "platform" => Atom.to_string(platform),
+                 "device" => Simulators.default_device(platform),
+                 "wait_seconds" => 0
+               }
+
+               :create_simulator
+               |> Query.run(account, body, user)
+               |> Query.audit(:create_simulator, account, user, nil)
+               |> Query.record_activity(:create_simulator, account, body, user, :dashboard)
+
+             simulator ->
+               {:ok, simulator}
+           end
+         end)}
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("run_in_simulator", _params, socket), do: {:noreply, socket}
+
+  def handle_async(:run_in_simulator, {:ok, {:ok, simulator}}, %{assigns: %{preview: preview}} = socket) do
+    {:noreply,
+     push_navigate(socket,
+       to: ~p"/#{preview.project.account.name}/simulators/#{simulator.id}?#{[preview: preview.id]}"
+     )}
+  end
+
+  def handle_async(:run_in_simulator, result, socket) do
+    message =
+      case result do
+        {:ok, {:error, reason}} -> Query.error(reason).message
+        _ -> dgettext("dashboard_previews", "The simulator could not be started. Please retry.")
+      end
+
+    {:noreply, assign(socket, starting_simulator: false, simulator_error: message)}
+  end
+
+  # The simulator platform the preview runs on, or nil when the person may
+  # not run simulators in the account or the preview has no build a
+  # simulator runs, in which case the page offers no button.
+  defp simulator_run(preview, user) do
+    account = preview.project.account
+
+    if FeatureFlags.sandboxes_enabled?(account) and FeatureFlags.cloud_simulators_enabled?(account) and
+         Authorization.authorize(:sandboxes_write, user, account) == :ok do
+      Simulators.preview_platform(preview)
+    end
+  end
+
+  # The project's page already let the visitor in, which a public project does
+  # for everyone; a remote build's preview is its members' only.
+  defp get_current_preview(preview_id, selected_project, user) do
     case AppBuilds.preview_by_id(preview_id,
            project_id: selected_project.id,
            preload: [:created_by_account, :app_builds, project: [:account]]
@@ -142,6 +224,11 @@ defmodule TuistWeb.PreviewLive do
         raise NotFoundError, "Preview not found."
 
       {:ok, preview} ->
+        if AppBuilds.remote_build_preview?(preview) and
+             Authorization.authorize(:remote_build_preview_read, user, selected_project) != :ok do
+          raise NotFoundError, "Preview not found."
+        end
+
         preview
 
       {:error, _} ->

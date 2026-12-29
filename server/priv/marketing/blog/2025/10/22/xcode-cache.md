@@ -14,7 +14,7 @@ This sometimes leads to drastic choices being made by iOS engineering teams, suc
 
 However, now you can **improve your incremental and clean build times in just a couple of minutes**, regardless of your Xcode setup, with the **new Xcode compilation cache** [introduced in Xcode 26](https://developer.apple.com/documentation/xcode-release-notes/xcode-26-release-notes#New-Features).
 
-<iframe title="Get started with the Tuist cache for Xcode" width="560" height="315" src="https://videos.tuist.dev/videos/embed/ewgDzSbw5DojtpUHqk6hxP" style="border: 0px;" allow="fullscreen" sandbox="allow-same-origin allow-scripts allow-popups allow-forms"></iframe>
+<iframe title="Get started with the Tuist cache for Xcode" width="560" height="315" src="https://www.youtube-nocookie.com/embed/NT_-uWwsqMI" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" allow="fullscreen" allowfullscreen style="display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; border: 0;"></iframe>
 
 ### How is this different than derived data
 

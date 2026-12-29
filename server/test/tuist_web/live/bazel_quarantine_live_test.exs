@@ -28,12 +28,6 @@ defmodule TuistWeb.BazelQuarantineLiveTest do
     refute render(view) =~ "Run tests with tuist bazel test"
   end
 
-  test "Bazel projects expose test automations in settings", %{conn: conn, organization: organization, project: project} do
-    base = "/#{organization.account.name}/#{project.name}"
-    {:ok, view, _} = live(conn, "#{base}/settings")
-    assert has_element?(view, "a[href='#{base}/settings/automations']", "Automations")
-  end
-
   for build_system <- [:bazel, :xcode] do
     @build_system build_system
     test "#{build_system} skip actions describe their actual scope", %{
@@ -51,8 +45,10 @@ defmodule TuistWeb.BazelQuarantineLiveTest do
 
       assert_skip_guidance(view, "test-case-state-dropdown", @build_system)
 
-      {:ok, view, _} = live(conn, "#{base}/settings/automations")
+      {:ok, view, _} = live(conn, "/#{organization.account.name}/automations/rules?project_id=#{project.id}")
       render_hook(view, "open_create_automation_modal", %{})
+      render_hook(view, "update_create_automation_form_metric", %{"data" => "flakiness_rate"})
+      render_hook(view, "add_create_automation_form_trigger_action", %{"data" => "add_label_flaky"})
       render_hook(view, "add_create_automation_form_trigger_action", %{"data" => "change_state"})
       render_hook(view, "toggle_create_automation_form_recovery", %{})
       render_hook(view, "add_create_automation_form_recovery_action", %{"data" => "change_state"})

@@ -60,6 +60,13 @@ Timeout returns HTTP 503 with `Retry-After: 2`, or gRPC `UNAVAILABLE`; overload
 returns HTTP 429 or gRPC `RESOURCE_EXHAUSTED`. Slow provisioning is not guaranteed
 to complete within one request. Streams have five-minute network deadlines.
 
+A drain that nothing can cancel yet also blocks provisioning until archival,
+which waits out the stable DNS barrier. While an instance drains for never having
+stored anything, the control plane answers reads with 404 (gRPC `NOT_FOUND`), a
+cache miss, so the gateway stops polling. The gateway marks cache writes with
+`X-Tuist-Cache-Activation-Write: 1`. A write cancels that drain and waits like
+a cold start. Once teardown has begun, every request gets the 404.
+
 Only pre-forwarding 429/503 responses carry `X-Tuist-Cache-Activation: pending`.
 The Swift cache client can retry those responses with a re-iterable upload body,
 honoring `Retry-After` and its bounded retry policy. Single-pass uploads,

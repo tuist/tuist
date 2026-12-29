@@ -75,6 +75,9 @@ impl Default for Cohort {
 struct PublicConnections {
     current: Arc<Cohort>,
     retired: Option<Arc<Cohort>>,
+    // The cohort the latest primary demotion retired, by the controller's
+    // name for that demotion.
+    demoted: Option<(String, Arc<Cohort>)>,
 }
 
 pub struct PublicConnectionLease(Arc<Cohort>);
@@ -83,6 +86,17 @@ impl PublicConnectionLease {
     /// Becomes true when this connection's cohort is retired.
     pub fn retirement(&self) -> tokio::sync::watch::Receiver<bool> {
         self.0.retired.subscribe()
+    }
+}
+
+/// A request extension carrying its connection's retirement, so an HTTP/1
+/// response on a retired connection can close it.
+#[derive(Clone)]
+pub struct ConnectionRetirement(pub tokio::sync::watch::Receiver<bool>);
+
+impl ConnectionRetirement {
+    pub fn retired(&self) -> bool {
+        *self.0.borrow()
     }
 }
 
@@ -184,10 +198,45 @@ impl RuntimeState {
             retired.retired.send_replace(true);
             connections.retired = Some(retired);
         }
+        // Connections a demotion retired earlier are older still, and the
+        // donor waits for them too.
+        let demoted = connections
+            .demoted
+            .as_ref()
+            .map_or(0, |(_, cohort)| cohort.open.load(Ordering::Acquire));
         connections
             .retired
             .as_ref()
             .expect("retired cohort")
+            .open
+            .load(Ordering::Acquire)
+            + demoted
+    }
+
+    /// Retires the public connections open now, once per `demotion`, and
+    /// reports how many of them are still open. Unlike
+    /// `retire_public_connections`, which prepares a donor for deletion, this
+    /// leaves later connections alone: a demoted primary keeps running and
+    /// can be promoted again.
+    pub fn retire_demoted_connections(&self, demotion: &str) -> usize {
+        let mut connections = self
+            .public_connections
+            .lock()
+            .expect("connection cohort lock");
+        if connections
+            .demoted
+            .as_ref()
+            .is_none_or(|(retired, _)| retired != demotion)
+        {
+            let retired = std::mem::take(&mut connections.current);
+            retired.retired.send_replace(true);
+            connections.demoted = Some((demotion.to_owned(), retired));
+        }
+        connections
+            .demoted
+            .as_ref()
+            .expect("demoted cohort")
+            .1
             .open
             .load(Ordering::Acquire)
     }
@@ -633,5 +682,32 @@ mod tests {
             runtime.connection_incarnation(),
             RuntimeState::new().connection_incarnation()
         );
+    }
+
+    #[test]
+    fn each_demotion_retires_the_connections_open_at_that_demotion() {
+        let runtime = RuntimeState::new();
+        let first = runtime.public_connection();
+        assert_eq!(runtime.retire_demoted_connections("a"), 1);
+        assert!(*first.retirement().borrow());
+        assert!(!runtime.retiring_connections());
+        let promoted_again = runtime.public_connection();
+        assert!(!*promoted_again.retirement().borrow());
+        // Polling the same demotion does not retire later connections.
+        assert_eq!(runtime.retire_demoted_connections("a"), 1);
+        assert!(!*promoted_again.retirement().borrow());
+        drop(first);
+        assert_eq!(runtime.retire_demoted_connections("a"), 0);
+        // A second demotion of the same process retires what it opened since.
+        assert_eq!(runtime.retire_demoted_connections("b"), 1);
+        assert!(*promoted_again.retirement().borrow());
+        let later = runtime.public_connection();
+        assert!(!*later.retirement().borrow());
+        // A thin-migration donor waits for the demoted connections as well.
+        assert_eq!(runtime.retire_public_connections(), 2);
+        drop(promoted_again);
+        assert_eq!(runtime.retire_public_connections(), 1);
+        drop(later);
+        assert_eq!(runtime.retire_public_connections(), 0);
     }
 }

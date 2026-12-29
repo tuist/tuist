@@ -62,6 +62,33 @@ pub const PARQUET_METADATA_KEY: &str = "pulse:metadata";
 /// query pipeline.
 pub(crate) const DEFAULT_READ_BATCH_SIZE: usize = 8 * 1024;
 
+/// Tuist: memory a reader holds while it decodes one row group: the fetched
+/// compressed column chunks plus `decoded_rows` of its rows decoded, or all of
+/// them when it has fewer. Scans and compactions reserve this instead of the
+/// whole decoded group, which overcounts a reader that decodes a few batches
+/// at a time, and most of all one that decodes only a selection, such as one
+/// metric's rows of the shared physical table. Without a row count the whole
+/// group counts.
+pub(crate) fn row_group_reader_bytes(
+    compressed: u64,
+    uncompressed: u64,
+    num_rows: u64,
+    decoded_rows: u64,
+) -> u64 {
+    let decoded = match num_rows {
+        0 => uncompressed,
+        rows => uncompressed.saturating_mul(decoded_rows.min(rows)) / rows,
+    };
+    compressed.saturating_add(decoded)
+}
+
+/// Rows of a row group [`row_group_reader_bytes`] counts as decoded for a
+/// reader with batches of `batch_size` rows: the batch it is decoding, the
+/// one its merge holds and two queued downstream.
+pub(crate) fn reader_decoded_rows(batch_size: usize) -> u64 {
+    4 * batch_size as u64
+}
+
 /// JSON2 physical layouts requested by a compaction read.
 pub(crate) type Json2RewriteTargets = Arc<BTreeMap<ColumnId, Json2TargetLayout>>;
 
@@ -3051,5 +3078,33 @@ mod tests {
         assert_eq!(metrics.filter_metrics.rg_minmax_filtered, 0);
         assert_eq!(metrics.filter_metrics.rg_fulltext_filtered, 2);
         assert_eq!(metrics.filter_metrics.rows_fulltext_filtered, 100);
+    }
+
+    // Tuist: a sorted group of 102_400 rows decoding to 1_000 bytes a row
+    // (102_400_000 bytes) that compresses to 1_000_000 bytes. A reader with
+    // 8_192-row batches holds the compressed bytes and 32_768 decoded rows.
+    #[test]
+    fn test_row_group_reader_bytes() {
+        let decoded_rows = super::reader_decoded_rows(8_192);
+        assert_eq!(32_768, decoded_rows);
+        assert_eq!(
+            1_000_000 + 32_768_000,
+            super::row_group_reader_bytes(1_000_000, 102_400_000, 102_400, decoded_rows)
+        );
+        // Selecting 2_048 rows decodes only those.
+        assert_eq!(
+            1_000_000 + 2_048_000,
+            super::row_group_reader_bytes(1_000_000, 102_400_000, 102_400, 2_048)
+        );
+        // A group smaller than the decoded rows, or without a row count,
+        // counts whole.
+        assert_eq!(
+            1_000_000 + 102_400_000,
+            super::row_group_reader_bytes(1_000_000, 102_400_000, 10_000, decoded_rows)
+        );
+        assert_eq!(
+            1_000_000 + 102_400_000,
+            super::row_group_reader_bytes(1_000_000, 102_400_000, 0, decoded_rows)
+        );
     }
 }

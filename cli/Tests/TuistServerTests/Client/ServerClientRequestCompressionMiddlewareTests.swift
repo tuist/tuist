@@ -4,8 +4,10 @@
     import OpenAPIRuntime
     import Testing
 
+    import TestCoverageAttribution
     @testable import TuistServer
 
+    @Suite(.coverageAttribution)
     struct ServerClientRequestCompressionMiddlewareTests {
         private let subject = ServerClientRequestCompressionMiddleware()
         private let url = URL(string: "https://tuist.dev")!

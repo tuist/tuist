@@ -21,6 +21,7 @@ defmodule Tuist.Accounts.AgentAuth do
   alias Tuist.Accounts.AgentAuthSigningKey
   alias Tuist.Accounts.AgentRegistration
   alias Tuist.Accounts.AgentRegistrationEvent
+  alias Tuist.Accounts.AuthenticatedAccount
   alias Tuist.Accounts.User
   alias Tuist.Accounts.UserMFA
   alias Tuist.Accounts.UserNotifier
@@ -42,6 +43,10 @@ defmodule Tuist.Accounts.AgentAuth do
   @id_jag_max_auth_age_seconds 60 * 60
   @clock_skew_seconds 120
   @max_otp_attempts 5
+  # Resends and new registrations mint fresh codes with fresh per-code counters,
+  # so the guess budget that bounds brute force is per email, not per code.
+  @max_otp_failures_per_email 10
+  @otp_failure_window_seconds 60 * 60
   @assertion_revoked_event "https://schemas.workos.com/events/agent/auth/identity/assertion/revoked"
 
   def scopes, do: @scopes
@@ -272,10 +277,12 @@ defmodule Tuist.Accounts.AgentAuth do
            :ok <- ensure_otp_valid(registration),
            :ok <- ensure_claim_user_matches(registration, user),
            :ok <- ensure_claim_mfa_policy_satisfied(user, Map.get(attrs, :user_session)),
+           :ok <- ensure_session_stands(user, Map.get(attrs, :user_session)),
            :ok <- ensure_browser_sso_policy_satisfied(user, Map.get(attrs, :user_session)),
-           true <- secure_compare_hash(hash_secret(user_code), registration.otp_hash) do
+           true <- secure_compare_hash(hash_secret(user_code), registration.otp_hash),
+           user = Repo.preload(user, :account),
+           :ok <- ensure_holds_token(user, if(registration.registration_type == :anonymous, do: :api_key)) do
         now = Time.utc_now()
-        user = Repo.preload(user, :account)
         :ok = bind_protocol_registration(registration, user)
 
         {:ok, registration} =
@@ -466,6 +473,37 @@ defmodule Tuist.Accounts.AgentAuth do
 
   def claimed_user_for_registration(_registration_id), do: nil
 
+  @doc """
+  Whether `subject` is a credential of an anonymous registration that has not
+  been claimed by a real user: a pre-claim `POST /agent/auth` API key, or an
+  anonymous protocol access token. Anyone can mint one without logging in, and
+  until it is claimed it is not treated as a signed-in user, so callers that
+  gate a privilege on a real credential (such as inflating a compressed request
+  body past the pre-authentication limit) exclude it. An unclaimed anonymous
+  API key keeps authenticating after its claim window expires (its registration
+  turns `:expired` but the token has no expiry), so any status other than
+  `:claimed` counts. Claimed registrations, ordinary account and project
+  tokens, and user sessions all return false.
+  """
+  def preclaim_anonymous_credential?(%AuthenticatedAccount{agent_registration_id: id}) when is_binary(id) do
+    unclaimed_anonymous_registration?(dynamic([r], r.id == ^id))
+  end
+
+  def preclaim_anonymous_credential?(%AuthenticatedAccount{token_id: token_id}) when is_binary(token_id) do
+    unclaimed_anonymous_registration?(dynamic([r], r.account_token_id == ^token_id))
+  end
+
+  def preclaim_anonymous_credential?(_subject), do: false
+
+  defp unclaimed_anonymous_registration?(match) do
+    Repo.exists?(
+      from(r in AgentRegistration,
+        where: ^match,
+        where: r.registration_type == :anonymous and r.status != :claimed
+      )
+    )
+  end
+
   def create_registration(
         %{email: email, requested_credential_type: requested_credential_type, claim_view_url: claim_view_url} = attrs
       )
@@ -598,6 +636,7 @@ defmodule Tuist.Accounts.AgentAuth do
          :ok <- ensure_sso_policy_satisfied(email) do
       fn ->
         with {:ok, user} <- get_or_provision_user_from_assertion(claims, email, audience),
+             :ok <- ensure_holds_token(user, requested_credential_type),
              {:ok, credential} <- issue_credential(user, requested_credential_type),
              {:ok, registration} <-
                %{
@@ -773,10 +812,13 @@ defmodule Tuist.Accounts.AgentAuth do
            :ok <- ensure_not_claimed(registration),
            :ok <- ensure_claim_token_valid(registration),
            :ok <- ensure_otp_valid(registration),
+           :ok <- ensure_code_was_emailed(registration),
+           :ok <- ensure_email_otp_failure_budget(registration.email),
            :ok <- ensure_sso_policy_satisfied(registration.email),
            true <- secure_compare_hash(hash_secret(otp), registration.otp_hash),
            user = get_or_provision_user!(registration.email),
-           :ok <- ensure_claim_mfa_policy_satisfied(user) do
+           :ok <- ensure_claim_mfa_policy_satisfied(user),
+           :ok <- ensure_holds_token(user, claimed_credential_type(registration)) do
         now = Time.utc_now()
         {:ok, credential} = claim_credential(registration, user)
 
@@ -833,7 +875,8 @@ defmodule Tuist.Accounts.AgentAuth do
           actor_ip: Map.get(attrs, :claim_completed_ip),
           metadata: %{
             claim_attempt_id: updated_registration.claim_attempt_id,
-            otp_attempt_count: updated_registration.otp_attempt_count
+            otp_attempt_count: updated_registration.otp_attempt_count,
+            email: updated_registration.email
           },
           occurred_at: now
         })
@@ -935,6 +978,49 @@ defmodule Tuist.Accounts.AgentAuth do
     else
       :ok
     end
+  end
+
+  # Protocol flows (service_auth, anonymous claims, provider step-up) return the
+  # current code to the agent, for a signed-in user to confirm in the browser.
+  # Only a code the server emailed proves the mailbox, so the emailed-code
+  # completion refuses an attempt whose code was minted for the agent.
+  defp ensure_code_was_emailed(%AgentRegistration{id: id, claim_attempt_id: claim_attempt_id}) do
+    minted_for_agent? =
+      Repo.exists?(
+        from(e in AgentRegistrationEvent,
+          where:
+            e.agent_registration_id == ^id and e.event_type == :user_code_minted and
+              fragment("?->>'claim_attempt_id'", e.metadata) == ^claim_attempt_id
+        )
+      )
+
+    if minted_for_agent?, do: {:error, :invalid_claim_token}, else: :ok
+  end
+
+  defp ensure_email_otp_failure_budget(nil), do: :ok
+
+  # Counts by the email recorded on each failure, since an anonymous registration
+  # can be pointed at another email after its failed guesses. The lock serializes
+  # concurrent guesses at different registrations of the same email.
+  defp ensure_email_otp_failure_budget(email) do
+    Repo.query!("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", ["agent-claim-otp:#{email}"])
+
+    since =
+      Time.utc_now()
+      |> DateTime.add(-@otp_failure_window_seconds, :second)
+      |> DateTime.truncate(:second)
+
+    failures =
+      Repo.aggregate(
+        from(e in AgentRegistrationEvent,
+          where:
+            e.event_type == :otp_failed and e.occurred_at > ^since and
+              fragment("?->>'email'", e.metadata) == ^email
+        ),
+        :count
+      )
+
+    if failures >= @max_otp_failures_per_email, do: {:error, :rate_limited}, else: :ok
   end
 
   defp ensure_otp_valid(%AgentRegistration{} = registration) do
@@ -1529,6 +1615,17 @@ defmodule Tuist.Accounts.AgentAuth do
     end
   end
 
+  # Under the user lock `ensure_claim_mfa_policy_satisfied/2` took: a session
+  # revoked while the claim was under way can't leave a claimed registration.
+  defp ensure_session_stands(%User{id: user_id}, %UserToken{token: token}) do
+    case Accounts.get_user_session(token) do
+      %UserToken{user_id: ^user_id} -> :ok
+      _ -> {:error, :mfa_required}
+    end
+  end
+
+  defp ensure_session_stands(_user, nil), do: :ok
+
   # The claimed credential acts in every account of the user, so beyond the
   # email domain's organization, the session must also satisfy every
   # organization the user belongs to, as OAuth authorizations and device
@@ -1855,6 +1952,18 @@ defmodule Tuist.Accounts.AgentAuth do
   defp hash_secret(secret) when is_binary(secret) do
     :crypto.hash(:sha256, secret)
   end
+
+  # An anonymous registration already has an API key, which moves to the user.
+  defp claimed_credential_type(%AgentRegistration{registration_type: :anonymous}), do: :api_key
+  defp claimed_credential_type(%AgentRegistration{requested_credential_type: type}), do: type
+
+  # An API key belongs to the user's account and acts only there, so it would do
+  # nothing on one whose organization was deleted.
+  defp ensure_holds_token(user, :api_key) do
+    if Accounts.organization_deleted?(user.account), do: {:error, :organization_deleted}, else: :ok
+  end
+
+  defp ensure_holds_token(_user, _credential_type), do: :ok
 
   defp claim_credential(%AgentRegistration{registration_type: :anonymous} = registration, user) do
     account_token = Repo.get!(AccountToken, registration.account_token_id)

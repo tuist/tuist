@@ -1,8 +1,8 @@
 ---
 {
   "title": "Bazel 项目",
-  "titleTemplate": ":title · 入门指南 · 教程 · Tuist",
-  "description": "将 Bazel 工作区连接到 Tuist，以共享远程缓存并在 CI 中获取构建和测试洞察，无需更改任何 BUILD 文件。"
+  "titleTemplate": ":title · 入门 · 指南 · Tuist",
+  "description": "将 Bazel 工作区连接到 Tuist，实现跨 CI 的共享远程缓存以及构建和测试洞察，且无需更改任何 BUILD 文件。"
 }
 ---
 # Bazel 项目 {#bazel-project}
@@ -16,60 +16,64 @@ https://tuist.dev/en/docs/guides/get-started/bazel-project
 
 :::
 
-按照此步骤将现有的 Bazel 工作区接入 Tuist。Tuist 提供一个 [Remote Execution API](https://github.com/bazelbuild/remote-apis) 缓存，Bazel 可将其作为远程缓存连接；同时提供 Build Event Service 流，将每次构建和测试转化为仪表板上可见的数据。如需了解 Tuist 为 Bazel 带来的价值，请参阅 [Bazel with Tuist](https://tuist.dev/build-systems/bazel)。如果你正从其他 Bazel 服务商迁移，[BuildBuddy](https://tuist.dev/compare/buildbuddy) 和 [EngFlow](https://tuist.dev/compare/engflow) 的对比页面说明了变更内容。
+按照以下步骤将现有的 Bazel 工作区接入 Tuist。Tuist 提供了一个 [Remote Execution API](https://github.com/bazelbuild/remote-apis) 缓存，Bazel 可将其作为远程缓存连接；以及一个 Build Event Service 流，将每次构建和测试转化为仪表板上的可视化数据。如需了解 Tuist 为 Bazel 带来的功能概览，请参阅 [在 Tuist 中使用 Bazel](https://tuist.dev/build-systems/bazel)。如果你要从其他 Bazel 提供商迁移， [BuildBuddy](https://tuist.dev/compare/buildbuddy) 和 [EngFlow](https://tuist.dev/compare/engflow) 对比文章涵盖了相关变更。
 
-以下每个部分先指出当前的缺失，再引导你使用填补该空白的功能。
+以下每个小节都会先介绍当前缺失的功能，然后逐步介绍填补该空白的功能。
 
 ## 前提条件
 
-- 一个 Bazel 工作区（根目录下包含 `WORKSPACE` 或 `MODULE.bazel`），并且 Bazel 已加入你的 `PATH`。
-- <.localized_link href="/guides/install-tuist">Tuist 命令行界面</.localized_link>。
+- 一个 Bazel 工作区（根目录下包含 `WORKSPACE` 或 `MODULE.bazel`）且 `PATH` 中包含 Bazel.
+- <.localized_link href="/guides/install-tuist">Tuist 命令行界面</.localized_link>.
 
 ## 连接工作区
 
-在 Bazel 工作区的根目录运行 `tuist init`。Tuist 会检测到 `WORKSPACE` / `MODULE.bazel` 并提供 **集成 Bazel 工作区** 选项。在浏览器中完成身份验证，并选择应拥有该项目的账户。
+对于由代理驱动的设置，请按照 <.localized_link href="/guides/get-started#account-and-project">MCP 账户和项目创建</.localized_link> 进行操作，设置 `build_system: "bazel"`，然后调用 `get_bazel_integration_guide`。它会绑定 `tuist.toml` 中的现有项目，通过 `tuist bazel setup` 配置 Bazel，并通过 MCP 验证缓存和构建证据。使用已授权的 `TUIST_TOKEN` 或受支持的工作负载身份可避免浏览器登录；但设置及其凭据助手仍需要 Tuist CLI。
+
+如果需要交互式设置：
+
+在 Bazel 工作区的根目录下，运行 `tuist init`。Tuist 会检测到 `WORKSPACE` / `MODULE.bazel` 并提供 **集成 Bazel 工作区**. 在浏览器中进行身份验证，并选择应拥有该项目的账户。
 
 ```bash
 tuist init
 ```
 
-如果你通过编码代理或脚本执行此操作，请先运行 `tuist auth login`（浏览器流程会等待你按 Enter 键），然后使用非交互模式：
+如果选择 CLI 设置而非 MCP，请先对 CLI 进行身份验证，然后使用非交互式形式：
 
 ```bash
 tuist init --build-system bazel --name <project-handle> --account <account>
 ```
 
-init 完成后，Tuist 会：
+初始化完成后，Tuist 会：
 
 1. 在工作区根目录写入包含项目句柄的 `tuist.toml`。
-2. 在你的 `.bazelrc` 旁写入 `.bazelrc.tuist`，并将其连接到最近的 Tuist 缓存区域，通过每个工作区独立的凭据助手进行身份验证。
-3. 向你的 `.bazelrc` 添加一行 `try-import %workspace%/.bazelrc.tuist`。
+2. 在 `.bazelrc` 旁边写入 `.bazelrc.tuist`，连接到最近的 Tuist 缓存区域，并通过每个工作区独立的凭据助手进行身份验证。
+3. 向 `.bazelrc` 添加一行 `try-import %workspace%/.bazelrc.tuist`.
 
-提交 `try-import` 这一行。它在每台机器上都相同。将 `.bazelrc.tuist` 加入你的 `.gitignore`。凭据助手的路径是按用户设置的，缓存区域是按位置设置的，因此不应共享。
+提交 `try-import` 这一行。它在每台机器上都是相同的。将 `.bazelrc.tuist` 添加到 `.gitignore`。凭据助手路径是每用户独立的，缓存区域是每位置独立的，因此不应共享。
 
-工作区连接后，以下内容会自动启用。
+一旦工作区连接成功，以下所有功能都会自动启用。
 
 ## 远程缓存
 
-Bazel 自带的本地磁盘缓存位于 `~/.cache/bazel`（或 `--disk_cache` 指向的位置）。某位开发者机器上的缓存命中不会惠及他人，而 CI 任务容器每次运行都从空缓存开始。
+Bazel 自身的本地磁盘缓存位于 `~/.cache/bazel` 下（或 `--disk_cache` 指向的任何位置）。在一台开发者机器上的缓存命中不会惠及其他人，且 CI 任务容器每次运行都从空缓存开始。
 
-Bazel 的 [Remote Execution API](https://github.com/bazelbuild/remote-apis) 是将同一缓存扩展到共享端点的协议。Tuist 支持该协议。一旦 `.bazelrc.tuist` 就位，Bazel 会跳过输出已存在于共享缓存中的动作，并直接下载这些输出。一台机器的工作成果将惠及其他所有构建相同版本的机器。
+Bazel 的 [Remote Execution API](https://github.com/bazelbuild/remote-apis) 是将同一缓存扩展到共享端点的协议。Tuist 支持该协议。一旦 `.bazelrc.tuist` 就位，Bazel 就会跳过输出已存在于共享缓存中的操作，并直接下载它们。一台机器的工作将惠及构建同一修订版的每台其他机器。
 
-通过针对同一版本的两次干净构建来验证（本地两次，或一次本地 + 一次 CI）：
+通过对同一修订版进行两次清理构建来验证（本地，或一次本地 + 一次 CI）：
 
 ```bash
 bazel clean
 bazel build //...
 ```
 
-第二次运行的摘要应报告缓存命中。在仪表板上打开 **Cache** 查看随时间变化的命中率。
+第二次运行的摘要应报告缓存命中。打开 **缓存** 仪表板以查看随时间变化的命中率。
 
-## 构建与测试洞察
+## 构建和测试洞察
 
-Bazel 的构建事件流和每个测试的 XML 报告在每次调用时发出。要比较一周内目标级别的耗时，或识别在多次 CI 运行中变得不稳定的测试，需要在某处收集并聚合这些事件。
+Bazel 的构建事件流和单次测试 XML 报告会在每次调用时生成。若要对比一周内各目标级别的耗时，或发现某测试在多次 CI 运行中变为不稳定测试，就需要在某处收集并聚合这些事件。
 
-Bazel 已经发出的 Build Event Service 协议正是为此设计。`tuist init` 写入的 `.bazelrc.tuist` 会将 BES 流配置到 Tuist，因此在下一次 `bazel build` 和 `bazel test` 时，构建和测试洞察数据就会开始流入。无需额外配置。在仪表板上打开 **Builds** 和 **Tests** 即可查看数据。
+Bazel 原生支持的构建事件服务（BES）协议正是为此设计的。`tuist init` 生成的 `.bazelrc.tuist` 已将 BES 流配置为指向 Tuist，因此在下一次执行 `bazel build` 和 `bazel test` 时，构建与测试洞察数据便会开始流入。无需任何额外配置。打开 **构建** 和 **测试** 仪表盘即可查看数据。
 
 ## 邀请团队加入
 
-连接到项目的人数越多，缓存命中和洞察的价值就越显著。从仪表板的账户设置中邀请团队成员加入组织，并配置 <.localized_link href="/guides/integrations/authentication/sso">Single Sign-On</.localized_link>（Google、Okta、Microsoft），让入职只需点击一下，而不必每人执行一次 `tuist auth login`。
+缓存命中与洞察数据会随着项目参与人数的增加而产生复利效应。请在仪表盘的账户设置中邀请团队成员加入组织，并配置<.localized_link href="/guides/integrations/authentication/sso">单点登录</.localized_link>（Google、Okta、Microsoft），让新成员只需点击一下即可完成入职，无需每人单独执行 `tuist auth login`.

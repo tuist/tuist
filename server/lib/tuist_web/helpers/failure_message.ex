@@ -15,18 +15,16 @@ defmodule TuistWeb.Helpers.FailureMessage do
   """
   def format_failure_message(failure, run) do
     path = if failure.path in [nil, ""], do: nil, else: failure.path
+    message = build_failure_message(path, failure.issue_type, failure.message, failure.line_number)
 
     if not is_nil(path) and has_github_vcs?(run) do
-      # The message, path, and commit SHA come from the client, so escape them
-      # before building the linked HTML.
-      path = escape(path)
-      message = if is_nil(failure.message), do: nil, else: escape(failure.message)
-
-      path
-      |> build_failure_message(failure.issue_type, message, failure.line_number)
-      |> linkify_failure_location(path, failure, %{run | git_commit_sha: escape(run.git_commit_sha)})
+      # The message, path, and commit SHA come from the client, and the text
+      # around them from a translation, so escape it all before adding the link.
+      message
+      |> escape()
+      |> linkify_failure_location(escape(path), failure, %{run | git_commit_sha: escape(run.git_commit_sha)})
     else
-      build_failure_message(path, failure.issue_type, failure.message, failure.line_number)
+      message
     end
   end
 

@@ -1,6 +1,6 @@
-### Karşılaştırmayı ayarla {#tune}
+### Karşılaştırmayı ayarlayın {#tune}
 
-Kenar yumuşatma gibi küçük işleme farklarını tolere etmek için ön izlemeye bir fark eşiği verin: görüntünün değişmiş sayılması için farklı olabilecek piksellerin 0 ile 1 arasındaki oranı.
+Kenar yumuşatma gibi küçük render farklarını tolere etmek için bir önizlemeye fark eşiği verin: görüntü değişmiş sayılmadan önce farklılık gösterebilecek piksellerin 0 ile 1 arasındaki oranı.
 
 ```swift
 import TuistSnapshots
@@ -11,9 +11,9 @@ import TuistSnapshots
 }
 ```
 
-Ön izlemeleri dışlamak için `PreviewSnapshotTestCase` alt sınıfınızda `includes(_:)` yöntemini geçersiz kılın.
+Önizlemeleri hariç tutmak için `PreviewSnapshotTestCase` alt sınıfınızda `includes(_:)` metodunu geçersiz kılın.
 
 ### Seçenekler {#options}
 
 - `--no-snapshots` (`TUIST_TEST_SNAPSHOTS=false`): CI'da yüklemeleri kapatır.
-- `--snapshot-set <name>` (`TUIST_TEST_SNAPSHOT_SET`): görsellerin ait olduğu küme. Varsayılan olarak şemadır.
+- `--snapshot-set <name>` (`TUIST_TEST_SNAPSHOT_SET`): görüntülerin ait olduğu küme. Varsayılan olarak şemadır.

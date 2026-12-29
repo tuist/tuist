@@ -15,6 +15,11 @@ defmodule Tuist.RemoteExecution.Usage do
   costs $0.002, 4 vCPU / 8 GB $0.004 and 8 vCPU / 16 GB $0.008 a minute, as
   the pricing page lists.
 
+  Actions burst past their VM's guaranteed vCPUs into idle cores, and the
+  bursts are free: the price follows the shape the action reserved. The node
+  also reports the CPU time the VM's vCPUs ran on the host (`cpu_ms`), which
+  is recorded for sizing and capacity planning but not billed.
+
   It is billed on the Linux runner meter rather than a meter of its own: the
   same compute-unit milliseconds, added to the runner time each report
   carries (`metered_units_by_platform/3`). It therefore shares that Price's
@@ -41,7 +46,7 @@ defmodule Tuist.RemoteExecution.Usage do
   Records the action a VM ran for `project_id`, when the node reported how
   long the executor ran. Older nodes that report no duration record nothing.
   """
-  def record(%Sandbox{} = sandbox, project_id, mode, %{"duration_ms" => duration_ms})
+  def record(%Sandbox{} = sandbox, project_id, mode, %{"duration_ms" => duration_ms} = result)
       when mode in ["scheduled", "leased"] and is_integer(duration_ms) and duration_ms >= 0 do
     UsageEvent.Buffer.insert(%{
       id: UUIDv7.generate(),
@@ -53,6 +58,7 @@ defmodule Tuist.RemoteExecution.Usage do
       vcpus: div(Sandbox.guaranteed_cpu_milli(sandbox), 1000),
       memory_mb: sandbox.memory_mb,
       duration_ms: duration_ms,
+      cpu_ms: cpu_ms(result),
       inserted_at: NaiveDateTime.utc_now()
     })
 
@@ -60,6 +66,21 @@ defmodule Tuist.RemoteExecution.Usage do
   end
 
   def record(_sandbox, _project_id, _mode, _result), do: :ok
+
+  # Bounded by the column (UInt32); a node that measured nothing omits it.
+  defp cpu_ms(%{"cpu_ms" => cpu_ms}) when is_integer(cpu_ms) and cpu_ms >= 0, do: min(cpu_ms, 4_294_967_295)
+  defp cpu_ms(_result), do: nil
+
+  @doc "Which of `account_ids` ran a remote action since `since`."
+  def active_account_ids(account_ids, %DateTime{} = since) do
+    ClickHouseRepo.all(
+      from(e in UsageEvent,
+        where: e.account_id in ^account_ids and e.inserted_at >= ^DateTime.to_naive(since),
+        distinct: true,
+        select: e.account_id
+      )
+    )
+  end
 
   @doc """
   The period's execution time per shape, its value per day, where the period
@@ -89,7 +110,8 @@ defmodule Tuist.RemoteExecution.Usage do
       end)
       |> Enum.sort_by(&{&1.vcpus, &1.memory_gb})
 
-    gross = rows |> Enum.map(&row_units/1) |> Enum.sum() |> cost()
+    compute_unit_ms = Enum.sum_by(rows, &row_units/1)
+    gross = cost(compute_unit_ms)
 
     days =
       rows
@@ -113,6 +135,7 @@ defmodule Tuist.RemoteExecution.Usage do
       previous_minutes: previous |> Enum.map(& &1.duration_ms) |> Enum.sum() |> Kernel./(60_000),
       projected_minutes: UsagePricing.project(round(minutes), period_start, period_end, usage_end),
       shapes: shapes,
+      compute_unit_ms: compute_unit_ms,
       gross: gross,
       billed: account |> Allowance.remote_execution_billed(period_start, usage_end) |> at_most(gross),
       days: days,

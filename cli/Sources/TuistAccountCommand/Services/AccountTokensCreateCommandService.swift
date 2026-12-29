@@ -20,15 +20,18 @@ struct AccountTokensCreateCommandService {
     private let createAccountTokenService: CreateAccountTokenServicing
     private let serverEnvironmentService: ServerEnvironmentServicing
     private let configLoader: ConfigLoading
+    private let write: (String) -> Void
 
     init(
         createAccountTokenService: CreateAccountTokenServicing = CreateAccountTokenService(),
         serverEnvironmentService: ServerEnvironmentServicing = ServerEnvironmentService(),
-        configLoader: ConfigLoading = ConfigLoader()
+        configLoader: ConfigLoading = ConfigLoader(),
+        write: @escaping (String) -> Void = { print($0) }
     ) {
         self.createAccountTokenService = createAccountTokenService
         self.serverEnvironmentService = serverEnvironmentService
         self.configLoader = configLoader
+        self.write = write
     }
 
     func run(
@@ -37,7 +40,8 @@ struct AccountTokensCreateCommandService {
         name: String,
         expires: String?,
         projects: [String]?,
-        path: String?
+        path: String?,
+        json: Bool = false
     ) async throws {
         let path = try await Environment.current.pathRelativeToWorkingDirectory(path)
         let config = try await configLoader.loadConfig(path: path)
@@ -59,7 +63,14 @@ struct AccountTokensCreateCommandService {
             serverURL: serverURL
         )
 
-        Noora.current.info(.init(stringLiteral: result.token))
+        if json {
+            try Noora.current.json(result)
+            return
+        }
+
+        // Print to stdout rather than show an alert: alerts are written to the session log, which is uploaded with
+        // the run, and everyone who can read the project's runs can download it.
+        write(result.token)
     }
 
     private func parseExpiresDuration(_ duration: String) throws -> Date {

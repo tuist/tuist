@@ -9,6 +9,8 @@
 
 Build artifacts are not shared across environments, forcing you to rebuild the same code over and over. Tuist's caching feature shares artifacts remotely so your team and CI get faster builds without rebuilding what has already been built. For how local and remote build caches work across build systems, and what Xcode's own caches are, see <.localized_link href="/references/concepts/build-cache">What is a build cache?</.localized_link>. To work out why builds are slow before choosing a cache, see [Slow builds](https://tuist.dev/solutions/slow-builds).
 
+To get notified when the cache hit rate drops, set up a <.localized_link href="/guides/features/automations#project-regressions">cache hit rate automation</.localized_link>.
+
 Learn the cache workflow that matches your project or deployment model:
 
 <.home_cards>

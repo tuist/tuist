@@ -181,6 +181,7 @@ defmodule Condukt.MixProject do
           Condukt.Tool,
           Condukt.Tool.Inline,
           Condukt.Tools,
+          Condukt.History,
           Condukt.Tools.Read,
           Condukt.Tools.Bash,
           Condukt.Tools.Bash.Exited,

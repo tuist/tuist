@@ -1,7 +1,7 @@
 defmodule Tuist.Sandboxes.NodeKey do
   @moduledoc """
   One version of a Linux sandbox node's data key: 32 random bytes wrapped by
-  `Tuist.Kura.VolumeKeys.TuistRootShareProvider`, which unlock the node's
+  `Tuist.AccountKeys.TuistRootShareProvider`, which unlock the node's
   encrypted `/data/sandboxes` filesystem. See `Tuist.Sandboxes.NodeKeys`.
   """
   use Ecto.Schema

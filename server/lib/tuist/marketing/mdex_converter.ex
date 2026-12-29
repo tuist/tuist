@@ -134,8 +134,9 @@ defmodule Tuist.Marketing.MDExConverter do
     end)
   end
 
-  defp alert_block(%MDEx.Alert{alert_type: alert_type, nodes: nodes}) do
-    {status, title} = alert_meta(alert_type)
+  defp alert_block(%MDEx.Alert{alert_type: alert_type, title: custom_title, nodes: nodes}) do
+    {status, default_title} = alert_meta(alert_type)
+    title = if custom_title in [nil, ""], do: default_title, else: custom_title
     body = MDEx.to_html!(%MDEx.Document{nodes: nodes}, @mdex_options)
 
     assigns = %{

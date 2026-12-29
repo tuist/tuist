@@ -168,7 +168,8 @@ export default async function (amp: PluginAPI) {
 			'It mirrors the worktree onto the Mac, including unpushed commits, uncommitted and untracked (non-ignored) changes, and tuist_mac_shell mirrors it again before each command. ' +
 			'Tuist pauses an idle Mac and resumes it on the next command; tuist_mac_stop deletes it. ' +
 			`When every Mac is busy, it waits up to ${HOST_WAIT_MINUTES} minutes for one; if it then fails with fleet_busy, tell the user rather than calling it again right away. ` +
-			'Pass `xcode` with the exact Xcode version the project pins (.xcode-version, mise.toml, CI config) so the Mac boots it; without it the Mac boots the default Xcode.',
+			'When the `[sandbox.macos]` table of the repository\'s root tuist.toml pins `xcode` or `os`, omit `xcode`: the Mac boots that Xcode and macOS, the pair its ready snapshot is built on. ' +
+			'Otherwise pass `xcode` with the exact Xcode version the project pins (.xcode-version, mise.toml, CI config) so the Mac boots it; without it the Mac boots the default Xcode.',
 		inputSchema: {
 			type: 'object',
 			properties: {
@@ -180,7 +181,7 @@ export default async function (amp: PluginAPI) {
 				xcode: {
 					type: 'string',
 					description:
-						"Exact Xcode version, such as 26.1.1, from the versions Tuist's macOS sandboxes serve; an unserved one fails with the list. Read the project's pin to choose it. Default: the server's default Xcode. A Mac keeps its Xcode: stop it to switch.",
+						"Exact Xcode version, such as 26.1.1, from the versions Tuist's macOS sandboxes serve; an unserved one fails with the list. Read the project's pin to choose it. Default: the Xcode the repository's tuist.toml pins (`[sandbox.macos] xcode`), else the server's default Xcode. A Mac keeps its Xcode: stop it to switch.",
 				},
 				memory_gb: {
 					type: 'number',

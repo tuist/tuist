@@ -64,6 +64,20 @@ defmodule Tuist.Tests.Coverage.EvidenceTest do
              ])
   end
 
+  test "stores no file outside the project's coverage paths, an exclude winning over an include", %{
+    test_run: test_run
+  } do
+    Evidence.record(test_run, @evidence, nil, paths: ["Sources/**", "Tests/**", "!Sources/Text.swift"])
+
+    paths = test_run |> CoverageFixtures.evidence_rows() |> Enum.map(& &1.path) |> Enum.uniq() |> Enum.sort()
+    assert paths == ["Sources/Bootstrap.swift", "Sources/Math.swift", "Tests/MathTests.swift"]
+
+    {:ok, other} = RunsFixtures.test_fixture(project_id: test_run.project_id, test_modules: @test_modules)
+    Evidence.record(other, @evidence, nil, paths: ["!Sources/**"])
+
+    assert other |> CoverageFixtures.evidence_rows() |> Enum.map(& &1.path) |> Enum.uniq() == ["Tests/MathTests.swift"]
+  end
+
   test "keeps a module and a name that hold slashes apart, as a Bazel label does", %{test_run: test_run} do
     Evidence.record(test_run, %{
       paths: ["app/core/math.cc"],
@@ -214,6 +228,43 @@ defmodule Tuist.Tests.Coverage.EvidenceTest do
       )
 
     assert flags == [{"testAdd()", "own"}, {"testNone()", "none"}, {"testOverlap()", "overlapped"}]
+  end
+
+  test "an evidence insert that fails leaves no test with evidence of its own, and the run failed", %{
+    project: project
+  } do
+    modules = [
+      %{
+        name: "AppTests",
+        status: "success",
+        duration: 10,
+        test_cases: [
+          %{name: "testAdd()", test_suite_name: "MathTests", status: "success", duration: 5},
+          %{name: "testOverlap()", test_suite_name: "MathTests", status: "success", duration: 5}
+        ]
+      }
+    ]
+
+    evidence = %{
+      paths: ["Sources/Math.swift"],
+      scopes: [%{kind: "test", module: "AppTests", suite: "MathTests", name: "testAdd()", files: [0], lines: [[3, 5]]}],
+      overlapped_tests: [%{module: "AppTests", suite: "MathTests", name: "testOverlap()"}],
+      status: "collected"
+    }
+
+    # As in production, where the insert's connection closed after a minute.
+    stub(IngestRepo, :query!, fn sql, params, opts ->
+      if is_binary(sql) and sql =~ "INSERT INTO coverage_files",
+        do: raise(DBConnection.ConnectionError, "socket closed"),
+        else: call_original(IngestRepo, :query!, [sql, params, opts])
+    end)
+
+    {:ok, run} = RunsFixtures.test_fixture(project_id: project.id, test_modules: modules, coverage_evidence: evidence)
+
+    assert CoverageFixtures.evidence_rows(run) == []
+    assert case_flags(run) == [{"testAdd()", "none"}, {"testOverlap()", "overlapped"}]
+    assert run.coverage_evidence_status == "failed"
+    assert {:ok, %{coverage_evidence_status: "failed"}} = Tuist.Tests.get_test(run.id)
   end
 
   describe "evidence the client uploaded" do

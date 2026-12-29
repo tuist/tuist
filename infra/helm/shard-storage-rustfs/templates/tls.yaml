@@ -1,0 +1,35 @@
+{{- if and .Values.enabled .Values.tls.host }}
+{{- if not .Values.tls.clusterIssuer }}
+{{- fail "tls.host needs tls.clusterIssuer" }}
+{{- end }}
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ .Release.Name }}-s3-tls
+spec:
+  secretName: {{ .Release.Name }}-s3-tls
+  dnsNames: [{{ .Values.tls.host | quote }}]
+  issuerRef:
+    kind: ClusterIssuer
+    name: {{ .Values.tls.clusterIssuer | quote }}
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+{{- $service := lookup "v1" "Service" .Release.Namespace (printf "%s-s3" .Release.Name) }}
+{{- with (dig "spec" "clusterIP" "" $service) }}
+---
+# The name resolves publicly to the s3 Service's cluster IP, which answers only
+# inside the cluster. Rendered once the Service exists.
+apiVersion: externaldns.k8s.io/v1alpha1
+kind: DNSEndpoint
+metadata:
+  name: {{ $.Release.Name }}-s3-tls
+spec:
+  endpoints:
+    - dnsName: {{ $.Values.tls.host | quote }}
+      recordType: A
+      recordTTL: 300
+      targets: [{{ . | quote }}]
+{{- end }}
+{{- end }}

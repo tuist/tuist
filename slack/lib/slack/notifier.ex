@@ -35,16 +35,18 @@ defmodule Slack.Notifier do
 
     %{
       channel: config()[:channel_id],
-      text: "New Slack invitation request from #{invitation.email}",
+      text: "New Slack invitation request from #{escape_mrkdwn(invitation.email)}",
       blocks: [
         %{
           type: "section",
           text: %{
             type: "mrkdwn",
+            # Stops Slack turning a plain "@channel" or "@here" into a mention.
+            verbatim: true,
             text:
               "*New Slack invitation request*\n\n" <>
-                "*Email:* #{invitation.email}\n" <>
-                "*Reason:* #{invitation.reason}"
+                "*Email:* #{escape_mrkdwn(invitation.email)}\n" <>
+                "*Reason:* #{escape_mrkdwn(invitation.reason)}"
           }
         },
         %{
@@ -60,6 +62,18 @@ defmodule Slack.Notifier do
         }
       ]
     }
+  end
+
+  # The email and reason come from the public form, so escape the characters
+  # Slack treats as control sequences; otherwise a visitor could post
+  # <!channel> mentions or disguised <url|label> links to the staff channel.
+  # The block also sets verbatim: true so plain "@here" isn't auto-parsed.
+  # https://docs.slack.dev/messaging/formatting-message-text#escaping
+  defp escape_mrkdwn(value) do
+    value
+    |> String.replace("&", "&amp;")
+    |> String.replace("<", "&lt;")
+    |> String.replace(">", "&gt;")
   end
 
   defp send_message(payload) do

@@ -320,15 +320,19 @@ check_tcc_approvals() {
 # grow_disk_container claims, before the first poll, the space the host
 # added to the VM's disk (tart-kubelet's `tart set --disk-size`, for pools
 # with `podDiskGB`). The image's container already fills the image's
-# disk, so on every other VM nothing is unclaimed and this returns at
-# once. Same judgement as the image build's resize in runner.pkr.hcl: the
-# live resize intermittently fails with -69606 and rolls itself back, so
-# each attempt is judged by the sizes afterwards, and space outside the
+# disk, so on every other VM nothing is unclaimed. tart-kubelet stages
+# TUIST_GUEST_DISK_GROW=0 for those, and this skips the look, whose
+# diskutil calls held 8-vCPU VMs about 7 s before their first poll. A
+# host too old to stage it leaves it unset, and the guest looks. Same
+# judgement as the image build's resize in runner.pkr.hcl: the live
+# resize intermittently fails with -69606 and rolls itself back, so each
+# attempt is judged by the sizes afterwards, and space outside the
 # container up to 10 GB (the macOS 27 base keeps about 5.9 GB there) is
 # not worth claiming. Best-effort: a VM that cannot grow still serves its
 # job on the image's disk, so this never stops the poll loop.
 grow_disk_container() {
   local store disk unclaimed attempt i sum s
+  [ "${TUIST_GUEST_DISK_GROW:-1}" = "0" ] && return 0
   store=$(diskutil info / 2>/dev/null | awk -F': *' '/APFS Physical Store/ { print $2 }')
   [ -n "${store}" ] || return 0
   disk="${store%s*}"
@@ -962,6 +966,7 @@ stage_managed_cache_volumes() {
     printf 'COMPILATION_CACHE_CAS_PATH = %s\n' "${MANAGED_XCODE_CACHE}"
     printf 'COMPILATION_CACHE_KEEP_CAS_DIRECTORY = YES\n'
     printf 'COMPILATION_CACHE_LIMIT_SIZE = %s\n' "${MANAGED_XCODE_CACHE_LIMIT_BYTES}"
+    printf 'COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS = YES\n'
   } >"${MANAGED_XCCONFIG}" 2>/dev/null; then
     printf 'tuist-xcode\t%s\n' "${MANAGED_XCODE_CACHE}" >"${RUNNER_CACHES_DIR}/xcode.volume" 2>/dev/null || true
     {
@@ -1096,16 +1101,38 @@ while true; do
   # never reaches the case statement. We need 401/403/5xx as
   # numeric statuses so the case can branch on them. stderr is
   # redirected so curl's "The requested URL returned error: …" line
-  # doesn't end up in the captured %{http_code}. The `|| http="000"`
-  # fallback now fires only on transport failure (DNS, TCP, TLS,
+  # doesn't end up in the captured %{http_code}. The `poll_failed`
+  # fallback to "000" fires only on transport failure (DNS, TCP, TLS,
   # timeout), where %{http_code} is "000" anyway.
-  http=$(curl -sS -o /tmp/dispatch.json -D "${DISPATCH_HEADERS}" -w '%{http_code}' \
+  #
+  # The phase timings after the status code say where a slow poll spends its
+  # time: name lookup, TCP connect, TLS, then the server's answer. The attempt
+  # rides in the body so the server's log of the same poll can be matched.
+  poll_failed=0
+  poll_result=$(curl -sS -o /tmp/dispatch.json -D "${DISPATCH_HEADERS}" \
+    -w '%{http_code} %{time_namelookup} %{time_connect} %{time_appconnect} %{time_starttransfer} %{time_total}' \
     --max-time 10 \
     --request POST \
     --header "Authorization: Bearer ${SA_TOKEN}" \
     --header "Content-Type: application/json" \
-    --data "{\"os_version\":\"${os_version}\"}" \
-    "${TUIST_RUNNER_DISPATCH_URL}" 2>/dev/null) || http="000"
+    --data "{\"os_version\":\"${os_version}\",\"attempt\":${attempt}}" \
+    "${TUIST_RUNNER_DISPATCH_URL}" 2>/dev/null) || poll_failed=1
+  read -r http poll_dns poll_connect poll_tls poll_ttfb poll_total <<<"${poll_result}"
+  [ "${poll_failed}" = 1 ] && http="000"
+  # Cold runners measured 6 to 9 s between their first poll and their claim.
+  # The first polls and the claiming one say whether that is a slow first
+  # connection or polls answered with no work.
+  if [ "${attempt}" -le 5 ] || [ "${http}" = 200 ]; then
+    echo "$(date -u +%FT%TZ) dispatch-poll: poll pod=${TUIST_RUNNER_POD_NAME:-} attempt=${attempt} http=${http} dns=${poll_dns:-} connect=${poll_connect:-} tls=${poll_tls:-} ttfb=${poll_ttfb:-} total=${poll_total:-}"
+  fi
+  # The log line above reaches Loki only in the bounded tail tart-kubelet logs
+  # when the VM exits, and a job's output pushes it out. The status share gets
+  # the first poll's timings too, for tart-kubelet's `runner boot` line.
+  if [ "${attempt}" = 1 ] && [ -d "${STATUS_SHARE:-}" ]; then
+    printf 'http=%s dns=%s connect=%s tls=%s ttfb=%s total=%s\n' \
+      "${http}" "${poll_dns:-}" "${poll_connect:-}" "${poll_tls:-}" "${poll_ttfb:-}" "${poll_total:-}" \
+      >"${STATUS_SHARE}/first-poll-timing" 2>/dev/null || true
+  fi
 
   case "${http}" in
     200)
@@ -1175,6 +1202,10 @@ while true; do
         selection_report=""
         [ -d "${STATUS_SHARE:-}" ] && selection_report="${STATUS_SHARE}/xcode-selection"
         XCODE_SELECTION_REPORT="${selection_report}" "${XCODE_TOOL}" select "${xcode_version}" || true
+        # Unregisters the simulator runtimes that Xcode did not install, in an
+        # image that lists them (bundle-26), so the job's first CoreSimulator
+        # call mounts 4 runtimes instead of 16; see select-xcode.sh.
+        "${XCODE_TOOL}" trim-runtimes "${xcode_version}" || true
       fi
       # Optional: route the job's Tuist cache at the account's private
       # runner-cache Kura node (in-cluster, near this runner) when the

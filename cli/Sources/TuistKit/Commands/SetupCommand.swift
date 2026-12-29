@@ -1,5 +1,6 @@
 import ArgumentParser
 import Foundation
+import TuistEnvKey
 
 public struct SetupCommand: AsyncParsableCommand {
     public init() {}
@@ -7,7 +8,8 @@ public struct SetupCommand: AsyncParsableCommand {
     public static var configuration: CommandConfiguration {
         CommandConfiguration(
             commandName: "setup",
-            abstract: "Commands to set up and configure Tuist services",
+            abstract: "Set up and configure Tuist local services (Xcode cache proxy and insights daemon).",
+            discussion: "Running `tuist setup` without a subcommand sets up both the Xcode cache proxy and the insights daemon, installing their LaunchAgents.",
             subcommands: [
                 SetupCacheCommand.self,
                 SetupInsightsCommand.self,
@@ -16,7 +18,10 @@ public struct SetupCommand: AsyncParsableCommand {
     }
 
     public func run() async throws {
-        try await SetupCacheCommandService().run(path: nil)
+        try await SetupCacheCommandService().run(
+            path: nil,
+            keepRunning: EnvKey.setupCacheKeepRunning.envValue() ?? false
+        )
         try await SetupInsightsCommandService().run()
     }
 }

@@ -3,6 +3,8 @@ defmodule TuistWeb.EndpointTest do
 
   import Plug.Conn
 
+  alias Plug.Parsers.RequestTooLargeError
+
   test "conversation sockets and routes are retired without removing generic sockets or capabilities" do
     sockets = Enum.map(TuistWeb.Endpoint.__sockets__(), &elem(&1, 0))
     assert "/live" in sockets
@@ -26,6 +28,66 @@ defmodule TuistWeb.EndpointTest do
     assert "/api/accounts/:account_handle/workspace-capabilities" in paths
   end
 
+  describe "body parsers" do
+    defp post_json(path, body, headers) do
+      headers
+      |> Enum.reduce(Plug.Test.conn(:post, path, body), fn {key, value}, conn ->
+        put_req_header(conn, key, value)
+      end)
+      |> put_req_header("content-type", "application/json")
+      |> TuistWeb.Endpoint.call([])
+    end
+
+    # A path no route matches, so the request ends right after the parsers.
+    defp parsed_params(body, headers) do
+      conn = post_json("/api/no-such-route", body, headers)
+      assert conn.status == 404
+      conn.body_params
+    end
+
+    test "inflate an anonymous compressed body to at most 1MB" do
+      # A few kilobytes of gzip used to inflate to the parsers' 50MB before any
+      # authentication. Whitespace keeps this body cheap to decode, so only the
+      # inflation limit refuses it.
+      small = JSON.encode!(%{"email" => "jane@example.com"})
+      padded = :zlib.gzip(small <> String.duplicate(" ", 1_000_000))
+      assert byte_size(padded) < 5_000
+
+      assert_raise RequestTooLargeError, fn ->
+        post_json("/api/auth", padded, [{"content-encoding", "gzip"}])
+      end
+
+      assert parsed_params(:zlib.gzip(small), [{"content-encoding", "gzip"}]) == %{"email" => "jane@example.com"}
+    end
+
+    test "keep at most 1MB of multipart text fields in memory and take no multipart files" do
+      multipart = fn disposition, bytes ->
+        body =
+          "--b\r\ncontent-disposition: form-data; #{disposition}\r\n\r\n" <>
+            String.duplicate("a", bytes) <> "\r\n--b--\r\n"
+
+        :post
+        |> Plug.Test.conn("/api/no-such-route", body)
+        |> put_req_header("content-type", "multipart/form-data; boundary=b")
+        |> TuistWeb.Endpoint.call([])
+      end
+
+      assert multipart.(~s(name="note"), 900_000).status == 404
+      # What a browser sends for a file input left empty.
+      assert multipart.(~s(name="file"; filename=""), 0).status == 404
+
+      assert_raise RequestTooLargeError, fn -> multipart.(~s(name="note"), 1_100_000) end
+      assert_raise RequestTooLargeError, fn -> multipart.(~s(name="file"; filename="a.txt"), 1) end
+    end
+
+    test "decode dense JSON bodies past the 2MB that Plug's default heap limit allows" do
+      body = JSON.encode!(%{"files" => Enum.map(1..400_000, &[&1, [&1]])})
+      assert byte_size(body) > 4_000_000
+
+      assert length(parsed_params(body, [])["files"]) == 400_000
+    end
+  end
+
   test "keeps credential headers and actor claims out of Sentry events" do
     conn =
       :post
@@ -35,6 +97,7 @@ defmodule TuistWeb.EndpointTest do
       |> put_req_header("authorization", "Bearer token")
       |> put_req_header("sec-websocket-protocol", "phoenix, base64url.bearer.phx.secret")
       |> put_req_header("x-tuist-actor-id", "jane.doe")
+      |> put_req_header("x-tuist-mcp-thread", Ecto.UUID.generate())
       |> put_req_header("x-tuist-runner-grant", "signed.runner.grant")
       |> put_req_header("x-csrf-token", "session-csrf-token")
       |> put_req_header("accept", "application/json")

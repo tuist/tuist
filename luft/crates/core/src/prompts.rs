@@ -4,8 +4,7 @@ use serde_json::{Value, json};
 use tuist_oauth::endpoint;
 use url::Url;
 
-use crate::client::{Result, segment, successful, text};
-use crate::threads::Transport;
+use crate::request::{Result, Transport, segment, successful, text};
 
 fn valid_name(name: &str) -> bool {
     name.len() <= 64

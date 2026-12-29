@@ -38,7 +38,7 @@ defmodule Tuist.Automations.MatchCountTest do
       [eligible.id, wrong_state.id]
     end)
 
-    stub(ActionExecutor, :execute_actions, fn _, _, _ -> flunk("A preview must not execute actions") end)
+    stub(ActionExecutor, :execute_actions, fn _, _, _, _ -> flunk("A preview must not execute actions") end)
 
     assert Automations.count_existing_matches(alert) == 1
     assert Automations.matching_test_case_ids(alert, ids) == [eligible.id]

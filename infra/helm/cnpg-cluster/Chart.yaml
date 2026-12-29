@@ -1,0 +1,21 @@
+apiVersion: v2
+name: cnpg-cluster
+description: >
+  The tuist chart's CloudNativePG Cluster, as a release of its own. The
+  template, helpers and default values are symlinks into infra/helm/tuist, and
+  `tuistRelease` names the tuist release it belongs to, so the Cluster keeps
+  the name and labels that release would render it with. Everything else in
+  postgresql-cnpg.yaml (the backup ObjectStore and ScheduledBackup, the role
+  ExternalSecrets, RBAC) stays in the tuist release.
+
+  Installed by .github/workflows/server-deployment.yml after the tuist
+  release, which leaves the Cluster out (`postgresql.cnpg.ownRelease`), and
+  never waited on or rolled back. Helm's wait reads the Cluster's Ready
+  condition, which is False for the whole of a rolling update, and a
+  supervised rolling update waits for someone to promote a replica: on
+  2026-12-17 a production deploy that moved the instances to a new node pool
+  held the tuist release's `helm upgrade --atomic --wait` for its full
+  timeout and rolled back. CNPG rolls the instances out on its own.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

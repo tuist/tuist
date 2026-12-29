@@ -33,7 +33,8 @@ struct ProjectUpdateServiceTests {
                 fullHandle: .any,
                 serverURL: .any,
                 defaultBranch: .any,
-                visibility: .any
+                visibility: .any,
+                sandboxPrebuildIntervalHours: .any
             )
             .willReturn(.test())
     }
@@ -53,7 +54,8 @@ struct ProjectUpdateServiceTests {
             fullHandle: nil,
             defaultBranch: "new-default-branch",
             visibility: .public,
-            path: nil
+            path: nil,
+            sandboxPrebuildIntervalHours: 24
         )
 
         // Then
@@ -62,7 +64,8 @@ struct ProjectUpdateServiceTests {
                 fullHandle: .value("tuist/tuist"),
                 serverURL: .any,
                 defaultBranch: .value("new-default-branch"),
-                visibility: .value(.public)
+                visibility: .value(.public),
+                sandboxPrebuildIntervalHours: .value(24)
             )
             .called(1)
     }
@@ -108,7 +111,8 @@ struct ProjectUpdateServiceTests {
                 fullHandle: .value("tuist/tuist"),
                 serverURL: .any,
                 defaultBranch: .value("new-default-branch"),
-                visibility: .value(nil)
+                visibility: .value(nil),
+                sandboxPrebuildIntervalHours: .value(nil)
             )
             .called(1)
     }

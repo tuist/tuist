@@ -2,7 +2,7 @@
 {
   "title": "ドキュメント",
   "titleTemplate": ":title · コード · コントリビューター · Tuist",
-  "description": "Tuistのドキュメントサイトへの貢献方法。"
+  "description": "Tuistドキュメントサイトへのコントリビュート"
 }
 ---
 # ドキュメント {#docs}
@@ -11,17 +11,17 @@
 
 ## 目的 {#what-it-is-for}
 
-このドキュメントサイトは、Tuistの製品およびコントリビューター向けドキュメントをホストしています。これはPhoenixアプリケーションであるTuistサーバーの一部であり、`server/priv/docs/en` 以下のMarkdownページを `/docs` でレンダリングします。
+ドキュメントサイトはTuistの製品およびコントリビューター向けドキュメントをホストしています。これはPhoenixアプリケーションであるTuistサーバーの一部であり、配下のMarkdownページをレンダリングします。 `server/priv/docs/en` で `/docs`.
 
-## 貢献方法 {#how-to-contribute}
+## コントリビュート方法 {#how-to-contribute}
 
-`server/priv/docs/en` 以下の英語ページを編集してください。翻訳は別途管理されているため、他のロケールディレクトリは編集しないでください。サイドバーは `server/lib/tuist/docs_sidebar.ex` で定義されています。読者がページを見つけられるよう、ここに新しいページを追加してください。
+以下の配下にある英語のページを編集します `server/priv/docs/en`。翻訳は別途管理されるため、他のロケールディレクトリは編集しないでください。サイドバーは以下で定義されています `server/lib/tuist/docs_sidebar.ex`。新しいページはここに追加し、読者が閲覧できるようにします。
 
-複数のページで同じテキスト（ビルドシステム間で共通するセクションなど）を共有する場合は、それらのページの隣に名前が `_` で始まるファイルを作成し、不安定なテストのページで行っているように、`@snippet:` HTMLコメントを使ってそのファイルをインクルードしてください。`_` で始まるファイルは単独のページとして公開されません。
+複数のページで同じテキストを共有する場合、たとえばビルドシステム間で同じセクションを共有する場合は、名前が以下で始まるファイルに保存します `_` 。それらのページの隣に配置し、以下でインクルードします `@snippet:` HTMLコメントでファイルを参照します。不安定なテストのページがそうしているように。以下で始まるファイルは `_` 自体はページとして公開されません。
 
 ### ローカル環境のセットアップ {#set-up-locally}
 
-`server` ディレクトリからサーバーを実行し、[セットアップ手順](https://github.com/tuist/tuist/blob/main/server/AGENTS.md)に従ってください:
+サーバーを以下のディレクトリから実行します `server` 。そのディレクトリの [セットアップ手順](https://github.com/tuist/tuist/blob/main/server/AGENTS.md):
 
 ```bash
 cd server
@@ -29,10 +29,10 @@ mise install
 mise run dev
 ```
 
-その後、[http://localhost:8080/en/docs](http://localhost:8080/en/docs) を開いてください。
+次に、以下を開きます [http://localhost:8080/en/docs](http://localhost:8080/en/docs).
 
-### 生成されるコンテンツ {#generated-content}
+### 自動生成コンテンツ {#generated-content}
 
 CLIリファレンスは最新のCLIリリースのコマンド仕様から生成されるため、ローカルでビルドする必要はありません。
 
-ProjectDescription APIリファレンスは、[projectdescription.tuist.dev](https://projectdescription.tuist.dev) のDocCサイトとして別途ホストされています。ローカルでビルドするには、リポジトリのルートから `mise run docs:project-description` を実行してください。
+ProjectDescription APIリファレンスは、DocCサイトとして別途以下でホストされています [projectdescription.tuist.dev](https://projectdescription.tuist.dev)。ローカルでビルドするには、以下を実行します `mise run docs:project-description` リポジトリのルートから実行します。

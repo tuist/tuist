@@ -788,6 +788,13 @@ defmodule Noora.Chart do
   defp maybe_add_to_map(map, _key, ""), do: map
   defp maybe_add_to_map(map, key, value), do: Map.put(map, key, value)
 
+  # A chart reserves room for its axis labels by measuring them in the
+  # axes' own `axisLabel` font, not the inherited `textStyle`, and keeps that
+  # layout when it repaints. So the axes name the font themselves, and its
+  # fallback is a monospace of Geist Mono's width: labels measured before the
+  # web font loads then still fit once a repaint draws them in it.
+  @label_font "Geist Mono, monospace"
+
   # Default base configuration for all charts
   defp default do
     %{
@@ -798,7 +805,7 @@ defmodule Noora.Chart do
         show: true
       },
       xAxis: %{
-        axisLabel: %{fontSize: 10},
+        axisLabel: %{fontSize: 10, fontFamily: @label_font},
         splitLine: %{
           lineStyle: %{
             type: "dashed"
@@ -809,7 +816,7 @@ defmodule Noora.Chart do
         axisTick: %{show: false}
       },
       yAxis: %{
-        axisLabel: %{fontSize: 10},
+        axisLabel: %{fontSize: 10, fontFamily: @label_font},
         splitLine: %{
           lineStyle: %{
             type: "dashed"
@@ -820,7 +827,7 @@ defmodule Noora.Chart do
         axisTick: %{show: false}
       },
       textStyle: %{
-        fontFamily: "Geist Mono"
+        fontFamily: @label_font
       }
     }
   end

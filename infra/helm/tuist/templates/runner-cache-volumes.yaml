@@ -18,6 +18,14 @@ metadata:
 {{- if .Values.sandboxes.enabled }}
 {{- $sandboxNamespace = .Values.sandboxes.namespace | default "tuist-sandboxes" }}
 {{- end }}
+{{- /* Dockerfile builds of account images keep their account's BuildKit state here. */}}
+{{- $imageBuildNamespace := "" }}
+{{- /* The fleet pull credential runner Pods name in imagePullSecrets, for the job images the agent keeps pulled. */}}
+{{- $registryPull := "" }}
+{{- if and (.Values.accountImages).enabled ((.Values.accountImages).registry).enabled }}
+{{- $imageBuildNamespace = "tuist-image-sourcebuilds" }}
+{{- $registryPull = (((.Values.accountImages).registry).auth).existingPullSecret | default (printf "%s-pull" (include "tuist.componentName" (dict "root" . "component" "account-image-registry"))) }}
+{{- end }}
 {{- if $main }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -62,6 +70,34 @@ kind: RoleBinding
 metadata:
   name: {{ $name }}
   namespace: {{ $sandboxNamespace | quote }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ $namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}
+{{- end }}
+{{- if $imageBuildNamespace }}
+---
+# The agent authorizes a build's request for its account's BuildKit state as
+# the build Pod on its node, by that Pod's name, UID, address and phase.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+  namespace: {{ $imageBuildNamespace }}
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+  namespace: {{ $imageBuildNamespace }}
 subjects:
   - kind: ServiceAccount
     name: {{ $name }}
@@ -164,6 +200,8 @@ spec:
           operator: Exists
         - key: tuist.dev/reserved-for
           operator: Exists
+        - key: tuist.dev/floor-for
+          operator: Exists
         # The agent lifts the disk guard it sets, so it must stay on a guarded host.
         - key: tuist.dev/disk-guard
           operator: Exists
@@ -173,14 +211,21 @@ spec:
           command: [/usr/local/bin/cache-volumes]
           args:
             - --namespace={{ $namespace }}
-            - --authorize-url=http://{{ include "tuist.componentName" (dict "root" . "component" "server") }}.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.server.service.port | default 80 }}/api/internal/runners/cache-volumes/authorize
+            - --authorize-url={{ include "tuist.serverInternalURLArg" . }}/api/internal/runners/cache-volumes/authorize
             - --max-slots={{ .Values.runnersFleetLinux.cacheVolumes.maxSlots }}
             - --min-free-gb={{ .Values.runnersFleetLinux.cacheVolumes.minFreeGB }}
             - --disk-guard-free-percent={{ .Values.runnersFleetLinux.cacheVolumes.diskGuardFreePercent | default 0 }}
+            - --image-prefetch-min-free-percent={{ .Values.runnersFleetLinux.cacheVolumes.imagePrefetchMinFreePercent | default 0 }}
+            {{- if $registryPull }}
+            - --registry-auth-file=/etc/tuist/registry-pull/.dockerconfigjson
+            {{- end }}
             - --volume-gb={{ .Values.runnersFleetLinux.cacheVolumes.volumeGB }}
             - --max-volume-gb={{ .Values.runnersFleetLinux.cacheVolumes.maxVolumeGB }}
             {{- if $sandboxNamespace }}
             - --sandboxes-namespace={{ $sandboxNamespace }}
+            {{- end }}
+            {{- if $imageBuildNamespace }}
+            - --image-builds-namespace={{ $imageBuildNamespace }}
             {{- end }}
             {{- if .Values.runnersFleetLinux.cacheVolumes.actionsCache.enabled }}
             - --actions-cache
@@ -191,6 +236,10 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: spec.nodeName
+            {{- if eq (include "tuist.internalTLSMode" .) "use" }}
+            # Trusts the internal API's CA (server.internalTLS).
+            {{- include "tuist.internalCAEnv" . | nindent 12 }}
+            {{- end }}
           ports:
             - containerPort: 8090
             - name: metrics
@@ -237,7 +286,18 @@ spec:
             - name: kubelet-pods
               mountPath: /kubelet-pods
               readOnly: true
+            {{- if $registryPull }}
+            - name: registry-pull
+              mountPath: /etc/tuist/registry-pull
+              readOnly: true
+            {{- end }}
+            {{- if eq (include "tuist.internalTLSMode" .) "use" }}
+            {{- include "tuist.internalCAVolumeMount" . | nindent 12 }}
+            {{- end }}
       volumes:
+        {{- if eq (include "tuist.internalTLSMode" .) "use" }}
+        {{- include "tuist.internalCAVolume" . | nindent 8 }}
+        {{- end }}
         - name: devices
           hostPath: {path: /dev, type: Directory}
         - name: temporary
@@ -259,6 +319,14 @@ spec:
           hostPath:
             path: /var/lib/kubelet/pods
             type: Directory
+        {{- if $registryPull }}
+        # Optional: in another namespace than the registry's pull Secret, the
+        # agent pulls anonymously and Tuist-built images fail to pre-pull.
+        - name: registry-pull
+          secret:
+            secretName: {{ $registryPull }}
+            optional: true
+        {{- end }}
 {{- end }}
 {{- if $main }}
 ---
@@ -289,6 +357,18 @@ spec:
           podSelector:
             matchLabels:
               tuist.dev/sandboxd: "true"
+      ports:
+        - {protocol: TCP, port: 8090}
+    {{- end }}
+    {{- if $imageBuildNamespace }}
+    # Dockerfile builds ask for their account's BuildKit state.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $imageBuildNamespace }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/component: account-image-builder
       ports:
         - {protocol: TCP, port: 8090}
     {{- end }}

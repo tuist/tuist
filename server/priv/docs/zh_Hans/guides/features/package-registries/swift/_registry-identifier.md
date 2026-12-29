@@ -1,4 +1,4 @@
-注册表标识符始终采用 `{organization}.{repository}` 的形式。例如，要为 `swift-composable-architecture` 包使用注册表，请执行以下操作：
+Registry 标识符的格式始终为 `{organization}.{repository}`。例如，要使用  `swift-composable-architecture`  包的 Registry，请执行以下操作：
 
 ```diff
 dependencies: [

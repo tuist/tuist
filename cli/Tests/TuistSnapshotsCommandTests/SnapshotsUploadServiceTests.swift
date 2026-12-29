@@ -1,6 +1,7 @@
 import Foundation
 import Mockable
 import Path
+import TestCoverageAttribution
 import Testing
 import TuistConfig
 import TuistConfigLoader
@@ -10,6 +11,7 @@ import TuistGit
 import TuistServer
 @testable import TuistSnapshotsCommand
 
+@Suite(.coverageAttribution)
 struct SnapshotsUploadServiceTests {
     private static let serverURL = URL(string: "https://snapshots-tests.tuist.dev")!
     private static let sha = "0123456789abcdef0123456789abcdef01234567"

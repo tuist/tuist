@@ -1,0 +1,573 @@
+defmodule Tuist.Secrets do
+  @moduledoc """
+  An account's secrets: credentials its jobs on Tuist's machines receive as
+  environment variables. They live in vaults (`Tuist.Secrets.Vault`), and a
+  vault reaches nothing until it is connected (`Tuist.Secrets.Connection`).
+
+  A connection says where secrets go. Which runs get them isn't a setting: each
+  feature has one rule for the runs it trusts. Remote builds
+  (`Tuist.Runners.RemoteBuilds`) are the only feature today. A build runs the
+  source its caller uploads, so whoever starts one can read what it receives,
+  and only builds that someone who may change the secrets starts while signed in
+  are trusted. Those of agents and tokens are not.
+
+  For the same reason only someone signed in can add a secret or connect a
+  vault. A variable can change what a build runs, as `BASH_ENV` does, so whoever
+  picks its name could read the build's other secrets. Agents and tokens can
+  change the values of secrets that exist, and take access away.
+
+  A job receives the values when a runner claims it, so a change applies to
+  jobs already queued.
+
+  Two vaults that reach the same jobs can't hold secrets with the same name, so
+  which value a job gets is never a guess.
+
+  Every change and every delivery is in an append-only log
+  (`Tuist.Secrets.Event`). A delivery is recorded before the job receives
+  anything, and a job whose record can't be written receives nothing.
+
+  Values are encrypted under the account's own key (`Tuist.AccountKeys`) and no
+  API returns them.
+  """
+
+  import Ecto.Query
+
+  alias Ecto.Changeset
+  alias Tuist.AccountKeys
+  alias Tuist.Accounts.Account
+  alias Tuist.Accounts.AccountToken
+  alias Tuist.Accounts.AuthenticatedAccount
+  alias Tuist.Accounts.User
+  alias Tuist.Authorization
+  alias Tuist.Projects.Project
+  alias Tuist.Repo
+  alias Tuist.Runners.RemoteBuilds.RemoteBuild
+  alias Tuist.Secrets.Connection
+  alias Tuist.Secrets.Event
+  alias Tuist.Secrets.Secret
+  alias Tuist.Secrets.Vault
+
+  require Logger
+
+  # Of the account, across its vaults, since a job can receive them all.
+  @max_secrets 100
+  @max_vaults 100
+  @max_connections 100
+  @page_size 20
+  @without_value Secret.__schema__(:fields) -- [:encrypted_value]
+  # Part of what every stored value is encrypted under: never change it.
+  @key_salt "tuist-account-secret/v1"
+
+  @doc "The account's vaults by name, with their connections and their secrets, whose values are left out."
+  def list_vaults(%Account{id: account_id}),
+    do: from(v in Vault, where: v.account_id == ^account_id, order_by: v.name) |> Repo.all() |> load()
+
+  @doc "The account's vault with this ID, as in `list_vaults/1`: `{:ok, vault}` or `{:error, :vault_not_found}`."
+  def get_vault(%Account{id: account_id}, id) do
+    with {:ok, id} <- UUIDv7.cast(id),
+         %Vault{} = vault <- Repo.get_by(Vault, id: id, account_id: account_id) do
+      {:ok, load(vault)}
+    else
+      _ -> {:error, :vault_not_found}
+    end
+  end
+
+  @doc "The account's vault with this name, as `get_vault/2`."
+  def get_vault_by_name(%Account{id: account_id}, name) do
+    case Repo.get_by(Vault, account_id: account_id, name: name) do
+      %Vault{} = vault -> {:ok, load(vault)}
+      nil -> {:error, :vault_not_found}
+    end
+  end
+
+  defp load(vaults) do
+    used =
+      from(e in Event,
+        where: e.secret_id == parent_as(:secret).id and e.type == "delivered",
+        order_by: [desc: e.id],
+        limit: 1,
+        select: %{at: e.inserted_at}
+      )
+
+    secrets =
+      from(s in Secret,
+        as: :secret,
+        left_lateral_join: u in subquery(used),
+        on: true,
+        order_by: s.name,
+        select: struct(s, @without_value),
+        select_merge: %{last_used_at: u.at}
+      )
+
+    connections =
+      from(c in Connection,
+        left_join: p in assoc(c, :project),
+        order_by: [desc: c.everywhere, asc: p.name],
+        preload: [project: p]
+      )
+
+    Repo.preload(vaults, [secrets: secrets, connections: connections], force: true)
+  end
+
+  @doc """
+  Who a change is recorded for: the `subject` that asked for it, and the
+  `source` it came through (`:dashboard`, `:cli`, `:api` or `:mcp`).
+  """
+  def actor(%User{id: id}, source), do: %{user_id: id, source: to_string(source)}
+
+  def actor(%AuthenticatedAccount{issued_by: %User{} = user, token_id: token_id}, source),
+    do: Map.put(actor(user, source), :token_id, token_id)
+
+  def actor(%AuthenticatedAccount{token_id: token_id}, source) do
+    # The name is kept, since the token can be deleted.
+    name = token_id && Repo.one(from(t in AccountToken, where: t.id == ^token_id, select: t.name))
+    %{token_id: token_id, token_name: name, source: to_string(source)}
+  end
+
+  # The rule a build's `receives_secrets` follows: a person's own session, not a
+  # token or an agent acting for them. `actor/2` leaves `token_id` out only for a
+  # person, and what comes through MCP is an agent's whoever it acts for.
+  defp require_person(%{token_id: _}), do: Repo.rollback(:sign_in_required)
+  defp require_person(%{source: "mcp"}), do: Repo.rollback(:sign_in_required)
+  defp require_person(%{user_id: _}), do: :ok
+
+  @doc """
+  Creates an empty vault that reaches nothing. Like every change here, returns
+  `{:ok, vault}` or `{:error, reason}`, which `error_message/1` explains.
+  """
+  def create_vault(%Account{id: account_id}, name, actor) do
+    change(account_id, fn vaults ->
+      if length(vaults) >= @max_vaults, do: Repo.rollback(:vault_limit_reached)
+      vault = %Vault{} |> Vault.changeset(%{account_id: account_id, name: name}) |> Repo.insert() |> ok!()
+      record(vault, "vault_created", actor)
+      vault
+    end)
+  end
+
+  @doc "Deletes the vault with its secrets and connections. Its log stays."
+  def delete_vault(%Vault{} = vault, actor) do
+    change(vault, fn vault ->
+      forget_previous(vault)
+      record(vault, "vault_deleted", actor)
+      Repo.delete!(vault)
+    end)
+  end
+
+  @doc """
+  Lets jobs of `feature` receive the vault's secrets, for the project with this
+  handle or `*` for all of them. Connecting it again changes nothing. Only
+  someone signed in can.
+  """
+  def connect(%Vault{} = vault, feature, project, actor) do
+    change(vault, fn vault ->
+      wanted =
+        %Connection{vault_id: vault.id}
+        |> Connection.changeset(target(vault, feature, project))
+        |> Changeset.apply_action(:insert)
+        |> ok!()
+
+      connections = Repo.all(Ecto.assoc(vault, :connections))
+
+      cond do
+        Enum.any?(connections, &same_target?(&1, wanted)) ->
+          :ok
+
+        length(connections) >= @max_connections ->
+          Repo.rollback(:connection_limit_reached)
+
+        true ->
+          require_person(actor)
+          Repo.insert!(wanted)
+          record(vault, "connected", Map.merge(actor, %{feature: feature, project: project}))
+          refuse_conflicts(vault)
+      end
+
+      vault
+    end)
+  end
+
+  @doc """
+  Takes a connection, named as in `connect/4`, from the vault. One it doesn't
+  have is an error, so that nobody believes they took access away when they
+  didn't.
+  """
+  def disconnect(%Vault{} = vault, feature, project, actor) do
+    change(vault, fn vault ->
+      wanted = struct!(%Connection{}, target(vault, feature, project))
+      connections = Repo.all(Ecto.assoc(vault, :connections))
+
+      connection =
+        Enum.find(connections, &same_target?(&1, wanted)) ||
+          Repo.rollback(
+            if Enum.any?(connections, &(&1.everywhere and &1.feature == feature)),
+              do: :connected_to_all_projects,
+              else: :not_connected
+          )
+
+      Repo.delete!(connection)
+      forget_previous(vault)
+      record(vault, "disconnected", Map.merge(actor, %{feature: feature, project: project}))
+      vault
+    end)
+  end
+
+  defp target(_vault, feature, "*"), do: %{feature: feature, everywhere: true}
+
+  defp target(%Vault{account_id: account_id}, feature, project) do
+    id =
+      is_binary(project) &&
+        Repo.one(from(p in Project, where: p.account_id == ^account_id and p.name == ^project, select: p.id))
+
+    %{feature: feature, project_id: id || nil}
+  end
+
+  defp same_target?(a, b), do: {a.feature, a.everywhere, a.project_id} == {b.feature, b.everywhere, b.project_id}
+
+  @doc "Creates the vault's secret `name`, which only someone signed in can, or changes its value."
+  def put_secret(%Vault{} = vault, name, value, actor), do: set(vault, name, value, actor, :replace)
+
+  @doc "Creates the vault's secret `name`, and never changes one it has."
+  def create_secret(%Vault{} = vault, name, value, actor), do: set(vault, name, value, actor, :refuse)
+
+  @doc "Changes the value of the vault's secret `name`, and never creates it."
+  def change_value(%Vault{} = vault, name, value, actor) do
+    set(vault, name, value, actor, :require)
+  end
+
+  @doc "Deletes the vault's secret `name`: `{:error, :secret_not_found}` when it has none. Its log stays."
+  def delete_secret(%Vault{} = vault, name, actor) do
+    change(vault, fn vault ->
+      secret = find_secret(vault, name) || Repo.rollback(:secret_not_found)
+      forget_previous(secret)
+      record(secret, vault, "secret_deleted", actor)
+      Repo.delete!(secret)
+      vault
+    end)
+  end
+
+  defp set(%Vault{} = vault, name, value, actor, existing) do
+    account = Repo.get!(Account, vault.account_id)
+
+    # The account's key is created outside the transaction, which losing the
+    # race to create it would abort.
+    case AccountKeys.ensure_active_key(account) do
+      {:ok, key} ->
+        change(vault, fn vault ->
+          case {find_secret(vault, name), existing} do
+            {nil, :require} -> Repo.rollback(:secret_not_found)
+            {%Secret{}, mode} when mode != :refuse -> set_value(vault, name, account, key, value, actor)
+            _ -> insert_secret(vault, name, account, key, value, actor)
+          end
+
+          vault
+        end)
+
+      {:error, reason} ->
+        Logger.error("secrets: account #{account.id} has no usable key: #{inspect(reason)}")
+        {:error, :encryption_unavailable}
+    end
+  end
+
+  defp insert_secret(vault, name, account, key, value, actor) do
+    require_person(actor)
+
+    if Repo.aggregate(from(s in Secret, where: s.account_id == ^account.id), :count) >= @max_secrets,
+      do: Repo.rollback(:limit_reached)
+
+    secret =
+      %Secret{id: UUIDv7.generate()}
+      |> Secret.changeset(%{account_id: account.id, vault_id: vault.id, name: name, value: value})
+      |> encrypt(account, key)
+      |> Repo.insert()
+      |> ok!()
+
+    record(secret, vault, "secret_created", actor)
+    refuse_conflicts(vault)
+  end
+
+  defp set_value(vault, name, account, key, value, actor) do
+    secret =
+      vault
+      |> find_secret(name)
+      |> Secret.changeset(%{value: value})
+      |> encrypt(account, key)
+      |> Repo.update()
+      |> ok!()
+
+    forget_previous(secret)
+    record(secret, vault, "value_changed", actor)
+  end
+
+  defp find_secret(%Vault{id: vault_id}, name), do: Repo.get_by(Secret, vault_id: vault_id, name: to_string(name))
+
+  defp encrypt(%Changeset{valid?: false} = changeset, _account, _key), do: changeset
+
+  defp encrypt(changeset, account, key) do
+    value = Changeset.fetch_change!(changeset, :value)
+
+    case AccountKeys.seal(account, key, value, @key_salt, changeset.data.id) do
+      {:ok, sealed} ->
+        Changeset.change(changeset, encrypted_value: sealed, key_version: key.version)
+
+      {:error, reason} ->
+        Logger.error("secrets: can't encrypt for account #{account.id}: #{inspect(reason)}")
+        Repo.rollback(:encryption_unavailable)
+    end
+  end
+
+  # Two vaults that a job would both receive, with a secret of the same name.
+  defp refuse_conflicts(%Vault{} = vault) do
+    conflict =
+      Repo.one(
+        from(s in Secret,
+          join: c in Connection,
+          on: c.vault_id == s.vault_id,
+          join: other in Secret,
+          on: other.account_id == s.account_id and other.name == s.name and other.vault_id != s.vault_id,
+          join: oc in Connection,
+          on:
+            oc.vault_id == other.vault_id and oc.feature == c.feature and
+              (oc.everywhere or c.everywhere or oc.project_id == c.project_id),
+          join: ov in assoc(other, :vault),
+          where: s.vault_id == ^vault.id,
+          order_by: [s.name, ov.name],
+          limit: 1,
+          select: {s.name, ov.name}
+        )
+      )
+
+    with {secret, other} <- conflict, do: Repo.rollback({:name_conflict, secret, other})
+  end
+
+  # Servers of the previous release still read the copies the migration left in
+  # `runner_secrets`, under the same IDs, for every project. A credential that
+  # was replaced, deleted or disconnected must not live on there.
+  defp forget_previous(%Secret{id: id}),
+    do: Repo.delete_all(from(s in "runner_secrets", where: s.id == type(^id, UUIDv7)))
+
+  defp forget_previous(%Vault{id: id}) do
+    secrets = from(s in Secret, where: s.vault_id == ^id, select: s.id)
+    Repo.delete_all(from(s in "runner_secrets", where: s.id in subquery(secrets)))
+  end
+
+  defp change(%Vault{id: id, account_id: account_id}, fun),
+    do: change(account_id, fn vaults -> fun.(Enum.find(vaults, &(&1.id == id)) || Repo.rollback(:vault_not_found)) end)
+
+  # The change and its entry in the log are stored together or not at all.
+  # Changes to an account's vaults wait for each other, since `refuse_conflicts/1`
+  # reads all of them. A new vault conflicts with none, as it is empty.
+  defp change(account_id, fun) do
+    result =
+      Repo.transaction(fn ->
+        fun.(Repo.all(from(v in Vault, where: v.account_id == ^account_id, order_by: v.id, lock: "FOR UPDATE")))
+      end)
+
+    with {:ok, vault} <- result do
+      if Ecto.get_meta(vault, :state) == :deleted, do: {:ok, vault}, else: {:ok, load(vault)}
+    end
+  end
+
+  defp ok!({:ok, result}), do: result
+  defp ok!({:error, reason}), do: Repo.rollback(reason)
+
+  @doc "The handles of the account's projects, which a connection can name."
+  def projects(%Account{id: account_id}),
+    do: Repo.all(from(p in Project, where: p.account_id == ^account_id, order_by: p.name, select: p.name))
+
+  @doc "What a connection names, as `connect/4` takes it: a project's handle, or `*`."
+  def connection_project(%Connection{everywhere: true}), do: "*"
+  def connection_project(%Connection{project: %Project{name: name}}), do: name
+
+  defp record(%Vault{} = vault, type, attrs) do
+    fields = %{account_id: vault.account_id, vault_id: vault.id, vault_name: vault.name, type: type}
+    Repo.insert!(struct!(Event, Map.merge(attrs, fields)))
+  end
+
+  defp record(%Secret{} = secret, vault, type, attrs),
+    do: record(vault, type, Map.merge(attrs, %{secret_id: secret.id, secret_name: secret.name}))
+
+  @doc """
+  What a claimed remote build receives, once the log has it: `{:ok, values,
+  withheld?}`, with a map of name to value, and whether its project has secrets
+  that it didn't get because of who started it. `{:error, :secrets_unavailable}`
+  when the log can't be written or a value can't be decrypted. `job` is the
+  runner job (`Tuist.Runners.APIJobs.Job`).
+  """
+  def deliver(%RemoteBuild{} = build, job) do
+    %{project: project} = build = Repo.preload(build, [:account, :project, :created_by_user])
+    trusted? = may_manage_secrets?(build)
+
+    # A vault that isn't connected to this project is neither used nor refused.
+    connected =
+      from(c in Connection,
+        where: c.feature == "remote_builds" and (c.everywhere or c.project_id == ^project.id),
+        select: c.vault_id
+      )
+
+    secrets =
+      Repo.all(
+        from(s in Secret,
+          join: v in assoc(s, :vault),
+          where: v.account_id == ^build.account_id and v.id in subquery(connected),
+          order_by: s.name,
+          preload: [vault: v]
+        )
+      )
+
+    details =
+      Map.merge(starter(build), %{
+        account_id: build.account_id,
+        type: if(trusted?, do: "delivered", else: "refused"),
+        feature: "remote_builds",
+        repository: job.repository,
+        project: project.name,
+        workflow_job_id: job.workflow_job_id,
+        commit_sha: job.commit_sha,
+        inserted_at: DateTime.utc_now()
+      })
+
+    entries =
+      for %{vault: vault} = secret <- secrets do
+        Map.merge(details, %{
+          vault_id: vault.id,
+          vault_name: vault.name,
+          secret_id: secret.id,
+          secret_name: secret.name
+        })
+      end
+
+    with {:ok, values} <- decrypt(build.account, if(trusted?, do: secrets, else: [])),
+         :ok <- record_all(entries),
+         do: {:ok, values, secrets != [] and not trusted?}
+  end
+
+  defp decrypt(account, secrets) do
+    keys = secrets |> Enum.map(& &1.key_version) |> Enum.uniq() |> Map.new(&{&1, AccountKeys.key_version(account, &1)})
+
+    Enum.reduce_while(secrets, {:ok, %{}}, fn secret, {:ok, values} ->
+      with %AccountKeys.Key{} = key <- keys[secret.key_version],
+           {:ok, value} <- AccountKeys.open(account, key, secret.encrypted_value, @key_salt, secret.id) do
+        {:cont, {:ok, Map.put(values, secret.name, value)}}
+      else
+        failure ->
+          Logger.error(
+            "secrets: secret #{secret.id} can't be decrypted, so the job receives nothing: #{inspect(failure)}"
+          )
+
+          {:halt, {:error, :secrets_unavailable}}
+      end
+    end)
+  end
+
+  defp record_all(entries) do
+    Repo.insert_all(Event, entries)
+    :ok
+  rescue
+    error in [Postgrex.Error, DBConnection.ConnectionError] ->
+      Logger.error("secrets: a delivery could not be recorded, so the job receives nothing: #{Exception.message(error)}")
+      {:error, :secrets_unavailable}
+  end
+
+  defp starter(%RemoteBuild{created_by_user_id: user_id, created_by_token_id: token_id}) do
+    name = token_id && Repo.one(from(t in AccountToken, where: t.id == ^token_id, select: t.name))
+    %{user_id: user_id, token_id: token_id, token_name: name}
+  end
+
+  # Asked again now, since they may have lost the role while the build waited.
+  defp may_manage_secrets?(%RemoteBuild{receives_secrets: true, created_by_user: %User{} = user} = build),
+    do: Authorization.authorize(:secrets_update, user, build.account) == :ok
+
+  defp may_manage_secrets?(_build), do: false
+
+  @doc "Whether the job has received any secret."
+  def delivered?(workflow_job_id),
+    do: Repo.exists?(from(e in Event, where: e.workflow_job_id == ^workflow_job_id and e.type == "delivered"))
+
+  @doc """
+  A page of the account's log, newest first, as `{events, next_cursor}`. `opts`
+  takes `vault_id`, `vault_name`, `secret_name`, `type` (or a list of them), `page_size` (up to 100)
+  and either `after`, the cursor of the previous page, or `page`, its number.
+  """
+  def list_events(%Account{id: account_id}, opts \\ []) do
+    page_size = min(opts[:page_size] || @page_size, 100)
+
+    query =
+      from(e in Event,
+        where: e.account_id == ^account_id,
+        order_by: [desc: e.id],
+        limit: ^(page_size + 1),
+        offset: ^(((opts[:page] || 1) - 1) * page_size),
+        preload: [user: :account]
+      )
+
+    {events, rest} =
+      opts
+      |> Enum.reduce(query, fn
+        {_key, nil}, query -> query
+        {:type, types}, query when is_list(types) -> where(query, [e], e.type in ^types)
+        {key, value}, query when key in [:vault_id, :vault_name, :secret_name, :type] -> where(query, ^[{key, value}])
+        {:after, cursor}, query -> where(query, [e], e.id < ^cursor)
+        _option, query -> query
+      end)
+      |> Repo.all()
+      |> Enum.split(page_size)
+
+    {events, if(rest != [], do: List.last(events).id)}
+  end
+
+  @doc """
+  A vault as the API and MCP return it. Its connections are an object with a key
+  for each feature, so that a client can skip the ones it doesn't know.
+  """
+  def serialize(%Vault{} = vault) do
+    projects = for %{feature: "remote_builds"} = connection <- vault.connections, do: connection_project(connection)
+
+    %{
+      name: vault.name,
+      connections: %{remote_builds: projects},
+      secrets: Enum.map(vault.secrets, &Map.take(&1, [:name, :last_used_at, :updated_at]))
+    }
+  end
+
+  @doc "An entry of the log as the API and MCP return it."
+  def serialize_event(%Event{} = event) do
+    event
+    |> Map.take(
+      ~w(id type vault_name secret_name source token_name feature repository project workflow_job_id commit_sha inserted_at)a
+    )
+    |> Map.put(:user, user_name(event))
+  end
+
+  @doc "The account handle of the user an entry names, or nil."
+  def user_name(%Event{user: %User{account: %Account{name: name}}}), do: name
+  def user_name(%Event{}), do: nil
+
+  @doc "What to tell whoever asked for a change that was refused."
+  def error_message(:limit_reached), do: "The account already has #{@max_secrets} secrets."
+  def error_message(:vault_limit_reached), do: "The account already has #{@max_vaults} vaults."
+  def error_message(:connection_limit_reached), do: "The vault already has #{@max_connections} connections."
+  def error_message(:encryption_unavailable), do: "The secret could not be encrypted, so it was not saved."
+  def error_message(:vault_not_found), do: "The account has no vault with this name."
+  def error_message(:secret_not_found), do: "The vault has no secret with this name."
+  def error_message(:not_connected), do: "The vault isn't connected to this project."
+
+  def error_message(:connected_to_all_projects),
+    do: "The vault is connected to all projects, not to this one by name, so its remote builds still receive the secrets."
+
+  def error_message(:sign_in_required),
+    do:
+      "Only someone signed in can add a secret or connect a vault, on the dashboard or with the Tuist CLI. Tokens and agents can change the values of existing secrets."
+
+  def error_message({:name_conflict, secret, vault}),
+    do: ~s(The vault "#{vault}" also has a secret named #{secret}, and the same builds would receive both.)
+
+  def error_message(%Changeset{} = changeset) do
+    changeset
+    |> Changeset.traverse_errors(fn {message, opts} ->
+      Enum.reduce(opts, message, fn {key, value}, message ->
+        if is_binary(value) or is_number(value), do: String.replace(message, "%{#{key}}", to_string(value)), else: message
+      end)
+    end)
+    |> Enum.map_join("; ", fn {field, messages} -> "#{Phoenix.Naming.humanize(field)} #{Enum.join(messages, ", ")}" end)
+  end
+end

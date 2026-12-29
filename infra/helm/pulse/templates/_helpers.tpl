@@ -26,6 +26,121 @@
 {{- if and (eq .Values.topology "cluster") (or (lt (int .Values.cluster.frontend.replicas) 2) (lt (int .Values.cluster.datanode.replicas) 3)) }}
 {{- fail "cluster topology needs at least 2 frontends and 3 datanodes" }}
 {{- end }}
+{{- $tlsMode := include "pulse.tlsMode" . }}
+{{- if not (has $tlsMode (list "off" "serve" "only")) }}
+{{- fail (printf "tls.mode.%s must be off, serve or only, got %q" .Values.environment $tlsMode) }}
+{{- end }}
+{{- if and (ne $tlsMode "off") (ne .Values.topology "cluster") }}
+{{- fail "tls.mode applies to the cluster topology only" }}
+{{- end }}
+{{- /* One step per deploy: a jump would cut off clients still on the old step. */}}
+{{- $live := lookup "apps/v1" "Deployment" .Release.Namespace "pulse-frontend" }}
+{{- if and $live (not .Values.tls.allowModeJump) }}
+{{- $liveMode := get ($live.metadata.annotations | default dict) "tuist.dev/tls-mode" | default "off" }}
+{{- if and (eq $liveMode "off") (eq $tlsMode "only") }}
+{{- fail "tls.mode moves from off to only, which would refuse every plaintext client at once. Deploy serve first and move the clients." }}
+{{- end }}
+{{- if and (eq $liveMode "only") (eq $tlsMode "off") }}
+{{- fail "tls.mode moves from only to off, which would refuse every client already on https://. Deploy serve first and move the clients back." }}
+{{- end }}
+{{- end }}
+{{- $kafkaMode := include "pulse.kafkaTlsMode" . }}
+{{- if not (has $kafkaMode (list "off" "serve" "use" "internal" "quorum-serve" "quorum" "only")) }}
+{{- fail (printf "cluster.kafka.tls.mode.%s must be off, serve, use, internal, quorum-serve, quorum or only, got %q" .Values.environment $kafkaMode) }}
+{{- end }}
+{{- if and (ne $kafkaMode "off") (ne .Values.topology "cluster") }}
+{{- fail "cluster.kafka.tls.mode applies to the cluster topology only" }}
+{{- end }}
+{{- /* One step per deploy, compared with what the brokers run (the
+annotation): off to use would restart the
+clients onto a listener the brokers may not have yet. */}}
+{{- $kafka := lookup "apps/v1" "StatefulSet" .Release.Namespace "pulse-kafka" }}
+{{- if $kafka }}
+{{- $liveKafka := get ($kafka.metadata.annotations | default dict) "tuist.dev/kafka-tls-mode" | default "off" }}
+{{- $nextKafka := include "pulse.kafkaTlsMode" . }}
+{{- if and (eq $liveKafka "off") (eq $nextKafka "use") }}
+{{- fail "cluster.kafka.tls.mode moves from off to use, which would move the WAL clients to a listener the brokers do not run yet. Deploy serve first." }}
+{{- end }}
+{{- if and (has $liveKafka (list "use" "internal" "quorum-serve" "quorum" "only")) (eq $nextKafka "off") }}
+{{- fail (printf "cluster.kafka.tls.mode moves from %s to off, which would stop the brokers' SSL listener while the WAL clients or the other brokers may still use it. Deploy serve first." $liveKafka) }}
+{{- end }}
+{{- if and (eq $nextKafka "internal") (not (has $liveKafka (list "use" "internal" "quorum-serve"))) }}
+{{- fail (printf "cluster.kafka.tls.mode moves from %s to internal. Deploy use first, so the clients' move and the brokers' move are separate steps; from quorum, deploy quorum-serve first." $liveKafka) }}
+{{- end }}
+{{- /* The controller quorum changes protocol in two rolls: quorum-serve adds
+the SSL controller listener on every node, then quorum moves the voters to it.
+Each roll keeps a majority of voters able to reach each other. */}}
+{{- if and (eq $nextKafka "quorum-serve") (not (has $liveKafka (list "internal" "quorum-serve" "quorum"))) }}
+{{- fail (printf "cluster.kafka.tls.mode moves from %s to quorum-serve. Deploy internal first." $liveKafka) }}
+{{- end }}
+{{- if and (eq $nextKafka "quorum") (not (has $liveKafka (list "quorum-serve" "quorum"))) }}
+{{- fail (printf "cluster.kafka.tls.mode moves from %s to quorum, which would move the controller voters to a listener their peers do not run yet. Deploy quorum-serve first." $liveKafka) }}
+{{- end }}
+{{- if and (eq $liveKafka "quorum") (not (has $nextKafka (list "quorum-serve" "quorum" "only"))) }}
+{{- fail (printf "cluster.kafka.tls.mode moves from quorum to %s, which would drop the SSL controller listener the other voters still use. Deploy quorum-serve first." $nextKafka) }}
+{{- end }}
+{{- /* only closes the plaintext listeners (9092, 9093), which nothing uses
+once every node runs quorum: clients, replication and the voters are on SSL. */}}
+{{- if and (eq $nextKafka "only") (not (has $liveKafka (list "quorum" "only"))) }}
+{{- fail (printf "cluster.kafka.tls.mode moves from %s to only, which would close the plaintext listeners while a node may still use them. Deploy quorum first." $liveKafka) }}
+{{- end }}
+{{- if and (eq $liveKafka "only") (not (has $nextKafka (list "quorum" "only"))) }}
+{{- fail (printf "cluster.kafka.tls.mode moves from only to %s, which would move a node to the plaintext listeners the others no longer serve. Deploy quorum first." $nextKafka) }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{/* This environment's TLS mode on the frontends: off, serve or only. */}}
+{{- define "pulse.tlsMode" -}}
+{{- get (.Values.tls.mode | default dict) .Values.environment | default "off" -}}
+{{- end }}
+
+{{/*
+The `mode` Pulse's TlsOption takes for this environment's tls.mode. It reaches
+the frontends as env from ConfigMap `pulse-frontend-tls`, not from
+config.toml: Pulse ranks its config file above env, and a value in the file
+could not be overridden by `pulse-tls-override`, the ConfigMap an operator
+creates to revert a step without a deploy.
+*/}}
+{{- define "pulse.tlsModeOption" -}}
+{{- ternary "require" "prefer" (eq (include "pulse.tlsMode" .) "only") -}}
+{{- end }}
+
+{{/* The rest of Pulse's TlsOption for the frontends; `mode` comes from env. */}}
+{{- define "pulse.tlsOption" -}}
+cert_path = "/etc/pulse/tls/tls.crt"
+key_path = "/etc/pulse/tls/tls.key"
+watch = true
+{{- end }}
+
+{{/* This environment's Kafka TLS mode: off, serve, use, internal,
+quorum-serve or quorum. */}}
+{{- define "pulse.kafkaTlsMode" -}}
+{{- get (.Values.cluster.kafka.tls.mode | default dict) .Values.environment | default "off" -}}
+{{- end }}
+
+{{/* Where the WAL clients find the CA; only `ca.crt` of Secret pulse-tls-ca is mounted. */}}
+{{- define "pulse.kafkaCaPath" -}}
+/etc/pulse/kafka-ca/ca.crt
+{{- end }}
+
+{{- define "pulse.kafkaCaVolume" -}}
+- name: kafka-ca
+  secret:
+    secretName: pulse-tls-ca
+    # Only the CA certificate, never its key.
+    items: [{key: ca.crt, path: ca.crt}]
+    defaultMode: 0444
+    optional: false
+{{- end }}
+
+{{/* A WAL client's config.toml moved to the SSL listener (cluster.kafka.tls
+mode use). TOML lets [wal.tls] follow
+the other tables. */}}
+{{- define "pulse.kafkaTlsClientConfig" -}}
+{{ replace ".pulse-kafka.observability.svc.cluster.local:9092\"" ".pulse-kafka.observability.svc.cluster.local:9094\"" . }}
+[wal.tls]
+server_ca_cert_path = "{{ include "pulse.kafkaCaPath" nil }}"
 {{- end }}
 
 {{/* Management shares production's bucket under its own root, which its

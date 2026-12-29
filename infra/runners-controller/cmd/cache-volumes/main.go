@@ -12,6 +12,7 @@ import (
 	"io"
 	"log"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -21,6 +22,8 @@ import (
 	"syscall"
 	"time"
 
+	imagesapi "github.com/containerd/containerd/api/services/images/v1"
+	containerd "github.com/containerd/containerd/v2/client"
 	cachevolumes "github.com/tuist/tuist/infra/runner-cache"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
@@ -62,8 +65,11 @@ type agent struct {
 	// sandbox checkouts; empty refuses them. sandboxSeeds bounds concurrent
 	// seeds, sandboxExports the export each use has in flight.
 	sandboxNamespace string
-	sandboxSeeds     chan struct{}
-	sandboxExports   sync.Map
+	// imageBuildNamespace holds the account image build Pods that may mount
+	// their account's BuildKit state; empty refuses them.
+	imageBuildNamespace string
+	sandboxSeeds        chan struct{}
+	sandboxExports      sync.Map
 	// goneUIDs remembers Pods whose teardown gone already confirmed. A UID is
 	// never reused, so the fence stays passed; a published head's slot is kept
 	// for days and would otherwise list containerd on every pass.
@@ -86,6 +92,10 @@ type request struct {
 	UID          int    `json:"uid"`
 	// RequestedVolumeBytes is forwarded only when valid; anything else is dropped.
 	RequestedVolumeBytes cachevolumes.RequestedSize `json:"requested_volume_bytes"`
+	// Mount is "guest" from a client that loop-mounts the volume's image in
+	// its VM itself (cachevolumes.MountGuest). Older clients bind directories
+	// of a volume the host mounted, so anything else keeps that.
+	Mount string `json:"mount"`
 }
 
 func (a *agent) serve(w http.ResponseWriter, r *http.Request) {
@@ -115,11 +125,17 @@ func (a *agent) serve(w http.ResponseWriter, r *http.Request) {
 	case r.Method == "POST" && r.URL.Path == "/docker-seen":
 		a.serveDockerSeen(w, r)
 		return
+	case r.Method == "POST" && r.URL.Path == "/image-build":
+		a.serveImageBuild(w, r)
+		return
 	case r.Method == "POST" && r.URL.Path == "/docker-merge":
 		a.serveDockerMerge(w, r)
 		return
 	case r.Method == "POST" && r.URL.Path == "/execution":
 		a.serveExecution(w, r)
+		return
+	case r.Method == "POST" && r.URL.Path == "/grant":
+		a.serveGrant(w, r)
 		return
 	case r.Method != "POST" || r.URL.Path != "/acquire":
 		http.NotFound(w, r)
@@ -158,10 +174,20 @@ func (a *agent) serve(w http.ResponseWriter, r *http.Request) {
 	if input.RequestedVolumeBytes > 0 {
 		fields["requested_volume_bytes"] = int64(input.RequestedVolumeBytes)
 	}
+	// The guest picks the mode, so each mode gets its own lineage: a guest
+	// writes its image at the block level, and the host kernel must never mount
+	// a master a guest wrote.
+	fields["mount"] = "host"
+	if input.Mount == cachevolumes.MountGuest {
+		fields["mount"] = cachevolumes.MountGuest
+	}
 	body, _ := json.Marshal(fields)
 	authorizing := time.Now()
 	identity, err := a.authorize(ctx, input.PodUID, start, body)
 	identity.ManagedKey = cachevolumes.ManagedKey(input.Key)
+	if input.Mount == cachevolumes.MountGuest && identity.Kind == "" && identity.Format == "" {
+		identity.Mount = cachevolumes.MountGuest
+	}
 	if err == nil {
 		subject = cachevolumes.SubjectOf(cachevolumes.Slot{Identity: identity, PodName: input.PodName})
 	}
@@ -194,7 +220,11 @@ func (a *agent) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]any{"directory": identity.Scope, "warm": warm, "id": identity.ID})
+	response := map[string]any{"directory": identity.Scope, "warm": warm, "id": identity.ID}
+	if identity.ReadOnlyReason != "" {
+		response["read_only_reason"] = identity.ReadOnlyReason
+	}
+	json.NewEncoder(w).Encode(response)
 }
 func (a *agent) gone(name, uid string) (bool, error) {
 	if _, ok := a.goneUIDs.Load(uid); ok {
@@ -276,6 +306,7 @@ func (a *agent) reconcileNode() error {
 	if err != nil {
 		return err
 	}
+	maps.Copy(masters, a.checkouts.NodeLabels())
 	metadata := map[string]any{"labels": nodeLabels(node.Labels, masters)}
 	body := map[string]any{"metadata": metadata}
 	if available, capacity, err := cachevolumes.FilesystemSpace(a.kubelet); err != nil {
@@ -373,6 +404,7 @@ func main() {
 	url := flag.String("authorize-url", "", "Tuist cache-volume authorization URL")
 	namespace := flag.String("namespace", "tuist-runners", "Runner namespace")
 	sandboxNamespace := flag.String("sandboxes-namespace", "", "Namespace of the sandboxd Pods that may seed and export checkouts; empty refuses them")
+	imageBuildNamespace := flag.String("image-builds-namespace", "", "Namespace of the account image build Pods that may mount their account's BuildKit state; empty refuses them")
 	node := flag.String("node", os.Getenv("NODE_NAME"), "Local node")
 	maxSlots := flag.Int("max-slots", 100, "Maximum active clones on this host")
 	minFreeGB := flag.Int("min-free-gb", 40, "Free filesystem reserve before creating a branch")
@@ -382,6 +414,8 @@ func main() {
 	tokenPath := flag.String("token-path", "/var/run/secrets/kubernetes.io/serviceaccount/token", "Storage agent token")
 	actionsCache := flag.Bool("actions-cache", false, "Serve the GitHub Actions cache to runner Pods on this host")
 	actionsStore := flag.String("actions-cache-store", "", "Endpoint of the store that holds GitHub Actions cache entries; the cache answers its health check only while the store does")
+	registryAuth := flag.String("registry-auth-file", "", "dockerconfigjson pull credential for the account image registry, used for listed job images on its host")
+	imagePrefetchFree := flag.Int("image-prefetch-min-free-percent", 0, "Keep the job images the server lists for this node pulled and pinned while the kubelet pod directory's filesystem has at least this percentage free, releasing them five points under it; 0 pulls nothing and releases them all")
 	diskGuard := flag.Int("disk-guard-free-percent", 0, "Taint this node "+diskGuardTaintKey+" while the kubelet pod directory's filesystem has less than this percentage free, until it has five points more; 0 lifts the taint")
 	flag.Parse()
 	if *url == "" || *node == "" || *maxSlots < 1 || *sizeGB < 1 || *minFreeGB < *sizeGB || *maxGB < *sizeGB || (*actionsCache && *actionsStore == "") {
@@ -444,7 +478,7 @@ func main() {
 	}
 	store.MaxSlots = *maxSlots
 	store.MaxVolumeBytes = maxBytes
-	a := &agent{maxVolumeBytes: maxBytes, diskGuardPercent: *diskGuard, checkouts: checkouts, space: space, exports: make(chan struct{}, 2), checkoutRequests: make(chan struct{}, 4), dockerRequests: make(chan struct{}, 4), dockerMerges: make(chan struct{}, 2), dockerHeads: transfer.Head, exposeDockerHead: backend.ExposeDockerHead, cloneMaster: backend.CloneMaster, prefetch: &prefetcher{restore: backend.Prefetch, local: backend.HasMaster, observe: metrics.observe, installed: metrics.installed}, observe: metrics.observe, tokenPath: *tokenPath, requests: make(chan struct{}, 4), store: store, root: *root, kube: kube, namespace: *namespace, sandboxNamespace: *sandboxNamespace, sandboxSeeds: make(chan struct{}, 4), node: *node, kubelet: *kubelet, authorizeURL: *url, http: client, log: metrics.logger}
+	a := &agent{maxVolumeBytes: maxBytes, diskGuardPercent: *diskGuard, checkouts: checkouts, space: space, exports: make(chan struct{}, 2), checkoutRequests: make(chan struct{}, 4), dockerRequests: make(chan struct{}, 4), dockerMerges: make(chan struct{}, 2), dockerHeads: transfer.Head, exposeDockerHead: backend.ExposeDockerHead, cloneMaster: backend.CloneMaster, prefetch: &prefetcher{restore: backend.Prefetch, local: backend.HasMaster, observe: metrics.observe, installed: metrics.installed}, observe: metrics.observe, tokenPath: *tokenPath, requests: make(chan struct{}, 4), store: store, root: *root, kube: kube, namespace: *namespace, sandboxNamespace: *sandboxNamespace, imageBuildNamespace: *imageBuildNamespace, sandboxSeeds: make(chan struct{}, 4), node: *node, kubelet: *kubelet, authorizeURL: *url, http: client, log: metrics.logger}
 	if *actionsCache {
 		// Uploads are staged on the cache filesystem, above its reserve, until
 		// they are copied to the store.
@@ -481,9 +515,25 @@ func main() {
 	// Without git and git-lfs the worker logs why and retries; the host answers
 	// denied meanwhile, so runners export nothing.
 	go checkouts.Start(context.Background())
+	containerdClient, err := containerd.NewWithConn(runtimeConn)
+	if err != nil {
+		log.Fatal(err)
+	}
+	unpack := &kataUnpack{runtime: a.runtime, images: containerdClient, poolFree: kataPoolFree}
 	// Separate from the job prefetcher, so a missed master never waits behind a
 	// listed one: at most one download of each kind at a time.
-	listed := &listing{url: strings.TrimSuffix(*url, "/authorize") + "/masters", node: *node, tokenPath: *tokenPath, client: client, local: backend.HoldsLineage, restore: backend.PrefetchSpare, checkout: prefetchCheckout(checkouts), observe: metrics.observe, installed: metrics.installed, logger: metrics.logger, interval: 10 * time.Minute, budget: 10 * time.Minute}
+	images := &imagePrefetch{
+		cri: runtimeapi.NewImageServiceClient(runtimeConn), containerd: imagesapi.NewImagesClient(runtimeConn),
+		freePercent: func() (float64, error) {
+			available, capacity, err := cachevolumes.FilesystemSpace(*kubelet)
+			if err != nil || capacity == 0 {
+				return 0, fmt.Errorf("kubelet filesystem space unavailable: %v", err)
+			}
+			return 100 * float64(available) / float64(capacity), nil
+		},
+		minFreePercent: float64(*imagePrefetchFree), authFile: *registryAuth, unpack: unpack.unpack, logger: metrics.logger, budget: 10 * time.Minute,
+	}
+	listed := &listing{url: strings.TrimSuffix(*url, "/authorize") + "/masters", node: *node, tokenPath: *tokenPath, client: client, local: backend.HoldsLineage, restore: backend.PrefetchSpare, checkout: prefetchCheckout(checkouts), images: images, observe: metrics.observe, installed: metrics.installed, logger: metrics.logger, interval: 10 * time.Minute, budget: 10 * time.Minute}
 	go listed.run(context.Background())
 	go func() {
 		for {

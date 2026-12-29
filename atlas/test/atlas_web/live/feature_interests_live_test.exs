@@ -9,7 +9,7 @@ defmodule AtlasWeb.FeatureInterestsLiveTest do
   alias Atlas.Repo
 
   test "creates a capability from the feature-interest registry", %{conn: conn} do
-    {conn, _user} = log_in_user(conn)
+    {conn, _user} = log_in_user(conn, %{role: :member})
     title = "Build capacity planning #{System.unique_integer([:positive])}"
 
     {:ok, view, _html} = live(conn, ~p"/commercial/sales/feature-interests")
@@ -26,7 +26,7 @@ defmodule AtlasWeb.FeatureInterestsLiveTest do
   end
 
   test "shows every account interested in a requested capability and its event link", %{conn: conn} do
-    {conn, _user} = log_in_user(conn)
+    {conn, _user} = log_in_user(conn, %{role: :member})
     first_account = insert_account!("First account")
     second_account = insert_account!("Second account")
     first_event = insert_event!(first_account)
@@ -57,7 +57,7 @@ defmodule AtlasWeb.FeatureInterestsLiveTest do
   end
 
   test "records an event-backed interest and edits its account note", %{conn: conn} do
-    {conn, _user} = log_in_user(conn)
+    {conn, _user} = log_in_user(conn, %{role: :member})
     account = insert_account!("Account detail")
     event = insert_event!(account)
 
@@ -98,7 +98,7 @@ defmodule AtlasWeb.FeatureInterestsLiveTest do
   end
 
   test "edits account context from a feature-interest detail", %{conn: conn} do
-    {conn, _user} = log_in_user(conn)
+    {conn, _user} = log_in_user(conn, %{role: :member})
     account = insert_account!("Feature detail account")
     event = insert_event!(account)
 

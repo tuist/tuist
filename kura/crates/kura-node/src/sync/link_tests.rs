@@ -167,6 +167,20 @@ async fn siblings_converge_through_the_backward_pass_and_the_feed() {
     );
 }
 
+// Membership keeps ticking while a node drains, so a tick after the links
+// were shut down must not open them again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_membership_tick_after_shutdown_opens_no_link() {
+    let a = node("local", |_| {}).await;
+    let b = node("local", |_| {}).await;
+    b.see(&[&a]);
+    assert_eq!(b.state().sync.link_statuses().len(), 1);
+
+    b.state().sync.shutdown();
+    b.see(&[&a]);
+    assert!(b.state().sync.link_statuses().is_empty());
+}
+
 // A-10: a sibling that fell off the feed re-bootstraps and misses nothing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_sibling_that_fell_off_the_feed_rebootstraps_completely() {

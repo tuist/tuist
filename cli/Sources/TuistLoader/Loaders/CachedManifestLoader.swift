@@ -158,7 +158,7 @@ public class CachedManifestLoader: ManifestLoading {
             return try await loader()
         }
 
-        let cachedManifestPath = try cachedPath(for: manifestPath)
+        let cachedManifestPath = try cachedPath(for: manifest, at: manifestPath)
         if let cached: T = try await loadCachedManifest(
             at: cachedManifestPath,
             hashes: hashes
@@ -200,14 +200,31 @@ public class CachedManifestLoader: ManifestLoading {
         disableSandbox: Bool
     ) async throws -> Hashes {
         let manifestHash = try calculateManifestHash(for: manifest, at: manifestPath)
-        let helpersHash = try await calculateHelpersHash(at: path)
         let environmentHash = calculateEnvironmentHash()
         let disableSandboxHash = "\(disableSandbox)".md5
+        let helpersHash: String?
+        let pluginsHash: String?
+        switch manifest {
+        case .config, .plugin, .package:
+            // `ManifestLoader` compiles these without any helpers module, so helpers and plugins can't change them.
+            // Keying them on helpers re-evaluated every local package after each helpers edit. The Swift version, which
+            // the helpers hash includes, can still change them.
+            // Keying them on plugins split one cache entry between commands that register plugins
+            // before loading the config (`tuist generate`) and those that don't (`tuist inspect build`),
+            // so each evicted the other's.
+            helpersHash = try await helpersDirectoryLocator.locate(at: path) == nil
+                ? nil
+                : try await SwiftVersionProvider.current.swiftlangVersion()
+            pluginsHash = nil
+        case .project, .template, .workspace, .packageSettings:
+            helpersHash = try await calculateHelpersHash(at: path)
+            pluginsHash = try await pluginsHashCache.value?.value
+        }
 
         return Hashes(
             manifestHash: manifestHash,
             helpersHash: helpersHash,
-            pluginsHash: try await pluginsHashCache.value?.value,
+            pluginsHash: pluginsHash,
             environmentHash: environmentHash,
             disableSandboxHash: disableSandboxHash
         )
@@ -250,11 +267,8 @@ public class CachedManifestLoader: ManifestLoading {
     }
 
     private func calculateEnvironmentHash() -> String? {
-        // A Tuist sandbox sets these afresh for every command, and only on the Mac building a
-        // repository's disk snapshot, so keying on them reused no manifest across commands.
-        let perInvocationKeys: Set<String> = ["TUIST_COMMAND_ID", "TUIST_OIDC_TOKEN", "TUIST_SANDBOX_SNAPSHOT"]
         let tuistEnvVariables = Environment.current.manifestLoadingVariables
-            .filter { !perInvocationKeys.contains($0.key) }
+            .filter { !TuistEnvironment.Environment.perInvocationVariableKeys.contains($0.key) }
             .map { "\($0.key)=\($0.value)" }.sorted()
         guard !tuistEnvVariables.isEmpty else {
             return nil
@@ -262,10 +276,14 @@ public class CachedManifestLoader: ManifestLoading {
         return tuistEnvVariables.joined(separator: "-").md5
     }
 
-    private func cachedPath(for manifestPath: AbsolutePath) throws -> AbsolutePath {
+    private func cachedPath(for manifest: Manifest, at manifestPath: AbsolutePath) throws -> AbsolutePath {
         let pathHash = manifestPath.pathString.md5
         let cacheVersion = CachedManifest.currentCacheVersion.description
-        let fileName = [cacheVersion, pathHash].joined(separator: ".")
+        var components = [cacheVersion, pathHash]
+        // A `Package.swift` is loaded both as a package and as package settings. Sharing one entry made each load
+        // evict the other's.
+        if case .packageSettings = manifest { components.append("settings") }
+        let fileName = components.joined(separator: ".")
         return try cacheDirectory.value.appending(component: fileName)
     }
 

@@ -9,18 +9,18 @@ public struct CleanCommand: AsyncParsableCommand, ProjectPathProviding {
     public static var configuration: CommandConfiguration {
         CommandConfiguration(
             commandName: "clean",
-            abstract: "Clean all the artifacts stored locally"
+            abstract: "Clean local Tuist caches and artifacts (and optionally the remote cache with --remote)."
         )
     }
 
     @Argument(
-        help: "The cache and artifact categories to be cleaned. If no category is specified, everything is cleaned.",
+        help: "The cache and artifact categories to clean (\(TuistCleanCategory.allValueStrings.joined(separator: ", "))). If omitted, all categories are cleaned.",
         envKey: .cleanCleanCategories
     )
     var cleanCategories: [TuistCleanCategory] = TuistCleanCategory.allCases.map { $0 }
 
     @Flag(
-        help: "Clean the remote cache",
+        help: "Also clean the remote cache for the project.",
         envKey: .cleanRemote
     )
     var remote: Bool = false

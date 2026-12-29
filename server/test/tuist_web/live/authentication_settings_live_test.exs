@@ -11,13 +11,16 @@ defmodule TuistWeb.AuthenticationSettingsLiveTest do
   alias Tuist.Accounts.SSOLoginDomainVerification
   alias Tuist.Accounts.UserMFA
   alias Tuist.Accounts.UserPasskey
+  alias Tuist.Accounts.UserSSHKey
   alias Tuist.Accounts.UserToken
   alias Tuist.Environment
   alias Tuist.Repo
   alias Tuist.SCIM
   alias TuistTestSupport.Fixtures.AccountsFixtures
+  alias TuistWeb.Errors.UnauthorizedError
 
   setup %{conn: conn} do
+    stub(Environment, :sandbox_ssh_host, fn -> "tuist.run" end)
     user = AccountsFixtures.user_fixture()
 
     %{account: account} =
@@ -147,7 +150,13 @@ defmodule TuistWeb.AuthenticationSettingsLiveTest do
     {:ok, lv, _} = live(conn, ~p"/#{account.name}/settings/authentication")
     assert has_element?(lv, "#sso-form")
     assert has_element?(lv, ~s([data-part="scim-card"]))
-    {:ok, _} = Accounts.update_user_role_in_organization(user, organization, :viewer)
+
+    {:ok, _} =
+      Accounts.update_user_role_in_organization(user, organization, :viewer,
+        enforce_last_admin: false,
+        may_change_admins: true
+      )
+
     Process.flag(:trap_exit, true)
     assert catch_exit(render_hook(lv, "save_sso", %{}))
   end
@@ -163,7 +172,11 @@ defmodule TuistWeb.AuthenticationSettingsLiveTest do
 
     # When — demoted without reloading. The socket outlives the role that opened
     # it, so mount's answer must not be what the write is checked against.
-    {:ok, _} = Accounts.update_user_role_in_organization(user, organization, :viewer)
+    {:ok, _} =
+      Accounts.update_user_role_in_organization(user, organization, :viewer,
+        enforce_last_admin: false,
+        may_change_admins: true
+      )
 
     # Then
     Process.flag(:trap_exit, true)
@@ -184,7 +197,11 @@ defmodule TuistWeb.AuthenticationSettingsLiveTest do
     {:ok, lv, _html} = live(conn, ~p"/#{account.name}/settings/authentication")
 
     # When
-    {:ok, _} = Accounts.update_user_role_in_organization(user, organization, :viewer)
+    {:ok, _} =
+      Accounts.update_user_role_in_organization(user, organization, :viewer,
+        enforce_last_admin: false,
+        may_change_admins: true
+      )
 
     # Then
     Process.flag(:trap_exit, true)
@@ -235,6 +252,62 @@ defmodule TuistWeb.AuthenticationSettingsLiveTest do
     assert has_element?(view, "#two-factor-settings")
   end
 
+  test "personal settings add and remove SSH keys after a fresh sign-in", %{conn: conn} do
+    user = AccountsFixtures.user_fixture(preload: [:account])
+    line = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILdvj/HWTrXc4NCwAQ5nla/8g05vlXnV5/c9iCKjKIa8 me@laptop"
+
+    now = DateTime.utc_now()
+    stub(Tuist.Time, :utc_now, fn -> DateTime.add(now, -301) end)
+    stale = log_in_user(conn, user)
+    stub(Tuist.Time, :utc_now, fn -> now end)
+    {:ok, view, _} = live(stale, ~p"/#{user.account.name}/settings/authentication")
+    assert view |> render() |> LazyHTML.from_document() |> LazyHTML.to_tree() |> Floki.find("#ssh-key-form") == []
+    assert has_element?(view, "#ssh-keys-settings a[href^='/users/reauthenticate?return_to=']")
+
+    fresh =
+      post(build_conn(), ~p"/users/log_in", %{
+        "user" => %{"email" => user.email, "password" => AccountsFixtures.valid_user_password()}
+      })
+
+    {:ok, view, _} = fresh |> recycle() |> live(~p"/#{user.account.name}/settings/authentication")
+
+    # The form renders through Noora's modal portal, which LiveViewTest's element queries can't reach.
+    portal_form = fn ->
+      view |> render() |> LazyHTML.from_document() |> LazyHTML.to_tree() |> Floki.find("#ssh-key-form")
+    end
+
+    assert [_] = portal_form.()
+    render_submit(view, "add_ssh_key", %{"ssh_key" => %{"public_key" => "nope", "name" => ""}})
+    assert portal_form.() |> Floki.text() |> String.contains?("is not a supported OpenSSH public key")
+    refute has_element?(view, "#ssh-key-list")
+
+    render_submit(view, "add_ssh_key", %{"ssh_key" => %{"public_key" => line, "name" => ""}})
+    assert_push_event(view, "close-modal", %{id: "add-ssh-key-modal"})
+    assert has_element?(view, "#ssh-key-list", "me@laptop")
+    assert has_element?(view, "#ssh-key-list", "SHA256:ZQDLkYQuR7Xa+KKfua/39yd37sg9W4H6R6HG5X0m67w")
+
+    [key] = UserSSHKey.list(user)
+    render_click(view, "remove_ssh_key", %{"id" => key.id})
+    refute has_element?(view, "#ssh-key-list")
+    assert UserSSHKey.list(user) == []
+  end
+
+  test "organization settings show no SSH keys", %{conn: conn, account: account} do
+    {:ok, view, _} = live(conn, ~p"/#{account.name}/settings/authentication")
+    refute has_element?(view, "#ssh-keys-settings")
+  end
+
+  test "SSH keys stay hidden where the gateway does not run, and name its host where it does", %{conn: conn, user: user} do
+    user = Repo.preload(user, :account)
+    stub(Environment, :sandbox_ssh_host, fn -> nil end)
+    {:ok, view, _} = live(conn, ~p"/#{user.account.name}/settings/authentication")
+    refute has_element?(view, "#ssh-keys-settings")
+
+    stub(Environment, :sandbox_ssh_host, fn -> "staging.tuist.run" end)
+    {:ok, view, _} = live(conn, ~p"/#{user.account.name}/settings/authentication")
+    assert has_element?(view, "#ssh-keys-settings", "ssh staging.tuist.run")
+  end
+
   test "passkey action menus open their rename and removal dialogs" do
     user = AccountsFixtures.user_fixture(preload: [:account])
 
@@ -253,7 +326,19 @@ defmodule TuistWeb.AuthenticationSettingsLiveTest do
         "user" => %{"email" => user.email, "password" => AccountsFixtures.valid_user_password()}
       })
 
+    # A password alone can't change a passkey user's settings.
     {:ok, view, _html} = conn |> recycle() |> live(~p"/#{user.account.name}/settings/authentication")
+    refute has_element?(view, "#passkey-actions-#{passkey.id}")
+    assert has_element?(view, "#passkeys-settings a[href^='/users/reauthenticate?return_to=']")
+
+    token =
+      Accounts.generate_user_session_token(user, %{
+        auth_method: :passkey,
+        mfa_verified_at: DateTime.truncate(DateTime.utc_now(), :second)
+      })
+
+    {:ok, view, _html} =
+      build_conn() |> init_test_session(%{user_token: token}) |> live(~p"/#{user.account.name}/settings/authentication")
 
     assert has_element?(view, "#passkey-actions-#{passkey.id}[aria-label='Actions']")
 
@@ -276,7 +361,7 @@ defmodule TuistWeb.AuthenticationSettingsLiveTest do
     refute has_element?(view, "#passkey-add")
     assert has_element?(view, "#passkeys-settings", "Add passkey")
     assert has_element?(view, "#two-factor-settings", "Enable 2FA")
-    assert has_element?(view, "#two-factor-settings form[action^='/users/log_out?return_to=']")
+    assert has_element?(view, "#two-factor-settings a[href^='/users/reauthenticate?return_to=']")
     refute has_element?(view, "#setup-authenticator-modal")
     refute UserMFA.get_pending_enrollment(user, Accounts.get_user_session(get_session(stale, :user_token)))
 
@@ -333,13 +418,14 @@ defmodule TuistWeb.AuthenticationSettingsLiveTest do
 
     {:ok, view, _html} = live(stale, ~p"/#{user.account.name}/settings/authentication")
 
-    assert has_element?(view, "#two-factor-settings button", "Manage 2FA")
+    assert has_element?(view, "#two-factor-settings a[href^='/users/reauthenticate?return_to=']", "Manage 2FA")
     refute has_element?(view, "#two-factor-settings button", "Sign in again")
     refute has_element?(view, "#two-factor-settings", "Enable 2FA")
   end
 
-  test "shows workload identities directly for personal accounts without SSO or SCIM", %{conn: conn, user: user} do
-    {:ok, lv, _html} = live(conn, ~p"/#{user.account.name}/settings/authentication")
+  test "shows workload identities directly for personal accounts without SSO or SCIM", %{conn: conn} do
+    user = AccountsFixtures.personal_user_fixture()
+    {:ok, lv, _html} = conn |> log_in_user(user) |> live(~p"/#{user.account.name}/settings/authentication")
     assert has_element?(lv, "#setup-authenticator-modal button", "Enable 2FA")
     assert has_element?(lv, "#oidc-trust-policy-modal[phx-hook=NooraModal]")
     assert has_element?(lv, "#oidc-add-trust-policy", "Add trust policy")
@@ -356,13 +442,52 @@ defmodule TuistWeb.AuthenticationSettingsLiveTest do
     end
   end
 
+  test "only the person can change single sign-on for the organization that is their own account", %{
+    conn: conn,
+    user: user
+  } do
+    owner = AccountsFixtures.user_fixture(preload: [:account])
+    {:ok, organization} = Accounts.get_organization_by_id(owner.account.organization_id)
+    Accounts.add_user_to_organization(user, organization, role: :admin)
+
+    {:ok, lv, _html} = live(conn, ~p"/#{owner.account.name}/settings/authentication")
+
+    assert render_hook(lv, "save_sso", %{}) =~
+             "Only #{owner.account.name} can change single sign-on for their own organization."
+  end
+
+  test "shows a person's sign-in methods next to their organization's SSO and SCIM only to them", %{
+    conn: conn,
+    user: user
+  } do
+    path = ~p"/#{user.account.name}/settings/authentication"
+    {:ok, lv, _html} = live(conn, path)
+    assert has_element?(lv, "#two-factor-settings")
+    assert has_element?(lv, "#sso-form")
+    assert has_element?(lv, "[data-part=scim-card]")
+    render_hook(lv, "toggle_sso", %{})
+    assert has_element?(lv, "#two-factor-settings")
+
+    {:ok, organization} = Accounts.get_organization_by_id(user.account.organization_id)
+    admin = AccountsFixtures.user_fixture()
+    Accounts.add_user_to_organization(admin, organization, role: :admin)
+
+    {:ok, lv, _html} = conn |> log_in_user(admin) |> live(path)
+    refute has_element?(lv, "#two-factor-settings")
+    assert has_element?(lv, "#sso-form")
+
+    assert_raise UnauthorizedError, fn ->
+      lv.module.handle_event("remove_ssh_key", %{"id" => "1"}, :sys.get_state(lv.pid).socket)
+    end
+  end
+
   test "raises UnauthorizedError when user is not an admin", %{conn: conn} do
     organization = AccountsFixtures.organization_fixture(preload: [:account])
     other_user = AccountsFixtures.user_fixture()
     Accounts.add_user_to_organization(other_user, organization)
     conn = log_in_user(conn, other_user)
 
-    assert_raise TuistWeb.Errors.UnauthorizedError, fn ->
+    assert_raise UnauthorizedError, fn ->
       live(conn, ~p"/#{organization.account.name}/settings/authentication")
     end
   end
@@ -434,6 +559,54 @@ defmodule TuistWeb.AuthenticationSettingsLiveTest do
         assert updated.sso_provider == :google
         assert updated.sso_enforced
       end
+    end
+
+    test "saves and verifies a login domain, and keeps it when the form is saved again", %{
+      conn: conn,
+      account: account,
+      user: user,
+      organization: organization
+    } do
+      Accounts.link_oauth_identity_to_user(user, %{
+        provider: :google,
+        id_in_provider: "google-uid-#{System.unique_integer([:positive])}",
+        provider_organization_id: "authsettings-example.com"
+      })
+
+      {:ok, lv, _html} = live(conn, ~p"/#{account.name}/settings/authentication")
+      render_hook(lv, "toggle_sso")
+      refute has_element?(lv, "#verify-sso-login-domain-button")
+
+      form = %{
+        "sso" => %{"google_domain" => "authsettings-example.com", "sso_login_domain" => "AuthSettings-Example.com"}
+      }
+
+      invalid = put_in(form, ["sso", "sso_login_domain"], "not a domain")
+      lv |> form("#sso-form", invalid) |> render_change()
+      assert lv |> form("#sso-form", invalid) |> render_submit() =~ "must be a valid domain"
+
+      lv |> form("#sso-form", form) |> render_change()
+      lv |> form("#sso-form", form) |> render_submit()
+
+      {:ok, saved} = Accounts.get_organization_by_id(organization.id)
+      assert saved.sso_login_domain == "authsettings-example.com"
+      token = saved.sso_login_domain_verification_token
+      expect(SSOLoginDomainVerification, :verified?, fn "authsettings-example.com", ^token -> true end)
+
+      lv |> element("#verify-sso-login-domain-button") |> render_click()
+
+      assert has_element?(
+               lv,
+               ~s([data-section="login-domain"] [data-part="domain-verification-status"][data-status="verified"])
+             )
+
+      {:ok, lv, _html} = live(conn, ~p"/#{account.name}/settings/authentication")
+      render_hook(lv, "toggle_sso_automatic_enrollment")
+      lv |> form("#sso-form") |> render_submit()
+
+      {:ok, saved} = Accounts.get_organization_by_id(organization.id)
+      refute saved.sso_automatic_enrollment
+      assert saved.sso_login_domain_verified_at
     end
 
     test "renders changeset errors instead of crashing on a rejected save", %{
@@ -1013,7 +1186,8 @@ defmodule TuistWeb.AuthenticationSettingsLiveTest do
       Accounts.link_oauth_identity_to_user(user, %{
         provider: :oauth2,
         id_in_provider: "legacy-admin",
-        provider_organization_id: "https://login.authsettings-vendor.example"
+        provider_organization_id: "https://login.authsettings-vendor.example",
+        organization_id: organization.id
       })
 
       conn =

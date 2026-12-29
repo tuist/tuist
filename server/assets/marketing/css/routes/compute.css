@@ -13,11 +13,12 @@
     align-items: center;
   }
 
-  /* Both frames share the page shell: stroke border, primary surface, the
+  /* The frames share the page shell: stroke border, primary surface, the
      same margin/width override that beats pages.css (its :not counts an
      ID, but the #id selector here still wins). */
   & > header[data-part="header"],
-  & > [data-part="features"] {
+  & > [data-part="features"],
+  & > [data-part="pricing"] {
     box-sizing: border-box;
     margin: 0 var(--noora-spacing-1);
     border: 1px solid var(--marketing-stroke-default);
@@ -27,6 +28,18 @@
       margin: 0;
       width: 100%;
       max-width: 1200px;
+    }
+  }
+
+  /* The open machine dropdown reaches past the pricing frame, so the frame
+     rises over the divider band below it and stays under the navbar. On
+     phones the menu is a tray whose scrim covers the whole viewport, so
+     the frame also has to clear the sticky navbar. */
+  & > [data-part="pricing"]:has([data-part="trigger"][data-state="open"]) {
+    z-index: var(--noora-z-index-3);
+
+    @media (max-width: 767px) {
+      z-index: var(--noora-z-index-12);
     }
   }
 
@@ -209,7 +222,8 @@
   /* Features frame: intro text (96px above the eyebrow, 8px sides — the
      same convention as the cache page), then the showcase cards and the
      grid stacked flush so their hairlines read as one continuous frame. */
-  & > [data-part="features"] {
+  & > [data-part="features"],
+  & > [data-part="pricing"] {
     display: flex;
     flex-direction: column;
     padding-top: var(--noora-spacing-16);

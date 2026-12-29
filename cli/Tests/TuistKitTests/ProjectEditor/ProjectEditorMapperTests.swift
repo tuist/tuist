@@ -12,9 +12,11 @@ import TuistLoader
 import TuistSupport
 import XcodeGraph
 
+import TestCoverageAttribution
 @testable import TuistKit
 @testable import TuistTesting
 
+@Suite(.coverageAttribution)
 struct ProjectEditorMapperTests {
     private var subject: ProjectEditorMapper!
     private var swiftPackageManagerController: MockSwiftPackageManagerControlling!

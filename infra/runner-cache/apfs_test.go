@@ -513,6 +513,73 @@ func TestAPFSPressureEvictsUnlistedBeforeListedMasters(t *testing.T) {
 	}
 }
 
+// With UnlistedRetention, an unlisted lineage a job used within it is no longer
+// taken first: it falls back to least recently used, behind a listed master
+// idle for longer, and a spare prefetch leaves it alone. Jobs land on hosts the
+// listing leaves out, and evicting their copies within the hour sent the next
+// job of the lineage there cold.
+func TestAPFSUnlistedRetentionKeepsRecentlyUsedCopies(t *testing.T) {
+	b, _ := newAPFS(t)
+	write := func(scope byte, used time.Time) string {
+		slot := Slot{Identity: identity(first)}
+		slot.Scope = strings.Repeat(string(scope), 64)
+		slot.BaseGeneration = 1
+		slot.ImageDigest = strings.Repeat("b", 40)
+		slot.ContentDigest = strings.Repeat("c", 64)
+		master := b.master(slot)
+		if err := os.MkdirAll(filepath.Dir(master), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(master, []byte("resident"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(master, used, used); err != nil {
+			t.Fatal(err)
+		}
+		return master
+	}
+	listed := write('d', time.Now().Add(-48*time.Hour))
+	recent := write('e', time.Now().Add(-time.Hour))
+	stale := write('f', time.Now().Add(-30*time.Hour))
+	b.Unlisted = func(scope string) bool { return scope[0] == 'e' || scope[0] == 'f' }
+	b.UnlistedRetention = 24 * time.Hour
+
+	candidates, err := b.evictionOrder(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(candidates) != 3 || candidates[0].path != stale || candidates[0].reason != EvictUnlisted ||
+		candidates[1].path != listed || candidates[2].path != recent || candidates[2].reason != EvictIdle {
+		t.Fatalf("eviction order %+v", candidates)
+	}
+
+	// Short of room, a spare prefetch takes the stale unlisted copy and keeps
+	// the recently used one.
+	b.Transfer = &cancelTransfer{ready: true}
+	b.FreeBytes = func(string) (uint64, error) {
+		free := uint64(10_000_000_000)
+		for _, master := range []string{recent, stale} {
+			if _, err := os.Stat(master); os.IsNotExist(err) {
+				free += 20_000_000_000
+			}
+		}
+		return free, nil
+	}
+	wanted := Slot{Identity: identity(first)}
+	wanted.BaseGeneration = 1
+	wanted.ImageDigest = strings.Repeat("b", 40)
+	wanted.ContentDigest = strings.Repeat("c", 64)
+	if err := b.PrefetchSpare(context.Background(), wanted); !errors.Is(err, ErrCapacity) {
+		t.Fatal("spare prefetch admitted without room", err)
+	}
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Fatal("spare prefetch kept an unlisted copy idle past the retention")
+	}
+	if _, err := os.Stat(recent); err != nil {
+		t.Fatal("spare prefetch evicted an unlisted copy used within the retention")
+	}
+}
+
 // A download keeps its archive beside the restored image, so a prefetch is
 // admitted with room for both at the volume's own size.
 func TestAPFSPrefetchAdmissionFollowsVolumeSize(t *testing.T) {

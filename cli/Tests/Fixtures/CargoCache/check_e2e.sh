@@ -64,10 +64,10 @@ logged check-warm "$dead_code" || fail "check-warm: the restored crate's warning
 logged check-warm "$len_zero" && fail "check-warm: rustc showed a Clippy warning"
 
 # Without its remembered list, a session's hook keys `m` from its dep-info while rustc runs and restores the check entry,
-# whose outputs are only metadata and dep-info. Elsewhere `m` compiles first.
+# whose outputs are only metadata and dep-info. Without a hook server `m` compiles first.
 rm -rf "$XDG_CACHE_HOME"/tuist/Cargo/*/reads
 early=miss
-[ "$(uname -s)" != Darwin ] || early=hit
+case "$(uname -s)" in Darwin | Linux) early=hit ;; esac
 cargo_run check-forgotten-list check
 expect check-forgotten-list "$early" "$M"
 expect check-forgotten-list-warnings 1 "$(grep -cF "$dead_code" "$ROOT/check-forgotten-list.log")"

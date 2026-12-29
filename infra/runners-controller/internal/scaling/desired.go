@@ -44,6 +44,19 @@ type Signals struct {
 	// host that holds the custom cache volumes the job is predicted to attach
 	// and has cache disk room for them. A Node repeats once per job it fits.
 	PreferredNodes []string `json:"preferred_nodes,omitempty"`
+	// RecentPreferredNodes supplies bounded recent-demand placement for macOS
+	// warm spares only when there are no queued candidates. Older servers omit
+	// it, leaving the existing golden-only placement unchanged.
+	RecentPreferredNodes []string `json:"recent_preferred_nodes,omitempty"`
+	// Images is an image pool's dispatchable queued jobs counted by the
+	// account image they run, oldest job first. Other pools omit it.
+	Images []ImageDemand `json:"images,omitempty"`
+}
+
+// ImageDemand is how many dispatchable jobs of an image pool run Image.
+type ImageDemand struct {
+	Image  string `json:"image"`
+	Queued int32  `json:"queued"`
 }
 
 // CurrentOccupancy returns the server's complete capacity-held signal.
@@ -108,6 +121,10 @@ type PolicyKnobs struct {
 	// IgnoreRecentPeak is `!autoscaling.holdRecentPeak`, inverted so the
 	// zero value keeps the default.
 	IgnoreRecentPeak bool
+	// HoldLearnedSpare keeps the whole learned spare on a quiet pool: the
+	// pool had work within `learnedSpareHoldMinutes`, or the time is inside
+	// its daily `learnedSpareFromHourUTC`..`learnedSpareUntilHourUTC`.
+	HoldLearnedSpare bool
 }
 
 // LearnedSpare is the idle runners the pool keeps above its load for the
@@ -132,15 +149,21 @@ type PolicyKnobs struct {
 // pool learned 4, and half of N26's jobs from 2026-12-01 to 12-03 waited
 // over 10 s for a whole host each. A pool the server learned nothing for
 // (no job in the last day, or no account that can claim) keeps none.
+//
+// `HoldLearnedSpare` counts the pool as in use past that hour. On the Linux
+// 16 vCPU 64 GB pool one account's 5-job bursts come one to four hours apart:
+// the 20:12 burst on 2026-12-05, 180 minutes after the pool's previous job,
+// found 2 warm runners and its last jobs waited 42 and 135 s.
 func LearnedSpare(s Signals, k PolicyKnobs) int32 {
+	inUse := s.InUse() || k.HoldLearnedSpare
 	spare := s.LearnedWarmFloor
-	if spare > 0 && spare < k.MinLearnedWarmPoolFloor && s.InUse() {
+	if spare > 0 && spare < k.MinLearnedWarmPoolFloor && inUse {
 		spare = k.MinLearnedWarmPoolFloor
 	}
 	if spare > k.MaxLearnedWarmPoolFloor {
 		spare = k.MaxLearnedWarmPoolFloor
 	}
-	if spare > 1 && !s.InUse() {
+	if spare > 1 && !inUse {
 		spare = 1
 	}
 	if spare < 0 {

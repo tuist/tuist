@@ -1,8 +1,8 @@
 defmodule LuftServerWeb.HomeController do
   @moduledoc """
   The server-rendered homepage at `/`. The page is static HTML read at compile
-  time; its content security policy allows only its own inline stylesheet, by
-  hash, and no scripts.
+  time; its content security policy allows only its own inline stylesheet and
+  script, each by hash.
   """
   use LuftServerWeb, :controller
 
@@ -13,10 +13,14 @@ defmodule LuftServerWeb.HomeController do
   [_, style] = Regex.run(~r/<style>(.*?)<\/style>/s, @page)
   @style_hash :sha256 |> :crypto.hash(style) |> Base.encode64()
 
+  [_, script] = Regex.run(~r/<script>(.*?)<\/script>/s, @page)
+  @script_hash :sha256 |> :crypto.hash(script) |> Base.encode64()
+
   @policy Enum.join(
             [
               "default-src 'none'",
               "style-src 'sha256-#{@style_hash}'",
+              "script-src 'sha256-#{@script_hash}'",
               "font-src 'self'",
               "img-src 'self'",
               "frame-ancestors 'none'",

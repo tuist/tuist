@@ -104,6 +104,17 @@ defmodule TuistWeb.Helpers.VCSLinks do
     end
   end
 
+  @doc """
+  Returns the URL of the GitHub comparison from `base_sha` to `head_sha` in the
+  project's connected repository, or `nil` without a GitHub repository or when
+  either commit is unknown or both are the same.
+  """
+  def compare_url(project, base_sha, head_sha) do
+    if has_github_vcs?(project) and base_sha not in [nil, ""] and head_sha not in [nil, "", base_sha] do
+      "#{GitHubHost.base_url(project)}/#{project.vcs_connection.repository_full_handle}/compare/#{base_sha}...#{head_sha}"
+    end
+  end
+
   attr :project, :map, required: true
   attr :path, :string, required: true
   attr :commit_sha, :string, default: nil

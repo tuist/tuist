@@ -327,3 +327,47 @@ func TestPrivateNetworkWaitingOnPeerIsPendingNotFailure(t *testing.T) {
 		t.Fatal("topology advertised before every peer installed the membership")
 	}
 }
+
+// One lost ping must not withdraw a peer's private route: the unreachable
+// guard behind it would black-hole the peer until a later run got a reply.
+func TestPrivateNetworkRefreshKeepsARouteWhenAPingIsLost(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "net", "eth1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "net", "eth1", "address"), []byte("00:11:22:33:44:55\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	peers := "192.0.2.2 172.30.241.3\n192.0.2.3 172.30.241.4\n"
+	for _, name := range []string{"private-network-peers", "private-network-guard-peers"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(peers), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script := renderPrivateNetworkScript("00:11:22:33:44:55", "172.30.241.2", 24, "192.0.2.1", nil, privateNetworkOwners{})
+	const open = "<<'TUIST_PRIVATE_SCRIPT'\n"
+	start := strings.Index(script, open) + len(open)
+	end := strings.Index(script, "\nTUIST_PRIVATE_SCRIPT\n")
+	// The refresh the systemd timer runs, with host paths and the ip and ping
+	// commands replaced: 172.30.241.4 does not answer this run's ping.
+	refresh := strings.NewReplacer(
+		"/etc/tuist", dir,
+		"/run/lock", dir,
+		"/sys/class/net", filepath.Join(dir, "net"),
+		`/proc/sys/net/ipv4/conf/$iface/rp_filter`, filepath.Join(dir, "rp_filter"),
+		"set -euo pipefail\n", "set -euo pipefail\nip() { echo \"$*\" >> '"+dir+"/routes'; }\nping() { [ \"${@: -1}\" != 172.30.241.4 ]; }\n",
+	).Replace(script[start:end])
+
+	output, err := exec.Command("bash", "-c", refresh).CombinedOutput()
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
+		t.Fatalf("a lost ping must still fail the run so it is visible, got %v: %s", err, output)
+	}
+	routes, _ := os.ReadFile(filepath.Join(dir, "routes"))
+	if !strings.Contains(string(routes), "-4 route replace 192.0.2.2/32 via 172.30.241.3 dev eth1") {
+		t.Fatalf("the answering peer's route was not refreshed: %s", routes)
+	}
+	if strings.Contains(string(routes), "192.0.2.3/32 metric 50") {
+		t.Fatalf("withdrew the route of a peer that missed one ping: %s", routes)
+	}
+}

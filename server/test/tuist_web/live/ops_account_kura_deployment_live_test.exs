@@ -14,7 +14,7 @@ defmodule TuistWeb.OpsAccountKuraDeploymentLiveTest do
 
   setup %{conn: conn} do
     user = AccountsFixtures.user_fixture(preload: [:account])
-    conn = log_in_user(conn, user)
+    conn = log_in_operator(conn, user)
 
     stub(Accounts, :tuist_operator?, fn _ -> true end)
 

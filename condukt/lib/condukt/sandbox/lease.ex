@@ -90,19 +90,20 @@ defmodule Condukt.Sandbox.Lease do
       {:noreply, state}
     else
       call(state, :active)
-      {:noreply, %{state | held: true, renew: Process.send_after(self(), :renew, state.interval)}}
+      {:noreply, %{state | held: true, renew: :erlang.start_timer(state.interval, self(), :renew)}}
     end
   end
 
   def handle_cast({:idle, holder}, state), do: {:noreply, drop(state, holder)}
 
   @impl true
-  def handle_info(:renew, %{held: true} = state) do
+  def handle_info({:timeout, ref, :renew}, %{held: true, renew: ref} = state) do
     call(state, :active)
-    {:noreply, %{state | renew: Process.send_after(self(), :renew, state.interval)}}
+    {:noreply, %{state | renew: :erlang.start_timer(state.interval, self(), :renew)}}
   end
 
-  def handle_info(:release, %{held: true, holders: holders} = state) when holders == %{} do
+  def handle_info({:timeout, ref, :release}, %{held: true, release: ref, holders: holders} = state)
+      when holders == %{} do
     call(state, :idle)
     {:noreply, %{cancel(state, :renew) | held: false, release: nil}}
   end
@@ -119,15 +120,13 @@ defmodule Condukt.Sandbox.Lease do
     state = %{state | holders: holders}
 
     if state.held and holders == %{} and state.release == nil,
-      do: %{state | release: Process.send_after(self(), :release, state.idle_after)},
+      do: %{state | release: :erlang.start_timer(state.idle_after, self(), :release)},
       else: state
   end
 
   defp cancel(state, timer) do
-    case Map.fetch!(state, timer) do
-      nil -> state
-      ref -> Process.cancel_timer(ref) && Map.put(state, timer, nil)
-    end
+    if ref = Map.fetch!(state, timer), do: Process.cancel_timer(ref, info: false)
+    Map.put(state, timer, nil)
   end
 
   defp call(state, activity) do

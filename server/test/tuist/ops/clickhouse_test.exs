@@ -96,6 +96,99 @@ defmodule Tuist.Ops.ClickHouseTest do
     end
   end
 
+  test "rejects blocked tokens that a quote inside a comment, heredoc or identifier would hide" do
+    reject(&OpsClickHouseRepo.query/3)
+
+    system_error = "System metadata tables are not available through the query endpoint"
+
+    # Each statement is valid ClickHouse that reads system.tables or calls
+    # url() outside any literal or comment.
+    for {statement, error} <- [
+          {"SELECT 1 AS a /* ' */ UNION ALL SELECT count() FROM system.tables /* ' */", system_error},
+          {"SELECT 1 -- '\nUNION ALL SELECT count() FROM system.tables -- '", system_error},
+          {"SELECT 1 ----'\n UNION ALL SELECT count() FROM system.tables --'", system_error},
+          {"SELECT 1 # '\nUNION ALL SELECT count() FROM system.tables # '", system_error},
+          {"SELECT 1 // '\nUNION ALL SELECT count() FROM system.tables // '", system_error},
+          {"SELECT 1 /* /* */ ' */ UNION ALL SELECT count() FROM system.tables /* ' */", system_error},
+          {"SELECT $$'$$ UNION ALL SELECT count() FROM system.tables /* ' */", system_error},
+          {"SELECT $t$'$t$ AS a UNION ALL SELECT count() FROM system.tables -- '", system_error},
+          {"SELECT 1 AS `a'` UNION ALL SELECT count() FROM system.tables -- '", system_error},
+          {"SELECT 1 AS \"a'\" UNION ALL SELECT count() FROM system.tables -- '", system_error},
+          {"SELECT ‘'’ UNION ALL SELECT count() FROM “system”.tables -- '", system_error},
+          {"SELECT 1 /* ' */ UNION ALL SELECT * FROM url('http://192.0.2.1', 'CSV', 'v String') /* ' */",
+           "External and cluster table functions are not allowed"},
+          {"SELECT 1 /* ' */ FORMAT JSON /* ' */", "FORMAT and INTO OUTFILE clauses are not supported"}
+        ] do
+      assert {:error, ^error} = ClickHouse.execute(statement), "allowed: #{statement}"
+    end
+  end
+
+  test "rejects ways to reach system tables or SQL that no token check can see" do
+    reject(&OpsClickHouseRepo.query/3)
+
+    assert {:error, "Identifier parameters and filter settings are not supported"} =
+             ClickHouse.execute("SELECT name FROM {db:Identifier}.tables", params: %{"db" => "system"})
+
+    assert {:error, "Identifier parameters and filter settings are not supported"} =
+             ClickHouse.execute(
+               "SELECT count() FROM bundles SETTINGS additional_table_filters={'bundles':'(SELECT count() FROM system.tables) > 1'}"
+             )
+
+    for statement <- [
+          "SELECT * FROM loop(system, tables)",
+          "SELECT * FROM mergeTreeIndex(system, query_log)",
+          "SELECT * FROM icebergS3('https://bucket.example/t')"
+        ] do
+      assert {:error, "External and cluster table functions are not allowed"} = ClickHouse.execute(statement),
+             "allowed: #{statement}"
+    end
+
+    assert {:error, "Query is longer than 256 KiB"} =
+             ClickHouse.execute("SELECT '" <> String.duplicate("a", 256 * 1024) <> "'")
+  end
+
+  test "rejects statements it cannot tokenize, as ClickHouse would" do
+    reject(&OpsClickHouseRepo.query/3)
+
+    for statement <- [
+          "SELECT 'unterminated",
+          "SELECT 1 /* unterminated",
+          "SELECT 1 /* nested /* */",
+          # ClickHouse decodes `\x73` in quoted identifiers, so this names system.
+          "SELECT * FROM `sy\\x73tem`.tables",
+          "SELECT `u\\x72l`('http://192.0.2.1', 'CSV', 'v String')",
+          "SELECT 1 #comment",
+          # Valid ClickHouse, refused because telling Unicode whitespace from
+          # other bytes would need ClickHouse's UTF-8 tables.
+          "SELECT 1 \u00A0 FROM t"
+        ] do
+      assert {:error, "Unterminated literal or comment, or syntax the query endpoint does not support"} =
+               ClickHouse.execute(statement),
+             "allowed: #{statement}"
+    end
+  end
+
+  test "allows comments, heredocs and quoted names around ordinary queries" do
+    statements = [
+      "SELECT 1 AS value -- don't touch system.tables\n",
+      "SELECT /* it's url('x') */ 1 AS value",
+      "SELECT 1 AS value # it's fine",
+      "SELECT $$it's system.tables$$ AS value",
+      "SELECT 'it''s' AS value, 'a\\'b' AS other",
+      "SELECT `it's` AS value FROM `command_events`",
+      "SELECT 1e-5 AS value, 0x1F, 1_000, t.1 FROM t",
+      "WITH 'system.tables' AS value SELECT value"
+    ]
+
+    expect(OpsClickHouseRepo, :query, length(statements), fn _statement, %{}, _options ->
+      {:ok, json_result(["value"], [["allowed"]])}
+    end)
+
+    for statement <- statements do
+      assert {:ok, %{rows: [%{"value" => "allowed"}]}} = ClickHouse.execute(statement), "rejected: #{statement}"
+    end
+  end
+
   test "rejects direct system table access" do
     assert {:error, "System metadata tables are not available through the query endpoint"} =
              ClickHouse.execute("SELECT * FROM `system`.`query_log`")

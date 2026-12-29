@@ -4,9 +4,9 @@ defmodule LuftServer.LoungesConcurrencyTest do
   import Ecto.Query
 
   alias Ecto.Adapters.SQL.Sandbox
+  alias LuftServer.Conversations.Conversation
+  alias LuftServer.Conversations.Event
   alias LuftServer.Lounges
-  alias LuftServer.Lounges.Lounge
-  alias LuftServer.Lounges.Message
   alias LuftServer.Lounges.Presence
   alias LuftServer.Repo
   alias LuftServer.Tuist.Scope
@@ -35,7 +35,7 @@ defmodule LuftServer.LoungesConcurrencyTest do
 
     on_exit(fn ->
       :ok = Sandbox.checkout(Repo, sandbox: false)
-      Repo.delete_all(from l in Lounge, where: l.account_id == ^account_id)
+      Repo.delete_all(from l in Conversation, where: l.account_id == ^account_id)
       Sandbox.checkin(Repo)
     end)
 
@@ -116,8 +116,8 @@ defmodule LuftServer.LoungesConcurrencyTest do
            |> Enum.all?(&match?({:ok, _}, &1))
 
     assert Repo.all(
-             from m in Message,
-               where: m.lounge_id == ^lounge.id,
+             from m in Event,
+               where: m.conversation_id == ^lounge.id,
                order_by: m.position,
                select: m.position
            ) == [1, 2, 3, 4, 5]

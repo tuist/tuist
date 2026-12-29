@@ -1,4 +1,16 @@
 {{- $fullname := include "mdm.fullname" . -}}
+{{- /*
+The override ConfigMap is written by hand and only ever shortens new device
+identities. Deploys refuse any other key, or a lifetime that is not a whole
+number of days up to scep.certValidityDays, so a planted value fails the next
+deploy instead of persisting unnoticed.
+*/}}
+{{- $scepOverrides := ((lookup "v1" "ConfigMap" .Release.Namespace (printf "%s-scep-overrides" $fullname)) | default dict).data | default dict }}
+{{- range $key, $value := $scepOverrides }}
+{{- if or (ne $key "SCEP_CERT_VALID") (not (regexMatch "^[1-9][0-9]{0,4}$" $value)) (gt (atoi $value) (int $.Values.scep.certValidityDays)) }}
+{{- fail (printf "ConfigMap %s-scep-overrides may only hold SCEP_CERT_VALID, a number of days from 1 to %v; it holds %s=%q. Remove it (and find out who wrote it) before deploying." $fullname $.Values.scep.certValidityDays $key $value) }}
+{{- end }}
+{{- end }}
 {{- $scepTag := required "images.scep.tag is required" .Values.images.scep.tag -}}
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -15,6 +27,20 @@ spec:
   {{- with .Values.scep.depotStorageClass }}
   storageClassName: {{ . | quote }}
   {{- end }}
+---
+# Defaults for scepserver's environment. An operator overrides them
+# without a deploy through {{ $fullname }}-scep-overrides, which no chart
+# renders, so a later deploy keeps the override (see "Device identity
+# lifetime" in infra/mdm/README.md).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $fullname }}-scep-defaults
+  labels:
+    {{- include "mdm.labels" . | nindent 4 }}
+    app.kubernetes.io/component: scep
+data:
+  SCEP_CERT_VALID: {{ .Values.scep.certValidityDays | quote }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -33,6 +59,9 @@ spec:
       app.kubernetes.io/component: scep
   template:
     metadata:
+      annotations:
+        # Roll the pod when the defaults ConfigMap changes.
+        tuist.dev/scep-cert-valid: {{ .Values.scep.certValidityDays | quote }}
       labels:
         {{- include "mdm.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: scep
@@ -72,11 +101,25 @@ spec:
             - /depot
             - -port
             - "8080"
-            - -crtvalid
-            - {{ .Values.scep.certValidityDays | quote }}
             - -allowrenew
             - {{ .Values.scep.allowRenewDays | quote }}
+          # scepserver reads -crtvalid from SCEP_CERT_VALID: the chart's
+          # default through envFrom, beaten by the operator's override while
+          # it holds the key (env beats envFrom; an absent optional key sets
+          # nothing). Only that key, never the whole override ConfigMap:
+          # scepserver also reads SCEP_SIGN_SERVER_ATTRS, SCEP_CSR_VERIFIER_EXEC
+          # and SCEP_CA_PASS from env, and whoever can write a ConfigMap here
+          # must not set them.
+          envFrom:
+            - configMapRef:
+                name: {{ $fullname }}-scep-defaults
           env:
+            - name: SCEP_CERT_VALID
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ $fullname }}-scep-overrides
+                  key: SCEP_CERT_VALID
+                  optional: true
             - name: SCEP_CHALLENGE_PASSWORD
               valueFrom:
                 secretKeyRef:

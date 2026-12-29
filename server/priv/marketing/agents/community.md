@@ -5,7 +5,7 @@ Where to ask questions, discuss build tooling, and contribute to Tuist.
 ## Where to go
 
 - [Community forum](https://community.tuist.dev): searchable questions, answers, and discussions. The default support channel on the free plan.
-- [Community Slack](https://slack.tuist.dev): conversations with users and the team, and where to request Tuist Runners access.
+- [Community Discord](https://discord.gg/VDX5Tq8x99): conversations with users and the team.
 - [Source repository](https://github.com/tuist/tuist): issues and contributions. Follow its contribution guidelines.
 - [Full community page](/marketing-markdown/source/community): ambassadors, translators, and alumni who contributed.
 

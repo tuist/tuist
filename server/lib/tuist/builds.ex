@@ -5,6 +5,7 @@ defmodule Tuist.Builds do
 
   import Ecto.Query
 
+  alias Tuist.Automations.ProjectSignals
   alias Tuist.BuildEntities
   alias Tuist.Builds.Build
   alias Tuist.Builds.BuildFile
@@ -18,15 +19,17 @@ defmodule Tuist.Builds do
   alias Tuist.ClickHouseFlop
   alias Tuist.ClickHouseRepo
   alias Tuist.Environment
+  alias Tuist.IdempotentRequests
   alias Tuist.KeyValueStore
-  alias Tuist.MCP.Events.Publisher
   alias Tuist.Projects.Project
   alias Tuist.Repo
 
   require Tuist.BuildMetrics
 
   @short_cache_ttl to_timeout(second: 10)
-  @build_lookup_recent_window_days 90
+  # An id lookup reads one granule per part. Spreading that over ClickHouse's
+  # default thread count costs more than the read itself.
+  @build_lookup_opts [settings: [max_threads: 1]]
   @task_cas_outputs_page_size 20
 
   def valid_ci_providers, do: ["github", "gitlab", "bitrise", "circleci", "buildkite", "codemagic"]
@@ -51,59 +54,63 @@ defmodule Tuist.Builds do
     ClickHouseRepo.one(from(b in Build, where: b.inserted_at >= ^twenty_four_hours_ago, select: count())) || 0
   end
 
-  # `ORDER BY updated_at DESC LIMIT 1` picks the latest version of the row
-  # without the multi-part merge `FINAL` would force. `updated_at` is the
-  # table's ReplacingMergeTree version, so a processed row always outranks the
-  # `processing` placeholder it replaces; `inserted_at` cannot order them
-  # because the worker carries it over from the placeholder. The recent lookup
-  # adds an inserted_at bound so ClickHouse can prune monthly partitions for
-  # common detail-page/callback traffic, then falls back to the unbounded
-  # lookup for older build URLs.
+  # Issues, files, targets, cache tasks, CAS outputs, steps and machine metrics
+  # are read by build id alone, so a build is only returned to the project its id
+  # belongs to: load the build here before reading any of them.
+  #
+  # The rows holding the id answer both who owns it and what the build holds.
+  # They are read through the `proj_by_id` projection, which returns the type's
+  # empty value, not the column's DEFAULT, for parts older than a column: don't
+  # rely here on a non-empty DEFAULT of a column added later.
   def get_build(id, opts \\ []) do
     with {:ok, uuid} <- Ecto.UUID.cast(id),
-         project_id when not is_nil(project_id) <- Keyword.get(opts, :project_id) || unique_build_project(uuid) do
+         rows = ClickHouseRepo.all(build_rows_query(uuid), @build_lookup_opts),
+         project_id when not is_nil(project_id) <- build_project(rows, Keyword.get(opts, :project_id)) do
+      # `updated_at` is the table's ReplacingMergeTree version, so a processed row
+      # always outranks the `processing` placeholder it replaces; `inserted_at`
+      # cannot order them because the worker carries it over from the placeholder.
       build =
-        ClickHouseRepo.one(get_build_query(uuid, project_id, recent_build_lookup_floor())) ||
-          ClickHouseRepo.one(get_build_query(uuid, project_id))
+        rows
+        |> Enum.filter(&(&1.project_id == project_id))
+        |> Enum.max_by(& &1.updated_at, NaiveDateTime)
 
-      case build do
-        nil -> {:error, :not_found}
-        build -> {:ok, Tuist.ReportActor.preload(build)}
-      end
+      {:ok, Tuist.ReportActor.preload(build)}
     else
       _ -> {:error, :not_found}
     end
   end
 
-  defp recent_build_lookup_floor do
-    DateTime.add(DateTime.utc_now(), -@build_lookup_recent_window_days, :day)
+  defp build_rows_query(uuid) do
+    from(b in Build, where: b.id == ^uuid, order_by: [asc: b.inserted_at, asc: b.project_id])
   end
 
   # ID-only MCP references must identify one project, including historical rows.
-  defp unique_build_project(uuid) do
-    case ClickHouseRepo.all(from(b in Build, where: b.id == ^uuid, select: b.project_id, distinct: true, limit: 2)) do
-      [project_id] -> project_id
+  defp build_project(rows, nil) do
+    case Enum.uniq_by(rows, & &1.project_id) do
+      [build] -> build.project_id
       _ -> nil
     end
   end
 
-  defp get_build_query(uuid, project_id) do
-    from(b in Build,
-      where: b.project_id == ^project_id and b.id == ^uuid,
-      order_by: [desc: b.updated_at],
-      limit: 1
-    )
+  # Several projects can hold one id from before foreign ids were refused, and
+  # nothing tells their child rows apart. The id belongs to the project that
+  # reported it first; `inserted_at` is the server's clock, so a client can't
+  # backdate a build to take over an id.
+  defp build_project([%{project_id: project_id} | _], project_id), do: project_id
+  defp build_project(_rows, _project_id), do: nil
+
+  # The project `build_project/2` finds, without reading whole rows.
+  defp first_build_project(uuid) do
+    ClickHouseRepo.one(from(b in build_rows_query(uuid), limit: 1, select: b.project_id), @build_lookup_opts)
   end
 
-  defp get_build_query(uuid, project_id, inserted_at_floor) do
-    from(b in Build,
-      where: b.project_id == ^project_id and b.id == ^uuid and b.inserted_at >= ^inserted_at_floor,
-      order_by: [desc: b.updated_at],
-      limit: 1
-    )
-  end
+  @doc """
+  Creates a build with its issues, files, targets and steps.
 
-  def create_build(attrs) do
+  `:before_write` is called with the validated build before any row is written.
+  When it raises, nothing is stored.
+  """
+  def create_build(attrs, opts \\ []) do
     cacheable_tasks = Map.get(attrs, :cacheable_tasks, [])
     cas_outputs = Map.get(attrs, :cas_outputs, [])
     machine_metrics = Map.get(attrs, :machine_metrics, [])
@@ -127,10 +134,12 @@ defmodule Tuist.Builds do
         other -> other
       end)
 
-    changeset = Build.create_changeset(%Build{}, attrs)
+    changeset = %Build{} |> Build.create_changeset(attrs) |> reject_id_of_another_project()
 
     if changeset.valid? do
       build = Ecto.Changeset.apply_changes(changeset)
+      Keyword.get(opts, :before_write, fn _build -> :ok end).(build)
+
       build_map = Build.to_buffer_map(build)
 
       {:ok, build_map} = Build.Buffer.insert(build_map)
@@ -156,25 +165,50 @@ defmodule Tuist.Builds do
         )
       end
 
-      if build.status == "failure" and build.submission_auth != "network_trusted",
-        do:
-          Publisher.publish(
-            "build.failed",
-            %{
-              "project_id" => build.project_id,
-              "build_system" => "xcode",
-              "build_id" => build.id,
-              "is_ci" => build.is_ci,
-              "git_branch" => build.git_branch || ""
-            },
-            "xcode:#{build.id}"
-          )
+      if build.status == "failure" and build.submission_auth != "network_trusted" do
+        data = %{
+          "project_id" => build.project_id,
+          "build_system" => "xcode",
+          "build_id" => build.id,
+          "is_ci" => build.is_ci,
+          "git_branch" => build.git_branch || ""
+        }
+
+        ProjectSignals.dispatch("build.failed", build.project_id, data)
+      end
 
       {:ok, build}
     else
       {:error, changeset}
     end
   end
+
+  # Build ids come from the client and ClickHouse enforces no uniqueness, while
+  # a build's child rows are read by build id alone. A build reusing another
+  # project's id would read that project's child rows and add its own to them, so
+  # an id that belongs to another project is refused. The project's own id stays
+  # allowed: the processing worker writes over its placeholder.
+  #
+  # The lookup misses a build another project just reported until its buffer
+  # flushes, so a new id is also reserved before anything is written.
+  defp reject_id_of_another_project(%Ecto.Changeset{valid?: true} = changeset) do
+    id = Ecto.Changeset.get_field(changeset, :id)
+    project_id = Ecto.Changeset.get_field(changeset, :project_id)
+
+    ownership =
+      case first_build_project(id) do
+        nil -> IdempotentRequests.reserve("xcode_build", project_id, id)
+        ^project_id -> :ok
+        _other_project_id -> {:error, :id_conflict}
+      end
+
+    case ownership do
+      :ok -> changeset
+      {:error, :id_conflict} -> Ecto.Changeset.add_error(changeset, :id, "belongs to another project")
+    end
+  end
+
+  defp reject_id_of_another_project(changeset), do: changeset
 
   defp create_build_files(build, files) do
     now = :second |> DateTime.utc_now() |> DateTime.to_naive()

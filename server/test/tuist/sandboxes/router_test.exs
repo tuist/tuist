@@ -14,6 +14,7 @@ defmodule Tuist.Sandboxes.RouterTest do
   alias Tuist.Sandboxes.Anthropic.Client
   alias Tuist.Sandboxes.Anthropic.ControlPlane
   alias Tuist.Sandboxes.Capacity
+  alias Tuist.Sandboxes.EgressPolicies
   alias Tuist.Sandboxes.Nodes
   alias Tuist.Sandboxes.Router
   alias Tuist.Sandboxes.Sandbox
@@ -78,6 +79,72 @@ defmodule Tuist.Sandboxes.RouterTest do
            } = Sandboxes.get_sandbox_for_session(agent_environment.id, "session_1")
 
     assert account_id == account.id
+  end
+
+  describe "the account's default egress policy" do
+    setup %{account: account} do
+      {:ok, policy} =
+        EgressPolicies.create(account.id, %{name: "ci", egress: %{"domains" => ["pypi.org"]}, default: true})
+
+      stub(Environment, :anthropic_api_url_override, fn -> nil end)
+      stub(Capacity, :place, fn _ -> {:ok, "node-a"} end)
+      test = self()
+
+      stub(Nodes, :call, fn
+        "node-a", "create", args, _opts ->
+          send(test, {:egress, args[:egress]})
+          {:ok, %{}}
+
+        "node-a", _op, _args, _opts ->
+          {:ok, %{}}
+      end)
+
+      %{policy: policy}
+    end
+
+    test "covers a session, which still reaches its own agent's hosts", %{
+      account: account,
+      agent_environment: managed,
+      policy: policy
+    } do
+      assert {:ok, sandbox, true} = Router.find_or_create_sandbox(managed, "session_1")
+      assert sandbox.egress_policy_id == policy.id
+      assert_received {:egress, %{domains: domains}}
+      assert "pypi.org" in domains and "api.anthropic.com" in domains
+      refute "github.com" in domains
+
+      gemini = agent_environment_fixture(account: account, kind: :gemini_managed_agents)
+      assert {:ok, _sandbox, true} = Router.find_or_create_sandbox(gemini, "session_2")
+      assert_received {:egress, %{domains: domains}}
+      assert "generativelanguage.googleapis.com" in domains
+      refute "api.anthropic.com" in domains
+    end
+
+    test "gives way to the policy the environment chose", %{account: account, agent_environment: agent_environment} do
+      {:ok, chosen} = EgressPolicies.create(account.id, %{name: "claude", egress: %{"domains" => ["hex.pm"]}})
+      {:ok, agent_environment} = Sandboxes.update_agent_environment(agent_environment, %{egress_policy_id: chosen.id})
+
+      assert {:ok, sandbox, true} = Router.find_or_create_sandbox(agent_environment, "session_1")
+      assert sandbox.egress_policy_id == chosen.id
+      assert_received {:egress, %{domains: domains}}
+      assert "hex.pm" in domains and "api.anthropic.com" in domains
+      refute "pypi.org" in domains
+    end
+
+    test "opens github.com to a session that names a GitHub repository", %{agent_environment: agent_environment} do
+      stub(Sandboxes, :exec, fn _, _, _ -> {:ok, %{exit_code: 0, stdout: "", stderr: ""}} end)
+
+      for {url, session_id, expected} <- [
+            {"https://github.com/tuist/tuist", "session_1", true},
+            {"https://github.com.evil.example/tuist/tuist", "session_2", false}
+          ] do
+        item = put_in(work_item(session_id), ["data", "metadata"], %{"repository_url" => url})
+        assert :ok = Router.dispatch(agent_environment, item)
+        assert_received {:egress, %{domains: domains}}
+        assert "github.com" in domains == expected
+        refute "github.com.evil.example" in domains
+      end
+    end
   end
 
   test "adds ANTHROPIC_BASE_URL when the API URL is overridden", %{agent_environment: agent_environment} do

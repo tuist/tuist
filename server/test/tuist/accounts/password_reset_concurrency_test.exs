@@ -57,6 +57,15 @@ defmodule Tuist.Accounts.PasswordResetConcurrencyTest do
              1
   end
 
+  test "concurrent submissions consume a confirmation link only once", %{user: user} do
+    {token, record} = UserToken.build_email_token(user, "confirm")
+    Repo.insert!(record)
+
+    results = concurrent(fn -> Accounts.confirm_user(token) end)
+    assert Enum.count(results, &match?({:ok, _}, &1)) == 1
+    assert Enum.count(results, &(&1 == :error)) == 7
+  end
+
   test "concurrent submissions consume a reset link only once", %{user: user} do
     {token, user_token} = UserToken.build_email_token(user, "reset_password")
     Repo.insert!(user_token)

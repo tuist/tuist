@@ -1,3 +1,4 @@
+import Foundation
 import Path
 import PathKit
 import Stencil
@@ -18,6 +19,8 @@ protocol SynthesizedResourceInterfacesGenerating {
 }
 
 struct SynthesizedResourceInterfacesGenerator: SynthesizedResourceInterfacesGenerating {
+    private let templates = TemplateCache()
+
     func render(
         parser: ResourceSynthesizer.Parser,
         parserOptions: [String: ResourceSynthesizer.Parser.Option],
@@ -26,11 +29,6 @@ struct SynthesizedResourceInterfacesGenerator: SynthesizedResourceInterfacesGene
         bundleName: String?,
         paths: [AbsolutePath]
     ) throws -> String {
-        let template = Template(
-            templateString: templateString,
-            environment: stencilSwiftEnvironment()
-        )
-
         let parser = try self.parser(for: parser, with: parserOptions)
 
         try paths.forEach { try parser.parse(path: Path($0.pathString), relativeTo: Path("")) }
@@ -39,7 +37,7 @@ struct SynthesizedResourceInterfacesGenerator: SynthesizedResourceInterfacesGene
             context: context,
             parameters: makeParams(name: name, bundleName: bundleName)
         )
-        return try template.render(context)
+        return try templates.render(templateString: templateString, context: context)
     }
 
     // MARK: - Helpers
@@ -81,5 +79,24 @@ struct SynthesizedResourceInterfacesGenerator: SynthesizedResourceInterfacesGene
             params["bundle"] = bundleName
         }
         return params
+    }
+}
+
+/// Templates by their source. Every target with resources renders one of a few templates, and tokenizing a template
+/// costs about ten times more than rendering it. Rendering stays behind the lock: a `Template` shares its tokens across
+/// renders, and a token computes its components lazily on first use.
+private final class TemplateCache: @unchecked Sendable {
+    private let lock = NSLock()
+    private var templates: [String: Template] = [:]
+
+    func render(templateString: String, context: [String: Any]) throws -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        let template = templates[templateString] ?? Template(
+            templateString: templateString,
+            environment: stencilSwiftEnvironment()
+        )
+        templates[templateString] = template
+        return try template.render(context)
     }
 }

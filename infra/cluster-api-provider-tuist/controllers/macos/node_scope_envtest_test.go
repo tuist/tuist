@@ -356,8 +356,31 @@ func TestHostIdentityIsScopedToItsOwnNodeOnARealAPIServer(t *testing.T) {
 	if err := denied(mint(a, scopeSandboxes, "tuist-macos-sandboxd", nil), "bound to a Pod on its own Node"); err != nil {
 		t.Errorf("host A minted an unbound sandbox token: %v", err)
 	}
-	if err := mint(a, scopeRunners, scopeCacheSA, nil); err != nil {
+	// The cache-volume agent's token is bound to the host's own Node, which the
+	// server matches against the node every request names.
+	cacheToken := func(c client.Client, node string) (*authenticationv1.TokenRequest, error) {
+		req := &authenticationv1.TokenRequest{}
+		if node != "" {
+			req.Spec.BoundObjectRef = &authenticationv1.BoundObjectReference{Kind: "Node", APIVersion: "v1", Name: node}
+		}
+		return req, c.SubResource("token").Create(ctx, &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Namespace: scopeRunners, Name: scopeCacheSA}}, req)
+	}
+	if _, err := cacheToken(a, ""); denied(err, "cache-volume agent's bound to its own Node") != nil {
+		t.Errorf("host A minted an unbound cache-volume agent token: %v", err)
+	}
+	if _, err := cacheToken(a, hostB); denied(err, "cache-volume agent's bound to its own Node") != nil {
+		t.Errorf("host A minted a cache-volume agent token bound to host B: %v", err)
+	}
+	if cache, err := cacheToken(a, hostA); err != nil {
 		t.Errorf("the cache-volume agent's token: %v", err)
+	} else {
+		review := &authenticationv1.TokenReview{Spec: authenticationv1.TokenReviewSpec{Token: cache.Status.Token}}
+		if err := admin.Create(ctx, review); err != nil {
+			t.Fatal(err)
+		}
+		if nodes := review.Status.User.Extra["authentication.kubernetes.io/node-name"]; !review.Status.Authenticated || len(nodes) != 1 || nodes[0] != hostA {
+			t.Errorf("the cache-volume agent's token does not name host A's Node to the server: %+v", review.Status)
+		}
 	}
 	if err := mint(a, scopeNamespace, credentials.NodeIdentityServiceAccount(hostA), nil); err != nil {
 		t.Errorf("host A rotating its own token: %v", err)

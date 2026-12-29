@@ -54,15 +54,59 @@ defmodule AtlasWeb.ApprovalsLive do
   end
 
   defp load_tool_approvals(socket) do
-    approvals = MCP.list_pending_tool_approvals(socket.assigns.current_user, @tool_approval_scope)
+    user = socket.assigns.current_user
+    approvals = MCP.list_pending_tool_approvals(user, @tool_approval_scope)
 
     approvals =
       if id = socket.assigns.approval_id,
-        do: Enum.filter(approvals, &(&1.id == id)),
+        do: Enum.filter(approvals, &(&1.id == String.downcase(id))),
         else: approvals
 
-    assign(socket, :tool_approvals, approvals)
+    closed =
+      if socket.assigns.approval_id && approvals == [],
+        do: user |> MCP.get_tool_approval(socket.assigns.approval_id, @tool_approval_scope) |> closed_reason()
+
+    socket |> assign(:tool_approvals, approvals) |> assign(:closed, closed)
   end
+
+  # Why a linked request can't be decided, as `{alert status, text}`. An approval
+  # that lapsed unused must not read as one the agent can still use.
+  defp closed_reason(nil) do
+    {"information",
+     gettext(
+       "This request is not waiting for your approval. Check that you are signed in as the person the agent works for."
+     )}
+  end
+
+  defp closed_reason(%{status: "rejected"} = approval) do
+    {"information", gettext("You rejected this request on %{time}.", time: format_time(approval.decided_at))}
+  end
+
+  defp closed_reason(%{consumed_at: %DateTime{} = consumed_at}) do
+    {"success", gettext("You approved this request, and the agent used it on %{time}.", time: format_time(consumed_at))}
+  end
+
+  defp closed_reason(%{status: status} = approval) do
+    time = format_time(approval.expires_at)
+
+    case {status, DateTime.after?(approval.expires_at, DateTime.utc_now())} do
+      {"approved", true} ->
+        {"success", gettext("You approved this request. The agent can use it once until %{time}.", time: time)}
+
+      {"approved", false} ->
+        {"warning",
+         gettext(
+           "You approved this request, but the agent did not use it before it expired on %{time}. Ask the agent for a new request.",
+           time: time
+         )}
+
+      {_pending, _} ->
+        {"warning",
+         gettext("This request expired on %{time} without a decision. Ask the agent for a new request.", time: time)}
+    end
+  end
+
+  defp format_time(time), do: Calendar.strftime(time, "%b %-d, %H:%M UTC")
 
   def render(assigns) do
     ~H"""
@@ -103,16 +147,12 @@ defmodule AtlasWeb.ApprovalsLive do
         title={Phoenix.Flash.get(@flash, :error)}
       />
       <.alert
-        :if={@approval_id && @tool_approvals == []}
+        :if={@closed}
         id="approval-not-pending"
-        status="information"
+        status={elem(@closed, 0)}
         type="secondary"
         size="small"
-        title={
-          gettext(
-            "This request is no longer waiting for your approval. It was decided, used or has expired."
-          )
-        }
+        title={elem(@closed, 1)}
       />
       <.card
         :if={!@approval_id || @tool_approvals != []}
@@ -146,8 +186,8 @@ defmodule AtlasWeb.ApprovalsLive do
               <span data-part="subtitle">
                 {gettext(
                   "An agent asked to run this call as you. Approving lets the identical call run once. Requested %{requested}, expires %{expires}.",
-                  requested: Calendar.strftime(approval.inserted_at, "%H:%M UTC"),
-                  expires: Calendar.strftime(approval.expires_at, "%H:%M UTC")
+                  requested: format_time(approval.inserted_at),
+                  expires: format_time(approval.expires_at)
                 )}
               </span>
             </div>

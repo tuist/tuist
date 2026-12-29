@@ -1,6 +1,7 @@
 use std::{net::IpAddr, sync::Arc, time::Duration};
 
 use futures_util::StreamExt;
+use kura_core::peer_dial::is_public_ip;
 use reqwest::{
     Url,
     header::{ACCEPT_ENCODING, HeaderMap, HeaderValue, LOCATION},
@@ -356,72 +357,5 @@ impl AssetService {
             .map_err(|_| Status::internal("failed to store downloaded asset"))?;
         cleanup.remove_and_disarm(&state.io).await;
         Ok((digest, !persisted.already_present))
-    }
-}
-
-fn is_public_ip(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(ip) => {
-            let [a, b, c, _] = ip.octets();
-            !(matches!(a, 0 | 10 | 127 | 224..=255)
-                || (a == 100 && (64..=127).contains(&b))
-                || (a == 169 && b == 254)
-                || (a == 172 && (16..=31).contains(&b))
-                || (a == 192
-                    && (b == 168 || (b == 0 && matches!(c, 0 | 2)) || (b == 88 && c == 99)))
-                || (a == 198 && (matches!(b, 18 | 19) || (b == 51 && c == 100)))
-                || (a == 203 && b == 0 && c == 113))
-        }
-        IpAddr::V6(ip) => {
-            if let Some(ip) = ip.to_ipv4_mapped() {
-                return is_public_ip(IpAddr::V4(ip));
-            }
-            let [a, b, ..] = ip.segments();
-            (a & 0xe000) == 0x2000
-                && !(a == 0x2001 && (b < 0x0200 || b == 0x0db8))
-                && a != 0x2002
-                && a != 0x3fff
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn blocks_non_public_destinations_including_ipv4_mapped_ipv6() {
-        for ip in [
-            "0.0.0.0",
-            "10.1.2.3",
-            "100.100.100.200",
-            "127.0.0.1",
-            "169.254.169.254",
-            "172.16.0.1",
-            "192.168.0.1",
-            "192.0.0.1",
-            "198.19.0.1",
-            "224.0.0.1",
-            "255.255.255.255",
-            "::",
-            "::1",
-            "fc00::1",
-            "fe80::1",
-            "ff02::1",
-            "::ffff:127.0.0.1",
-            "64:ff9b::a00:1",
-            "2002:7f00:1::",
-            "2001:db8::1",
-        ] {
-            assert!(!is_public_ip(ip.parse().unwrap()), "{ip}");
-        }
-        for ip in [
-            "1.1.1.1",
-            "8.8.8.8",
-            "185.199.108.133",
-            "2606:4700:4700::1111",
-        ] {
-            assert!(is_public_ip(ip.parse().unwrap()), "{ip}");
-        }
     }
 }

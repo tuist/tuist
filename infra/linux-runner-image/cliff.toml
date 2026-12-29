@@ -68,6 +68,8 @@ commit_parsers = [
     { message = "^refactor[(:!]", group = "<!-- 2 -->🚜 Refactor" },
     { message = "^style[(:!]", group = "<!-- 5 -->🎨 Styling" },
     { message = "^test[(:!]", group = "<!-- 6 -->🧪 Testing" },
+    # A revert of a released change has to ship too.
+    { message = "^revert[(:!]", group = "<!-- 7 -->◀️ Reverts" },
     { message = "^chore[(:!]", skip = true },
     { message = "^ci[(:!]", skip = true },
 ]

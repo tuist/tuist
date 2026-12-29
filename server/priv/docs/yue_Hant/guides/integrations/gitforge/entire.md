@@ -1,56 +1,56 @@
 ---
 {
   "title": "Entire",
-  "titleTemplate": ":title | Git forges | Integrations | Guides | Tuist",
-  "description": "將 Tuist 嘅構建、測試、套件同預覽分析發佈到 Entire Trails。"
+  "titleTemplate": ":title | Git forges | 整合 | 指南 | Tuist",
+  "description": "喺 Entire Trails 發佈 Tuist 嘅 build、test、bundle 同 preview 分析結果。"
 }
 ---
 # Entire 整合 {#entire}
 
-Tuist 可以將構建、測試、預覽及捆綁包的洞察發布到 [Entire](https://entire.com) 儲存庫中處於開啟或草稿狀態的 [Trails](https://docs.entire.com/guides/trails/overview)。每個 Trail 都會獲得一個 Tuist 閘門，其中包含運行報告、針對失敗及不穩定測試的整體變更發現，以及一條摘要評論；當有新洞察到達時，Tuist 會更新該評論，而非每次上傳都發布新評論。
+Tuist 可以將 build、test、preview 同 bundle 嘅分析結果發佈至公開同草稿狀態嘅 [Trails](https://docs.entire.com/guides/trails/overview) ，喺 [Entire](https://entire.com) 代碼庫。每個 Trail 都會獲分配一個 Tuist gate，內有執行報告、失敗同不穩定測試嘅整體變更分析，以及摘要留言；Tuist 會喺收到新分析結果時更新該留言，而唔係每次上傳都發佈新留言。
 
-安裝外掛程式不會執行構建或測試。你現有的工作流程會繼續將結果上傳至 Tuist，而此整合則會將這些結果帶入你的 Trails。
+安裝外掛程式唔會執行 build 或 test。你現有嘅 workflow 會繼續將結果上傳到 Tuist，而整合功能會將呢啲結果帶入你嘅 Trails。
 
 ## 設定 {#setup}
 
-Tuist 帳戶的管理員先安裝外掛程式，然後將儲存庫連接至 Tuist 專案，做法與 <.localized_link href="/guides/integrations/gitforge/github">GitHub</.localized_link> 及 <.localized_link href="/guides/integrations/gitforge/origin">Origin</.localized_link> 整合相同。
+Tuist 帳戶嘅管理員會安裝外掛程式，然後將代碼庫連接至 Tuist 專案，做法同 <.localized_link href="/guides/integrations/gitforge/github">GitHub</.localized_link> 同 <.localized_link href="/guides/integrations/gitforge/origin">Origin</.localized_link> 整合一樣。
 
-1. 開啟你帳戶的 **Settings → Integrations**。
-2. 在 Entire 卡片中，選擇 **Install Entire plugin**。選擇你想與 Tuist 共用的 Entire 專案及儲存庫。
+1. 開啟你帳戶嘅 **設定 → 整合**.
+2. 喺 Entire 卡片入面，選擇 **安裝 Entire 外掛程式**. 選擇你想同 Tuist 分享嘅 Entire 專案同代碼庫。
 
    ![從帳戶整合安裝 Entire 外掛程式](/images/guides/integrations/gitforge/entire/integrations.png)
 
-3. 返回 Tuist，選擇 **Add new project connection**。在 **Choose repository to connect to** 中，選取你的 Tuist 專案及 Entire 儲存庫，然後選擇 **Create Connection**。如果只有一個可用的 Tuist 專案，系統會自動選取它。
+3. 返回 Tuist，選擇 **新增專案連接**. 喺 **選擇要連接嘅代碼庫**, 中選擇你嘅 Tuist 專案同 Entire 代碼庫，然後選擇 **建立連接**. 如果只有一個 Tuist 專案可用，系統會自動選取。
 
-   ![將 Tuist 專案連接至 Entire 儲存庫](/images/guides/integrations/gitforge/entire/add-project-connection.png)
+   ![將 Tuist 專案連接至 Entire 代碼庫](/images/guides/integrations/gitforge/entire/add-project-connection.png)
 
-4. 继续使用你現有且已通過身份驗證的 Tuist 命令從 CI 上傳結果，例如使用 <.localized_link href="/guides/server/authentication#account-tokens">account token</.localized_link>。Tuist 會將結果匹配至每個 Trail 的當前頭部提交，因此無需任何 Entire 專屬旗標。
+4. 繼續使用你現有嘅已驗證 Tuist 指令從 CI 上傳結果，例如使用 <.localized_link href="/guides/server/authentication#account-tokens">帳戶 token</.localized_link>。Tuist 會將結果配對到每個 Trail 嘅目前 head commit，所以唔需要 Entire 專屬嘅 flags。
 
-Tuist 專案可以在保持其 GitHub 連接的同時，也將結果發布到 Entire；當 Entire 儲存庫鏡像 GitHub 儲存庫時，這很有用。此整合不需要 Tuist 的 CI 執行器，也不會更改你的 CI 供應商。
+Tuist 專案可以保留其 GitHub 連接，同時發佈到 Entire，當 Entire 代碼庫鏡像 GitHub 代碼庫時，呢個功能好有用。呢個整合唔需要 Tuist 嘅 CI 執行器，亦唔會改變你嘅 CI 供應商。
 
-## 報告與權限 {#reports-and-permissions}
+## 報告同權限 {#reports-and-permissions}
 
-安裝外掛程式時，你會授予它尋找 Trails 及發布報告所需的權限：
+安裝外掛程式時，你需要授予佢尋找 Trails 同發佈報告所需嘅權限：
 
 | 權限 | 用途 |
 | --- | --- |
-| Repository contents: read | 接收 Trail 事件，並找出帶有頭部提交的開啟及草稿 Trails。 |
-| Checks: write | 在 Trail 的頭部提交上發布 Tuist 閘門。 |
-| Findings: write | 將失敗及不穩定測試作為發現項目發布，並解決被較新報告取代的發現項目。 |
-| Discussions: write | 發布及更新摘要評論。即使沒有此權限，Tuist 仍會發布閘門及發現項目。 |
+| 代碼庫內容：讀取 | 接收 Trail 事件，並尋找公開同草稿狀態嘅 Trails 及其 head commits。 |
+| Checks：寫入 | 喺 Trail 嘅 head commit 上發佈 Tuist gate。 |
+| Findings：寫入 | 將失敗同不穩定測試發佈為 findings，並解決被較新報告取代嘅 findings。 |
+| Discussions：寫入 | 發佈同更新摘要留言。如果冇呢個權限，Tuist 仍然會發佈 gate 同 findings。 |
 
-Tuist 不需要對你的原始碼擁有寫入權限，也不需要合併 Trails 的權限。
+Tuist 唔需要對你原始碼嘅寫入權限，亦唔需要合併 Trails 嘅權限。
 
-Tuist 會在每個 Trail 上發布三樣內容：
+Tuist 會喺每個 Trail 發佈三樣嘢：
 
-- **閘門：** Tuist 檢查會顯示在 **Gates** 下方，包含運行報告及指向 Tuist 上專案的連結。它列在 Tuist 外掛程式之下，與 GitHub 鏡像的 **Checks** 閘門分開。它以 `neutral` 結論完成，Entire 會將其顯示為通過，因為上傳的結果不會告訴 Tuist 所有預期的 CI 工作是否已完成。即使存在發現項目，它也不會阻止合併，因此請保留你的 CI 供應商的必要檢查以執行通過/失敗強制規則。
-- **發現項目：** 失敗測試及不穩定測試會顯示為整體變更發現項目，並連結至 Tuist 上的測試用例。發現項目不會計入 Entire 的 Agent 審查閘門。
-- **摘要評論：** 如同 GitHub 及 Origin 上的拉取請求評論，每個專案會為每個 Trail 保留一條 Tuist 運行報告評論。如果你刪除它，下一份報告會再次發布。
+- **Gate：** Tuist 檢查會顯示喺 **Gates** 入面，附有執行報告同埋 Tuist 上嘅專案連結。佢會列喺 Tuist 外掛之下，同 GitHub mirror 嘅 **Checks** gate 分開。佢會以 `neutral` 結論完成，Entire 會將佢顯示為通過，因為上傳嘅結果唔會話畀 Tuist 知每個預期嘅 CI 作業係咪已經完成。即使有 findings，佢都唔會阻擋合併，所以請保留你 CI 供應商嘅必要檢查嚟強制執行通過或失敗。
+- **Findings：** 失敗測試同不穩定測試會顯示為整體變更嘅 findings，並連結到 Tuist 上嘅測試案例。Findings 唔會計入 Entire 嘅 Agent 審查 gate。
+- **Summary comment：** 就好似 GitHub 同 Origin 上嘅 pull request 留言一樣，每個專案喺每個 Trail 都會保留一個 Tuist Run Report 留言。如果你刪除佢，下一個報告會再張貼一次。
 
-當新結果到達時，Tuist 會為 Trail 的當前頭部提交發布更新的報告，並解決被取代的發現項目。重試不會創建重複的審查、發現項目或評論，包括當 Entire 對發布的回應丟失時。開啟或重新開啟 Trail 會拾取已為其頭部提交上傳的結果。如果當前頭部提交沒有結果，Tuist 不會發布任何新內容，因此較舊提交的閘門無法滿足新頭部的要求。已關閉及已合併的 Trails 不會更新。
+隨住新結果到達，Tuist 會為 Trail 目前嘅 head commit 發佈更新報告，並解決佢取代嘅 findings。重試唔會建立重複嘅審查、findings 或留言，即使 Entire 對發佈嘅回應丟失都係一樣。開啟或重新開啟 Trail 會接手已經為其 head commit 上傳嘅結果。如果目前嘅 head commit 冇結果，Tuist 就唔會發佈新內容，所以舊 commit 嘅 gate 唔能夠滿足新 head 嘅要求。已關閉同合併嘅 Trail 唔會更新。
 
-Entire 卡片列出專案到儲存庫的連接。在專案連接上選擇 **Manage → Remove connection** 以停止其報告，而無需卸載外掛程式。已發布的報告會保留在 Entire 上，重新連接會開始新的報告。要更改外掛程式的儲存庫訪問權限或卸載它，請在 Entire 中使用專案的 **Plugins** 設定。
+Entire 卡片會列出專案到儲存庫嘅連線。選擇 **Manage → Remove connection** 喺專案連線上，可以停止佢嘅報告而唔使解除安裝外掛。已經發佈嘅報告會保留喺 Entire 上，重新連線會開始新嘅報告。要更改外掛嘅儲存庫存取權或解除安裝佢，請使用專案嘅 **Plugins** 設定。
 
 ## 自託管伺服器 {#server-configuration}
 
-如果你自行託管 Tuist 伺服器，請先為你的部署註冊及配置 Entire 外掛程式。按照 <.localized_link href="/guides/server/self-host/server#platform-entire">Entire 自託管說明</.localized_link> 操作，然後返回上述設定步驟以連接帳戶及專案。
+如果你自託管 Tuist 伺服器，請先為你嘅部署註冊同設定 Entire 外掛。請遵循 <.localized_link href="/guides/server/self-host/server#platform-entire">Entire 自託管說明</.localized_link>，然後返回上面嘅設定步驟嚟連線帳戶同專案。

@@ -6,9 +6,14 @@
  *
  * Vertical budget subtracted from the viewport:
  *   navbar   72px bar + 1px hairline + 2px seam
+ *   banner   46px until dismissed
  *   seam     2px page gap between the hero and the logos
  *   logos    88px strip
  */
+
+#marketing-home {
+  --home-banner-height: 46px;
+}
 
 #marketing-home > [data-part="hero"] {
   /* Wave inks, read by the HomeHeroWave hook: dotted guides, the quiet
@@ -21,7 +26,7 @@
   --home-hero-wave-mid: var(--marketing-illustration-neutral-4);
   --home-hero-wave-ink: var(--noora-purple-400);
   --home-hero-wave-ink-2: light-dark(var(--noora-purple-700), var(--noora-purple-200));
-  --marketing-home-hero-offset: calc(72px + 1px + 2 * var(--noora-spacing-1) + 88px);
+  --marketing-home-hero-offset: calc(72px + 1px + 2 * var(--noora-spacing-1) + 88px + var(--home-banner-height));
   display: flex;
   position: relative;
   flex-direction: column;
@@ -39,8 +44,8 @@
      Vercel's homepage. Capped at 992px (Vercel's hero height) so very tall
      windows don't stretch it into a near-empty column. min-height (not
      height) so long locales can grow the box instead of clipping the copy. */
-  min-height: clamp(560px, 100vh - var(--marketing-home-hero-offset), 992px);
-  min-height: clamp(560px, 100svh - var(--marketing-home-hero-offset), 992px);
+  min-height: clamp(560px - var(--home-banner-height), 100vh - var(--marketing-home-hero-offset), 992px);
+  min-height: clamp(560px - var(--home-banner-height), 100svh - var(--marketing-home-hero-offset), 992px);
   overflow: hidden;
 
   @media (min-width: 1024px) {

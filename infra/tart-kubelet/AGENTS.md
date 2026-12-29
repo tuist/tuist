@@ -21,6 +21,10 @@ workflow code runs in the guest. Never expose host credentials or masters.
   `--insecure`, and falls back to the image's own registry when the mirror is
   down, lacks the image or fails the pull. A mirror still fetching the image
   requeues the Pod (`ImageCacheSyncing`) for up to `--image-mirror-sync-timeout`.
+  Staging and following a stacked line whose base the host holds wait at most
+  5 minutes (`overlayPull`): the upstream pull is then only the overlay, and on
+  2026-12-08 hosts waited the full 30 on overlays the cache had queued behind a
+  new base.
   The golden keeps the Pod
   image's name and the GC keeps mirror-pulled OCI entries as their upstream's.
 - The Pod controller has one reconcile worker, so nothing slow may run inside
@@ -34,6 +38,18 @@ workflow code runs in the guest. Never expose host credentials or masters.
   on b04 and b08 pulled from ghcr.io for 532 s and 562 s inside its reconcile,
   and the other VM on each host halted unobserved: its Pod read `Running`
   for up to nine minutes, so the scheduler saw both hosts as full.
+  For the same reason a VM's start does not wait on the guest:
+  `StartWithOptions` returns once `tart run` started, and `watchVM` resolves
+  the IP (`tart ip --wait`) and watches the process in a goroutine,
+  re-enqueueing the Pod when the guest gets an IP and when `tart run` exits.
+  An exit within 5 s of the start is retried on the same Pod
+  (`TartCreateFailed`), as when the start waited that window out. A VM this
+  process adopted instead (running across a restart) has no RunHandle;
+  `watchAdoptedVM` polls `pgrep` every 2 s and re-enqueues its Pod once
+  `tart run` is gone (2026-12-21: one read Running 38 s after it exited). Evidence: on
+  2026-12-18 an exited VM's Pod read Running for 1 to 30 s, until its 30 s
+  requeue, holding its slot, and the next Pod bound within 1.4 s of it
+  turning Succeeded.
 - A golden is named after the Pod's image ref string (`goldenVMName`), not
   the content it resolves to, and so are the golden Node labels the
   runners-controller's affinity reads. Catalog RunnerPools name their image
@@ -62,7 +78,11 @@ workflow code runs in the guest. Never expose host credentials or masters.
   them. Staging pulls what the top `budget` lines run next that the host lacks;
   the GC keeps their goldens, reaps the rest of the catalog's goldens and
   cached images unless a Pod on the Node runs them, and follows only releases
-  inside the budget. A pinned image keeps the retention above. Each Xcode's
+  inside the budget. Each staging pass also labels the Node
+  `tuist.dev/budget-golden-<hash>` for every image its kept lines run or run
+  next, so the server's runner image rollouts (`Tuist.Runners.ImageStaging`)
+  do not wait on a host for a line it will never stage. A pinned image keeps
+  the retention above. Each Xcode's
   image has its own base, about 73 GB on a rack host; a release of the same
   Xcode adds about 2 GB. Without a budget, staging and the GC keep the rules
   below. Evidence: from 2026-10-24 to 10-28 every rack runner Pod Pending for
@@ -126,7 +146,17 @@ workflow code runs in the guest. Never expose host credentials or masters.
   comes from ConfigMaps labelled
   `tuist.dev/upcoming-runner-images=true`, keyed `<xcode>.<variant>`, which
   the `announce` job of `runner-image-release.yml` writes into canary and
-  production as the release publishes each image. A deploy holds each pool
+  production as the release publishes each image
+  (`.github/scripts/runner-image-announce.sh`). A line named in their
+  `tuist.dev/runner-image-held-lines` annotation, which only the server's
+  line holds write, stages the hold's image over its data key, so a release
+  run checked out before a rollback cannot make hosts drop the rollback's
+  image (`upcomingFrom`). A key the release has not
+  resolved yet keeps its current image: the GC (`expectedSet`) treats a
+  staged golden no announcement names as superseded and deletes it. Staging
+  pulls run in the background with a 3-hour deadline instead of the hour a
+  Pod's pull gets, and hold the host's single pull slot while they run. A
+  deploy holds each pool
   on its current image until every Ready, schedulable Node holding the
   current image's golden label also
   holds the new one (`.github/scripts/runner-image-staging-gate.sh`, run by
@@ -166,8 +196,14 @@ workflow code runs in the guest. Never expose host credentials or masters.
   of 23 staged release 0.69.0's 27.2 image in 3.5 hours. An overlay that
   turns out to be a whole image still leaves about 11% free, above
   DiskPressure's 10%. Staging also skips an image the rack's image cache is
-  still fetching until the next pass. A Pod of another image that arrives
-  during a staged pull waits for it, since a host pulls one golden at a time,
+  still fetching until the next pass. A stacked runner image whose announced
+  base the host lacks is pulled right after that base, and waits while the
+  cache still fetches the base: pulled first, it comes whole through the
+  cache, and asking for it starts a second download of the base's layers
+  (release 0.86.5: about an hour per host against 10 minutes base-first).
+  While a staging pull runs, the Node carries `tuist.dev/staging-pull=true`,
+  and the operator holds host config pushes, which restart tart-kubelet.
+  A Pod of another image that arrives during a staged pull waits for it, since a host pulls one golden at a time,
   and a Pod of the same image waits on it at background priority. A pool moved before its hosts
   staged it (the timeout or a skip) is followed as above; a host that held
   neither image pulls on its first Pod.
@@ -206,12 +242,37 @@ workflow code runs in the guest. Never expose host credentials or masters.
   open of a hard-linked image was denied after the host's 30-second
   reservation refresh looked the image up by its private name.
 - Publication requires API pod absence, stopped Tart VM, guest clean-detach
-  proof, userspace APFS verification on an unmounted device and server publication eligibility. A webhook
+  proof, APFS verification without attaching the image and server publication eligibility. A webhook
   or terminal pod phase alone never fences writers.
-  `verifyCustomImage` also returns the unmounted container's in-use bytes
-  (`diskutil apfs list`), which `Seal` compares with the guest's measurement:
-  writes the guest made through its share can be lost, and such an image passes
-  fsck (result `incomplete`, see `runner-cache/AGENTS.md`).
+  `verifyCustomImage` also returns the container's in-use bytes, which `Seal`
+  compares with the guest's measurement: writes the guest made through its share
+  can be lost, and such an image passes fsck (result `incomplete`, see
+  `runner-cache/AGENTS.md`).
+- Guest images: never pass an image a guest wrote to `hdiutil`, `diskutil` or
+  anything else that attaches it. On macOS 27 an attach with `-nomount` still
+  makes the kernel's partition and APFS drivers and root's `storagekitd` parse
+  the guest's bytes. `internal/guestimage` reads the image format
+  the host chose, its partition table and its latest APFS checkpoint with bounded
+  file reads, and grows images the same way. `fsck_apfs` runs only on a scratch
+  copy of the container's metadata (`<image>.fsck`), in a sandbox that can read
+  that file and the system's libraries. The copy leaves out every checkpoint but the
+  latest: `fsck_apfs` otherwise falls back to an older one and succeeds when the
+  latest is missing blocks, which is how lost writes would pass. The in-use bytes
+  equal `diskutil apfs list`'s, which subtracts blocks queued to be freed. The
+  reader runs in the agent, so every size and count a guest declares needs a
+  limit before it drives a loop, a read or an allocation (the constants in
+  `image.go` and `apfs.go`). A file can declare exabytes without holding them, so
+  its size is no limit.
+  It copies only blocks the space manager marks allocated: APFS leaves freed
+  metadata in place, and copying that too grew with every session of a busy
+  volume. Write the copy through `scratchFile`: APFS allocates the gaps between
+  scattered writes, 50 times the metadata, unless they are punched out again. A
+  host short of room (`withRoom`) or time withholds the save (`ErrWithheld`)
+  instead of poisoning it or retrying: a failed `Store.Reconcile` also skips the
+  cleanup that would make room. ASIF chunks can be partly written: only
+  sectors their bitmap marks are on the disk. The reader's tests run on Linux
+  with real images in `testdata`; the `test-tart-kubelet-macos` CI job runs the
+  sandboxed `fsck_apfs` and attaches grown images.
   The guest side of the clean detach (`tuist-cache-volume --detach-all`, and
   `dispatch-poll.sh` stopping the Tuist CLI's launch agents first) ships in the
   runner image, not with tart-kubelet, so it rolls out with an image release.
@@ -236,7 +297,8 @@ workflow code runs in the guest. Never expose host credentials or masters.
   reserves its volumes at attach, minutes after dispatch. Dispatch affinity and
   macOS Pod placement prefer this host for a job only while its volumes fit.
 - Run `go test -race ./internal/podagent` and shared lifecycle tests. Real APFS
-  checks require macOS/hdiutil; Linux CI covers the injected lifecycle tests.
+  checks require macOS/hdiutil, which the `test-tart-kubelet-macos` CI job has; its
+  `-run` filter names them. Linux CI covers the injected lifecycle tests.
 - Migration, rollout and validation: [custom-cache-volumes.md](custom-cache-volumes.md).
 - Logs: `logger=custom-cache-volumes` carries `cache phase` (one per
   `Observation`, with the volume's subject fields), `cache master evicted`, and
@@ -281,7 +343,8 @@ workflow code runs in the guest. Never expose host credentials or masters.
   custom HEADs the server places on this host (free space, plus the room of idle
   masters of lineages that listing leaves out: `ListMasters` records it and
   `Unlisted` reports it to both custom and checkout pressure eviction, which take
-  those first),
+  those first; custom volumes keep an unlisted copy a job used in the last 24 h
+  with the listed ones, `UnlistedRetention`),
   in the server's order: `prewarm` (idle volumes several workflow runs used this week)
   before `recent`. `tuist_runner_cache_volume_prefetched_bytes_total{reason}` adds
   the saved head's used bytes for each installed master (`job`, `refresh` for a
@@ -313,11 +376,12 @@ workflow code runs in the guest. Never expose host credentials or masters.
   older master of the same lineage (reported as `mounted_generation`), or else an
   empty image marked `.cold` that reports a miss and is withheld from publication
   unless the report response pairs `seal` with `cold_publish: true` (the Store's
-  `publish` action); either way its base is queued. A superseded master used in the last day stays
-  until its successor is downloaded through the queue (`LocalImages.Replace`).
+  `publish` action); either way its base is queued. A superseded master stays until its successor is local,
+  and one used in the last day queues that successor (`LocalImages.Replace`).
   An unchanged branch of its own base reinstalls that master if admission
   evicted it during the job (see `runner-cache/AGENTS.md`).
-  The host maximum is `--custom-cache-max-volume-gb` (100 GB by default, env
+  The host maximum is `--custom-cache-max-volume-gb` (100 GB by default, 135 at
+  most, env
   `TART_KUBELET_CUSTOM_CACHE_MAX_VOLUME_GB`), sent as `max_volume_bytes` with every
   authorization alongside the guest's valid `requested_volume_bytes`; a 507 is
   reason `capacity`. Reserve what the job is expected to write
@@ -336,7 +400,7 @@ workflow code runs in the guest. Never expose host credentials or masters.
   is unknown), in both the shared-filesystem check (`reserveBytes`/`reserveSpare`)
   and the custom reservation (`customAdmissionBytes`): if they disagree, the
   second rejects what the first admitted. A warm copy smaller than its capacity
-  is grown with `hdiutil resize -imageonly` before exposure; never attach it on
+  is grown as a file (`growCustomImage`) before exposure; never attach it on
   the host to grow it. The guest grows the APFS container. Prefetch downloads
   into `staging/` without the lineage lock, and
   maintenance asks for HEADs before taking it; keep network calls out of that lock.
@@ -451,9 +515,45 @@ workflow code runs in the guest. Never expose host credentials or masters.
   VM's address) is the source. Uploads stage under `actions-cache/` on the
   runner cache volume, above a 20 GiB reserve; the server signs the store's
   URLs for the host's site entrance.
+- With `--vm-network-guard=enforce`, that VM must also be pinned to the address
+  (below). Any other caller is unknown, and its job uses GitHub's cache.
 - The operator sets the flag per site from `rackFleet.actionsCacheStore` and
   `rackFleet.sites.<site>.actionsCacheStore`, only on hosts the env owns: a
   lent host's jobs belong to another env's server.
+
+## VM network guard
+
+vmnet puts every VM of a host on one bridge and filters no source address, so a
+VM can take a sibling's. `internal/guestnet` pins each port with
+`--vm-network-guard` (`off`, `observe`, `enforce`; the chart's
+`rackFleet.vmNetworkGuard`, by host).
+
+- Four bridge settings and a permanent ARP entry work together, because macOS's
+  `hostfilter` never checks the IPv4 source. The package comment says what each
+  one closes. Do not drop one without rerunning the takeover tests on a Mac.
+- Whether an address is pinned is read from `ifconfig` and `arp` every time, so
+  a reused port name or a restart cannot leave a stale answer. Which port a VM
+  booted on is kept in memory, and only decides who gets a new address. A
+  runner VM started again first gets a new MAC, which no sibling can have learned.
+- An address is pinned once and never moved: the lease file it comes from can
+  be influenced by a guest. A VM whose address changes loses its IPv4 network
+  (`address_changed`), so alert on it.
+- Sandbox VMs share the bridge, so their MACs are pinned too, without an
+  address. A runner VM adopted before its port was pinned gets none either.
+- The ARP entry must be scoped to the bridge: the host prefers the scoped ones it
+  learns, which any guest can change, over an unscoped permanent one.
+- `off` and `observe` first delete the ARP entries an enforcing run left, which
+  would otherwise cut off a later VM. That is their only change to the host.
+- Before moving a host from `observe` to `enforce`, check that
+  `tuist_vm_network_guard_ports` counts every VM as `ready`. That means only that
+  the guard knows whose port it is and that the port is private. It does not show
+  that macOS accepts the settings or that the VM would get its address: an adopted
+  VM, one sharing its MAC, and one beside a silent port do not. Enforcing, a booted
+  runner VM reads `pinned` and a sandbox `mac_only`. An `unattributed` port
+  keeps VMs started before it appeared from getting an address, and their jobs
+  on GitHub's cache. Alert when one lasts over two minutes.
+- Roll back by setting `off`, not by deploying an older binary, which leaves the
+  ARP entries behind.
 
 ## Node access
 
@@ -477,7 +577,9 @@ delete the host's legacy token Secret.
   the chart's policy checks). The CAPI provider's node access controller
   grants them when a Pod binds, so the first reconcile can see a 403: the Pod
   stays Pending `WaitingForNodeAccess` and is retried after 2 s, doubling up to
-  30 s while the 403 lasts. Never list or
+  30 s while the 403 lasts. The cache-volume agent's token is bound to the
+  host's own Node instead: the server grants a cache request only for the node
+  its token names. Never list or
   watch Secrets, and never read a Secret or ConfigMap a Pod does not name.
 - ConfigMaps tart-kubelet lists itself (golden budgets, upcoming runner
   images) must live in the runner namespace (`--custom-cache-namespace`), the
@@ -557,6 +659,13 @@ What tart-kubelet relies on, checked from 2.32.1 to 2.41.1:
   guests' `AVAudioPlayer.prepareToPlay()` blocked about 270 s in
   `_TellServerAboutStreamUsage` (a customer job, 2026-11-26). Sandboxes never had the
   bridge, because `--suspendable` drops it.
+- `list` sizes every entry it prints, and upstream sizes a plain-ASIF disk
+  (the macOS 27 Golden Gate Xcode bases and their non-stacked clones) with
+  `diskutil image info`. On macOS 27 each such call leaves APFS containers in
+  the kernel that are never freed, so a host listing a cached Golden Gate base
+  every few seconds wired most of its memory. Paths that run often use
+  `ListLocal` (`list --source local`, in every release); 2.41.1-tuist.5 reads
+  ASIF sizes with DiskImageKit instead (`infra/tart-build`).
 - `pull --insecure` and image references naming a `host:port` registry, which
   the rack's image cache needs, behave the same.
 

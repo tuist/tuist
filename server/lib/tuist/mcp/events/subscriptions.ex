@@ -178,9 +178,10 @@ defmodule Tuist.MCP.Events.Subscriptions do
   defp subscription_available?(user_id, id) do
     now = DateTime.utc_now()
 
-    Repo.exists?(from s in Subscription, where: s.id == ^id) or
-      Repo.aggregate(from(s in Subscription, where: s.user_id == ^user_id and s.refresh_before > ^now), :count, :id) <
-        @maximum_subscriptions_per_user
+    # Replacing a live subscription costs no slot. An expired row awaiting
+    # pruning competes for capacity just like a new subscription.
+    active_others = from s in Subscription, where: s.user_id == ^user_id and s.refresh_before > ^now and s.id != ^id
+    Repo.aggregate(active_others, :count, :id) < @maximum_subscriptions_per_user
   end
 
   defp verify_endpoint(_user_id, url, secret, id, :legacy), do: Callback.verify(url, secret, id)
@@ -221,7 +222,13 @@ defmodule Tuist.MCP.Events.Subscriptions do
 
   defp subscription_id(user_id, credential, url, event_name, target, protocol) do
     credential_id = credential[:oauth_grant_id] || credential[:account_token_id] || credential[:agent_registration_id]
-    target_id = target[:project_id] || "account:#{target[:account_id]}"
+
+    target_id =
+      case target do
+        %{automation_id: id} -> "#{target.account_id}:#{target.project_id}:#{id}"
+        _ -> target[:project_id] || "account:#{target[:account_id]}"
+      end
+
     identity = "#{user_id}:#{credential_id}:#{url}:#{event_name}:#{target_id}"
     # Preserve existing subscription IDs and isolate extension opt-ins from them.
     identity = if protocol == :legacy, do: identity, else: "ext-events:#{identity}"

@@ -10,7 +10,7 @@
 > [!IMPORTANT]
 > **Requirements**
 >
-> - Snapshots enabled for your account. They are currently invite-only: [reach out](mailto:contact@tuist.dev) or ping us in the [community Slack](https://slack.tuist.dev) to request access.
+> - Snapshots enabled for your account. They are currently invite-only: [reach out](mailto:contact@tuist.dev) or ping us in the [community Discord](https://discord.gg/VDX5Tq8x99) to request access.
 > - A project <.localized_link href="/guides/get-started/existing-xcode-project">connected to Tuist</.localized_link>.
 > - iOS 17 or macOS 14 to render previews.
 

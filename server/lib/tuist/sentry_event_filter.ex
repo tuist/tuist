@@ -57,6 +57,14 @@ defmodule Tuist.SentryEventFilter do
     false
   end
 
+  # The arguments can hold the IP address and user agent of the person signing
+  # up, which the privacy policy says are held only to ask Stripe for a score.
+  @evaluate_signup_worker inspect(Tuist.Accounts.Workers.EvaluateSignupWorker)
+
+  def before_send(%Sentry.Event{tags: %{oban_worker: @evaluate_signup_worker}, extra: %{args: _args} = extra} = event) do
+    before_send(%{event | extra: Map.delete(extra, :args)})
+  end
+
   def before_send(event) do
     event
     |> QueryErrorContext.enrich_event()

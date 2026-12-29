@@ -22,7 +22,9 @@ defmodule Tuist.Snapshots do
 
   A build on the default branch becomes a baseline once processed, so a
   change merged after review is the next build's reference without a
-  separate promotion step.
+  separate promotion step. It is itself compared with the previous
+  default-branch commit, so its counts say what its commit changed, whether
+  or not a pull request reviewed it.
 
   A run that renders only some images, such as one filtered to a few tests,
   is **selective**: the client sends the names of every image the suite
@@ -39,7 +41,11 @@ defmodule Tuist.Snapshots do
   import Ecto.Query
 
   alias Tuist.Accounts.Account
+  alias Tuist.Environment
   alias Tuist.GitHistory
+  alias Tuist.GitHub.Client
+  alias Tuist.KeyValueStore
+  alias Tuist.Projects
   alias Tuist.Projects.Project
   alias Tuist.Repo
   alias Tuist.Snapshots.Build
@@ -49,10 +55,12 @@ defmodule Tuist.Snapshots do
   alias Tuist.Snapshots.RackStorage
   alias Tuist.Snapshots.Thumbnail
   alias Tuist.Snapshots.Workers.CheckRunWorker
+  alias Tuist.Snapshots.Workers.CommitChangedWorker
   alias Tuist.Snapshots.Workers.ProcessBuildWorker
   alias Tuist.Snapshots.Workers.StoreThumbnailsWorker
   alias Tuist.Snapshots.Workers.SyncRackWorker
   alias Tuist.Storage
+  alias Tuist.VCS
 
   require Logger
 
@@ -64,10 +72,12 @@ defmodule Tuist.Snapshots do
 
   @doc """
   Creates a build with its images' manifest and returns it with the content
-  hashes the client still has to upload, each with a presigned upload URL.
+  hashes the client still has to upload. A build created with a rack Mac's
+  runner `grant` is a rack build (`RackStorage`).
   """
-  def create_build(project, attrs, images) do
+  def create_build(project, attrs, images, grant \\ nil) do
     {all_image_names, attrs} = Map.pop(attrs, :all_image_names)
+    attrs = Map.put(attrs, :rack_storage, not is_nil(RackStorage.runner_target(project, grant)))
 
     with :ok <- validate_images(images),
          :ok <- validate_all_image_names(all_image_names) do
@@ -324,7 +334,7 @@ defmodule Tuist.Snapshots do
       |> run_storage(&RackStorage.copy_out(project, target, &1))
       |> raise_failed("copied out of the rack")
 
-      if build.git_branch == project.default_branch and RackStorage.write_target(project) do
+      if build.git_branch == project.default_branch and RackStorage.write_target(build) do
         in_rack = RackStorage.keys(target, blobs_prefix(project))
 
         hashes
@@ -341,9 +351,11 @@ defmodule Tuist.Snapshots do
   @doc """
   Deletes rack objects older than `RackStorage.retention_days/0` that no
   current baseline uses (the newest processed default-branch build of each
-  set), copying each to the account's storage first, so it is read from
-  there. Objects of a deleted project are deleted without a copy. Returns
-  how many objects it deleted.
+  set), and then, oldest first, the objects beyond
+  `RackStorage.fill_percent/0` of the bucket's quota, current baselines
+  last, so uploads keep finding room under it. Each is copied to the
+  account's storage first, so it is read from there. Objects of a deleted
+  project are deleted without a copy. Returns how many objects it deleted.
   """
   def evict_rack(now \\ DateTime.utc_now()) do
     case RackStorage.target() do
@@ -356,8 +368,10 @@ defmodule Tuist.Snapshots do
         keep = current_baseline_keys()
         projects = snapshot_projects_by_prefix()
 
-        expired =
-          for %{key: key} = object <- objects, modified_before?(object, cutoff), not MapSet.member?(keep, key), do: key
+        {expired, kept} =
+          Enum.split_with(objects, &(modified_before?(&1, cutoff) and not MapSet.member?(keep, &1.key)))
+
+        expired = Enum.map(expired, & &1.key) ++ over_quota(kept, keep)
 
         {copied, failed} =
           run_storage(expired, fn key ->
@@ -372,6 +386,50 @@ defmodule Tuist.Snapshots do
         length(copied)
     end
   end
+
+  # The oldest objects, current baselines last, beyond the share of the
+  # bucket's quota eviction keeps it under: past the quota RustFS refuses
+  # uploads, and a rack Mac's upload has no other store to go to.
+  defp over_quota(objects, keep) do
+    case RackStorage.quota_bytes() do
+      nil ->
+        []
+
+      quota ->
+        limit = div(quota * RackStorage.fill_percent(), 100)
+
+        objects
+        |> Enum.sort_by(&{MapSet.member?(keep, &1.key), last_modified(&1)}, :desc)
+        |> Enum.map_reduce(0, fn object, total ->
+          {{object.key, total + object_size(object)}, total + object_size(object)}
+        end)
+        |> elem(0)
+        |> Enum.filter(fn {_key, total} -> total > limit end)
+        |> Enum.map(&elem(&1, 0))
+    end
+  end
+
+  defp object_size(%{size: size}) when is_integer(size), do: size
+
+  defp object_size(%{size: size}) when is_binary(size) do
+    case Integer.parse(size) do
+      {bytes, _} -> bytes
+      :error -> 0
+    end
+  end
+
+  defp object_size(_object), do: 0
+
+  defp last_modified(%{last_modified: %DateTime{} = modified}), do: DateTime.to_unix(modified)
+
+  defp last_modified(%{last_modified: modified}) when is_binary(modified) do
+    case DateTime.from_iso8601(modified) do
+      {:ok, datetime, _offset} -> DateTime.to_unix(datetime)
+      _ -> 0
+    end
+  end
+
+  defp last_modified(_object), do: 0
 
   # Runs a storage call for each key, 16 at a time, and returns the keys it
   # succeeded and failed for.
@@ -439,7 +497,7 @@ defmodule Tuist.Snapshots do
   def get_build_by_id(id) do
     with {:ok, _} <- Ecto.UUID.cast(id),
          %Build{} = build <- Repo.get(Build, id) do
-      {:ok, Repo.preload(build, project: :vcs_connection)}
+      {:ok, Repo.preload(build, project: [vcs_connection: :github_app_installation])}
     else
       _ -> {:error, :not_found}
     end
@@ -649,39 +707,57 @@ defmodule Tuist.Snapshots do
   queues the comparison.
   """
   def complete_build(project, %Build{state: "uploading"} = build) do
-    hashes =
-      Repo.all(
-        from(i in Image,
-          where: i.build_id == ^build.id and not is_nil(i.content_hash),
-          distinct: true,
-          select: i.content_hash
+    {hashes_us, hashes} =
+      :timer.tc(fn ->
+        Repo.all(
+          from(i in Image,
+            where: i.build_id == ^build.id and not is_nil(i.content_hash),
+            distinct: true,
+            select: i.content_hash
+          )
         )
-      )
-
-    missing =
-      (hashes -- stored_hashes(project, hashes, build.id))
-      |> Task.async_stream(&{&1, RackStorage.exists?(project, blob_key(project, &1))},
-        max_concurrency: 20,
-        timeout: 30_000
-      )
-      |> Enum.flat_map(fn
-        {:ok, {_hash, true}} -> []
-        {:ok, {hash, false}} -> [hash]
       end)
 
-    if missing == [] do
-      with {:ok, build} <-
-             Repo.transaction(fn ->
-               {:ok, build} = build |> Build.state_changeset(%{state: "processing"}) |> Repo.update()
-               {:ok, _job} = %{build_id: build.id} |> ProcessBuildWorker.new() |> Oban.insert()
-               build
-             end) do
-        refresh_commit(project, build.git_commit_sha)
-        {:ok, build}
-      end
-    else
-      {:error, {:missing_images, missing}}
-    end
+    {stored_us, stored} = :timer.tc(fn -> MapSet.new(stored_hashes(project, hashes, build.id)) end)
+    unstored = Enum.reject(hashes, &MapSet.member?(stored, &1))
+
+    {checks_us, missing} =
+      :timer.tc(fn ->
+        unstored
+        |> Task.async_stream(&{&1, RackStorage.exists?(project, blob_key(project, &1), build.rack_storage)},
+          max_concurrency: 20,
+          timeout: 30_000
+        )
+        |> Enum.flat_map(fn
+          {:ok, {_hash, true}} -> []
+          {:ok, {hash, false}} -> [hash]
+        end)
+      end)
+
+    {queue_us, result} =
+      :timer.tc(fn ->
+        if missing == [] do
+          transition(build, "uploading", fn build ->
+            build = build |> Build.state_changeset(%{state: "processing"}) |> Repo.update!()
+            %{build_id: build.id} |> ProcessBuildWorker.new() |> Oban.insert!()
+            build
+          end)
+        else
+          {:error, {:missing_images, missing}}
+        end
+      end)
+
+    {commit_us, _commit} =
+      :timer.tc(fn -> if match?({:ok, _}, result), do: refresh_commit(project, build.git_commit_sha) end)
+
+    Logger.info(
+      "Snapshot build #{build.id} completed in #{div(hashes_us + stored_us + checks_us + queue_us + commit_us, 1000)} ms: " <>
+        "#{length(hashes)} images, #{length(unstored)} checked in storage; " <>
+        "hashes #{div(hashes_us, 1000)} ms, stored #{div(stored_us, 1000)} ms, " <>
+        "checks #{div(checks_us, 1000)} ms, queue #{div(queue_us, 1000)} ms, commit #{div(commit_us, 1000)} ms"
+    )
+
+    result
   end
 
   def complete_build(_project, %Build{} = build), do: {:ok, build}
@@ -761,23 +837,19 @@ defmodule Tuist.Snapshots do
 
   @doc """
   Compares a build with its baseline: unchanged images are those with the
-  same content hash, changed ones are diffed pixel by pixel.
+  same content hash, changed ones are diffed pixel by pixel. A default-branch
+  build is compared with the previous default-branch commit instead.
   """
   def process_build(%Build{} = build) do
     build = Repo.preload(build, project: :account)
     project = build.project
-    baseline = resolve_baseline(build)
 
     {placeholders, images} =
       from(i in Image, where: i.build_id == ^build.id)
       |> Repo.all()
       |> Enum.split_with(&(&1.status == "skipped" and is_nil(&1.content_hash)))
 
-    baseline_images =
-      if baseline,
-        do:
-          Map.new(Repo.all(from(i in Image, where: i.build_id == ^baseline.id and i.status != "removed")), &{&1.name, &1}),
-        else: %{}
+    {baseline, baseline_images, carried_images} = comparison(build, project, placeholders)
 
     # Each image's baseline is looked up before spawning: a closure over
     # `baseline_images` copied the whole map into every task, which took
@@ -797,17 +869,17 @@ defmodule Tuist.Snapshots do
     names = MapSet.new(images, & &1.name)
     not_rendered = MapSet.new(placeholders, & &1.name)
 
-    {skipped, missing} =
-      baseline_images
-      |> Map.values()
-      |> Enum.reject(&MapSet.member?(names, &1.name))
-      |> Enum.split_with(&(build.selective or MapSet.member?(not_rendered, &1.name)))
+    skipped? = &(build.selective or MapSet.member?(not_rendered, &1.name))
+    not_uploaded = fn images -> images |> Map.values() |> Enum.reject(&MapSet.member?(names, &1.name)) end
+    skipped = carried_images |> not_uploaded.() |> Enum.filter(skipped?)
+    missing = baseline_images |> not_uploaded.() |> Enum.reject(skipped?)
 
     {compared, removed} = detect_renames(compared, missing)
 
     now = DateTime.truncate(DateTime.utc_now(), :second)
 
-    fn ->
+    build
+    |> transition("processing", fn build ->
       write_comparisons(compared, now)
 
       Repo.delete_all(from(i in Image, where: i.id in ^Enum.map(placeholders, & &1.id)))
@@ -883,13 +955,57 @@ defmodule Tuist.Snapshots do
       if build.git_branch == project.default_branch,
         do: %{build_id: build.id} |> StoreThumbnailsWorker.new() |> Oban.insert!()
 
-      if RackStorage.write_target(project), do: %{build_id: build.id} |> SyncRackWorker.new() |> Oban.insert!()
+      if build.rack_storage and RackStorage.target(),
+        do: %{build_id: build.id} |> SyncRackWorker.new() |> Oban.insert!()
 
       build
-    end
-    |> Repo.transaction()
+    end)
     |> tap(fn {:ok, build} -> refresh_commit(project, build.git_commit_sha) end)
   end
+
+  # The baseline, its images, and the images a run that didn't render them
+  # carries over. Without a commit there is no previous one to look for.
+  defp comparison(build, project, placeholders) do
+    if default_branch?(build, project) and is_binary(build.git_commit_sha) do
+      baseline = previous_commit_build(build, project)
+      images = images_of_commit(baseline, project)
+
+      # An image this run didn't render keeps the content of the baseline Git
+      # finds, which may be an earlier build of this commit or its approved pull
+      # request: later builds compare with it.
+      carried =
+        if build.selective or placeholders != [],
+          do: build |> resolve_baseline() |> images_by_name(),
+          else: images
+
+      {baseline, images, carried}
+    else
+      baseline = resolve_baseline(build)
+      images = images_by_name(baseline)
+      {baseline, images, images}
+    end
+  end
+
+  defp images_by_name(nil), do: %{}
+
+  defp images_by_name(%Build{id: id}),
+    do: Map.new(Repo.all(from(i in Image, where: i.build_id == ^id and i.status != "removed")), &{&1.name, &1})
+
+  # What the set looked like at a default-branch commit: its shards and reruns pooled.
+  defp images_of_commit(%Build{git_commit_sha: sha} = build, project) when is_binary(sha) do
+    from(b in Build,
+      where:
+        b.project_id == ^project.id and b.set_name == ^build.set_name and b.git_commit_sha == ^sha and
+          b.git_branch == ^project.default_branch,
+      order_by: [asc: b.inserted_at, asc: b.id]
+    )
+    |> Repo.all()
+    |> pooled_images()
+    |> Enum.reject(&(&1.status == "removed"))
+    |> Map.new(&{&1.name, &1})
+  end
+
+  defp images_of_commit(build, _project), do: images_by_name(build)
 
   # One UPDATE per thousand images rather than one per image: the transaction
   # holds its connection while it writes, and thousands of round trips took it
@@ -1061,44 +1177,64 @@ defmodule Tuist.Snapshots do
     cutoff = now |> DateTime.add(-stalled_after_seconds(), :second) |> DateTime.truncate(:second)
     worker = inspect(ProcessBuildWorker)
 
+    # Lock both rows so a heartbeat, a new attempt or another recovery cannot
+    # invalidate the decision between selecting the job and updating it.
     stalled =
-      Repo.all(
-        from(j in Oban.Job,
-          join: b in Build,
-          on: fragment("? ->> 'build_id'", j.args) == fragment("?::text", b.id),
-          where:
-            j.worker == ^worker and j.state == "executing" and j.attempted_at < ^cutoff and
-              b.state == "processing" and b.updated_at < ^cutoff,
-          select: {j, b}
-        )
+      from(j in Oban.Job,
+        join: b in Build,
+        on: fragment("? ->> 'build_id'", j.args) == fragment("?::text", b.id),
+        where:
+          j.worker == ^worker and j.state == "executing" and j.attempted_at < ^cutoff and
+            b.state == "processing" and b.updated_at < ^cutoff,
+        select: {j, b},
+        lock: "FOR UPDATE SKIP LOCKED"
       )
 
-    Enum.each(stalled, fn {job, build} -> recover_stalled_build(job, build, now) end)
-    length(stalled)
+    {:ok, recovered} =
+      Repo.transaction(fn ->
+        for {job, build} <- Repo.all(stalled), do: recover_stalled_build(job, build, now)
+      end)
+
+    for %Build{} = failed <- recovered, do: refresh_commit(Repo.preload(failed, :project).project, failed.git_commit_sha)
+    length(recovered)
   end
 
   # Two minutes: three missed beats, plus room for a slow write.
   defp stalled_after_seconds, do: div(ProcessBuildWorker.heartbeat_interval(), 1000) * 4
 
   defp recover_stalled_build(job, build, now) do
-    executing = from(j in Oban.Job, where: j.id == ^job.id and j.state == "executing")
+    executing = from(j in Oban.Job, where: j.id == ^job.id)
 
     if job.attempt < job.max_attempts do
       Logger.warning("Requeuing the stalled comparison of snapshot build #{build.id}")
       Repo.update_all(executing, set: [state: "available", scheduled_at: now])
+      :requeued
     else
       Logger.warning("Failing snapshot build #{build.id}: its last comparison attempt stalled")
-
-      {count, _} = Repo.update_all(executing, set: [state: "discarded", discarded_at: now])
-      if count == 1, do: mark_failed(build)
+      Repo.update_all(executing, set: [state: "discarded", discarded_at: now])
+      fail_build(build)
     end
   end
 
   def mark_failed(%Build{} = build) do
-    with {:ok, build} <- build |> Build.state_changeset(%{state: "failed"}) |> Repo.update() do
+    build
+    |> transition("processing", &fail_build/1)
+    |> tap(fn {:ok, build} ->
       refresh_commit(Repo.preload(build, :project).project, build.git_commit_sha)
-      {:ok, build}
-    end
+    end)
+  end
+
+  defp fail_build(build), do: build |> Build.state_changeset(%{state: "failed"}) |> Repo.update!()
+
+  # uploading -> processing -> processed | failed. Check after storage and diff work,
+  # before writing any images or jobs: a competing attempt may have finished first.
+  defp transition(build, expected, apply_transition) do
+    Repo.transaction(fn ->
+      case Repo.one!(from(b in Build, where: b.id == ^build.id, lock: "FOR UPDATE")) do
+        %Build{state: ^expected} = current -> apply_transition.(%{current | project: build.project})
+        current -> current
+      end
+    end)
   end
 
   defp compare_image(_project, _build, image, nil), do: {image, %{status: "added"}}
@@ -1116,8 +1252,8 @@ defmodule Tuist.Snapshots do
       baseline_height: baseline.height
     }
 
-    head_binary = blob(project, image.content_hash)
-    baseline_binary = blob(project, baseline.content_hash)
+    head_binary = blob(project, build, image.content_hash)
+    baseline_binary = blob(project, build, baseline.content_hash)
 
     case Diff.compare(head_binary, baseline_binary) do
       # Different bytes can decode to the same pixels (another PNG encoder,
@@ -1129,14 +1265,14 @@ defmodule Tuist.Snapshots do
       # page, but the image doesn't count as changed.
       {:ok, %{ratio: ratio, diff_png: diff_png}} ->
         key = diff_key(project, build, image)
-        :ok = RackStorage.put(project, key, diff_png)
+        :ok = RackStorage.put(project, build, key, diff_png)
         status = if ratio > (image.diff_threshold || 0.0), do: "changed", else: "unchanged"
         {image, Map.merge(attrs, %{status: status, diff_ratio: ratio, diff_key: key})}
     end
   end
 
-  defp blob(project, content_hash) do
-    case RackStorage.read(project, blob_key(project, content_hash)) do
+  defp blob(project, build, content_hash) do
+    case RackStorage.read(project, blob_key(project, content_hash), build.rack_storage) do
       {:ok, binary} -> binary
       {:error, :not_found} -> nil
     end
@@ -1196,6 +1332,32 @@ defmodule Tuist.Snapshots do
     end
   end
 
+  # The build of the default-branch commit before this build's: the nearest
+  # ancestor with a build, or else the newest. Every shard and rerun of a
+  # commit looks before the commit's first build, so they agree on it and a
+  # rerun isn't compared with the commits that landed since.
+  defp previous_commit_build(%Build{git_commit_sha: sha} = build, project) do
+    set_builds =
+      from(b in Build,
+        where: b.project_id == ^project.id and b.set_name == ^build.set_name and b.git_branch == ^project.default_branch
+      )
+
+    first =
+      Repo.one!(from(b in set_builds, where: b.git_commit_sha == ^sha, order_by: [b.inserted_at, b.id], limit: 1))
+
+    candidates =
+      Repo.all(
+        from(b in set_builds,
+          where: b.state == "processed" and fragment("? IS DISTINCT FROM ?", b.git_commit_sha, ^sha),
+          where: b.inserted_at < ^first.inserted_at or (b.inserted_at == ^first.inserted_at and b.id < ^first.id),
+          order_by: [desc: b.inserted_at, desc: b.id],
+          limit: @baseline_candidates_limit
+        )
+      )
+
+    nearest_in_history(project, build, sha, candidates) || List.first(candidates)
+  end
+
   defp nearest_in_history(project, build, sha, candidates) do
     with url when is_binary(url) <- build.git_remote_url_origin,
          repository_id when not is_nil(repository_id) <- GitHistory.existing_repository_id(project.account_id, url),
@@ -1234,6 +1396,98 @@ defmodule Tuist.Snapshots do
       _ ->
         {:error, :not_found}
     end
+  end
+
+  @doc """
+  The project's commits with snapshots, newest upload first. Options:
+  `:git_branch` and `:limit` (20, at most 100).
+  """
+  def list_commits(project, opts \\ []) do
+    limit = opts |> Keyword.get(:limit, 20) |> max(1) |> min(100)
+
+    from(c in Commit,
+      where: c.project_id == ^project.id and c.runs_count > 0,
+      order_by: [desc: c.last_uploaded_at, desc: c.id],
+      limit: ^limit
+    )
+    |> then(&if(branch = opts[:git_branch], do: where(&1, [c], c.git_branch == ^branch), else: &1))
+    |> Repo.all()
+  end
+
+  @doc "The commit's dashboard page, which pools its sets, shards and reruns."
+  def commit_url(project, sha),
+    do: Environment.app_url(path: "/#{project.account.name}/#{project.name}/snapshots/commits/#{sha}")
+
+  def amp_thread_url(nil), do: nil
+  def amp_thread_url(thread_id), do: "https://ampcode.com/threads/#{thread_id}"
+
+  @doc """
+  The Amp thread that made a commit, from the `Amp-Thread-ID` trailer of its
+  message, or nil. Asks GitHub for the message and remembers the answer for
+  ten minutes. A commit GitHub can't find, or a project without a GitHub
+  connection, has no thread.
+  """
+  def amp_thread_id(project, sha) do
+    KeyValueStore.get_or_update(["snapshot_commit_amp_thread", project.id, sha], [ttl: to_timeout(minute: 10)], fn ->
+      project = Repo.preload(project, vcs_connection: :github_app_installation)
+
+      with true <- Projects.has_vcs_connection?(project),
+           %{} = installation <- project.vcs_connection.github_app_installation,
+           %{} <- VCS.github_app_credentials(installation),
+           {:ok, %{"message" => message}} when is_binary(message) <-
+             Client.get_git_commit(%{
+               repository_full_handle: project.vcs_connection.repository_full_handle,
+               installation: installation,
+               sha: sha
+             }) do
+        amp_thread_trailer(message)
+      else
+        _ -> nil
+      end
+    end)
+  end
+
+  # The last trailer wins.
+  defp amp_thread_trailer(message) do
+    ~r/^Amp-Thread-ID:\s*(?:https:\/\/ampcode\.com\/threads\/)?(T-[0-9a-fA-F-]{36})\s*$/mi
+    |> Regex.scan(message, capture: :all_but_first)
+    |> List.last()
+    |> then(&(&1 && hd(&1)))
+  end
+
+  @doc """
+  The `object` of a `snapshot.changed` webhook event: the default-branch
+  commit, the commit it was compared with, and the images it changed or
+  removed, at most 100.
+  """
+  def webhook_object(project, %Commit{} = commit, amp_thread_id) do
+    images = project |> commit_images(commit.git_commit_sha) |> Enum.filter(&(&1.status in ["changed", "removed"]))
+
+    %{
+      "account_handle" => project.account.name,
+      "project_handle" => project.name,
+      "project_id" => project.id,
+      "url" => commit_url(project, commit.git_commit_sha),
+      "git_commit_sha" => commit.git_commit_sha,
+      "git_branch" => commit.git_branch,
+      "previous_commit_sha" => commit.baseline_commit_sha,
+      "amp_thread_id" => amp_thread_id,
+      "amp_thread_url" => amp_thread_url(amp_thread_id),
+      "changed_count" => commit.changed_count,
+      "removed_count" => commit.removed_count,
+      "images" =>
+        images
+        |> Enum.take(100)
+        |> Enum.map(
+          &%{
+            "name" => &1.name,
+            "set_name" => &1.set_name,
+            "status" => &1.status,
+            "content_hash" => &1.content_hash,
+            "previous_content_hash" => &1.baseline_content_hash
+          }
+        )
+    }
   end
 
   @doc "A commit's builds, newest first: every set, shard and rerun uploaded for it."
@@ -1355,8 +1609,21 @@ defmodule Tuist.Snapshots do
         )
       end)
 
+    enqueue_changed_event(project, commit)
     commit
   end
+
+  # The commit's shards and sets upload apart, so the event waits for the CI's
+  # completion signal, or for five minutes without a new result when CI doesn't
+  # send one.
+  defp enqueue_changed_event(%{default_branch: branch}, %Commit{git_branch: branch, status: status} = commit)
+       when status != "processing" and commit.changed_count + commit.removed_count > 0 do
+    %{project_id: commit.project_id, git_commit_sha: commit.git_commit_sha}
+    |> CommitChangedWorker.new(schedule_in: if(Commit.completeness(commit) == :complete, do: 0, else: 300))
+    |> Oban.insert!()
+  end
+
+  defp enqueue_changed_event(_project, _commit), do: nil
 
   defp commit_attrs(project, builds, images) do
     images_by_set = Enum.group_by(images, & &1.set_name)

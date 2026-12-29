@@ -18,8 +18,12 @@ const GuestPort = 5001
 // Request is one guest request, a JSON line. One request per connection.
 //
 //	{"op":"read","hash":"<sha256>","size":N,"offset":O,"length":L}
+//	{"op":"want","length":L}
 //	{"op":"seal"}
 //
+// A want is followed by L bytes (at most MaxWantBytes) listing the small
+// inputs the guest read in batches, "<sha256> <size>" per line; it answers
+// {"ok":true} at once and warms the cache in the background (see Want).
 // A read answers {"ok":true} followed by exactly L bytes of the blob from
 // offset O, or {"error":"..."}. A seal answers {"ok":true} and ends serving:
 // the executor seals before the action's command starts, so the build never
@@ -70,7 +74,10 @@ func (c *Cache) Serve(ctx context.Context, l net.Listener, s Scope) {
 // handle answers one request and reports whether it sealed the channel.
 func (c *Cache) handle(ctx context.Context, conn net.Conn, s Scope) (sealed bool) {
 	conn.SetDeadline(time.Now().Add(requestTimeout))
-	line, err := bufio.NewReaderSize(io.LimitReader(conn, maxRequestLine), maxRequestLine).ReadSlice('\n')
+	// ReadSlice fails past the buffer, which bounds the request line; only a
+	// want reads further, its declared list.
+	reader := bufio.NewReaderSize(conn, maxRequestLine)
+	line, err := reader.ReadSlice('\n')
 	if err != nil {
 		return false
 	}
@@ -83,6 +90,18 @@ func (c *Cache) handle(ctx context.Context, conn net.Conn, s Scope) (sealed bool
 	case "seal":
 		reply(conn, Response{OK: true})
 		return true
+	case "want":
+		if r.Length <= 0 || r.Length > MaxWantBytes {
+			reply(conn, Response{Error: ErrInvalid.Error()})
+			return false
+		}
+		list := make([]byte, r.Length)
+		if _, err := io.ReadFull(reader, list); err != nil {
+			return false
+		}
+		c.Want(s, string(list))
+		reply(conn, Response{OK: true})
+		return false
 	case "read":
 	default:
 		reply(conn, Response{Error: "unknown op"})

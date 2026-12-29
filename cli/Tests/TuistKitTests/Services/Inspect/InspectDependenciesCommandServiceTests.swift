@@ -14,9 +14,11 @@ import TuistSupport
 import TuistTesting
 import XcodeGraph
 
+import TestCoverageAttribution
 @testable import TuistInspectCommand
 @testable import TuistKit
 
+@Suite(.coverageAttribution)
 struct InspectDependenciesCommandServiceTests {
     private let configLoader: MockConfigLoading
     private let generatorFactory: MockGeneratorFactorying

@@ -6,7 +6,9 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -14,6 +16,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/tools/record"
@@ -98,8 +101,8 @@ type RunnerPoolReconciler struct {
 	// draining runner Pods. Empty disables sandbox accounting.
 	SandboxesNamespace string
 
-	// SessionsClient closes a Pod's billing session immediately before
-	// the reap deletes it — see reapRunner for why the ordering matters.
+	// SessionsClient closes a finished Pod's billing session immediately
+	// before the reap deletes it — see reapRunner for why the ordering matters.
 	// nil disables reporting; the reap itself still runs.
 	SessionsClient *sessions.Client
 
@@ -117,11 +120,23 @@ type RunnerPoolReconciler struct {
 	// will silently fail to reach the server in the hairpin case.
 	DispatchInternalURL string
 
+	// DispatchTLSURL and DispatchCAConfigMap, when both are set, move Linux
+	// runner Pods' token-holding sidecars to the internal API's TLS URL,
+	// trusting the CA in that ConfigMap (podtemplate.WithDispatchTLS).
+	DispatchTLSURL      string
+	DispatchCAConfigMap string
+
 	// DindImage is the OCI ref for the dockerd sidecar stamped on
 	// Linux runner Pods. The chart pins it; Renovate keeps it
 	// bumped. Empty means Linux pods skip the sidecar — fine for
 	// macOS-only installs.
 	DindImage string
+
+	// MacosVMResource makes darwin runner Pods request one
+	// podtemplate.MacosVMResource. Off until every macOS host runs a
+	// tart-kubelet that advertises it: a host that does not can never seat
+	// a Pod that requests it.
+	MacosVMResource bool
 
 	// SidecarImage is the Tuist-owned image for the poller, metrics and
 	// shell sidecars, which hold the dispatch token. Empty runs them on
@@ -133,6 +148,13 @@ type RunnerPoolReconciler struct {
 	// (with a matching --insecure-registry, since it's http in-cluster).
 	// Empty leaves dockerd pulling docker.io directly.
 	RegistryMirror string
+
+	// AccountImagePullSecret names the dockerconfigjson Secret, in the
+	// runners namespace, holding the fleet's pull credential for the
+	// account image registry. Pods running a job's account image name it
+	// in imagePullSecrets, so kubelet can pull images Tuist built; their
+	// containers never see it. Empty when the registry is off.
+	AccountImagePullSecret string
 
 	// ExecutionEndpoint is the in-cluster remote execution gateway that
 	// Linux runner containers get as TUIST_EXECUTION_ENDPOINT. Empty leaves
@@ -278,6 +300,9 @@ func (r *RunnerPoolReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	if err := r.reconcileReservation(ctx, pool, pods.Items); err != nil {
 		logger.Error(err, "reconcile node reservation; will retry next tick")
 	}
+	if err := r.retireIdlePodsOnFloorHosts(ctx, pool); err != nil {
+		logger.Error(err, "clear floor hosts; will retry next tick")
+	}
 
 	// Warm capacity is counted here, in the one pass with no early
 	// returns, rather than alongside the classification below. The reap
@@ -331,8 +356,18 @@ func (r *RunnerPoolReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	// before its first poll makes that job wait for a replacement to pull
 	// the new image from scratch. It runs one job on the old image and
 	// exits like any other single-shot runner.
+	//
+	// A warm sandbox Pod never polls dispatch, so the server never drains
+	// it and a drain-eligible label would hold the roll cap until something
+	// else retired the Pod. After the 2026-12-15 05:10 roll the default
+	// image's warm pools each kept a stale VM for about six hours without
+	// a current replacement, and creates booted cold. Their idle Pods are
+	// reaped directly instead, including ones an earlier controller labelled.
+	warmSandboxPool := podtemplate.IsMacosSandboxWarm(pool)
 	var drainCandidates []*corev1.Pod
 	var reapCandidates []*corev1.Pod
+	// Read from the server on the first unschedulable reap only.
+	var unservedJobs *int32
 	for i := range pods.Items {
 		p := &pods.Items[i]
 		if startTimedOut(p, pool, r.now()) {
@@ -408,17 +443,30 @@ func (r *RunnerPoolReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 
 		if unschedulableTimedOut(p, pool, r.now()) {
 			rejectedAt, _ := unschedulableSince(p)
+			// Only a Pod a queued job waits for counts as a start timeout. A
+			// warm spare that found no host is the pool probing for room: the
+			// 16 vCPU 64 GB pool reaped 144 of them overnight on 2026-12-12
+			// with no job waiting, which read as a capacity failure.
+			if unservedJobs == nil {
+				n := r.unservedQueuedJobs(ctx, pool, pods.Items)
+				unservedJobs = &n
+			}
+			waitedOn := *unservedJobs > 0
 			logger.Info("reap runner pod the scheduler could not place",
 				"pod", p.Name,
 				"bound", false,
 				"age", r.now().Sub(rejectedAt).String(),
+				"waitedOn", waitedOn,
 			)
 			if r.Recorder != nil {
 				r.Recorder.Eventf(p, corev1.EventTypeWarning, "RunnerPodUnschedulable",
 					"No node could accommodate this Pod for %d seconds; releasing its fleet provisioning slot",
 					pool.Spec.Provisioning.StartTimeoutSecondsOrDefault())
 			}
-			metrics.RecordPodStartTimeout(pool.Name, unschedulableTimeoutReason)
+			if waitedOn {
+				*unservedJobs--
+				metrics.RecordPodStartTimeout(pool.Name, unschedulableTimeoutReason)
+			}
 			if err := r.reapRunner(ctx, p); err != nil {
 				logger.Error(err, "reap unschedulable runner pod; will retry", "pod", p.Name)
 				return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
@@ -432,14 +480,14 @@ func (r *RunnerPoolReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		case isAlive(p):
 			alive++
 			staleImage := isStaleImage(p, pool)
-			staleRuntimeClassRevision := isStaleRuntimeClassRevision(p, pool) || isStaleCacheVolumes(p, pool) || isStaleExclusiveCPUs(p, pool)
+			staleRuntimeClassRevision := isStaleRuntimeClassRevision(p, pool) || isStaleCacheVolumes(p, pool) || isStaleExclusiveCPUs(p, pool) || isStaleAgentImage(p, pool) || r.isStaleDispatchTLS(p, pool)
 			switch {
 			case staleImage || staleRuntimeClassRevision:
 				staleAlive++
-				if staleImage && p.Labels[drainEligibleLabel] == "true" {
+				if staleImage && p.Labels[drainEligibleLabel] == "true" && !warmSandboxPool {
 					markedStale++
 				} else if isIdle(p) && !macOSSeatInFlight(p, r.now()) {
-					if p.Status.Phase == corev1.PodPending {
+					if p.Status.Phase == corev1.PodPending || warmSandboxPool {
 						reapCandidates = append(reapCandidates, p)
 					} else if staleImage {
 						drainCandidates = append(drainCandidates, p)
@@ -549,7 +597,14 @@ func (r *RunnerPoolReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		gap = 0
 	}
 
-	logger.Info("reconcile",
+	// Every pool reconciles about once a second, so a steady pass logs at
+	// V(1). At Info those lines rotated the controller's logs within about
+	// ten minutes and took the reservation decisions with them.
+	reconcileLogger := logger.V(1)
+	if gap > 0 || overflow > 0 || reaped > 0 {
+		reconcileLogger = logger
+	}
+	reconcileLogger.Info("reconcile",
 		"target", pool.Spec.Replicas,
 		"observed", alive,
 		"reaped", reaped,
@@ -602,12 +657,32 @@ func (r *RunnerPoolReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		}
 	}
 
+	// An image pool creates a Pod only for a queued job's image that no idle
+	// Pod of the pool runs yet, still within the replica gap and admission.
+	var poolImages []string
+	var surplus map[*corev1.Pod]bool
+	if pool.Spec.ImagePool {
+		demand, err := r.imageDemand(ctx, pool)
+		if err != nil {
+			logger.Error(err, "read image pool demand; creating no runner")
+			createLimit = 0
+		} else {
+			poolImages = imagesToCreate(demand, idleAlive)
+			createLimit = min(createLimit, len(poolImages))
+			surplus = surplusImagePods(demand, idleAlive, r.now())
+		}
+	}
+
 	// Idle Pods take the oldest queued jobs first, so a new Pod's cache
 	// volume preference is the one for the job after them.
 	queuePosition := len(idleAlive)
 	created := 0
 	for i := 0; i < createLimit; i++ {
-		name, err := r.createRunner(ctx, pool, queuePosition+i)
+		image := ""
+		if pool.Spec.ImagePool {
+			image = poolImages[i]
+		}
+		name, err := r.createRunner(ctx, pool, queuePosition+i, image)
 		if err != nil {
 			logger.Error(err, "create runner; will retry")
 			return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
@@ -629,16 +704,68 @@ func (r *RunnerPoolReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	// by the reconciler; the autoscaler's targets must be reached
 	// over time, as owned Pods finish their jobs and exit.
 	//
-	// Runners the autoscaler marked for a starved sibling go first, so the
-	// replicas it gave up are the ones it chose.
+	// Runners the autoscaler marked go first, so the replicas it gave up
+	// are the ones it chose: those marked for a sandbox, then those marked
+	// for a starved sibling.
+	//
+	// A runner marked for a sandbox is retired even when the pool is not
+	// above its target. It holds a host a sandbox reservation is waiting
+	// on, and the autoscaler's next tick sizes the pool from demand alone:
+	// on 2026-12-03 it raised bundle-27-16vcpu-48gb back from 10 to 11
+	// 0.6 s after a sandbox retirement lowered it, so no overflow was left,
+	// the marked runner stayed, and the host refused the create after 45 s
+	// while the planner counted the runner as already leaving. A pool that
+	// still needs the runner creates a replacement on the next reconcile.
+	// Only a VM slot request (MacosVMResource) keeps that replacement off
+	// the sandbox's host: by CPU and memory alone a small sandbox leaves
+	// room for it.
 	now := r.now()
+	markRank := func(p *corev1.Pod) int {
+		switch preemptedFor, marked := preemptionMark(p, now); {
+		case marked && preemptedFor == preemptedForSandboxes:
+			return 0
+		case marked:
+			return 1
+		}
+		return 2
+	}
 	sort.SliceStable(idleAlive, func(a, b int) bool {
-		_, markedA := preemptionMark(idleAlive[a], now)
-		_, markedB := preemptionMark(idleAlive[b], now)
-		return markedA && !markedB
+		return markRank(idleAlive[a]) < markRank(idleAlive[b])
 	})
+	forSandboxes := 0
+	for _, p := range idleAlive {
+		if markRank(p) == 0 {
+			forSandboxes++
+		}
+	}
+	retire := max(overflow, forSandboxes)
+	if pool.Spec.ImagePool && surplus != nil {
+		// Surplus Pods (an image no queued job needs) go right after the ones
+		// marked for a sandbox and are always retired; overflow beyond them
+		// takes Pods marked for a sibling, then the rest.
+		imageRank := func(p *corev1.Pod) int {
+			switch rank := markRank(p); {
+			case rank == 0:
+				return 0
+			case surplus[p]:
+				return 1
+			default:
+				return rank + 1
+			}
+		}
+		sort.SliceStable(idleAlive, func(a, b int) bool {
+			return imageRank(idleAlive[a]) < imageRank(idleAlive[b])
+		})
+		leaving := 0
+		for _, p := range idleAlive {
+			if imageRank(p) <= 1 {
+				leaving++
+			}
+		}
+		retire = max(overflow, leaving)
+	}
 	scaledDown := 0
-	for i := 0; i < overflow && i < len(idleAlive); i++ {
+	for i := 0; i < retire && i < len(idleAlive); i++ {
 		p := idleAlive[i]
 		preemptedFor, preempted := preemptionMark(p, now)
 		switch {
@@ -661,7 +788,14 @@ func (r *RunnerPoolReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 					pool.Spec.FleetSelector, preemptedFor)
 			}
 		}
-		if err := r.reapAlivePod(ctx, p); err != nil {
+		reap := r.reapAlivePod
+		if preempted {
+			reap = r.retireIdleRunnerForSeat
+		}
+		if err := reap(ctx, p); errors.Is(err, errRunnerClaimed) {
+			logger.Info("runner took a job before the scale-down; keeping it", "pod", p.Name)
+			continue
+		} else if err != nil {
 			logger.Error(err, "scale-down delete; will retry", "pod", p.Name)
 			return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
 		}
@@ -724,7 +858,10 @@ func (r *RunnerPoolReconciler) reconcileDelete(ctx context.Context, pool *tuistv
 		case !isAlive(p):
 			// Terminal or already deleting — GC takes it with the CR.
 		case isIdle(p):
-			if err := r.reapRunner(ctx, p); err != nil {
+			if err := r.reapRunner(ctx, p); errors.Is(err, errRunnerClaimed) {
+				running++
+				continue
+			} else if err != nil {
 				logger.Error(err, "drain idle pod; will retry", "pod", p.Name)
 				return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
 			}
@@ -758,7 +895,9 @@ func (r *RunnerPoolReconciler) reconcileDelete(ctx context.Context, pool *tuistv
 // on" from the validated SA name alone. `queuePosition` is the queued
 // job the Pod is expected to take, counted from the oldest, which picks
 // its cache volume placement preference.
-func (r *RunnerPoolReconciler) createRunner(ctx context.Context, pool *tuistv1.RunnerPool, queuePosition int) (string, error) {
+// `image` is the runner image of an image pool's Pod (the queued job's
+// account image); empty runs the pool's spec.image.
+func (r *RunnerPoolReconciler) createRunner(ctx context.Context, pool *tuistv1.RunnerPool, queuePosition int, image string) (string, error) {
 	suffix, err := randHex(4)
 	if err != nil {
 		return "", fmt.Errorf("generate suffix: %w", err)
@@ -773,11 +912,34 @@ func (r *RunnerPoolReconciler) createRunner(ctx context.Context, pool *tuistv1.R
 		return "", fmt.Errorf("create sa: %w", err)
 	}
 
-	pod, err := podtemplate.Build(pool, name, name, r.DispatchURL, r.DispatchInternalURL, r.DindImage, r.SidecarImage, r.RegistryMirror, r.ClusterDNSIP, r.ClusterDomain, r.ExecutionEndpoint)
+	template := pool
+	if image != "" {
+		template = pool.DeepCopy()
+		template.Spec.Image = image
+	}
+	pod, err := podtemplate.Build(template, name, name, r.DispatchURL, r.DispatchInternalURL, r.DindImage, r.SidecarImage, r.RegistryMirror, r.ClusterDNSIP, r.ClusterDomain, r.ExecutionEndpoint)
 	if err != nil {
 		return "", fmt.Errorf("build pod: %w", err)
 	}
+	podtemplate.WithDispatchTLS(pod, r.DispatchTLSURL, r.DispatchCAConfigMap)
+	// A warm Pod with the agent bundle may be switched to an account image, and
+	// imagePullSecrets cannot be added once it exists.
+	if (image != "" || pool.Spec.AgentImage != "") && r.AccountImagePullSecret != "" {
+		pod.Spec.ImagePullSecrets = append(pod.Spec.ImagePullSecrets, corev1.LocalObjectReference{Name: r.AccountImagePullSecret})
+	}
 	r.preferCacheVolumeNode(ctx, pool, pod, queuePosition)
+	if r.MacosVMResource && pool.Spec.OS == "darwin" {
+		one := *resource.NewQuantity(1, resource.DecimalSI)
+		c := &pod.Spec.Containers[0]
+		if c.Resources.Requests == nil {
+			c.Resources.Requests = corev1.ResourceList{}
+		}
+		if c.Resources.Limits == nil {
+			c.Resources.Limits = corev1.ResourceList{}
+		}
+		c.Resources.Requests[podtemplate.MacosVMResource] = one
+		c.Resources.Limits[podtemplate.MacosVMResource] = one
+	}
 	if err := controllerutil.SetControllerReference(pool, pod, r.Scheme); err != nil {
 		return "", fmt.Errorf("pod owner ref: %w", err)
 	}
@@ -794,8 +956,9 @@ func (r *RunnerPoolReconciler) createRunner(ctx context.Context, pool *tuistv1.R
 // it empty. The server lists one host per queued job, repeating a host once per
 // job its cache disk can fit, so the Pod for the i-th queued job takes the
 // i-th host and concurrent Pods never stack on a host that cannot hold all of
-// their volumes. Pods beyond the list, and Pods created without signals, keep
-// only the golden preference.
+// their volumes. Without queued candidates the server supplies an independent
+// recent-demand list for warm spares. Pods beyond either list, and Pods created
+// without signals, keep only the golden preference.
 func (r *RunnerPoolReconciler) preferCacheVolumeNode(ctx context.Context, pool *tuistv1.RunnerPool, pod *corev1.Pod, queuePosition int) {
 	if r.SignalsClient == nil || pool.Spec.OS == "linux" {
 		return
@@ -805,8 +968,12 @@ func (r *RunnerPoolReconciler) preferCacheVolumeNode(ctx context.Context, pool *
 		log.FromContext(ctx).V(1).Info("no scaling signals for cache volume placement", "pool", pool.Name, "error", err.Error())
 		return
 	}
-	if queuePosition < len(signals.PreferredNodes) {
-		podtemplate.PreferCacheVolumeNode(pod, signals.PreferredNodes[queuePosition])
+	preferred := signals.PreferredNodes
+	if len(preferred) == 0 && signals.Queued == 0 {
+		preferred = signals.RecentPreferredNodes
+	}
+	if queuePosition < len(preferred) {
+		podtemplate.PreferCacheVolumeNode(pod, preferred[queuePosition])
 	}
 }
 
@@ -821,7 +988,7 @@ func (r *RunnerPoolReconciler) preferCacheVolumeNode(ctx context.Context, pool *
 // turnover) and stale Pending Pods (Pod-template rollout →
 // recycle on the current template). The cleanup contract is the same.
 //
-// The Pod's billing session is closed BEFORE the Delete, and that
+// A finished Pod's billing session is closed BEFORE the Delete, and that
 // ordering is the whole point. `PodLifecycleReconciler` also reports,
 // on the terminal-phase transition, but it runs in a separate workqueue
 // woken by the same watch event with no ordering against this one — so
@@ -837,11 +1004,22 @@ func (r *RunnerPoolReconciler) preferCacheVolumeNode(ctx context.Context, pool *
 // the faster path (it fires on the phase transition, ahead of the reap)
 // and the two are idempotent, MIN-biased on the server, so a double
 // report cannot extend a billed window.
-func (r *RunnerPoolReconciler) reapRunner(ctx context.Context, pod *corev1.Pod) error {
-	r.reportStopped(ctx, pod)
-
-	if err := r.Delete(ctx, pod); err != nil && !apierrors.IsNotFound(err) {
-		return fmt.Errorf("delete pod %s: %w", pod.Name, err)
+//
+// An idle runner may be handed a job while it is being reaped, so it goes
+// through deleteIdleRunner and is reported after the Delete: it has no
+// session to close, and reporting first would release the claim of a runner
+// the Delete then keeps. Returns errRunnerClaimed when the runner is kept.
+func (r *RunnerPoolReconciler) reapRunner(ctx context.Context, pod *corev1.Pod, opts ...client.DeleteOption) error {
+	if isAlive(pod) && isIdle(pod) {
+		if err := r.deleteIdleRunner(ctx, pod, opts...); err != nil {
+			return fmt.Errorf("delete idle pod %s: %w", pod.Name, err)
+		}
+		r.reportStopped(ctx, pod)
+	} else {
+		r.reportStopped(ctx, pod)
+		if err := r.Delete(ctx, pod, opts...); err != nil && !apierrors.IsNotFound(err) {
+			return fmt.Errorf("delete pod %s: %w", pod.Name, err)
+		}
 	}
 	sa := &corev1.ServiceAccount{
 		ObjectMeta: metav1.ObjectMeta{
@@ -853,6 +1031,45 @@ func (r *RunnerPoolReconciler) reapRunner(ctx context.Context, pod *corev1.Pod) 
 		return fmt.Errorf("delete sa %s: %w", pod.Name, err)
 	}
 	return nil
+}
+
+// errRunnerClaimed means a runner that looked idle took a job before it could
+// be deleted. It is busy now, so callers leave it to finish.
+var errRunnerClaimed = errors.New("runner claimed a job")
+
+// idleDeleteAttempts bounds the rereads of a Pod that keeps changing for
+// reasons other than a claim, such as a status or heartbeat write.
+const idleDeleteAttempts = 5
+
+// deleteIdleRunner deletes a runner only while it is still idle. The server
+// labels a Pod right after claiming a job for it, and the resourceVersion
+// precondition makes the API server order that label against this Delete:
+// either the label came first and the Delete is refused, or the Delete came
+// first and the server sees the Pod going and hands the job back. Without it,
+// six runners deleted between 2026-12-16 and 12-24 were given customer macOS
+// jobs, which waited up to 166 s.
+func (r *RunnerPoolReconciler) deleteIdleRunner(ctx context.Context, pod *corev1.Pod, opts ...client.DeleteOption) error {
+	current := pod
+	for attempt := 1; ; attempt++ {
+		precondition := client.Preconditions{UID: &current.UID, ResourceVersion: &current.ResourceVersion}
+		err := r.Delete(ctx, current, append(slices.Clone(opts), precondition)...)
+		if err == nil || apierrors.IsNotFound(err) {
+			return nil
+		}
+		if !apierrors.IsConflict(err) || attempt == idleDeleteAttempts {
+			return err
+		}
+		fresh := &corev1.Pod{}
+		if err := r.apiReader().Get(ctx, client.ObjectKeyFromObject(pod), fresh); err != nil {
+			return client.IgnoreNotFound(err)
+		}
+		// A label on a Pod already going came too late to keep it: the
+		// server saw the deletion and handed the job back.
+		if fresh.DeletionTimestamp.IsZero() && !isIdle(fresh) {
+			return errRunnerClaimed
+		}
+		current = fresh
+	}
 }
 
 // forceReapRunner drops a Pod the kubelet will not finish terminating. The
@@ -906,6 +1123,32 @@ func (r *RunnerPoolReconciler) forceReapRunner(ctx context.Context, pod *corev1.
 // once Pod.DeletionTimestamp is set.
 func (r *RunnerPoolReconciler) reapAlivePod(ctx context.Context, pod *corev1.Pod) error {
 	return r.reapRunner(ctx, pod)
+}
+
+// retireIdleRunnerForSeat deletes an idle Linux runner another Pod is waiting
+// to take the seat of, with grace period 0, so the scheduler sees the seat free
+// at once. A graceful delete keeps the Pod's CPU and memory counted until Kata
+// has torn the VM down: on 2026-12-23 every container of a retired 8 vCPU
+// runner had exited within a second of the stop, but the shim cleaned them up
+// one after another and then hit its 3 s shutdown deadline, so the Pod stayed
+// 14 s and the 16 vCPU runner waiting for the host bound only after it went.
+//
+// Dropping the object is safe for an idle runner. It holds no job, the kubelet
+// still stops its containers, and the kubelet releases its exclusive CPUs as
+// soon as the Pod leaves the API, so the waiting Pod is admitted on the same
+// host while the old VM finishes stopping (on staging, the replacement bound
+// in the same second and started its containers 3 s later). The cache-volume
+// agent waits for the runtime to report no live container of the Pod before
+// touching its volume, and an idle runner has none allocated. A runner that
+// takes a job in the instant before the delete is kept (deleteIdleRunner).
+//
+// macOS Pods keep the graceful delete: their VMs stop through a different
+// runtime, and none of the above was measured there.
+func (r *RunnerPoolReconciler) retireIdleRunnerForSeat(ctx context.Context, pod *corev1.Pod) error {
+	if isMacOSPod(pod) {
+		return r.reapRunner(ctx, pod)
+	}
+	return r.reapRunner(ctx, pod, client.GracePeriodSeconds(0))
 }
 
 // reportStopped closes the Pod's billing session before the Pod is
@@ -1028,12 +1271,15 @@ func isAlive(pod *corev1.Pod) bool {
 //     is briefly Pending while the runner container starts and an
 //     unlucky reconcile would otherwise see it as idle and reap it.
 //
+// The server also stamps `tuist.dev/runner-account` once a dispatch has
+// committed, which covers a Pod whose owner label never landed.
+//
 // macOS Pods have no poller init container, so they fall back to the
-// label signal alone (their single Tart-VM container never produces
+// label signals alone (their single Tart-VM container never produces
 // this transition). Scale-down, drain, and the stale-Pending reap
 // all key off this so we never kill a runner mid-job.
 func isIdle(pod *corev1.Pod) bool {
-	if v, ok := pod.Labels["tuist.dev/runner-pool-owner"]; ok && v != "" {
+	if pod.Labels["tuist.dev/runner-pool-owner"] != "" || pod.Labels["tuist.dev/runner-account"] != "" {
 		return false
 	}
 	return !pollerTerminated(pod)
@@ -1198,7 +1444,7 @@ func runnerTerminationOutcome(t *corev1.ContainerStateTerminated) string {
 // replacement because its image or RuntimeClass revision no longer
 // matches the pool's current template.
 func isStaleRunner(pod *corev1.Pod, pool *tuistv1.RunnerPool) bool {
-	return isStaleImage(pod, pool) || isStaleRuntimeClassRevision(pod, pool) || isStaleCacheVolumes(pod, pool) || isStaleExclusiveCPUs(pod, pool)
+	return isStaleImage(pod, pool) || isStaleRuntimeClassRevision(pod, pool) || isStaleCacheVolumes(pod, pool) || isStaleExclusiveCPUs(pod, pool) || isStaleAgentImage(pod, pool)
 }
 
 // isStaleExclusiveCPUs reports a Linux Pod built before its pool turned
@@ -1237,10 +1483,41 @@ func guestVCPUsOf(pod *corev1.Pod) int32 {
 // recycle Pending Pods on the next reconcile so a fresh image rolls
 // out without an operator-driven `kubectl delete pod` dance.
 func isStaleImage(pod *corev1.Pod, pool *tuistv1.RunnerPool) bool {
-	if len(pod.Spec.Containers) == 0 {
+	// An image pool's Pods each run their job's image, never spec.image.
+	if pool.Spec.ImagePool || len(pod.Spec.Containers) == 0 {
+		return false
+	}
+	// Neither does a warm Pod the server switched to its job's image. It stays
+	// Pending until its runner starts, when a stale Pod would be reaped.
+	if pod.Annotations[podtemplate.SwitchedImageAnnotation] != "" {
 		return false
 	}
 	return pod.Spec.Containers[0].Image != pool.Spec.Image
+}
+
+// isStaleDispatchTLS reports a Linux Pod whose sidecars poll another URL than
+// the one the controller hands out now (podtemplate.WithDispatchTLS): the
+// switch went on or off, or internal-tls-cap moved TUIST_SERVER_INTERNAL_URL.
+// The roll throttle then replaces idle ones, so none keeps polling a TLS
+// listener the server is about to stop. Busy Pods finish their job first.
+func (r *RunnerPoolReconciler) isStaleDispatchTLS(pod *corev1.Pod, pool *tuistv1.RunnerPool) bool {
+	if pool.Spec.OS != "linux" {
+		return false
+	}
+	want := ""
+	if r.DispatchTLSURL != "" && r.DispatchCAConfigMap != "" {
+		want = r.DispatchTLSURL
+	}
+	return pod.Annotations[podtemplate.DispatchTLSAnnotation] != want
+}
+
+// isStaleAgentImage reports a Linux Pod built with another agent bundle than
+// the pool's `agentImage`, including a pool that gained or dropped one.
+func isStaleAgentImage(pod *corev1.Pod, pool *tuistv1.RunnerPool) bool {
+	if pool.Spec.OS != "linux" {
+		return false
+	}
+	return pod.Annotations[podtemplate.AgentImageAnnotation] != pool.Spec.AgentImage
 }
 
 // isStaleRuntimeClassRevision compares the revision Helm stamped on

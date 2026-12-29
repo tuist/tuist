@@ -33,9 +33,10 @@ defmodule Condukt.MCP.Server do
       `""` to expose tools without any prefix (use with care, server
       names then become irrelevant for collision avoidance).
 
-    * `:protocol` - `:auto` (default) tries legacy initialization, then
-      stateless discovery only after rejection. Pin `"2025-03-26"` or
-      `"2026-07-28"` to disable fallback. HTTP+SSE is legacy-only.
+    * `:protocol` - `:auto` (default) tries 2026-07-28 stateless discovery
+      first, then falls back to legacy initialization after rejection. Pin
+      `"2025-03-26"` or `"2026-07-28"` to disable fallback. HTTP+SSE is
+      legacy-only.
 
     * `:init_timeout` - max milliseconds for protocol negotiation and
       tool discovery together (default `10_000`).

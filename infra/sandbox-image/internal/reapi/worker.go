@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path"
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	re "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
+	"golang.org/x/sys/unix"
 	rpc "google.golang.org/genproto/googleapis/rpc/status"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -30,6 +32,18 @@ type Worker struct {
 	CAS   *CAS
 	Root  string
 	Image string
+	// RootfsImage is the rootfs identity of the VM's template (its
+	// metadata.json's rootfs_source), which setup pins actions to: it moves
+	// only when the build environment does, not with every guest binary.
+	// Actions pinned to Image, from older setups, still run. Empty from a
+	// control plane that predates it.
+	RootfsImage string
+	// Darwin selects the macOS platform contract (OSFamily=Darwin,
+	// Arch=arm64, XcodeProperty) instead of Linux's; see validate.
+	Darwin bool
+	// Xcode is the Xcode version the VM was chosen for, which an action's
+	// XcodeProperty must name; empty when the action names none.
+	Xcode string
 	// MemoryGB is the guest memory of the VM; zero means DefaultMemoryGB.
 	MemoryGB int
 	// OOMKills reads the kernel's OOM kill counter; nil reads /proc/vmstat.
@@ -43,6 +57,18 @@ type Worker struct {
 	// on the input root's filesystem (the node's inputs image); see
 	// linkInputs.
 	Inputs string
+	// Dirs, when set, is a directory of materialized input trees named
+	// <hash>-<size> after their Directory digest, on the input root's
+	// filesystem (the node's inputs image); see takeTree.
+	Dirs string
+	// Keep, when set, is told about each input file the worker downloaded and
+	// each output file it collected: its path below the input root, its
+	// digest and whether it is executable. It may be called concurrently.
+	Keep func(p string, d *re.Digest, executable bool)
+	// SharedInputs marks Inputs as shared by actions running at once (a
+	// macOS VM's blob store): an input whose blob there has the other mode is
+	// downloaded instead of changing the blob's mode under another action.
+	SharedInputs bool
 	// Meter measures the command's usage, reported in the result's
 	// auxiliary metadata (UsageKind); nil measures nothing.
 	Meter   Meter
@@ -51,17 +77,26 @@ type Worker struct {
 	// with the same digest copy that file instead of reading it again.
 	streamedMu sync.Mutex
 	streamed   map[string]*streamedInput
+	// wanted lists the small inputs, read in batches or linked from the
+	// inputs image, for the host's want request (see CAS.WantHost).
+	wanted []*re.Digest
+	// wantedDirs lists the Directory digests below the input root, walked
+	// or taken from Dirs, for the host's want request.
+	wantedDirs []*re.Digest
+	dirSeen    map[string]bool
+	taken      map[string]bool
 }
 
 type streamedInput struct {
-	done chan struct{}
-	path string
-	err  error
+	done       chan struct{}
+	path       string
+	executable bool
+	err        error
 }
 
 // Execute reports whether the result may be published to the action cache.
-// Publication is the caller's job, after the client already has the result.
-// It never looks the action up: clients check the action cache before Execute.
+// Publication is the caller's job (see CAS.PublishResult). It never looks the
+// action up: clients check the action cache before Execute.
 func (w *Worker) Execute(ctx context.Context, digest *re.Digest) (*re.ExecuteResponse, bool) {
 	result, cacheable, err := w.execute(ctx, digest)
 	response := &re.ExecuteResponse{Result: result, Status: &rpc.Status{}}
@@ -77,9 +112,14 @@ func (w *Worker) Execute(ctx context.Context, digest *re.Digest) (*re.ExecuteRes
 			code = codes.Internal
 		}
 		// Paths and command output belong in CAS, not in control-plane errors.
+		// A status error made here or by the CAS carries a fixed message, such
+		// as which limit refused the action, so Bazel shows it; anything else,
+		// a wrapped error included, reports only its code.
 		response.Status = status.Convert(err).Proto()
 		response.Status.Code = int32(code)
-		response.Status.Message = code.String()
+		if s, ok := err.(interface{ GRPCStatus() *status.Status }); !ok || s.GRPCStatus().Message() == "" {
+			response.Status.Message = code.String()
+		}
 	}
 	if proto.Size(response) > MaxResponse {
 		return &re.ExecuteResponse{Status: &rpc.Status{Code: int32(codes.ResourceExhausted), Message: "action result too large"}}, false
@@ -88,7 +128,11 @@ func (w *Worker) Execute(ctx context.Context, digest *re.Digest) (*re.ExecuteRes
 }
 
 func (w *Worker) execute(ctx context.Context, digest *re.Digest) (*re.ActionResult, bool, error) {
-	metadata := &re.ExecutedActionMetadata{Worker: "firecracker-linux-amd64", WorkerStartTimestamp: timestamppb.Now()}
+	name := "firecracker-linux-amd64"
+	if w.Darwin {
+		name = "tart-darwin-arm64"
+	}
+	metadata := &re.ExecutedActionMetadata{Worker: name, WorkerStartTimestamp: timestamppb.Now()}
 	metadata.InputFetchStartTimestamp = timestamppb.Now()
 	var action re.Action
 	if err := w.CAS.Message(ctx, digest, &action); err != nil {
@@ -113,10 +157,11 @@ func (w *Worker) execute(ctx context.Context, digest *re.Digest) (*re.ActionResu
 	if err = w.own(root, "."); err != nil {
 		return nil, false, err
 	}
-	w.streamed = nil
+	w.streamed, w.wanted, w.wantedDirs, w.dirSeen, w.taken = nil, nil, nil, nil, nil
 	if err = w.materialize(ctx, root, &input); err != nil {
 		return nil, false, err
 	}
+	w.CAS.WantHost(ctx, w.wanted, w.wantedDirs)
 	// Never start the command with the host's blob channel open.
 	if err = w.CAS.SealHost(ctx); err != nil {
 		return nil, false, status.Error(codes.Unavailable, "sealing host blob access")
@@ -257,7 +302,7 @@ func (w *Worker) execute(ctx context.Context, digest *re.Digest) (*re.ActionResu
 		// wrappers such as rules_rust's process_wrapper exit 1 without one.
 		_, _ = errLog.Write([]byte(w.failureNote(cmd.ProcessState, killed)))
 	}
-	uploads := newOutputUploads(w.CAS)
+	uploads := w.newOutputUploads()
 	if result.StdoutDigest, err = uploads.log(stdout); err != nil {
 		return nil, false, err
 	}
@@ -326,8 +371,24 @@ func (w *Worker) validate(a *re.Action, c *re.Command) error {
 		}
 		required++
 	}
-	if len(properties) != required || properties["OSFamily"] != "Linux" || properties["Arch"] != "amd64" || properties["tuist-image"] != w.Image || w.Image == "" {
+	if w.Darwin {
+		// A macOS VM serves the Xcode bundle it booted rather than an image
+		// tag: the action picks its Xcode, or the VM's default without one.
+		required--
+		if _, ok := properties[XcodeProperty]; ok {
+			required++
+		}
+		if len(properties) != required || properties["OSFamily"] != "Darwin" || properties["Arch"] != "arm64" || properties[XcodeProperty] != w.Xcode {
+			return status.Error(codes.FailedPrecondition, "unsupported execution platform")
+		}
+	} else if len(properties) != required || properties["OSFamily"] != "Linux" || properties["Arch"] != "amd64" || properties["tuist-image"] == "" || w.Image == "" {
 		return status.Error(codes.FailedPrecondition, "unsupported execution platform")
+	} else if image := properties["tuist-image"]; image != w.Image && (image != w.RootfsImage || w.RootfsImage == "") {
+		current := w.RootfsImage
+		if current == "" {
+			current = w.Image
+		}
+		return status.Errorf(codes.FailedPrecondition, "this build is pinned to execution image %q but the executor runs %q; rerun `tuist bazel setup --remote-execution` to update .bazelrc.tuist", image, current)
 	}
 	// Without the property the control plane picks the size, which can be
 	// below DefaultMemoryGB.
@@ -353,6 +414,24 @@ func (w *Worker) validate(a *re.Action, c *re.Command) error {
 const MemoryProperty = "tuist-memory-gb"
 
 const DefaultMemoryGB = 4
+
+// XcodeProperty selects the Xcode a macOS action runs with, such as "27.2".
+const XcodeProperty = "tuist-xcode-version"
+
+// DarwinPlatform reports whether a platform asks for macOS, and the Xcode it
+// names. The worker validates the rest.
+func DarwinPlatform(p *re.Platform) (bool, string) {
+	darwin, xcode := false, ""
+	for _, property := range p.GetProperties() {
+		switch property.Name {
+		case "OSFamily":
+			darwin = property.Value == "Darwin"
+		case XcodeProperty:
+			xcode = property.Value
+		}
+	}
+	return darwin, xcode
+}
 
 // MaxTimeout is the longest an action's command runs, within the server's
 // 13-minute execution lease.
@@ -487,6 +566,7 @@ type inputDirectory struct {
 func (w *Worker) materialize(ctx context.Context, root *os.Root, input *re.Directory) error {
 	var files []inputFile
 	var links [][2]string
+	trees, started := 0, time.Now()
 	level := []inputDirectory{{path: ".", dir: input}}
 	for depth := 0; len(level) > 0; depth++ {
 		if depth > 128 {
@@ -519,6 +599,15 @@ func (w *Worker) materialize(ctx context.Context, root *os.Root, input *re.Direc
 					return err
 				}
 				child := path.Join(n.path, d.Name)
+				w.wantDir(d.Digest)
+				took, err := w.takeTree(root, child, d.Digest)
+				if err != nil {
+					return err
+				}
+				if took {
+					trees++
+					continue
+				}
 				if err := w.mkdir(root, child); err != nil {
 					return err
 				}
@@ -552,6 +641,9 @@ func (w *Worker) materialize(ctx context.Context, root *os.Root, input *re.Direc
 		}
 		level = children
 	}
+	if trees > 0 {
+		w.CAS.observeRead(casRead{rpc: "tree", blobs: trees, took: time.Since(started), peer: "image"})
+	}
 	if err := w.materializeFiles(ctx, root, files); err != nil {
 		return err
 	}
@@ -562,6 +654,89 @@ func (w *Worker) materialize(ctx context.Context, root *os.Root, input *re.Direc
 	}
 	return nil
 }
+
+// wantDir lists a Directory digest for the host's want request, once.
+func (w *Worker) wantDir(d *re.Digest) {
+	if w.CAS.Host == nil || !ValidDigest(d) || d.SizeBytes == 0 {
+		return
+	}
+	key := d.Hash + "-" + strconv.FormatInt(d.SizeBytes, 10)
+	if w.dirSeen[key] {
+		return
+	}
+	if w.dirSeen == nil {
+		w.dirSeen = map[string]bool{}
+	}
+	w.dirSeen[key] = true
+	w.wantedDirs = append(w.wantedDirs, d)
+}
+
+// takeTree moves the inputs image's materialized tree of directory d to p,
+// when the image holds one, and reports whether it did. sandboxd builds a tree
+// only from its scope's verified Directory messages and blobs, so the subtree
+// needs no CAS read: an incremental action reads only the directories on the
+// path to what changed. Its files are root's links to the image's blobs, as
+// linkInputs makes them; its directories become the action user's, as mkdir
+// makes them. Each VM's image is its own clone and serves one action, so the
+// tree can be consumed. A digest that recurs in one input tree is taken once;
+// its other paths are built as usual.
+func (w *Worker) takeTree(root *os.Root, p string, d *re.Digest) (bool, error) {
+	if w.Dirs == "" || !ValidDigest(d) {
+		return false, nil
+	}
+	name := d.Hash + "-" + strconv.FormatInt(d.SizeBytes, 10)
+	if w.taken[name] {
+		return false, nil
+	}
+	// Directories made so far are real and no symlink exists yet
+	// (materialize makes them last), so the joined path stays in the root.
+	if os.Rename(filepath.Join(w.Dirs, name), filepath.Join(w.Root, p)) != nil {
+		return false, nil
+	}
+	if w.taken == nil {
+		w.taken = map[string]bool{}
+	}
+	w.taken[name] = true
+	if n, ok := w.treeEntries(filepath.Join(w.Root, p)); ok {
+		w.entries += n - 1
+		return true, w.count()
+	}
+	return true, fs.WalkDir(root.FS(), p, func(q string, e fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if err := w.count(); err != nil {
+			return err
+		}
+		if e.IsDir() {
+			return w.own(root, q)
+		}
+		return nil
+	})
+}
+
+// treeEntries returns the entry count sandboxd recorded on a taken tree
+// (treeEntriesXattr) and removes it, when the tree's directories are already
+// the action user's. Without both, takeTree walks the tree to count and own it.
+func (w *Worker) treeEntries(p string) (int, bool) {
+	buf := make([]byte, 16)
+	n, err := unix.Getxattr(p, treeEntriesXattr, buf)
+	if err != nil {
+		return 0, false
+	}
+	entries, err := strconv.Atoi(string(buf[:n]))
+	if err != nil || entries < 1 || unix.Removexattr(p, treeEntriesXattr) != nil {
+		return 0, false
+	}
+	var st unix.Stat_t
+	if unix.Lstat(p, &st) != nil || (w.Credential != nil && (st.Uid != w.Credential.Uid || st.Gid != w.Credential.Gid)) {
+		return 0, false
+	}
+	return entries, true
+}
+
+// treeEntriesXattr is sandboxd's blobcache.TreeEntriesXattr.
+const treeEntriesXattr = "user.sbx.entries"
 
 // readDirectories reads directory messages in bounded batches, several at once.
 func (w *Worker) readDirectories(ctx context.Context, digests []*re.Digest) ([]*re.Directory, error) {
@@ -610,6 +785,11 @@ func inputBatches(n int, size func(int) int64) [][]int {
 
 const inputDownloadConcurrency = 8
 
+// inputLinkConcurrency bounds the hard links made from the inputs image at
+// once. One at a time, a link cost 88 to 731 µs on the guest's ext4 under
+// load (2026-12-14), so a 6,000-file tree spent up to a second linking.
+const inputLinkConcurrency = 8
+
 // materializeFiles downloads the input files of the whole tree. Small files
 // share batches across directories; large files, and every file when the CAS
 // has no BatchReadBlobs, stream one blob per call. Batches and streams share
@@ -621,8 +801,18 @@ func (w *Worker) materializeFiles(ctx context.Context, root *os.Root, files []in
 			return status.Error(codes.InvalidArgument, "invalid input digest")
 		}
 	}
-	files = w.linkInputs(files)
 	batchable := w.CAS.Blobs != nil && !w.CAS.noBatch.Load()
+	if batchable && w.CAS.Host != nil {
+		seen := map[string]bool{}
+		for _, f := range files {
+			d := f.node.Digest
+			if d.SizeBytes > 0 && d.SizeBytes <= inputBatchFileBytes && !seen[d.Hash] {
+				seen[d.Hash] = true
+				w.wanted = append(w.wanted, d)
+			}
+		}
+	}
+	files = w.linkInputs(files)
 	var small, streamed []inputFile
 	for _, f := range files {
 		if batchable && f.node.Digest.SizeBytes <= inputBatchFileBytes {
@@ -731,7 +921,7 @@ func (w *Worker) materializeFile(ctx context.Context, root *os.Root, p string, f
 	}
 	first, ok := w.streamed[key]
 	if !ok {
-		first = &streamedInput{done: make(chan struct{}), path: p}
+		first = &streamedInput{done: make(chan struct{}), path: p, executable: f.IsExecutable}
 		w.streamed[key] = first
 	}
 	w.streamedMu.Unlock()
@@ -747,6 +937,11 @@ func (w *Worker) materializeFile(ctx context.Context, root *os.Root, p string, f
 	}
 	if first.err != nil {
 		return first.err
+	}
+	// A link shares the first copy's mode, so only an equal one links; a
+	// toolchain's multi-call binary otherwise fills the workspace with copies.
+	if first.executable == f.IsExecutable && root.Link(first.path, p) == nil {
+		return nil
 	}
 	return w.materializeContent(root, p, f, func(out io.Writer) error {
 		in, err := root.Open(first.path)
@@ -779,7 +974,10 @@ func (w *Worker) materializeContent(root *os.Root, p string, f *re.FileNode, rea
 	if closeErr != nil {
 		return closeErr
 	}
-	return w.own(root, p)
+	if err = w.own(root, p); err == nil && w.Keep != nil {
+		w.Keep(p, f.Digest, f.IsExecutable)
+	}
+	return err
 }
 
 func (w *Worker) collect(root *os.Root, p, output string, result *re.ActionResult, uploads *outputUploads) error {
@@ -821,6 +1019,9 @@ func (w *Worker) collect(root *os.Root, p, output string, result *re.ActionResul
 	digest, err := uploads.file(root, p)
 	if err != nil {
 		return err
+	}
+	if w.Keep != nil {
+		w.Keep(p, digest, info.Mode()&0111 != 0)
 	}
 	result.OutputFiles = append(result.OutputFiles, &re.OutputFile{Path: output, Digest: digest, IsExecutable: info.Mode()&0111 != 0})
 	return nil
@@ -875,6 +1076,9 @@ func (w *Worker) outputDirectory(root *os.Root, p string, tree *re.Tree, depth i
 				digest, err := uploads.file(root, child)
 				if err != nil {
 					return nil, err
+				}
+				if w.Keep != nil {
+					w.Keep(child, digest, info.Mode()&0111 != 0)
 				}
 				dir.Files = append(dir.Files, &re.FileNode{Name: e.Name(), Digest: digest, IsExecutable: info.Mode()&0111 != 0})
 			default:
@@ -953,9 +1157,13 @@ func emptyDirectory(p string) bool {
 }
 
 // linkInputs hard-links the inputs found in w.Inputs into the input root
-// and returns the files still to download. A linked input is read-only and
-// root's: every path of one digest shares the inode, so an action writing
-// one would change the others. The first path's executable bit decides the
+// and returns the files still to download. A linked input is root's, so the
+// action's user cannot write it: every path of one digest shares the inode,
+// so an action writing one would change the others. Its mode is the one a
+// downloaded input gets (0644, 0755), not read-only: `cp` gives the copy the
+// source's mode, and Kura's include_dir copies lz4.h twice into one
+// directory, so a 0444 inode failed the second copy (2026-12-14). The first
+// path's executable bit decides the
 // inode's mode; paths of the other mode are copied from it like a repeated
 // streamed blob. A blob the directory lacks, or any error, leaves the file
 // to the usual download.
@@ -973,25 +1181,35 @@ func (w *Worker) linkInputs(files []inputFile) []inputFile {
 		}
 		byDigest[k] = append(byDigest[k], i)
 	}
+	// Each file belongs to one digest, so the workers write disjoint
+	// entries of done and linked.
 	done := make([]bool, len(files))
-	var blobs int
-	var bytes int64
-	for _, k := range order {
-		paths := byDigest[k]
+	linked := make([]string, len(order))
+	_ = inParallel(context.Background(), len(order), inputLinkConcurrency, func(_ context.Context, j int) error {
+		paths := byDigest[order[j]]
 		first := files[paths[0]]
-		src := filepath.Join(w.Inputs, k)
+		src := filepath.Join(w.Inputs, order[j])
 		info, err := os.Lstat(src)
 		if err != nil || !info.Mode().IsRegular() || info.Size() != first.node.Digest.SizeBytes {
-			continue
+			return nil
 		}
-		mode := os.FileMode(0o444)
+		mode := os.FileMode(0o644)
 		if first.node.IsExecutable {
-			mode = 0o555
+			mode = 0o755
 		}
-		if info.Mode().Perm() != mode && os.Chmod(src, mode) != nil {
-			continue
+		if info.Mode().Perm() != mode {
+			if w.SharedInputs {
+				return nil
+			}
+			// A materialized tree shares this inode (see takeTree), and
+			// another mode would change its file; download instead.
+			if st, ok := info.Sys().(*syscall.Stat_t); ok && st.Nlink > 1 {
+				return nil
+			}
+			if os.Chmod(src, mode) != nil {
+				return nil
+			}
 		}
-		var linkedPath string
 		for _, i := range paths {
 			f := files[i]
 			if f.node.IsExecutable != first.node.IsExecutable {
@@ -1003,11 +1221,17 @@ func (w *Worker) linkInputs(files []inputFile) []inputFile {
 				continue
 			}
 			done[i] = true
-			linkedPath = f.path
+			linked[j] = f.path
 		}
-		if linkedPath == "" {
+		return nil
+	})
+	var blobs int
+	var bytes int64
+	for j, k := range order {
+		if linked[j] == "" {
 			continue
 		}
+		first := files[byDigest[k][0]]
 		blobs++
 		bytes += first.node.Digest.SizeBytes
 		// Paths of the other mode copy the linked file.
@@ -1017,7 +1241,7 @@ func (w *Worker) linkInputs(files []inputFile) []inputFile {
 		if w.streamed == nil {
 			w.streamed = map[string]*streamedInput{}
 		}
-		w.streamed[first.node.Digest.Hash+"/"+strconv.FormatInt(first.node.Digest.SizeBytes, 10)] = &streamedInput{done: ready, path: linkedPath}
+		w.streamed[first.node.Digest.Hash+"/"+strconv.FormatInt(first.node.Digest.SizeBytes, 10)] = &streamedInput{done: ready, path: linked[j], executable: first.node.IsExecutable}
 		w.streamedMu.Unlock()
 	}
 	rest := files[:0:0]

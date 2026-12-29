@@ -39,6 +39,64 @@ defmodule TuistEx.Analytics.Coverage do
 
   def requested?(test_args), do: "--cover" in test_args
 
+  @truthy ["1", "true", "TRUE", "yes", "YES"]
+  @falsy ["0", "false", "FALSE", "no", "NO"]
+
+  @doc """
+  The run's arguments with `--cover` added when the project turns coverage on
+  without it: `tuist: [coverage: [enabled: true]]`, which
+  `TUIST_TEST_COVERAGE` (`1`/`0`) overrides, as for the Gradle plugin. An
+  explicit `--cover` always measures.
+  """
+  def with_configured(test_args, config \\ Mix.Project.config(), environment \\ &System.get_env/1) do
+    enabled? =
+      case environment.("TUIST_TEST_COVERAGE") do
+        value when value in @truthy -> true
+        value when value in @falsy -> false
+        _unset -> get_in(config, [:tuist, :coverage, :enabled]) == true
+      end
+
+    if enabled? and not requested?(test_args), do: test_args ++ ["--cover"], else: test_args
+  end
+
+  @doc """
+  What a run with coverage records: `:run`, the run's coverage alone, or
+  `:test`, also which lines each test executes, the evidence coverage-based
+  test selection reads, which runs test modules one at a time. Set with
+  `tuist: [coverage: [scope: :run | :test]]`; unset, it is `:test` for a
+  project with the coverage strategy (whether or not a run turns selection
+  off) and `:run` otherwise. `TUIST_TEST_COVERAGE_SCOPE` (`run`/`test`)
+  overrides both, so CI can record evidence on the default branch only.
+  """
+  def coverage_scope(config \\ Mix.Project.config(), environment \\ &System.get_env/1) do
+    case explicit_scope(config, environment) do
+      nil -> if TuistEx.Analytics.TestSelection.configured?(config), do: :test, else: :run
+      scope -> scope
+    end
+  end
+
+  @doc """
+  The coverage scope the run set itself, `TUIST_TEST_COVERAGE_SCOPE` over
+  the project's `coverage: [scope:]`, or nil when neither does: then the
+  server's run policy decides on CI.
+  """
+  def explicit_scope(config \\ Mix.Project.config(), environment \\ &System.get_env/1) do
+    case environment.("TUIST_TEST_COVERAGE_SCOPE") do
+      value when value in ["test", "TEST"] ->
+        :test
+
+      value when value in ["run", "RUN"] ->
+        :run
+
+      _unset ->
+        case get_in(config, [:tuist, :coverage, :scope]) do
+          scope when scope in [:test, "test"] -> :test
+          scope when scope in [:run, "run"] -> :run
+          _unset -> nil
+        end
+    end
+  end
+
   @doc """
   Whether the run's own arguments limit it to the tests they select:
   `--only`, `--failed`, `--stale`, `--name-pattern`, or explicit test files or
@@ -974,9 +1032,10 @@ defmodule TuistEx.Analytics.Coverage do
   Builds a run's block from the snapshots its formatter took. Reads the
   repository's root and blobs from the checkout at `dir`.
   """
-  def build(snapshot, dir, partial?) do
+  def build(snapshot, dir, partial?, config \\ Mix.Project.config()) do
     with {:ok, root} <- Git.toplevel(dir) do
       root = Path.expand(root)
+      paths = TuistEx.Analytics.TestSelection.coverage_paths(root, config, dir)
       covered = MapSet.new(snapshot, &relative(&1.path, root))
 
       blob_ids =
@@ -985,7 +1044,7 @@ defmodule TuistEx.Analytics.Coverage do
           :error -> %{}
         end
 
-      {:ok, report(snapshot, root, blob_ids, partial?)}
+      {:ok, snapshot |> report(root, blob_ids, partial?) |> within_paths(paths)}
     end
   end
 
@@ -1080,5 +1139,49 @@ defmodule TuistEx.Analytics.Coverage do
     :zlib.deflateEnd(z)
     :zlib.close(z)
     compressed
+  end
+
+  @doc """
+  The block with only the files inside the project's coverage `paths`
+  (repository-relative globs, `!` excluding) and the paths themselves, which
+  the server stores the run under; unchanged when there are none. The server
+  drops files outside them too; dropping them here saves sending them.
+  """
+  def within_paths(report, []), do: report
+
+  def within_paths(report, paths) do
+    scope = scope(paths)
+
+    %{report | files: Enum.filter(report.files, &in_scope?(scope, &1.path))}
+    |> Map.put(:paths, paths)
+  end
+
+  # Globs follow the server's rules (`*` within a segment, `**`
+  # across them).
+  defp scope(paths) do
+    {excludes, includes} = Enum.split_with(paths, &String.starts_with?(&1, "!"))
+    {regex(includes), regex(Enum.map(excludes, &String.trim_leading(&1, "!")))}
+  end
+
+  defp in_scope?({include, exclude}, path),
+    do:
+      (is_nil(include) or Regex.match?(include, path)) and
+        (is_nil(exclude) or not Regex.match?(exclude, path))
+
+  defp regex([]), do: nil
+
+  defp regex(globs) do
+    Regex.compile!("^(?:" <> Enum.map_join(globs, "|", &glob_regex/1) <> ")$")
+  end
+
+  defp glob_regex(glob) do
+    glob
+    |> String.replace("**/", "\u0000")
+    |> String.replace("**", "\u0001")
+    |> Regex.escape()
+    |> String.replace("\\*", "[^/]*")
+    |> String.replace("\\?", "[^/]")
+    |> String.replace("\u0000", "(?:.*/)?")
+    |> String.replace("\u0001", ".*")
   end
 end

@@ -148,9 +148,17 @@ public struct RetryMiddleware: ClientMiddleware {
     private func rethrowUnlessReplayable(_ error: any Error, idempotent: Bool) throws {
         if let credentialError = Self.credentialAcquisitionError(in: error) {
             throw credentialError.underlyingError
+        } else if Self.isMissingCredentials(error) {
+            // No credentials are stored, so every replay fails the same way before reaching the server.
+            throw error
         } else if !retriesTransportErrors || !(idempotent || Self.isConnectionEstablishmentFailure(error)) {
             throw error
         }
+    }
+
+    private static func isMissingCredentials(_ error: any Error) -> Bool {
+        if error as? ClientAuthenticationError == .notAuthenticated { return true }
+        return (error as? ClientError)?.underlyingError as? ClientAuthenticationError == .notAuthenticated
     }
 
     private static func credentialAcquisitionError(in error: any Error) -> CredentialAcquisitionError? {

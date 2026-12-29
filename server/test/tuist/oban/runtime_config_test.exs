@@ -26,6 +26,7 @@ defmodule Tuist.Oban.RuntimeConfigTest do
   alias Tuist.Runners.Workers.LostQueuedJobsWorker
   alias Tuist.Runners.Workers.PruneArchivedLogsWorker
   alias Tuist.Runners.Workers.StaleQueuedJobsWorker
+  alias Tuist.Sandboxes.Workers.PruneEgressChangesWorker
   alias Tuist.Sandboxes.Workers.RetentionWorker
   alias Tuist.Slack.Workers.ReportWorker
   alias Tuist.Storage.Workers.DeleteExpiredCasCacheArtifactsWorker
@@ -64,14 +65,14 @@ defmodule Tuist.Oban.RuntimeConfigTest do
     end
   end
 
-  describe "met_auto_start?/1" do
+  describe "met_enabled?/1" do
     test ":web starts Oban Met" do
-      assert RuntimeConfig.met_auto_start?(:web)
+      assert RuntimeConfig.met_enabled?(:web)
     end
 
     test "every non-web mode skips Oban Met" do
       for mode <- Environment.modes(), mode != :web do
-        refute RuntimeConfig.met_auto_start?(mode),
+        refute RuntimeConfig.met_enabled?(mode),
                "expected #{inspect(mode)} to skip Oban Met because non-web pods run with " <>
                  "least-privilege database roles and do not serve Oban Web metrics"
       end
@@ -174,6 +175,7 @@ defmodule Tuist.Oban.RuntimeConfigTest do
         assert SweepPendingTestCaseRunFlakyCorrectionsWorker in workers
         assert PruneArchivedLogsWorker in workers
         assert RetentionWorker in workers
+        assert PruneEgressChangesWorker in workers
         assert PruneExpiredSubscriptionsWorker in workers
         assert CoverageRetentionWorker in workers
 

@@ -92,6 +92,18 @@ class ProcessGitRunner(
         return output
     }
 
+    /**
+     * The standard output of `git <args>` as Git wrote it: a path that isn't UTF-8 has to reach the
+     * server byte for byte. Throws [GitCommandException] when it exits with a failure.
+     */
+    fun captureBytes(args: List<String>): ByteArray {
+        val process = processBuilder(args).redirectError(ProcessBuilder.Redirect.DISCARD).start()
+        val output = process.inputStream.use { it.readBytes() }
+        val exitCode = process.waitFor()
+        if (exitCode != 0) throw GitCommandException("git ${args.first()} failed (exit code $exitCode)")
+        return output
+    }
+
     override fun captureWithin(args: List<String>, timeoutMillis: Long): String? {
         if (timeoutMillis <= 0) return null
         val output = File.createTempFile("tuist-git", ".out")
@@ -448,5 +460,57 @@ class GitHistoryReader(
     private companion object {
         /** The first deepening step, which doubles at every step after it. */
         const val INITIAL_DEEPEN_STEP = 50
+    }
+}
+
+/** A commit's files as uploaded: Git's own bytes, a diff from [base] or, without one, the whole tree. */
+class CommitFilesUpload(val base: String?, val output: ByteArray)
+
+/**
+ * Builds the upload of a commit's files the server stores for coverage-based test selection, a port
+ * of the CLI's `GitController.commitFilesUpload`: `git diff --raw -z --no-renames --no-abbrev
+ * <base> <sha>` against the base the checkout has that changes the fewest files, among the first
+ * [BASES] the server offers, or `git ls-tree -r -z --full-tree <sha>` without one.
+ */
+class CommitFilesGit(repository: File) {
+    private val git = ProcessGitRunner(repository)
+    // A partial clone would otherwise fetch a missing commit on its own.
+    private val withoutLazyFetch = ProcessGitRunner(repository, environment = mapOf("GIT_NO_LAZY_FETCH" to "1"))
+
+    fun upload(sha: String, bases: List<String>, limits: GitHistoryLimits): CommitFilesUpload {
+        val local = bases.filter(::hasCommit).ifEmpty { listOfNotNull(fetchBase(bases, limits)) }
+        val nearest = local.take(BASES).mapNotNull { base ->
+            runCatching { git.captureBytes(listOf("diff", "--name-only", "-z", "--no-renames", base, sha)) }.getOrNull()
+                ?.let { names -> base to names.count { it == 0.toByte() } }
+        }.minByOrNull { it.second }?.first
+        return if (nearest != null) {
+            CommitFilesUpload(nearest, git.captureBytes(listOf("diff", "--raw", "-z", "--no-renames", "--no-abbrev", nearest, sha)))
+        } else {
+            CommitFilesUpload(null, git.captureBytes(listOf("ls-tree", "-r", "-z", "--full-tree", sha)))
+        }
+    }
+
+    /**
+     * Fetches the nearest base's commit and trees into a shallow clone that has none of the bases,
+     * within the budget: a diff from it is a fraction of the tree. Only with
+     * [GitHistoryRemoteAccess.HISTORY], which callers allow only on CI, since the fetch makes the
+     * clone a partial one. `--refmap=` keeps the checkout's remote-tracking refs where they are.
+     */
+    private fun fetchBase(bases: List<String>, limits: GitHistoryLimits): String? {
+        val base = bases.firstOrNull() ?: return null
+        if (limits.remoteAccess != GitHistoryRemoteAccess.HISTORY) return null
+        val shallow = runCatching { git.capture(listOf("rev-parse", "--is-shallow-repository")).trim() == "true" }.getOrDefault(false)
+        if (!shallow) return null
+        val fetch = listOf("fetch", "--quiet", "--no-tags", "--refmap=", "--depth=1", "--filter=blob:none", "origin", base)
+        if (git.fetchWithin(fetch, limits.deepenBudgetSeconds * 1000L) != GitFetchOutcome.SUCCEEDED || !hasCommit(base)) return null
+        return base
+    }
+
+    private fun hasCommit(sha: String): Boolean =
+        runCatching { withoutLazyFetch.capture(listOf("cat-file", "-e", "$sha^{commit}")) }.isSuccess
+
+    companion object {
+        /** How many offered bases are compared: each is one `git diff --name-only` over two trees. */
+        const val BASES = 4
     }
 }

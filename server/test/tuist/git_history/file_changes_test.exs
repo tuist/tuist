@@ -2,17 +2,14 @@ defmodule Tuist.GitHistory.FileChangesTest do
   use TuistTestSupport.Cases.DataCase, async: true
   use Mimic
 
-  alias Tuist.ClickHouseRepo
   alias Tuist.Environment
   alias Tuist.GitHistory
   alias Tuist.GitHistory.Commit
-  alias Tuist.GitHistory.CommitFile
   alias Tuist.GitHistory.CommitListing
-  alias Tuist.GitHistory.FileChange
+  alias Tuist.GitHistory.CommitUpload
   alias Tuist.GitHistory.FileChanges
   alias Tuist.GitHistory.Ref
   alias Tuist.GitHistory.Workers.FileChangesWorker
-  alias Tuist.IngestRepo
   alias Tuist.Repo
   alias Tuist.Tests.Coverage.ExcludedPaths
   alias TuistTestSupport.Fixtures.AccountsFixtures
@@ -54,15 +51,62 @@ defmodule Tuist.GitHistory.FileChangesTest do
 
   defp settle, do: Oban.drain_queue(queue: :coverage_deltas, with_recursion: true, with_safety: false)
 
+  # The live rows, each with the commit whose listing names its place.
   defp rows(repository) do
-    ClickHouseRepo.all(
-      from(c in FileChange,
-        hints: ["FINAL"],
-        where: c.repository_id == ^repository and c.expires_at > fragment("now()"),
-        order_by: [c.ref_id, c.position, c.path]
-      ),
-      settings: [select_sequential_consistency: 1]
+    Enum.map(
+      Repo.query!(
+        """
+        SELECT f.ref_id, f.position, p.path,
+          CASE WHEN octet_length(f.blob) IN (20, 32) THEN encode(f.blob, 'hex') ELSE coalesce(convert_from(rtrim(f.blob, '\\x00'::bytea), 'UTF8'), '') END,
+          f.mode, r.file_changes_expires_at, l.sha, c.generation
+        FROM git_file_changes f
+        JOIN git_paths p ON p.id = f.path_id
+        JOIN git_refs r ON r.id = f.ref_id
+        LEFT JOIN git_commit_listings l ON l.repository_id = f.repository_id AND l.changes_ref_id = f.ref_id
+          AND l.changes_position = f.position
+        LEFT JOIN git_commits c ON c.repository_id = l.repository_id AND c.sha = l.sha
+        WHERE f.repository_id = $1 AND r.file_changes_expires_at > now()
+        ORDER BY f.ref_id, f.position, p.path
+        """,
+        [repository]
+      ).rows,
+      fn [ref_id, position, path, blob, mode, expires_at, sha, generation] ->
+        %{
+          ref_id: ref_id,
+          position: position,
+          path: path,
+          git_blob_id: blob,
+          mode: mode,
+          expires_at: expires_at,
+          sha: sha,
+          generation: generation
+        }
+      end
     )
+  end
+
+  # Rows written as they are, each path added to the repository's paths
+  # (blobs here are short texts, stored as their bytes), and each row's ref
+  # kept until its `expires_at`.
+  defp insert_rows(repository, rows) do
+    for row <- rows do
+      Repo.query!(
+        """
+        WITH p AS (
+          INSERT INTO git_paths (repository_id, path) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING id
+        )
+        INSERT INTO git_file_changes (repository_id, ref_id, path_id, position, blob, mode)
+        SELECT $1, $3, coalesce((SELECT id FROM p), (SELECT id FROM git_paths WHERE repository_id = $1 AND path = $2)),
+          $4, convert_to(NULLIF($5, ''), 'UTF8'), $6
+        """,
+        [repository, row.path, row.ref_id, row.position, row.git_blob_id, row.mode]
+      )
+
+      Repo.query!(
+        "UPDATE git_refs SET file_changes_expires_at = greatest(file_changes_expires_at, $2) WHERE id = $1",
+        [row.ref_id, row.expires_at]
+      )
+    end
   end
 
   # The rows stored for the commit, as `path => blob`.
@@ -357,16 +401,20 @@ defmodule Tuist.GitHistory.FileChangesTest do
       assert FileChanges.enqueue_unwritten() == 0
     end
 
-    test "queues a commit with no place again, until its listing expires", %{repository: repository} do
+    test "queues a commit whose write was lost, until its listing expires", %{repository: repository} do
       commits(repository, [{"u", []}])
       GitHistory.record_listing(repository, "u", [%{path: "A.swift", git_blob_id: "a1", mode: @mode}], files_count: 1)
-      settle()
+      lose_jobs()
 
       assert FileChanges.enqueue_unwritten() == 1
       settle()
-      assert rows(repository) == []
+      assert files(repository, "u") == with_mode(%{"A.swift" => "a1"})
+      assert FileChanges.enqueue_unwritten() == 0
 
-      expire(repository, ["u"])
+      GitHistory.record_listing(repository, "v", [%{path: "A.swift", git_blob_id: "a1", mode: @mode}], files_count: 1)
+      commits(repository, [{"v", ["u"]}])
+      lose_jobs()
+      expire(repository, ["v"])
       assert FileChanges.enqueue_unwritten() == 0
     end
 
@@ -406,59 +454,20 @@ defmodule Tuist.GitHistory.FileChangesTest do
     assert files(repository, "a") == with_mode(a)
   end
 
-  # A server whose `compatibility` is older than 25.12 (production runs 24.12)
-  # gives each subquery its own snapshot, so the listing's count could see a
-  # part its files did not, and a partial listing was written as whole. The
-  # local server shares one by default and logs no setting left at its
-  # default, so what is checked is what every statement that reads the
-  # listing asks the server for.
-  test "every statement that writes from a listing reads it from one snapshot", %{repository: repository} do
-    test_pid = self()
-
-    record = fn repo ->
-      stub(repo, :query!, fn sql, params, opts ->
-        if sql =~ "FROM git_commit_files", do: send(test_pid, {:listing_read, opts[:settings]})
-        call_original(repo, :query!, [sql, params, opts])
-      end)
-    end
-
-    record.(IngestRepo)
-    record.(ClickHouseRepo)
-
-    commits(repository, [{"a", []}, {"b", ["a"]}, {"c", ["b"]}])
-    head(repository, "main", "c")
-
-    list(repository, "c", %{"A.swift" => "a1"})
-    list(repository, "b", %{"A.swift" => "a2", "B.swift" => "b1"})
-    list(repository, "a", %{"A.swift" => "a1", "B.swift" => "b1"})
-    assert files(repository, "b") == with_mode(%{"A.swift" => "a2", "B.swift" => "b1"})
-    assert files(repository, "c") == with_mode(%{"A.swift" => "a1"})
-
-    settings = collect_listing_reads([])
-    assert settings != []
-    assert Enum.all?(settings, &(Keyword.get(&1 || [], :enable_shared_storage_snapshot_in_query) == 1))
-  end
-
-  defp collect_listing_reads(acc) do
-    receive do
-      {:listing_read, settings} -> collect_listing_reads([settings | acc])
-    after
-      0 -> acc
-    end
-  end
-
-  test "a commit listed before a ref owns it is written once it is placed", %{repository: repository} do
+  test "a commit listed before a ref owns it is written, and again once a ref takes it over", %{repository: repository} do
     commits(repository, [{"a", []}, {"b", ["a"]}])
 
     list(repository, "a", %{"A.swift" => "a1"})
     list(repository, "b", %{"A.swift" => "a2"})
 
-    assert rows(repository) == []
-    assert FileChanges.write(repository, "b") == :pending
+    # On a detached ref that forks from none until then.
+    assert files(repository, "b") == with_mode(%{"A.swift" => "a2"})
 
     head(repository, "main", "b")
     settle()
 
+    main = ref_id(repository, "main")
+    assert %{changes_ref_id: ^main} = listing(repository, "b")
     assert changes(repository, "a") == %{"A.swift" => "a1"}
     assert changes(repository, "b") == %{"A.swift" => "a2"}
   end
@@ -561,18 +570,17 @@ defmodule Tuist.GitHistory.FileChangesTest do
       end
     )
 
-    IngestRepo.insert_all(
-      FileChange,
+    insert_rows(
+      repository,
       for place <- places do
-        Map.merge(place, %{
-          repository_id: repository,
+        %{
+          ref_id: place.ref_id,
+          position: place.position,
           path: "F.swift",
           git_blob_id: place.sha,
           mode: @mode,
-          expires_at: DateTime.to_naive(expires_at),
-          row_version: System.os_time(:microsecond),
-          is_deleted: 0
-        })
+          expires_at: expires_at
+        }
       end
     )
 
@@ -743,6 +751,43 @@ defmodule Tuist.GitHistory.FileChangesTest do
     assert listing(repository, "p1").changes_expires_at == development
     assert listing(repository, "p2").changes_expires_at == development
     assert listing(repository, "d1").changes_expires_at == development
+  end
+
+  test "a branch written again after its rows expired reads none of them, and expired rows are deleted", %{
+    repository: repository
+  } do
+    commits(repository, [{"a", []}, {"f1", ["a"]}, {"f2", ["f1"]}])
+    head(repository, "main", "a")
+    head(repository, "feature", "f1")
+    list(repository, "a", %{"A.swift" => "a1", "B.swift" => "b1"})
+    list(repository, "f1", %{"A.swift" => "a2", "B.swift" => "b1"})
+    feature = ref_id(repository, "feature")
+    past = DateTime.utc_now() |> DateTime.add(-1, :day) |> DateTime.truncate(:second)
+
+    # The branch stopped: its rows and f1's listing expired, not yet deleted.
+    Repo.update_all(from(r in Ref, where: r.id == ^feature), set: [file_changes_expires_at: past])
+    Repo.update_all(from(l in CommitListing, where: l.sha == "f1"), set: [changes_expires_at: past])
+
+    # It resumes: f2 is written over main's files, not over f1's expired row.
+    head(repository, "feature", "f2")
+    list(repository, "f2", %{"A.swift" => "a1", "B.swift" => "b2"})
+
+    assert GitHistory.commit_files(repository, "f2") == [
+             %{path: "A.swift", git_blob_id: "a1"},
+             %{path: "B.swift", git_blob_id: "b2"}
+           ]
+
+    assert changes(repository, "f2") == %{"B.swift" => "b2"}
+    assert DateTime.after?(GitHistory.ref(repository, "feature").file_changes_expires_at, DateTime.utc_now())
+
+    # Expired again: kept while f2's listing still names the ref, then deleted.
+    Repo.update_all(from(r in Ref, where: r.id == ^feature), set: [file_changes_expires_at: past])
+    assert FileChanges.delete_expired() == 0
+    Repo.update_all(from(l in CommitListing, where: l.sha == "f2"), set: [changes_expires_at: past])
+    assert FileChanges.delete_expired() == 1
+
+    assert Repo.all(from(f in "git_file_changes", where: f.ref_id == ^feature, select: f.path_id)) == []
+    assert changes(repository, "a") == %{"A.swift" => "a1", "B.swift" => "b1"}
   end
 
   test "a rewritten branch leaves the commits it dropped their files, on a detached ref", %{repository: repository} do
@@ -1138,25 +1183,23 @@ defmodule Tuist.GitHistory.FileChangesTest do
       assert place(repository, "m") == {nil, nil}
     end
 
-    test "has no place while its first parents reach no commit a ref owns", %{repository: repository} do
+    test "forks from none while its first parents reach no commit a ref owns", %{repository: repository} do
       commits(repository, [{"p", []}, {"q", ["p"]}])
       list(repository, "q", %{"Q.swift" => "q1"})
 
-      assert FileChanges.write(repository, "q") == :pending
-      assert detached(repository) == []
-      assert place(repository, "q") == {nil, nil}
+      assert FileChanges.write(repository, "q") == :current
+      assert [%{parent_ref_id: nil}] = detached(repository)
+      assert {ref, 2} = place(repository, "q")
+      assert place(repository, "p") == {ref, 1}
+      assert files(repository, "q") == with_mode(%{"Q.swift" => "q1"})
     end
   end
 
   describe "a pull request's superseded merge commit, read once its listing is gone" do
-    # What expiry does to a listing: its rows go, and its marker is older
-    # than the file retention.
+    # What expiry does to a listing: its staged objects go, and its marker
+    # is older than the file retention.
     defp expire_listing(repository, sha) do
-      IngestRepo.query!(
-        "ALTER TABLE git_commit_files DELETE WHERE repository_id = {repository_id:Int64} AND sha = {sha:String} " <>
-          "SETTINGS mutations_sync = 2",
-        %{repository_id: repository, sha: sha}
-      )
+      Repo.delete_all(from(u in CommitUpload, where: u.repository_id == ^repository and u.sha == ^sha))
 
       Repo.update_all(from(l in CommitListing, where: l.repository_id == ^repository and l.sha == ^sha),
         set: [inserted_at: DateTime.add(DateTime.utc_now(), -365, :day)]
@@ -1207,10 +1250,7 @@ defmodule Tuist.GitHistory.FileChangesTest do
           supersede.()
         end
 
-        assert ClickHouseRepo.aggregate(
-                 from(f in CommitFile, where: f.repository_id == ^repository and f.sha == "m1"),
-                 :count
-               ) == 0
+        refute Repo.exists?(from(u in CommitUpload, where: u.repository_id == ^repository and u.sha == "m1"))
 
         # Only the paths the pull request changed are stored for it.
         assert map_size(changes(repository, "m1")) == 32
@@ -1227,6 +1267,188 @@ defmodule Tuist.GitHistory.FileChangesTest do
         assert repository |> GitHistory.changed_files("m1", "m2") |> Enum.map(& &1.path) ==
                  ["Sources/Feature/New1.swift", "Sources/Module2/File2.swift"]
       end
+    end
+  end
+
+  describe "compact/1" do
+    # main: a..f; feature forks at d: g1, g2. A.swift changes on every
+    # commit, B.swift never, C.swift goes at d and D.swift comes at e.
+    defp compaction_seed(repository) do
+      commits(repository, [
+        {"a", []},
+        {"b", ["a"]},
+        {"c", ["b"]},
+        {"d", ["c"]},
+        {"e", ["d"]},
+        {"f", ["e"]},
+        {"g1", ["d"]},
+        {"g2", ["g1"]}
+      ])
+
+      head(repository, "main", "f")
+      head(repository, "feature", "g2")
+
+      for {sha, index} <- Enum.with_index(~w(a b c d e f g1 g2)) do
+        files = %{"A.swift" => "a-#{sha}", "B.swift" => "b"}
+        files = if index < 3, do: Map.put(files, "C.swift", "c"), else: files
+        files = if sha in ~w(e f), do: Map.put(files, "D.swift", "d"), else: files
+        list(repository, sha, files)
+      end
+    end
+
+    # The graph's window passed `shas`: they go, as `GitHistory.prune/2` drops them.
+    defp drop_commits(repository, shas) do
+      Repo.delete_all(from(c in Commit, where: c.repository_id == ^repository and c.sha in ^shas))
+    end
+
+    defp reads(repository) do
+      read = ~w(d e f g1 g2)
+
+      %{
+        files: Map.new(read, &{&1, files_of(repository, &1)}),
+        blobs: Map.new(read, &{&1, GitHistory.blobs_at(repository, &1, ["A.swift", "C.swift", "D.swift"])}),
+        changed: [
+          GitHistory.changed_files(repository, "d", "f"),
+          GitHistory.changed_files(repository, "g2", "f"),
+          GitHistory.changed_files(repository, "e", "g1")
+        ]
+      }
+    end
+
+    defp files_of(repository, sha), do: repository |> GitHistory.commit_files(sha) |> Map.new(&{&1.path, &1.git_blob_id})
+
+    defp main_rows(repository, path) do
+      main = ref_id(repository, "main")
+      for row <- rows(repository), row.ref_id == main, row.path == path, do: row.position
+    end
+
+    test "keeps each path's newest row below the floor and every read above it", %{repository: repository} do
+      compaction_seed(repository)
+      drop_commits(repository, ~w(a b c))
+      {_main, d_position} = place(repository, "d")
+      before = reads(repository)
+
+      assert FileChanges.compact(repository) == 2
+
+      assert GitHistory.ref(repository, "main").file_changes_floor == d_position
+      assert reads(repository) == before
+      assert files_of(repository, "f") == %{"A.swift" => "a-f", "B.swift" => "b", "D.swift" => "d"}
+      # A.swift's rows at a and b are gone; c's is the one d reads below it.
+      assert main_rows(repository, "A.swift") == Enum.to_list((d_position - 1)..elem(place(repository, "f"), 1))
+      assert main_rows(repository, "C.swift") == [1, d_position]
+      assert FileChanges.compact(repository) == 0
+    end
+
+    test "goes on from the previous floor as the window moves", %{repository: repository} do
+      compaction_seed(repository)
+      {_main, d_position} = place(repository, "d")
+      drop_commits(repository, ~w(a b c))
+      assert FileChanges.compact(repository) == 2
+
+      # The feature branch was merged and deleted: nothing forks at d.
+      drop_commits(repository, ~w(d g1 g2))
+      Repo.delete_all(from(r in Ref, where: r.repository_id == ^repository and r.name == "feature"))
+      before = Map.new(~w(e f), &{&1, files_of(repository, &1)})
+
+      # A.swift's row at c, C.swift's at a, which its deletion at d supersedes,
+      # and then that deletion's empty row: nothing lies below it on main.
+      assert FileChanges.compact(repository) == 3
+      assert Map.new(~w(e f), &{&1, files_of(repository, &1)}) == before
+      assert main_rows(repository, "A.swift") == Enum.to_list(d_position..elem(place(repository, "f"), 1))
+      assert main_rows(repository, "C.swift") == []
+      assert repository |> GitHistory.changed_files("e", "f") |> Enum.map(& &1.path) == ["A.swift"]
+    end
+
+    test "a forking ref keeps the empty row that hides its parent's", %{repository: repository} do
+      commits(repository, [{"a", []}, {"b", ["a"]}, {"g1", ["a"]}, {"g2", ["g1"]}])
+      head(repository, "main", "b")
+      head(repository, "feature", "g2")
+      list(repository, "a", %{"X.swift" => "x", "Y.swift" => "y"})
+      list(repository, "b", %{"X.swift" => "x", "Y.swift" => "y2"})
+      list(repository, "g1", %{"Y.swift" => "y"})
+      list(repository, "g2", %{"Y.swift" => "y3"})
+      {feature, g2_position} = place(repository, "g2")
+      # Everything below g2 on feature is past the floor; g1 deleted X.swift.
+      Repo.update_all(from(r in Ref, where: r.id == ^feature), set: [file_changes_floor: g2_position])
+
+      FileChanges.compact(repository)
+
+      assert files_of(repository, "g2") == %{"Y.swift" => "y3"}
+    end
+
+    test "a forking ref's rows at or below its fork are not read", %{repository: repository} do
+      compaction_seed(repository)
+      main = ref_id(repository, "main")
+      feature = ref_id(repository, "feature")
+      before = Map.new(~w(g1 g2), &{&1, files_of(repository, &1)})
+
+      # Rows left on feature below its fork, as a former root keeps them once
+      # it forks: main's first commit's, C.swift included, which d deleted.
+      Repo.query!(
+        """
+        INSERT INTO git_file_changes (repository_id, ref_id, path_id, position, blob, mode)
+        SELECT repository_id, $2, path_id, position, blob, mode FROM git_file_changes
+        WHERE repository_id = $1 AND ref_id = $3 AND position = 1
+        """,
+        [repository, feature, main]
+      )
+
+      assert Map.new(~w(g1 g2), &{&1, files_of(repository, &1)}) == before
+      refute "C.swift" in Enum.map(GitHistory.changed_files(repository, "d", "g2"), & &1.path)
+    end
+
+    test "a ref forking at position 0 reads none of its parent's rows and leaves the floor", %{
+      repository: repository
+    } do
+      compaction_seed(repository)
+      commits(repository, [{"x1", []}, {"x2", ["x1"]}])
+      head(repository, "orphan", "x2")
+      list(repository, "x2", %{"X.swift" => "x"})
+      main = ref_id(repository, "main")
+      orphan = ref_id(repository, "orphan")
+      Repo.update_all(from(r in Ref, where: r.id == ^orphan), set: [parent_ref_id: main, fork_position: 0])
+      drop_commits(repository, ~w(a b c))
+      {_main, d_position} = place(repository, "d")
+      before = Map.put(reads(repository), :orphan, files_of(repository, "x2"))
+
+      assert FileChanges.compact(repository) == 2
+
+      assert GitHistory.ref(repository, "main").file_changes_floor == d_position
+      assert Map.put(reads(repository), :orphan, files_of(repository, "x2")) == before
+    end
+
+    test "a commit placed below the floor is not written", %{repository: repository} do
+      commits(repository, [{"a", []}, {"b", ["a"]}, {"c", ["b"]}])
+      head(repository, "main", "c")
+      list(repository, "a", %{"A.swift" => "a1"})
+      {main, c_position} = place(repository, "c")
+      Repo.update_all(from(r in Ref, where: r.id == ^main), set: [file_changes_floor: c_position + 1])
+
+      list(repository, "c", %{"A.swift" => "a3"})
+
+      assert GitHistory.commit_files(repository, "c") == []
+      assert FileChanges.current(repository, "c") == nil
+
+      assert FileChanges.write_from_diff(repository, "b", "a", [%{path: "A.swift", status: "M", blob: "a2"}], 100) ==
+               :pending
+    end
+
+    test "a held ref lock leaves the repository to the next run", %{repository: repository} do
+      compaction_seed(repository)
+      drop_commits(repository, ~w(a b c))
+
+      key = "git_refs:#{repository}"
+      now = DateTime.utc_now()
+
+      Repo.insert_all("leases", [
+        %{key: key, holder: Ecto.UUID.bingenerate(), expires_at: DateTime.add(now, 60), acquired_at: now}
+      ])
+
+      assert FileChanges.compact(repository) == 0
+      assert GitHistory.ref(repository, "main").file_changes_floor == 0
+
+      Repo.delete_all(from(l in "leases", where: l.key == ^key))
+      assert FileChanges.compact(repository) == 2
     end
   end
 
@@ -1307,11 +1529,65 @@ defmodule Tuist.GitHistory.FileChangesTest do
       GitHistory.record_listing(repository, sha, files, Keyword.put_new(opts, :files_count, length(files)))
     end
 
+    @directories ["Sources", "Tests", ".", "Missing"]
+    @paths ["Sources/A.swift", "Sources/B.swift", "Sources/Nested/C.swift", "Package.resolved", "Missing.swift"]
+
+    # What every read below answers, taken from the listings themselves: a
+    # commit's files are its listing's, and a commit without a whole listing
+    # has none known.
+    defp expected(project) do
+      tracked = Regex.compile!(ExcludedPaths.pattern(GitHistory.settings(project).tracked_file_globs))
+      in_directories = fn files -> Map.filter(files, fn {path, _blob} -> Path.dirname(path) in @directories end) end
+      matched = fn files -> Map.filter(files, fn {path, _blob} -> Regex.match?(tracked, path) end) end
+      rows = fn files -> files |> Enum.sort() |> Enum.map(fn {path, blob} -> %{path: path, git_blob_id: blob} end) end
+
+      commits =
+        for sha <- @shas, into: %{} do
+          files = Map.get(@listings, sha, %{})
+
+          {sha,
+           %{
+             complete: Map.has_key?(@listings, sha),
+             files: rows.(files),
+             matched: rows.(matched.(files)),
+             tracked: rows.(matched.(files)),
+             in_directories: rows.(in_directories.(files)),
+             blobs: Map.take(files, @paths)
+           }}
+        end
+
+      diff = fn from, to ->
+        for path <- (Map.keys(from) ++ Map.keys(to)) |> Enum.uniq() |> Enum.sort(),
+            from[path] != to[path],
+            do: %{path: path, from: from[path], to: to[path]}
+      end
+
+      changed =
+        for from <- @shas, to <- @shas, into: %{} do
+          {{from, to},
+           if Map.has_key?(@listings, from) and Map.has_key?(@listings, to) do
+             a = @listings[from]
+             b = @listings[to]
+
+             %{
+               all: diff.(a, b),
+               matched: diff.(matched.(a), matched.(b)),
+               in_directories: diff.(in_directories.(a), in_directories.(b)),
+               paths: diff.(Map.take(a, @paths), Map.take(b, @paths))
+             }
+           else
+             %{all: :unknown, matched: :unknown, in_directories: :unknown, paths: :unknown}
+           end}
+        end
+
+      %{commits: commits, changed: changed}
+    end
+
     # Every read of the commits' files, and of what differs between each two.
     defp answers(repository, project) do
       tracked = ExcludedPaths.pattern(GitHistory.settings(project).tracked_file_globs)
-      directories = ["Sources", "Tests", ".", "Missing"]
-      paths = ["Sources/A.swift", "Sources/B.swift", "Sources/Nested/C.swift", "Package.resolved", "Missing.swift"]
+      directories = @directories
+      paths = @paths
 
       commits =
         for sha <- @shas, into: %{} do
@@ -1349,7 +1625,7 @@ defmodule Tuist.GitHistory.FileChangesTest do
       record(repository, "truncated", %{"Sources/A.swift" => "a9"}, truncated: true, files_count: 6)
 
       for sha <- @shas, do: assert(FileChanges.current(repository, sha) == nil)
-      listed = answers(repository, project)
+      listed = expected(project)
 
       settle()
 
@@ -1377,20 +1653,6 @@ defmodule Tuist.GitHistory.FileChangesTest do
                %{path: "Package.resolved", from: "pins1", to: "pins3"},
                %{path: "Project.swift", from: "project1", to: "project2"}
              ]
-    end
-
-    test "two commits read from different sources are compared all the same", %{repository: repository} do
-      project = ProjectsFixtures.project_fixture()
-      seed(repository)
-      for sha <- ["a", "b", "c", "f1", "f2", "p1"], do: record(repository, sha, @listings[sha])
-      listed = answers(repository, project).changed
-
-      # Only some commits' file changes are written, as while a backfill runs.
-      for sha <- ["a", "c", "f1"], do: assert(FileChanges.write(repository, sha) == :written)
-      assert is_nil(FileChanges.current(repository, "b"))
-      assert FileChanges.current(repository, "c")
-
-      assert answers(repository, project).changed == listed
     end
 
     test "paths too long for one request are read in several", %{repository: repository} do
@@ -1422,7 +1684,7 @@ defmodule Tuist.GitHistory.FileChangesTest do
 
       record(repository, "a", files)
       record(repository, "b", Map.put(files, "Sources/File7.swift", "changed"))
-      listed = GitHistory.blobs_at(repository, "b", ["Missing.swift" | Map.keys(files)])
+      listed = Map.put(files, "Sources/File7.swift", "changed")
       settle()
 
       assert FileChanges.current(repository, "b")
@@ -1522,12 +1784,11 @@ defmodule Tuist.GitHistory.FileChangesTest do
       commits(repository, [{"a", []}, {"b", ["a"]}, {"u", []}, {"v", ["u"]}])
       head(repository, "main", "b")
       list(repository, "a", %{"A.swift" => "a1"})
-      list(repository, "u", %{"U.swift" => "u1"})
       list(repository, "b", %{"A.swift" => "a1"})
 
       # Not in the graph yet.
       assert write_diff(repository, "z", "a", %{"A.swift" => {"M", "a2"}}) == :pending
-      # A base whose file changes are not written: `u` reaches no ref.
+      # A base whose file changes are not written: `u` is not listed.
       assert write_diff(repository, "v", "u", %{"U.swift" => {"M", "u2"}}) == :no_base
       # Already listed.
       assert write_diff(repository, "b", "a", %{"A.swift" => {"M", "a2"}}) == :listed
@@ -1593,6 +1854,12 @@ defmodule Tuist.GitHistory.FileChangesTest do
 
       diff = Map.new(1..20_000, &{"#{prefix}File#{&1}.swift", {"M", "b#{&1}", @mode}})
       assert upload(repository, "b", "a", diff) == :written
+      # What autovacuum does for a table that just took this many rows: the
+      # test's own rows are in no statistics otherwise, and a plan that
+      # thinks a repository has one row reads 20,000 paths 20,000 times.
+      Repo.query!("ANALYZE git_file_changes")
+      Repo.query!("ANALYZE git_paths")
+
       assert uploaded_tree(repository, "b") == Map.new(1..20_000, &{"#{prefix}File#{&1}.swift", "b#{&1}"})
       assert length(GitHistory.changed_files(repository, "a", "b")) == 20_000
       assert map_size(GitHistory.blobs_at(repository, "b", Map.keys(base))) == 20_000

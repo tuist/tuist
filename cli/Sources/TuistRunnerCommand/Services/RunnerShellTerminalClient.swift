@@ -10,6 +10,8 @@ import Foundation
     import Musl
 #elseif canImport(Darwin)
     import Darwin
+#elseif os(Windows)
+    import WinSDK
 #endif
 
 enum RunnerShellTerminalClientError: LocalizedError, Equatable {
@@ -117,23 +119,31 @@ struct RunnerShellTerminalClient: RunnerShellTerminalClienting {
     }
 }
 
-private struct TerminalSize: Encodable {
+private struct TerminalSize: Encodable, Equatable {
     let type = "resize"
     let columns: Int
     let rows: Int
 
     static func current() -> TerminalSize {
-        var size = winsize()
-
-        #if os(Linux)
-            let request = UInt(TIOCGWINSZ)
+        #if os(Windows)
+            var info = CONSOLE_SCREEN_BUFFER_INFO()
+            if GetConsoleScreenBufferInfo(GetStdHandle(STD_OUTPUT_HANDLE), &info) {
+                let window = info.srWindow
+                return TerminalSize(columns: Int(window.Right - window.Left) + 1, rows: Int(window.Bottom - window.Top) + 1)
+            }
         #else
-            let request = TIOCGWINSZ
-        #endif
+            var size = winsize()
 
-        if ioctl(STDOUT_FILENO, request, &size) == 0, size.ws_col > 0, size.ws_row > 0 {
-            return TerminalSize(columns: Int(size.ws_col), rows: Int(size.ws_row))
-        }
+            #if os(Linux)
+                let request = UInt(TIOCGWINSZ)
+            #else
+                let request = TIOCGWINSZ
+            #endif
+
+            if ioctl(STDOUT_FILENO, request, &size) == 0, size.ws_col > 0, size.ws_row > 0 {
+                return TerminalSize(columns: Int(size.ws_col), rows: Int(size.ws_row))
+            }
+        #endif
 
         return TerminalSize(columns: 80, rows: 24)
     }
@@ -145,34 +155,64 @@ private struct RunnerShellControlMessage: Decodable {
 }
 
 private final class TerminalRawMode {
-    private var original = termios()
-    private var restored = false
+    #if os(Windows)
+        private let input = GetStdHandle(STD_INPUT_HANDLE)
+        private let output = GetStdHandle(STD_OUTPUT_HANDLE)
+        private let inputCodePage = GetConsoleCP()
+        private let outputCodePage = GetConsoleOutputCP()
+        private var inputMode: DWORD = 0
+        private var outputMode: DWORD = 0
 
-    init() throws {
-        guard isatty(STDIN_FILENO) == 1, isatty(STDOUT_FILENO) == 1 else {
-            throw RunnerShellTerminalClientError.notInteractive
+        init() throws {
+            guard GetConsoleMode(input, &inputMode), GetConsoleMode(output, &outputMode) else {
+                throw RunnerShellTerminalClientError.notInteractive
+            }
+            let raw = inputMode & ~DWORD(ENABLE_ECHO_INPUT | ENABLE_LINE_INPUT | ENABLE_PROCESSED_INPUT)
+            guard SetConsoleMode(input, raw | DWORD(ENABLE_VIRTUAL_TERMINAL_INPUT)),
+                  SetConsoleMode(output, outputMode | DWORD(ENABLE_VIRTUAL_TERMINAL_PROCESSING)),
+                  SetConsoleCP(UINT(CP_UTF8)), SetConsoleOutputCP(UINT(CP_UTF8))
+            else {
+                restore()
+                throw RunnerShellTerminalClientError.notInteractive
+            }
         }
 
-        guard tcgetattr(STDIN_FILENO, &original) == 0 else {
-            throw RunnerShellTerminalClientError.notInteractive
+        func restore() {
+            SetConsoleMode(input, inputMode)
+            SetConsoleMode(output, outputMode)
+            SetConsoleCP(inputCodePage)
+            SetConsoleOutputCP(outputCodePage)
+        }
+    #else
+        private var original = termios()
+        private var restored = false
+
+        init() throws {
+            guard isatty(STDIN_FILENO) == 1, isatty(STDOUT_FILENO) == 1 else {
+                throw RunnerShellTerminalClientError.notInteractive
+            }
+
+            guard tcgetattr(STDIN_FILENO, &original) == 0 else {
+                throw RunnerShellTerminalClientError.notInteractive
+            }
+
+            var raw = original
+            cfmakeraw(&raw)
+            guard tcsetattr(STDIN_FILENO, TCSANOW, &raw) == 0 else {
+                throw RunnerShellTerminalClientError.notInteractive
+            }
         }
 
-        var raw = original
-        cfmakeraw(&raw)
-        guard tcsetattr(STDIN_FILENO, TCSANOW, &raw) == 0 else {
-            throw RunnerShellTerminalClientError.notInteractive
+        deinit {
+            restore()
         }
-    }
 
-    deinit {
-        restore()
-    }
-
-    func restore() {
-        guard !restored else { return }
-        tcsetattr(STDIN_FILENO, TCSANOW, &original)
-        restored = true
-    }
+        func restore() {
+            guard !restored else { return }
+            tcsetattr(STDIN_FILENO, TCSANOW, &original)
+            restored = true
+        }
+    #endif
 }
 
 private struct StandardInputForwarder {
@@ -183,35 +223,74 @@ private struct StandardInputForwarder {
     }
 
     func start() {
-        FileHandle.standardInput.readabilityHandler = { [webSocketTask] handle in
-            let data = handle.availableData
-
-            if data.isEmpty {
+        #if os(Windows)
+            DispatchQueue(label: "tuist.runner.stdin").async { [webSocketTask] in
+                let input = GetStdHandle(STD_INPUT_HANDLE)
+                var bytes = [UInt8](repeating: 0, count: 4096)
+                var count: DWORD = 0
+                while webSocketTask.state == .running, ReadFile(input, &bytes, 4096, &count, nil), count > 0 {
+                    let data = Data(bytes.prefix(Int(count)))
+                    let sent = DispatchSemaphore(value: 0)
+                    Task {
+                        try? await webSocketTask.send(.data(data))
+                        sent.signal()
+                    }
+                    sent.wait()
+                }
                 webSocketTask.cancel(with: .goingAway, reason: nil)
-                return
             }
+        #else
+            FileHandle.standardInput.readabilityHandler = { [webSocketTask] handle in
+                let data = handle.availableData
 
-            Task {
-                try? await webSocketTask.send(.data(data))
+                if data.isEmpty {
+                    webSocketTask.cancel(with: .goingAway, reason: nil)
+                    return
+                }
+
+                Task {
+                    try? await webSocketTask.send(.data(data))
+                }
             }
-        }
+        #endif
     }
 
     func stop() {
-        FileHandle.standardInput.readabilityHandler = nil
+        #if os(Windows)
+            CancelIoEx(GetStdHandle(STD_INPUT_HANDLE), nil)
+        #else
+            FileHandle.standardInput.readabilityHandler = nil
+        #endif
     }
 }
 
 private struct TerminalResizeObserver {
-    private let source: DispatchSourceSignal
+    #if os(Windows)
+        private let source = DispatchSource.makeTimerSource(queue: .global())
 
-    init(onResize: @escaping @Sendable () -> Void) {
-        signal(SIGWINCH, SIG_IGN)
+        init(onResize: @escaping @Sendable () -> Void) {
+            var previous = TerminalSize.current()
+            source.schedule(deadline: .now(), repeating: .milliseconds(250))
+            source.setEventHandler {
+                let size = TerminalSize.current()
+                if size != previous {
+                    previous = size
+                    onResize()
+                }
+            }
+            source.resume()
+        }
+    #else
+        private let source: DispatchSourceSignal
 
-        source = DispatchSource.makeSignalSource(signal: SIGWINCH, queue: DispatchQueue.global())
-        source.setEventHandler(handler: onResize)
-        source.resume()
-    }
+        init(onResize: @escaping @Sendable () -> Void) {
+            signal(SIGWINCH, SIG_IGN)
+
+            source = DispatchSource.makeSignalSource(signal: SIGWINCH, queue: DispatchQueue.global())
+            source.setEventHandler(handler: onResize)
+            source.resume()
+        }
+    #endif
 
     func cancel() {
         source.cancel()

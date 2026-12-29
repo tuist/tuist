@@ -7,22 +7,22 @@
 ---
 # 目录 {#directories}
 
-Tuist 遵循 [XDG Base Directory Specification](https://specifications.freedesktop.org/basedir-spec/basedir-spec-latest.html)，将文件组织在系统上的多个目录中。这提供了一种清晰、标准的方式来管理配置、缓存和状态文件。
+Tuist 在系统的多个目录中组织文件，遵循 [XDG Base Directory 规范](https://specifications.freedesktop.org/basedir-spec/basedir-spec-latest.html)，在系统上的多个目录中组织其文件。这提供了一种整洁、标准的方式来管理配置、缓存和状态文件。
 
 ## 支持的环境变量 {#supported-environment-variables}
 
-Tuist 同时支持标准的 XDG 变量和带有 Tuist 特定前缀的变体。Tuist 特定变体（以 `TUIST_` 为前缀）具有更高优先级，允许你将 Tuist 与其他应用程序分开配置。
+Tuist 支持标准 XDG 变量和 Tuist 特有的前缀变体。Tuist 特有的变体（前缀为 `TUIST_`）具有更高的优先级，允许你将 Tuist 与其他应用程序分开配置。
 
 ### 配置目录 {#configuration-directory}
 
 **环境变量：**
-- `TUIST_XDG_CONFIG_HOME`（具有更高优先级）
+- `TUIST_XDG_CONFIG_HOME` （优先）
 - `XDG_CONFIG_HOME`
 
-**默认值：** `~/.config/tuist`
+**默认：** `~/.config/tuist`
 
-**用途：**
-- 服务器凭据（`credentials/{host}.json`）
+**用于：**
+- 服务器凭据（`credentials/{host}.json`)
 
 **示例：**
 ```bash
@@ -38,20 +38,20 @@ tuist auth login
 ### 缓存目录 {#cache-directory}
 
 **环境变量：**
-- `TUIST_XDG_CACHE_HOME`（具有更高优先级）
+- `TUIST_XDG_CACHE_HOME` （优先）
 - `XDG_CACHE_HOME`
 
-**默认值：** `~/.cache/tuist`
+**默认：** `~/.cache/tuist`
 
-**用途：**
-- **Plugins**：下载并编译的插件缓存
-- **ProjectDescriptionHelpers**：编译后的项目描述辅助代码
-- **Manifests**：缓存的清单文件
-- **Projects**：生成的自动化项目缓存
-- **EditProjects**：edit 命令的缓存
-- **Runs**：测试和构建运行的分析数据
-- **Binaries**：构建产物二进制文件（无法在不同环境间共享）
-- **SelectiveTests**：选择性测试缓存
+**用于：**
+- **Plugins**: 下载并编译的插件缓存
+- **ProjectDescriptionHelpers**: 编译后的项目描述辅助文件
+- **Manifests**: 已缓存的清单文件
+- **Projects**: 生成的自动化项目缓存
+- **EditProjects**: edit 命令缓存
+- **Runs**: 测试与构建运行分析数据
+- **Binaries**: 构建产物二进制文件（不可跨环境共享）
+- **SelectiveTests**: 选择性测试缓存
 
 **示例：**
 ```bash
@@ -67,14 +67,14 @@ tuist cache
 ### 状态目录 {#state-directory}
 
 **环境变量：**
-- `TUIST_XDG_STATE_HOME`（具有更高优先级）
+- `TUIST_XDG_STATE_HOME` （优先）
 - `XDG_STATE_HOME`
 
-**默认值：** `~/.local/state/tuist`
+**默认：** `~/.local/state/tuist`
 
-**用途：**
-- **Sessions**：会话日志和网络记录（`sessions/{uuid}/`）
-- **Locks**：身份验证锁文件（`{handle}.sock`）
+**用于：**
+- **会话**: 会话日志与网络录制(`sessions/{uuid}/`)
+- **锁**: 身份验证锁文件(`{handle}.sock`)
 
 **示例：**
 ```bash
@@ -91,14 +91,14 @@ tuist generate
 
 在确定使用哪个目录时，Tuist 会按以下顺序检查环境变量：
 
-1. **Tuist 特定变量**（例如 `TUIST_XDG_CONFIG_HOME`）
-2. **标准 XDG 变量**（例如 `XDG_CONFIG_HOME`）
-3. **默认位置**（例如 `~/.config/tuist`）
+1. **Tuist 专属变量** （例如， `TUIST_XDG_CONFIG_HOME`)
+2. **标准 XDG 变量** （例如， `XDG_CONFIG_HOME`)
+3. **默认位置** （例如， `~/.config/tuist`)
 
-这使你可以：
-- 使用标准 XDG 变量来统一组织所有应用程序
-- 在需要为 Tuist 使用不同位置时，通过 Tuist 特定变量进行覆盖
-- 无需任何配置即可依赖合理的默认值
+这使你能够：
+- 使用标准 XDG 变量统一组织所有应用
+- 在需要为 Tuist 指定不同位置时，使用 Tuist 专属变量进行覆盖
+- 无需任何配置即可采用合理的默认值
 
 ## 常见用例 {#common-use-cases}
 
@@ -139,7 +139,7 @@ jobs:
 
 ### 使用隔离目录进行调试 {#debugging-with-isolated-directories}
 
-在调试问题时，你可能希望从头开始：
+在调试问题时，你可能需要一个全新的环境：
 
 ```bash
 # Create temporary directories for debugging

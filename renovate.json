@@ -1,6 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "Dependencies are batched on a weekly schedule. The tuist CLI dev-tooling pin in mise.toml is handled out-of-band by the update-tuist-cli workflow, not Renovate, because the bump must regenerate mise.lock in the same commit (six per-platform checksums) and Renovate's hosted app can't run mise lock. prConcurrentLimit/prHourlyLimit are raised off their defaults (10/2) and the dashboard is on because the default limit silently starved the queue: eleven never-reviewed PRs held every slot for months, so Renovate stopped opening branches entirely and the actions/runner pin sat three releases behind until GitHub deprecated it. With no dependency dashboard there was nothing anywhere that said an update was being withheld. The limits still exist to bound review load, so a saturated dashboard means PRs need merging or closing, not a higher limit. swifterpm's test and e2e fixtures are frozen real-world manifests (Package.swift + Package.resolved) that the resolution tests assert against; Renovate bumping the pins inside them only rewrites test data, so those paths are ignored; pulse/ is a vendored fork that moves only with upstream imports (see pulse/FORK.md) (the first two ignorePaths entries restate Renovate's defaults, which setting the option replaces). Branches are rebased only on conflict: main requires a review but not an up-to-date branch, so rebasing an automerge PR that waits for review on every commit to main only reruns its CI. The mise-lock workflow deletes `provenance = \"github-attestations\"` lines that Renovate's `mise lock` writes into the root mise.lock and pushes the fix as tuist-automation[bot]; gitIgnoredAuthors keeps Renovate updating those branches.",
+  "description": "Dependencies are batched on a weekly schedule. The tuist CLI dev-tooling pin in mise.toml is handled out-of-band by the update-tuist-cli workflow, not Renovate, because the bump must regenerate mise.lock in the same commit (six per-platform checksums) and Renovate's hosted app can't run mise lock. prConcurrentLimit/prHourlyLimit are raised off their defaults (10/2) and the dashboard is on because the default limit silently starved the queue: eleven never-reviewed PRs held every slot for months, so Renovate stopped opening branches entirely and the actions/runner pin sat three releases behind until GitHub deprecated it. With no dependency dashboard there was nothing anywhere that said an update was being withheld. The limits still exist to bound review load, so a saturated dashboard means PRs need merging or closing, not a higher limit. swifterpm's test and e2e fixtures are frozen real-world manifests (Package.swift + Package.resolved) that the resolution tests assert against; Renovate bumping the pins inside them only rewrites test data, so those paths are ignored; pulse/ is a vendored fork that moves only with upstream imports (see pulse/FORK.md), except its release image in pulse/docker/buildx, whose Ubuntu base Renovate refreshes, so the pulse patterns ignore everything else (the first two ignorePaths entries restate Renovate's defaults, which setting the option replaces). Branches are rebased only on conflict: main requires a review but not an up-to-date branch, so rebasing an automerge PR that waits for review on every commit to main only reruns its CI. The mise-lock workflow deletes `provenance = \"github-attestations\"` lines that Renovate's `mise lock` writes into the root mise.lock and pushes the fix as tuist-automation[bot]; gitIgnoredAuthors keeps Renovate updating those branches.",
   "schedule": ["before 6am on monday"],
   "rebaseWhen": "conflicted",
   "gitIgnoredAuthors": [
@@ -15,24 +15,43 @@
     "**/bower_components/**",
     "swifterpm/Tests/**/Fixtures/**",
     "swifterpm/e2e/fixtures/**",
-    "pulse/**"
+    "luft/vendor/**",
+    "pulse/*",
+    "pulse/!(docker)/**",
+    "pulse/docker/!(buildx)/**"
   ],
+  "customDatasources": {
+    "actions-runner-osx-arm64": {
+      "description": "actions/runner releases with the SHA-256 GitHub records for each osx-arm64 archive, so a bump moves the version and its checksum together. The built-in github-release-attachments datasource can't: it looks releases up by the pinned value, and the tags carry a `v` the pins don't.",
+      "defaultRegistryUrlTemplate": "https://api.github.com/repos/actions/runner/releases?per_page=30",
+      "transformTemplates": [
+        "{\"sourceUrl\": \"https://github.com/actions/runner\", \"releases\": [$[draft = false and prerelease = false].($version := $substringAfter(tag_name, \"v\"); $digest := assets[name = \"actions-runner-osx-arm64-\" & $version & \".tar.gz\"].digest; {\"version\": $version, \"releaseTimestamp\": published_at, \"digest\": $digest ? $substringAfter($digest, \"sha256:\")})]}"
+      ]
+    },
+    "actions-runner-linux-x64": {
+      "description": "The same releases with the SHA-256 of the linux-x64 archive, for the Linux runner image. A release whose archive has no digest yet gets no update.",
+      "defaultRegistryUrlTemplate": "https://api.github.com/repos/actions/runner/releases?per_page=30",
+      "transformTemplates": [
+        "{\"sourceUrl\": \"https://github.com/actions/runner\", \"releases\": [$[draft = false and prerelease = false].($version := $substringAfter(tag_name, \"v\"); $digest := assets[name = \"actions-runner-linux-x64-\" & $version & \".tar.gz\"].digest; {\"version\": $version, \"releaseTimestamp\": published_at, \"digest\": $digest ? $substringAfter($digest, \"sha256:\")})]}"
+      ]
+    }
+  },
   "customManagers": [
     {
       "customType": "regex",
-      "description": "GitHub Actions runner version baked into the Tart runner image. Bumps land as `fix(runner-image): …` commits which runner-image-release.yml picks up to rebuild the image and push a new `runner-image@<semver>` tag; server-deployment.yml resolves that version at deploy time.",
+      "description": "GitHub Actions runner version baked into the Tart runner image. The runner's SHA-256 variable directly follows its version, and the actions-runner-osx-arm64 custom datasource moves both. Bumps land as `fix(runner-image): …` commits which runner-image-release.yml picks up to rebuild the image and push a new `runner-image@<semver>` tag; server-deployment.yml resolves that version at deploy time.",
       "fileMatch": ["^infra/runner-image/runner\\.pkr\\.hcl$"],
       "matchStrings": [
-        "# renovate: datasource=(?<datasource>[a-z-]+) depName=(?<depName>[^\\s]+)\\s+default\\s*=\\s*\"(?<currentValue>[^\"]+)\""
+        "# renovate: datasource=(?<datasource>[a-z0-9.-]+) depName=(?<depName>[^\\s]+)\\s+default\\s*=\\s*\"(?<currentValue>[^\"]+)\"(?:\\s+\\}\\s+variable \"runner_sha256_darwin_arm64\" \\{[^}]+?default\\s*=\\s*\"(?<currentDigest>[a-f0-9]{64})\")?"
       ],
       "extractVersionTemplate": "^v?(?<version>.+)$"
     },
     {
       "customType": "regex",
-      "description": "ARG-based version pins in the Linux runner image (actions/runner, kubectl, helm, gh). Bumps land as `fix(linux-runner-image): …` commits which linux-runner-image-release.yml picks up to rebuild the image and push a new `linux-runner-image@<semver>` tag; server-deployment.yml resolves that version at deploy time.",
+      "description": "ARG-based version pins in the Linux runner image (actions/runner, kubectl, helm, gh). RUNNER_SHA256 moves with RUNNER_VERSION, as in the macOS runner image. Bumps land as `fix(linux-runner-image): …` commits which linux-runner-image-release.yml picks up to rebuild the image and push a new `linux-runner-image@<semver>` tag; server-deployment.yml resolves that version at deploy time.",
       "fileMatch": ["^infra/linux-runner-image/Dockerfile$"],
       "matchStrings": [
-        "# renovate: datasource=(?<datasource>[a-z-]+) depName=(?<depName>[^\\s]+)\\s+ARG\\s+[A-Z_]+=(?<currentValue>[^\\s]+)"
+        "# renovate: datasource=(?<datasource>[a-z0-9.-]+) depName=(?<depName>[^\\s]+)\\s+ARG\\s+[A-Z_]+=(?<currentValue>[^\\s]+)(?:\\s+ARG RUNNER_ARCH=x64\\n(?:#[^\\n]*\\n)+ARG RUNNER_SHA256=(?<currentDigest>[a-f0-9]{64}))?"
       ],
       "extractVersionTemplate": "^v?(?<version>.+)$"
     },
@@ -67,10 +86,10 @@
     },
     {
       "customType": "regex",
-      "description": "actions/runner version seeded onto bare-metal vm-image-builder hosts at first bootstrap (buildersFleet.ghRunnerVersion). Not a guest-image pin: the host agent runs without `--disableupdate` and self-updates from here. Tracked so a freshly adopted host never lands on a release GitHub has already retired, and so it can't drift away from the guest pin it is supposed to match.",
+      "description": "actions/runner version seeded onto bare-metal vm-image-builder hosts at first bootstrap (buildersFleet.ghRunnerVersion). Not a guest-image pin: the host agent runs without `--disableupdate` and self-updates from here. Tracked so a freshly adopted host never lands on a release GitHub has already retired, and so it can't drift away from the guest pin it is supposed to match. ghRunnerSHA256 moves with it, as in the runner image.",
       "fileMatch": ["^infra/helm/tuist/values\\.yaml$"],
       "matchStrings": [
-        "# renovate: datasource=(?<datasource>[a-z-]+) depName=(?<depName>[^\\s]+)\\s+ghRunnerVersion:\\s*\"(?<currentValue>[^\"]+)\""
+        "# renovate: datasource=(?<datasource>[a-z0-9.-]+) depName=(?<depName>[^\\s]+)\\s+ghRunnerVersion:\\s*\"(?<currentValue>[^\"]+)\"\\s+ghRunnerSHA256:\\s*\"(?<currentDigest>[a-f0-9]{64})\""
       ],
       "extractVersionTemplate": "^v?(?<version>.+)$"
     },
@@ -82,11 +101,32 @@
         "ARG [A-Z_]+_IMAGE=\"\\$\\{DOCKER(?:_OFFICIAL)?_IMAGE_PREFIX\\}(?<depName>[a-z0-9._/-]+):(?<currentValue>[^\"@\\s]+)(?:@(?<currentDigest>sha256:[a-f0-9]+))?\""
       ],
       "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "PgBouncer image the CNPG Pooler runs (`postgresql.cnpg.pooler.image`), pinned by tag and digest. The operator's built-in default moves only with CNPG releases and lags PgBouncer security fixes. Docker versioning keeps it on the plain version tags rather than the dated `-trixie` builds.",
+      "fileMatch": ["^infra/helm/tuist/values\\.yaml$"],
+      "matchStrings": [
+        "image: \"(?<depName>ghcr\\.io/cloudnative-pg/pgbouncer):(?<currentValue>[^\"@\\s]+)@(?<currentDigest>sha256:[a-f0-9]+)\""
+      ],
+      "datasourceTemplate": "docker",
+      "versioningTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "Tailscale releases built into the CAPI operator image, each with the commit its tag must point to. Version and commit move together, or the image build fails its commit check.",
+      "fileMatch": ["^infra/cluster-api-provider-tuist/Dockerfile$"],
+      "matchStrings": [
+        "ARG TAILSCALE_(?:NEXT_)?VERSION=(?<currentValue>\\S+)\\s+ARG TAILSCALE_(?:NEXT_)?COMMIT=(?<currentDigest>[a-f0-9]{40})"
+      ],
+      "datasourceTemplate": "github-tags",
+      "depNameTemplate": "tailscale/tailscale",
+      "extractVersionTemplate": "^v?(?<version>.+)$"
     }
   ],
   "packageRules": [
     {
-      "description": "Deploy and release workflows, and the composite actions they run, reference third-party actions by commit SHA with the exact version in a trailing comment (`@<sha> # v4.4.0`), so a moved or hijacked tag can't change what runs next to deploy and signing credentials. pinDigests pins any new tag reference added to these files; the github-actions manager reads the comment and bumps SHA and comment together. tuist/* actions are released from this organization and stay on their major tags, and container: and services: images keep their tags (matchDepTypes). Other secret-holding workflows that don't match these names (app.yml, guild.yml, handbook.yml, …) were pinned by hand and are kept current by the same manager, but new references in them aren't pinned automatically.",
+      "description": "Deploy and release workflows, and the composite actions they run, reference third-party actions by commit SHA with the exact version in a trailing comment (`@<sha> # v4.4.0`), so a moved or hijacked tag can't change what runs next to deploy and signing credentials. pinDigests pins any new tag reference added to these files; the github-actions manager reads the comment and bumps SHA and comment together. tuist/* actions are released from this organization and stay on their major tags, and container: and services: images keep their tags (matchDepTypes). Reusable workflows these files call (sandbox-image.yml, sandboxd-image.yml, …) run with the caller's credentials: .github/scripts/action-pins-check.py reads these patterns, follows the calls, adds every workflow with a job that can write packages, and fails CI on a tag reference in any of them. pulse-metric-split.yml and notify-failure.yml are listed by name because they install the 1Password CLI and then run it with a service-account token (the deployer kubeconfig and the cache vault). Other secret-holding workflows that don't match these names (app.yml, guild.yml, handbook.yml, …) were pinned by hand and are kept current by the same manager, but new references in them aren't pinned automatically.",
       "matchManagers": ["github-actions"],
       "matchDepTypes": ["action"],
       "matchPackageNames": ["!tuist/**"],
@@ -97,6 +137,10 @@
         ".github/workflows/*promote*.yml",
         ".github/workflows/*-rc.yml",
         ".github/workflows/*apply*.yml",
+        ".github/workflows/*image*.yml",
+        ".github/workflows/server-docker-mix-cache.yml",
+        ".github/workflows/pulse-metric-split.yml",
+        ".github/workflows/notify-failure.yml",
         ".github/actions/**"
       ],
       "pinDigests": true
@@ -108,6 +152,14 @@
       "groupName": "GitHub Actions"
     },
     {
+      "description": "Luft's Zed (gpui) git revisions, in luft/Cargo.toml and the vendored luft/vendor/zed manifests, move together: one weekly PR instead of one per crate. updateNotScheduled is off because Zed's main moves every few hours and Renovate otherwise repushed each branch outside the schedule, rerunning Luft's macOS jobs about 35 times per crate in ten days.",
+      "matchManagers": ["cargo"],
+      "matchFileNames": ["luft/**"],
+      "matchUpdateTypes": ["digest"],
+      "groupName": "Luft Zed revisions",
+      "updateNotScheduled": false
+    },
+    {
       "description": "Digest updates for git deps in server/mix.exs. Renovate only ever proposes the default-branch head, but the ref-pinned deps there are deliberately NOT on it: ex_aws_s3 (tuist fork branch fix/presigned-url-config-defaults, makes presigned URLs honour the virtual_host/bucket_as_host config production sets), emcp (branch fix/streamable-http-inline-response-on-post, keeps JSON-RPC responses inline on the POST instead of the SSE stream), cachex (TBK145/cachex@patch-1, the Elixir 1.19 record/0 type rename from whitfin/cachex#433), and boruta (a 3.0 pre-release snapshot; moving it means running its bundled migrations and a nebulex 2->3 major). Every digest PR here would silently revert a patch or start a migration, and Renovate cannot regenerate mix.lock anyway, so the rule matches by datasource rather than by name: a new ref-pinned git dep is covered without editing this list. Tag-pinned git deps (e.g. heroicons) are version updates, not digests, and stay tracked. Those bumps are done by hand.",
       "matchManagers": ["mix"],
       "matchDatasources": ["git-tags", "github-tags"],
@@ -115,14 +167,13 @@
       "enabled": false
     },
     {
-      "description": "actions/runner bumps: route through the runner-image release flow. prPriority puts them at the head of the queue — GitHub retires runner releases on a deadline, so these are the one bump class where being held behind a backlog of routine updates ends in broken CI rather than lag.",
+      "description": "actions/runner bumps: route through the runner-image release flow. prPriority puts them at the head of the queue — GitHub retires runner releases on a deadline, so these are the one bump class where being held behind a backlog of routine updates ends in broken CI rather than lag. Not automerged: the agent receives every macOS job's token and secrets, so a person checks the new SHA-256 against the release notes.",
       "matchManagers": ["custom.regex"],
       "matchFileNames": ["infra/runner-image/runner.pkr.hcl"],
       "matchPackageNames": ["actions/runner"],
       "commitMessagePrefix": "fix(runner-image):",
       "commitMessageTopic": "GitHub Actions runner",
-      "prPriority": 10,
-      "automerge": true
+      "prPriority": 10
     },
     {
       "description": "Tuist CLI preinstalled in the macOS runner image for sandboxes. tuist/tuist tags every component, so only bare versions are CLI releases. Weekly, because each bump rebuilds every runner image.",
@@ -160,6 +211,20 @@
       "commitMessageTopic": "preinstalled JDK 21"
     },
     {
+      "description": "Base images and Dockerfile frontends are referenced as `image:tag@sha256:<index digest>`, so a repointed tag can't change what a build ships. The digest is the multi-arch index's, never one platform's. pinDigests adds the digest to any new tag reference. Never automerged: a refresh changes what the image ships, and merging it deploys most of them. The @grafana/create-plugin scaffold is a local development image whose Grafana version is a build argument.",
+      "matchManagers": ["dockerfile"],
+      "matchFileNames": ["!grafana-datasource/.config/**"],
+      "pinDigests": true,
+      "automerge": false
+    },
+    {
+      "description": "A digest changes whenever its tag is rebuilt, often weekly for each image. Batch those refreshes into one weekly PR. The Linux guest images keep the rules below.",
+      "matchManagers": ["dockerfile"],
+      "matchFileNames": ["!infra/linux-runner-image/**", "!infra/sandbox-image/**"],
+      "matchUpdateTypes": ["digest"],
+      "groupName": "Container base image digests"
+    },
+    {
       "description": "Refresh Linux runner base digests through the image release pipeline.",
       "matchManagers": ["dockerfile"],
       "matchFileNames": ["infra/linux-runner-image/Dockerfile"],
@@ -175,23 +240,48 @@
       "commitMessagePrefix": "fix(linux-runner-image):"
     },
     {
-      "description": "Linux-runner-image ARG bumps (actions/runner, kubectl, helm, gh): route through the linux-runner-image release flow.",
+      "description": "Builder images in the Linux runner image (golang stages, the dockerfile frontend) only affect the compiled Go helpers, so their digest refreshes do not cut an image release on their own; the next feat/fix release picks them up.",
+      "matchManagers": ["dockerfile"],
+      "matchFileNames": ["infra/linux-runner-image/Dockerfile"],
+      "matchPackageNames": ["golang", "docker/dockerfile"],
+      "commitMessagePrefix": "chore(linux-runner-image):"
+    },
+    {
+      "description": "Linux-runner-image ARG bumps (actions/runner, kubectl, helm, gh): route through the linux-runner-image release flow. Not automerged: the actions/runner bump carries its new SHA-256 for a person to check against the release notes; each other bump needs the SHA-256 ARGs next to the version updated from the release's published checksums, or the image build fails the checksum before anything is installed.",
       "matchManagers": ["custom.regex"],
       "matchFileNames": ["infra/linux-runner-image/Dockerfile"],
       "matchPackageNames": ["actions/runner", "kubernetes/kubernetes", "helm/helm", "cli/cli"],
       "commitMessagePrefix": "fix(linux-runner-image):",
-      "prPriority": 10,
-      "automerge": true
+      "prPriority": 10
     },
     {
-      "description": "Host-side actions/runner seed in the chart values. Same deadline pressure as the image pins, but no image to rebuild — merging the chart bump is the whole change.",
+      "description": "Host-side actions/runner seed in the chart values. Same deadline pressure as the image pins, but no image to rebuild — merging the chart bump is the whole change. Not automerged, for the same reason as the image pin.",
       "matchManagers": ["custom.regex"],
       "matchFileNames": ["infra/helm/tuist/values.yaml"],
       "matchPackageNames": ["actions/runner"],
       "commitMessagePrefix": "fix(infra):",
       "commitMessageTopic": "GitHub Actions runner (builder hosts)",
-      "prPriority": 10,
-      "automerge": true
+      "prPriority": 10
+    },
+    {
+      "description": "Tailscale on the Mac hosts. Not automerged: a new TAILSCALE_VERSION restarts tailscaled on every unpinned host, and the release it replaces leaves the image, so no environment or annotation may still select it (\"Host Tailscale upgrades\" in infra/cluster-api-provider-tuist/AGENTS.md).",
+      "matchManagers": ["custom.regex"],
+      "matchFileNames": ["infra/cluster-api-provider-tuist/Dockerfile"],
+      "matchPackageNames": ["tailscale/tailscale"],
+      "commitMessagePrefix": "fix(infra):",
+      "commitMessageTopic": "Tailscale (Mac hosts)",
+      "separateMinorPatch": true,
+      "prBodyNotes": [
+        "Before merging: nothing may still select the release this replaces (`macosFleet.tailscale.version`, `tuist.dev/tailscale-version` annotations), because it leaves the image. Pull request CI does not build this image, so check that the release's go.mod needs no newer Go than its Dockerfile stage has."
+      ]
+    },
+    {
+      "description": "Digest: the same version at another commit means the upstream tag moved, which the pin exists to refuse. Minor and major: they can need a newer Go stage, which no pull request check builds, so they are bumped by hand.",
+      "matchManagers": ["custom.regex"],
+      "matchFileNames": ["infra/cluster-api-provider-tuist/Dockerfile"],
+      "matchPackageNames": ["tailscale/tailscale"],
+      "matchUpdateTypes": ["digest", "minor", "major"],
+      "enabled": false
     },
     {
       "description": "hetzner-robot-controller mgmt-cluster image pin.",
@@ -216,17 +306,18 @@
       "automerge": true
     },
     {
-      "description": "mise CLI version shared across all workflows (MISE_VERSION). One PR bumps every literal; CI on that PR exercises all workflows before it can automerge.",
+      "description": "mise CLI version in .github/actions/mise. Not automerged: each bump also needs the per-target SHA-256 lines next to the version updated from the release's minisign-signed SHASUMS256.txt, or every job fails the checksum before the new binary runs.",
       "matchManagers": ["custom.regex"],
       "matchPackageNames": ["jdx/mise"],
       "commitMessagePrefix": "chore(infra):",
-      "commitMessageTopic": "mise",
-      "automerge": true
+      "commitMessageTopic": "mise"
     },
     {
       "description": "Server Dockerfile base images. Not automerged: a base image bump changes what ships in the server release.",
       "matchManagers": ["custom.regex"],
       "matchFileNames": ["server/Dockerfile"],
+      "pinDigests": true,
+      "automerge": false,
       "commitMessagePrefix": "fix(server):"
     },
     {
@@ -234,7 +325,16 @@
       "matchManagers": ["custom.regex"],
       "matchFileNames": ["server/Dockerfile"],
       "matchPackageNames": ["hexpm/elixir"],
+      "matchCurrentValue": "/-debian-bookworm-/",
       "versioning": "regex:^1\\.(?<major>\\d+)\\.(?<minor>\\d+)-erlang-(?<compatibility>\\d+)\\.(?<patch>\\d+)(?:\\.(?<build>\\d+))?(?:\\.\\d+)?-debian-bookworm-(?<revision>\\d{8})-slim$"
+    },
+    {
+      "description": "The trixie builder in the server Dockerfile, versioned like the bookworm one above. Each rule keeps its own Debian codename so Renovate never moves a pin between suites.",
+      "matchManagers": ["custom.regex"],
+      "matchFileNames": ["server/Dockerfile"],
+      "matchPackageNames": ["hexpm/elixir"],
+      "matchCurrentValue": "/-debian-trixie-/",
+      "versioning": "regex:^1\\.(?<major>\\d+)\\.(?<minor>\\d+)-erlang-(?<compatibility>\\d+)\\.(?<patch>\\d+)(?:\\.(?<build>\\d+))?(?:\\.\\d+)?-debian-trixie-(?<revision>\\d{8})-slim$"
     },
     {
       "description": "Dated Debian slim tags (`<codename>-<YYYYMMDD>-slim`). They are multi-arch indexes, so the runner base stays reproducible without losing arm64. The codename is the compatibility key, so a Debian major release is a manual change.",
@@ -242,6 +342,16 @@
       "matchFileNames": ["server/Dockerfile"],
       "matchPackageNames": ["debian"],
       "versioning": "regex:^(?<compatibility>[a-z]+)-(?<major>\\d{4})(?<minor>\\d{2})(?<patch>\\d{2})-slim$"
+    },
+    {
+      "description": "PgBouncer pooler image. A bump replaces the processors' only pooler pod, so it ships through the normal canary-gated server deploy after review and is never automerged.",
+      "matchManagers": ["custom.regex"],
+      "matchFileNames": ["infra/helm/tuist/values.yaml"],
+      "matchPackageNames": ["ghcr.io/cloudnative-pg/pgbouncer"],
+      "commitMessagePrefix": "fix(infra):",
+      "commitMessageTopic": "PgBouncer pooler image",
+      "prPriority": 10,
+      "automerge": false
     }
   ]
 }

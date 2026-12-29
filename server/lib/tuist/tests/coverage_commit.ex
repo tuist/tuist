@@ -8,7 +8,8 @@ defmodule Tuist.Tests.CoverageCommit do
 
   `complete` says the commit's coverage pipeline is known to have finished,
   and `completeness` how that was established: `signal` when the client said
-  so (`Tuist.Tests.Coverage.Commits.signal_complete/2`), the only way so far.
+  so (`Tuist.Tests.Coverage.Commits.signal_complete/2`), `inferred` when no
+  run reported for two hours (`Tuist.Tests.Coverage.Commits.complete_quiet/1`).
   `unmeasured_files_count`
   is how many source files of the commit's listing no run measured.
   `gap_reasons` is why some of the reported figure is unknown, a bitmask of
@@ -19,7 +20,7 @@ defmodule Tuist.Tests.CoverageCommit do
   branch's coverage is a range over its positions and outlives the graph's
   window. `git_branch`, `pull_request_number`, `base_branch` and `ran_at` are
   what the commit's runs reported. Every fold rewrites the row and bumps
-  `version`; a run from a dirty checkout never contributes.
+  `version`.
   """
   use Ecto.Schema
 
@@ -54,6 +55,11 @@ defmodule Tuist.Tests.CoverageCommit do
     field :gap_reasons, :integer, default: 0
     field :carried_from, {:array, :string}, default: []
     field :version, :integer, default: 1
+    # Where the commit's file deltas and targets were written, once every
+    # ClickHouse replica confirmed them (`Tuist.Tests.Coverage.Deltas`).
+    field :deltas_version, :integer
+    field :deltas_ref_id, :integer
+    field :deltas_position, :integer
     timestamps(type: :utc_datetime)
   end
 end

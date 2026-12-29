@@ -53,7 +53,7 @@ defmodule Tuist.MCP.Components.Tools.ListAccounts do
 
     accounts =
       [own_account | organization_accounts]
-      |> Enum.reject(&is_nil/1)
+      |> Enum.reject(&(is_nil(&1) or Accounts.organization_deleted?(&1)))
       |> Enum.uniq_by(& &1.id)
       |> Enum.filter(&MCPAuthorization.within_account_scope?(assigns, &1))
       |> Enum.map(fn account ->

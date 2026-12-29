@@ -9,6 +9,7 @@ defmodule TuistWeb.AccountSettingsLiveTest do
   alias Tuist.Accounts.UserMFA
   alias Tuist.Environment
   alias TuistTestSupport.Fixtures.AccountsFixtures
+  alias TuistWeb.Errors.UnauthorizedError
 
   setup %{conn: conn} do
     user = AccountsFixtures.user_fixture()
@@ -33,6 +34,60 @@ defmodule TuistWeb.AccountSettingsLiveTest do
     {:ok, _lv, html} = live(conn, ~p"/#{account.name}/settings")
 
     assert html =~ "Settings · #{account.name} · Tuist"
+  end
+
+  test "another admin of a person's organization can delete it, but not rename or delete the person", %{conn: conn} do
+    owner = AccountsFixtures.user_fixture(preload: [:account])
+    account = owner.account
+    {:ok, organization} = Accounts.get_organization_by_id(account.organization_id)
+    admin = AccountsFixtures.user_fixture(preload: [:account])
+    Accounts.add_user_to_organization(admin, organization, role: :admin)
+
+    {:ok, view, _html} = conn |> log_in_user(admin) |> live(~p"/#{account.name}/settings")
+    refute has_element?(view, "#rename-account")
+    refute has_element?(view, "#delete-user-form")
+    assert has_element?(view, "#delete-organization-form")
+    render_hook(view, "delete_user", %{"name" => account.name})
+    assert Accounts.get_user_by_id(owner.id)
+
+    {:ok, view, _html} = conn |> log_in_user(owner) |> live(~p"/#{account.name}/settings")
+    assert has_element?(view, "#rename-account")
+    render_hook(view, "delete_user", %{"name" => account.name})
+    assert has_element?(view, "#account-settings-error", "Remove the other members")
+    assert Accounts.get_user_by_id(owner.id)
+  end
+
+  test "a person deletes their organization and keeps their own settings", %{conn: conn} do
+    user = AccountsFixtures.user_fixture(preload: [:account])
+    account = user.account
+    conn = log_in_user(conn, user)
+
+    {:ok, view, _html} = live(conn, ~p"/#{account.name}/settings")
+    view |> form("#delete-organization-form", %{"name" => "not-it"}) |> render_submit()
+    refute Accounts.organization_deleted?(Accounts.get_account_from_user(user))
+    view |> form("#delete-organization-form", %{"name" => account.name}) |> render_submit()
+    assert Accounts.organization_deleted?(Accounts.get_account_from_user(user))
+
+    {:ok, view, _html} = live(conn, ~p"/#{account.name}/settings")
+    assert has_element?(view, "#dashboard-language-selection")
+    assert has_element?(view, "#rename-account")
+    assert has_element?(view, "#delete-user-form")
+    refute has_element?(view, "#delete-organization-form")
+    refute has_element?(view, "#region-selection")
+
+    render_hook(view, "create_cache_endpoint", %{"account_cache_endpoint" => %{"url" => "https://cache.example.com"}})
+    assert Accounts.list_account_cache_endpoints(account) == []
+
+    {:ok, view, _html} = live(conn, ~p"/#{account.name}/settings/authentication")
+    assert has_element?(view, "#two-factor-settings")
+    refute has_element?(view, "#sso-form")
+    refute has_element?(view, "#oidc-trust-policies")
+
+    other = log_in_user(build_conn(), AccountsFixtures.user_fixture())
+
+    for page <- ["settings", "settings/authentication"] do
+      assert_raise UnauthorizedError, fn -> live(other, "/#{account.name}/#{page}") end
+    end
   end
 
   test "personal general settings leave sign-in management to the authentication tab", %{conn: conn} do
@@ -121,9 +176,54 @@ defmodule TuistWeb.AccountSettingsLiveTest do
     conn = log_in_user(conn, user)
 
     # When / Then
-    assert_raise TuistWeb.Errors.UnauthorizedError, fn ->
+    assert_raise UnauthorizedError, fn ->
       live(conn, ~p"/#{organization.account.name}/settings")
     end
+  end
+
+  test "a member allowed to manage organization settings can't delete it or change its cache endpoints", %{
+    conn: conn
+  } do
+    stub(Accounts, :custom_cache_endpoints_available?, fn _ -> true end)
+    organization = AccountsFixtures.organization_fixture(preload: [:account])
+    account = organization.account
+    {:ok, endpoint} = Accounts.create_account_cache_endpoint(account, %{url: "https://cache.example.com"})
+    member = AccountsFixtures.user_fixture()
+    Accounts.add_user_to_organization(member, organization, role: :user)
+    role = organization |> Accounts.organization_roles() |> Enum.find(&(&1.preset == :user))
+    {:ok, _} = Accounts.update_organization_role(role, %{permissions: ["account:organization:write" | role.permissions]})
+    path = ~p"/#{account.name}/settings"
+    conn = log_in_user(conn, member)
+
+    {:ok, view, html} = live(conn, path)
+    assert html =~ "Rename organization"
+    refute has_element?(view, "#delete-organization-form")
+    refute html =~ "Cache endpoints"
+
+    for {event, params} <- [
+          {"delete_organization", %{"name" => account.name}},
+          {"create_cache_endpoint", %{"account_cache_endpoint" => %{"url" => "https://other.example.com"}}},
+          {"delete_cache_endpoint", %{"id" => endpoint.id}},
+          {"confirm_delete_last_cache_endpoint", %{"id" => endpoint.id}},
+          {"toggle_custom_cache_endpoints", %{"checked" => true}}
+        ] do
+      {:ok, view, _html} = live(conn, path)
+      Process.flag(:trap_exit, true)
+      assert {{%UnauthorizedError{}, _}, _} = catch_exit(render_hook(view, event, params))
+    end
+
+    assert {:ok, _} = Accounts.get_organization_by_id(organization.id)
+    assert [%{url: "https://cache.example.com"}] = Accounts.list_account_cache_endpoints(account)
+    assert {:ok, %{custom_cache_endpoints_enabled: false}} = Accounts.get_account_by_id(account.id)
+  end
+
+  test "an admin deletes the organization", %{conn: conn, account: account} do
+    {:ok, view, _html} = live(conn, ~p"/#{account.name}/settings")
+    assert has_element?(view, "#delete-organization-form")
+
+    render_hook(view, "delete_organization", %{"name" => account.name})
+
+    assert {:error, :not_found} = Accounts.get_organization_by_id(account.organization_id)
   end
 
   test "allows an operator holding an admin grant to access settings for any account", %{
@@ -139,7 +239,7 @@ defmodule TuistWeb.AccountSettingsLiveTest do
 
     conn =
       conn
-      |> log_in_user(user)
+      |> log_in_operator(user)
       |> Plug.Conn.put_session("operator_grants", %{
         organization.account.name => %{
           tier: :admin,
@@ -153,9 +253,12 @@ defmodule TuistWeb.AccountSettingsLiveTest do
         }
       })
 
-    {:ok, _lv, html} = live(conn, ~p"/#{organization.account.name}/settings")
+    {:ok, view, html} = live(conn, ~p"/#{organization.account.name}/settings")
 
     assert html =~ "Settings · #{organization.account.name} · Tuist"
+
+    render_hook(view, "delete_organization", %{"name" => organization.account.name})
+    assert {:error, :not_found} = Accounts.get_organization_by_id(organization.id)
   end
 
   test "displays the 'Rename organization' button when the selected account is an organization",

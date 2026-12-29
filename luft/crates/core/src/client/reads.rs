@@ -39,6 +39,32 @@ impl Read {
     }
 }
 
+/// One use of a plugin. It may write, and may wait for the plugin's logic, so
+/// like a read it leaves the lock: a slow plugin never holds up the app.
+pub(crate) struct PluginCall {
+    generation: u64,
+    profile: Profile,
+    account: String,
+    server: Url,
+    operation: String,
+    args: Value,
+}
+
+impl PluginCall {
+    pub(crate) fn execute(&self, host: &mut dyn Host) -> Result<Value> {
+        crate::plugin_pages::call(
+            &self.server,
+            &self.account,
+            &self.operation,
+            &self.args,
+            &mut Bearer {
+                access: &self.profile.access,
+                host,
+            },
+        )
+    }
+}
+
 struct Bearer<'a> {
     access: &'a str,
     host: &'a mut dyn Host,
@@ -254,6 +280,52 @@ impl MobileClient {
             };
             Ok(view)
         })()
+    }
+
+    pub(crate) fn prepare_plugin(
+        &mut self,
+        input: &str,
+        host: &mut dyn Host,
+    ) -> Option<Result<PluginCall>> {
+        let request: Value = serde_json::from_str(input).ok()?;
+        let operation = request["operation"].as_str()?;
+        if !crate::plugin_pages::OPERATIONS.contains(&operation) {
+            return None;
+        }
+        Some((|| {
+            self.run(r#"{"operation":"snapshot","args":{}}"#, host)?;
+            if request["args"]["if_generation"].as_u64() != Some(self.vault.generation) {
+                return Err("The account changed. Open the plugin again.");
+            }
+            let index = self.active()?;
+            self.refresh(index, host)?;
+            let profile = self.vault.profiles[index].clone();
+            Ok(PluginCall {
+                generation: self.vault.generation,
+                account: self.account(index).to_owned(),
+                server: server_url(&profile.server)?,
+                profile,
+                operation: operation.into(),
+                args: request["args"].clone(),
+            })
+        })())
+    }
+
+    pub(crate) fn finish_plugin(
+        &mut self,
+        call: PluginCall,
+        mut result: Result<Value>,
+        host: &mut dyn Host,
+    ) -> String {
+        if let Ok(value) = &mut result {
+            scrub(value, std::slice::from_ref(&call.profile));
+        }
+        if call.generation != self.vault.generation {
+            result = Err("The account changed. Open the plugin again.");
+        } else if self.dirty && write(host, &self.vault).is_ok() {
+            self.dirty = false;
+        }
+        self.response(result)
     }
 
     pub(crate) fn read_error(&self, error: &'static str) -> String {

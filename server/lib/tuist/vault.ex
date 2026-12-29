@@ -15,8 +15,9 @@ defmodule Tuist.Vault do
 
   1. Generate a key (`openssl rand -base64 32`) and add `<id>:<key>` to the
      1Password field `SECRET_KEYS/encryption_keys` (`enabled: true` the first
-     time). Force a sync of the server config ExternalSecret. Add the id to
-     `keyIds` and pin `currentKeyId` to the key in use (`V1` for the
+     time). Force a sync of the ExternalSecrets that hold it: the server
+     config, build processor config and xcresult processor ones. Add the id
+     to `keyIds` and pin `currentKeyId` to the key in use (`V1` for the
      original single key), then deploy. Changing `keyIds` rolls every pod,
      and a pod whose synced Secret lacks a listed key refuses to boot until
      it has it, so after this deploy every running pod reads the new key.
@@ -25,7 +26,9 @@ defmodule Tuist.Vault do
   3. Run `bin/tuist eval 'Tuist.Release.reencrypt_vault("<id>")'` until it
      passes, wait for the Oban jobs queued before step 2 to run, then remove
      the old key from the 1Password field and `keyIds` (`legacyKey: false`
-     for `V1`) and deploy.
+     for `V1`) and deploy. Keep the old key in 1Password while anything can
+     still need it: a database backup from before the re-encryption, or data
+     `Tuist.Vault.Reencryption` did not cover at the time.
 
   When the old key is compromised, steps 1 and 2 can ship together: during
   that rollout, nodes still on the old configuration fail to read values the

@@ -25,14 +25,35 @@ defmodule Tuist.Sandboxes.WorkspacesTest do
     assert Repo.aggregate(ProviderEnvironment, :count) == 1
   end
 
-  test "sandbox lookup never crosses accounts or includes remote executors" do
+  test "sandbox lookup finds only the account's workspaces" do
     account = user_fixture().account
     stranger = user_fixture().account
-    sandbox = Repo.insert!(%Sandbox{account_id: account.id, state: :running})
-    assert {:ok, ^sandbox} = Workspaces.fetch(account, sandbox.id)
+
+    workspace =
+      Repo.insert!(%ProviderEnvironment{account_id: account.id, external_key: "workspaces/#{Ecto.UUID.generate()}"})
+
+    sandbox = Repo.insert!(%Sandbox{account_id: account.id, state: :running, provider_environment_id: workspace.id})
+    assert {:ok, %Sandbox{id: id}} = Workspaces.fetch(account, sandbox.id)
+    assert id == sandbox.id
     assert {:error, :not_found} = Workspaces.fetch(stranger, sandbox.id)
-    executor = Repo.insert!(%Sandbox{account_id: account.id, purpose: :remote_execution, state: :running})
+
+    other = Repo.insert!(%ProviderEnvironment{account_id: account.id, external_key: "workspaces/#{Ecto.UUID.generate()}"})
+
+    executor =
+      Repo.insert!(%Sandbox{
+        account_id: account.id,
+        purpose: :remote_execution,
+        state: :running,
+        provider_environment_id: other.id
+      })
+
     assert {:error, :not_found} = Workspaces.fetch(account, executor.id)
+    # A member's own sandbox and a legacy thread's are not workspaces.
+    member = Repo.insert!(%Sandbox{account_id: account.id, state: :running})
+    assert {:error, :not_found} = Workspaces.fetch(account, member.id)
+    thread = Repo.insert!(%ProviderEnvironment{account_id: account.id, external_key: "threads/#{Ecto.UUID.generate()}"})
+    thread = Repo.insert!(%Sandbox{account_id: account.id, state: :running, provider_environment_id: thread.id})
+    assert {:error, :not_found} = Workspaces.fetch(account, thread.id)
     assert {:error, :not_found} = Workspaces.fetch(account, "invalid")
     assert {:error, :invalid_request} = Workspaces.ensure(account, "invalid")
   end

@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -185,6 +186,27 @@ class TuistTestShardingTest {
 
         assertEquals(2, result.shardCount)
         assertEquals(4, mockWebServer.requestCount)
+    }
+
+    // The server gives each of a plan's queries up to 15 s, and a busy server takes longer than 10 s
+    // to plan; a timeout is never retried, so it fails the build.
+    @Test
+    fun `createShardPlan waits for a plan that takes longer than 10 seconds`() {
+        mockWebServer.enqueue(
+            MockResponse().setResponseCode(200).setBody(Gson().toJson(shardPlan())).setHeadersDelay(11, TimeUnit.SECONDS)
+        )
+
+        val result = createService().createShardPlan(
+            reference = "test-ref",
+            modules = listOf(":app"),
+            gitBranch = null,
+            shardMax = 2,
+            shardMin = null,
+            shardMaxDuration = null
+        )
+
+        assertEquals(2, result.shardCount)
+        assertEquals(1, mockWebServer.requestCount)
     }
 
     @Test

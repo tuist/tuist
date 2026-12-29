@@ -1,9 +1,12 @@
 defmodule Tuist.Automations.Workers.AutomationSchedulerTest do
   use TuistTestSupport.Cases.DataCase, async: false
 
+  import Ecto.Query
+
   alias Tuist.Automations
   alias Tuist.Automations.Workers.AlertEvaluationWorker
   alias Tuist.Automations.Workers.AutomationScheduler
+  alias Tuist.Leases
   alias TuistTestSupport.Fixtures.AutomationsFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
 
@@ -75,5 +78,25 @@ defmodule Tuist.Automations.Workers.AutomationSchedulerTest do
              |> Oban.insert()
 
     assert [_job] = all_enqueued(worker: AutomationScheduler)
+  end
+
+  test "a tick left executing by a killed node does not block the next one" do
+    {:ok, orphan} = %{} |> AutomationScheduler.new() |> Oban.insert()
+    Tuist.Repo.update_all(from(j in Oban.Job, where: j.id == ^orphan.id), set: [state: "executing"])
+
+    assert {:ok, %Oban.Job{conflict?: false}} = %{} |> AutomationScheduler.new() |> Oban.insert()
+  end
+
+  test "skips the tick while another one holds the lease" do
+    alert = AutomationsFixtures.automation_alert_fixture()
+    {:ok, holder} = Leases.acquire("automation_scheduler", 60_000)
+
+    assert :ok = AutomationScheduler.perform(%Oban.Job{args: %{}})
+    assert [] = all_enqueued(worker: AlertEvaluationWorker)
+
+    Leases.release("automation_scheduler", holder)
+
+    assert :ok = AutomationScheduler.perform(%Oban.Job{args: %{}})
+    assert_enqueued(worker: AlertEvaluationWorker, args: %{alert_id: alert.id})
   end
 end

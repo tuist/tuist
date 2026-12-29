@@ -165,6 +165,16 @@ spec:
                         `[self-hosted, macos, bare-metal, vm-image-builder]`). Drift
                         here makes the host invisible to the GitHub scheduler.
                       type: string
+                    ghRunnerSHA256:
+                      description: |-
+                        GHRunnerSHA256 is the SHA-256 of that release's
+                        actions-runner-osx-arm64 archive, checked on the host before the
+                        archive is unpacked. The chart always sets it. Optional only
+                        because Machines created before the field exist without it; the
+                        resolver knows the digests of the versions those carry and refuses
+                        any other version without one.
+                      pattern: ^[a-f0-9]{64}$
+                      type: string
                     ghRunnerVersion:
                       description: |-
                         GHRunnerVersion is the actions/runner release the reconciler

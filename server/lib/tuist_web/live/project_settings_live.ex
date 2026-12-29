@@ -4,10 +4,13 @@ defmodule TuistWeb.ProjectSettingsLive do
   use Noora
 
   alias Tuist.Authorization
+  alias Tuist.FeatureFlags
   alias Tuist.Projects
   alias Tuist.Projects.Project
   alias TuistWeb.Errors.UnauthorizedError
   alias TuistWeb.Helpers.OpenGraph
+
+  require Logger
 
   @logo_max_size 2 * 1024 * 1024
 
@@ -27,6 +30,8 @@ defmodule TuistWeb.ProjectSettingsLive do
       |> assign(rename_project_form: rename_project_form)
       |> assign(default_branch_form: default_branch_form)
       |> assign(delete_project_form: delete_project_form)
+      |> assign(can_delete?: Authorization.authorize(:project_delete, current_user, selected_project) == :ok)
+      |> assign(sandbox_repository: sandbox_repository(socket.assigns.selected_account, selected_project))
       |> assign(:head_title, "#{dgettext("dashboard_projects", "Settings")} · #{selected_project.name} · Tuist")
       |> assign(
         OpenGraph.project_image_assigns(selected_project,
@@ -80,8 +85,13 @@ defmodule TuistWeb.ProjectSettingsLive do
   def handle_event(
         "delete_project",
         %{"name" => name} = _params,
-        %{assigns: %{selected_project: project, selected_account: account}} = socket
+        %{assigns: %{selected_project: project, selected_account: account, current_user: current_user}} = socket
       ) do
+    if Authorization.authorize(:project_delete, current_user, project) != :ok do
+      raise UnauthorizedError,
+            dgettext("dashboard_projects", "You are not authorized to perform this action.")
+    end
+
     socket =
       if name == project.name do
         Projects.delete_project(project)
@@ -148,6 +158,34 @@ defmodule TuistWeb.ProjectSettingsLive do
       |> assign(default_branch_form: to_form(Project.update_changeset(socket.assigns.selected_project, %{})))
 
     {:noreply, socket}
+  end
+
+  def handle_event(
+        "update_sandbox_prebuild_schedule",
+        %{"interval" => interval},
+        %{assigns: %{selected_project: selected_project, current_user: current_user}} = socket
+      ) do
+    hours =
+      case Integer.parse(interval) do
+        {hours, ""} -> hours
+        _ -> nil
+      end
+
+    case Projects.update_project(selected_project, %{sandbox_prebuild_interval_hours: hours}) do
+      {:ok, project} ->
+        # Scheduled prebuilds run with the account-wide CI grant, so who
+        # turned them on or changed how often they run is recorded.
+        Logger.info(
+          "projects: sandbox prebuild schedule of project #{project.id} set to " <>
+            "#{schedule_text(project.sandbox_prebuild_interval_hours)} " <>
+            "(was #{schedule_text(selected_project.sandbox_prebuild_interval_hours)}) by user #{current_user.id}"
+        )
+
+        {:noreply, assign(socket, selected_project: project)}
+
+      {:error, _changeset} ->
+        {:noreply, socket}
+    end
   end
 
   def handle_event(
@@ -269,4 +307,23 @@ defmodule TuistWeb.ProjectSettingsLive do
       end
     end
   end
+
+  # The GitHub repository whose ready Mac snapshots the project's schedule
+  # rebuilds, when the account has sandboxes.
+  defp sandbox_repository(account, project) do
+    if FeatureFlags.sandboxes_enabled?(account) do
+      case Tuist.Repo.preload(project, :vcs_connection).vcs_connection do
+        %{provider: :github, repository_full_handle: repository} -> repository
+        _ -> nil
+      end
+    end
+  end
+
+  def sandbox_prebuild_label(nil), do: dgettext("dashboard_projects", "Off")
+  def sandbox_prebuild_label(6), do: dgettext("dashboard_projects", "Every 6 hours")
+  def sandbox_prebuild_label(24), do: dgettext("dashboard_projects", "Daily")
+  def sandbox_prebuild_label(168), do: dgettext("dashboard_projects", "Weekly")
+
+  defp schedule_text(nil), do: "off"
+  defp schedule_text(hours), do: "every #{hours} hours"
 end

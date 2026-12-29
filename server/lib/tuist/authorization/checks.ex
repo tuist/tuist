@@ -6,63 +6,50 @@ defmodule Tuist.Authorization.Checks do
   alias Tuist.Accounts.Account
   alias Tuist.Accounts.AccountToken
   alias Tuist.Accounts.AuthenticatedAccount
-  alias Tuist.Accounts.Organization
   alias Tuist.Accounts.User
+  alias Tuist.Authorization.Access
   alias Tuist.Projects
   alias Tuist.Projects.Project
+  alias Tuist.Runners.RemoteBuilds
+  alias Tuist.VCS
 
-  def user_role(%User{} = authenticated_user, %Project{} = project, role) when role == :user do
-    Accounts.owns_account_or_belongs_to_account_organization?(authenticated_user, project_account(project))
+  @ci_clean_ends_at ~U[2027-01-04 08:00:00Z]
+
+  @doc """
+  Whether tokens that may only write the cache can still clean it. Customers who
+  clean from CI were told it stops on this date. Cache tokens issued just before
+  it keep the permission until they expire, about half an hour later. Delete this
+  check and the two rules that use it once the date has passed.
+  """
+  def ci_may_still_clean(_subject, _object), do: DateTime.before?(Tuist.Time.utc_now(), @ci_clean_ends_at)
+
+  @doc """
+  Whether the subject is a user whose access to the object's account holds the
+  permission `key` (`Tuist.Authorization.Permissions`). Credentials without a
+  user are checked by their scopes instead, so they never pass this check.
+  """
+  def permits(%User{} = user, object, key) when is_binary(key) do
+    user |> Access.for(object) |> Access.permits?(key)
   end
 
-  def user_role(%User{} = authenticated_user, %Project{} = project, role) when role == :admin do
-    Accounts.owns_account_or_is_admin_to_account_organization?(authenticated_user, project_account(project))
-  end
+  def permits(_subject, _object, _key), do: false
 
-  def user_role(%User{} = authenticated_user, %Account{} = account, role) when role == :user do
-    Accounts.owns_account_or_belongs_to_account_organization?(authenticated_user, %{
-      id: account.id
-    })
-  end
-
-  def user_role(%User{} = authenticated_user, %Account{} = account, role) when role == :admin do
-    Accounts.owns_account_or_is_admin_to_account_organization?(authenticated_user, %{
-      id: account.id
-    })
-  end
-
-  def user_role(%User{} = authenticated_user, %Project{} = project, role) when role == :viewer do
-    Accounts.owns_account_or_is_viewer_of_account_organization?(authenticated_user, project_account(project))
-  end
-
-  def user_role(%User{} = authenticated_user, %Account{} = account, role) when role == :viewer do
-    Accounts.owns_account_or_is_viewer_of_account_organization?(authenticated_user, %{
-      id: account.id
-    })
-  end
-
-  def user_role(_, _, _) do
-    false
-  end
+  @doc "Whether the user holds the Admin role in the object's account. Only for rules no permission key can grant."
+  def administers(%User{} = user, object), do: user |> Access.for(object) |> Access.admin?()
+  def administers(_subject, _object), do: false
 
   @doc """
   Whether the user a credential was issued to (an OAuth grant or a claimed agent
-  credential) holds `role` on the object's account. Account tokens have no issuer
-  and can only be minted by an account admin, so their scopes alone decide.
+  credential) administers the object's account. Account tokens have no issuer
+  and can only be minted by a member allowed to manage them, so their scopes
+  alone decide.
   """
-  def issuer_role(%AuthenticatedAccount{issued_by: %User{} = user}, object, role), do: user_role(user, object, role)
-  def issuer_role(%AuthenticatedAccount{issued_by: nil}, _object, _role), do: true
-  def issuer_role(_, _, _), do: false
+  def issuer_administers(%AuthenticatedAccount{issued_by: %User{} = user}, object), do: administers(user, object)
+  def issuer_administers(%AuthenticatedAccount{issued_by: nil}, _object), do: true
+  def issuer_administers(_, _), do: false
 
   def covers_all_projects(%AuthenticatedAccount{all_projects: true}, _object), do: true
   def covers_all_projects(_, _), do: false
-
-  # Hands over the account itself when the caller preloaded it (with its
-  # organization), so the membership check does not have to read it back. Falls
-  # back to the id when either association is missing.
-  defp project_account(%Project{account: %Account{organization: %Organization{}} = account}), do: account
-  defp project_account(%Project{account: %Account{organization: nil} = account}), do: account
-  defp project_account(%Project{account_id: account_id}), do: %{id: account_id}
 
   def authenticated_as_user(%User{}, _) do
     true
@@ -89,7 +76,7 @@ defmodule Tuist.Authorization.Checks do
   end
 
   def accounts_match(%AuthenticatedAccount{issued_by: %User{} = user}, %Account{} = account) do
-    Accounts.owns_account_or_belongs_to_account_organization?(user, %{id: account.id})
+    user |> Access.for(account) |> Access.contributes?()
   end
 
   def accounts_match(%AuthenticatedAccount{account: %Account{} = authenticated_account}, %Account{} = account) do
@@ -105,30 +92,85 @@ defmodule Tuist.Authorization.Checks do
   end
 
   @doc """
-  Checks if the authenticated account's scopes include the required scope.
+  Whether a credential's scopes, and the role of the user it was issued to,
+  permit an action on the object.
 
-  Scopes are expected to be strings in the format "entity:object:action"
-  (e.g., "project:cache:read", "account:members:read").
+  Takes the scope the credential needs, in the role permission format (e.g.,
+  "project:cache:read"). The issuer's role must grant the permission of the
+  same name in the object's account. Pass `{scope, permission}` when the names
+  differ, such as a write scope that also reads. Credentials without an issuer
+  have no role, so their scopes and account decide.
 
-  Scope groups (e.g., "ci") are automatically expanded to their component scopes.
+  Scope groups (e.g., "ci") are expanded to their component scopes. A credential
+  limited to some projects only reaches those.
 
-  When the object is a Project, this also verifies the token has access to that
-  specific project (either via `all_projects: true` or the project being in `project_ids`).
+  The role is resolved once, and only after the scope matches.
   """
-  def scopes_permit(%AuthenticatedAccount{scopes: scopes} = auth_account, %Project{} = project, scope)
-      when is_binary(scope) do
-    expanded_scopes = expand_scopes(scopes)
-    Enum.member?(expanded_scopes, scope) and project_access_permitted(auth_account, project)
+  def scopes_permit(subject, object, scope) when is_binary(scope), do: scopes_permit(subject, object, {scope, scope})
+
+  def scopes_permit(%AuthenticatedAccount{scopes: scopes} = subject, object, {scope, permission}) do
+    scope in expand_scopes(scopes) and reaches?(subject, object) and issuer_permits?(subject, object, permission)
   end
 
-  def scopes_permit(%AuthenticatedAccount{scopes: scopes}, _, scope) when is_binary(scope) do
-    expanded_scopes = expand_scopes(scopes)
-    Enum.member?(expanded_scopes, scope)
+  def scopes_permit(_, _, _), do: false
+
+  # Whether the credential covers the object, leaving the issuer's role to
+  # `issuer_permits?/3`: an issuer's credential for all projects follows them
+  # across their accounts.
+  defp reaches?(%AuthenticatedAccount{issued_by: %User{}}, %Account{}), do: true
+  defp reaches?(%AuthenticatedAccount{account: %Account{id: id}}, %Account{id: id}), do: true
+  defp reaches?(%AuthenticatedAccount{issued_by: %User{}, all_projects: true}, %Project{}), do: true
+  defp reaches?(%AuthenticatedAccount{} = subject, %Project{} = project), do: project_access_permitted(subject, project)
+  defp reaches?(_, _), do: false
+
+  defp issuer_permits?(%AuthenticatedAccount{issued_by: %User{} = user}, object, permission) do
+    access = Access.for(user, object)
+    Access.contributes?(access) and Access.permits?(access, permission)
   end
 
-  def scopes_permit(_, _, _) do
-    false
+  defp issuer_permits?(%AuthenticatedAccount{}, _object, _permission), do: true
+
+  @doc """
+  Like `scopes_permit/3`, for a scope someone must have granted on purpose. The
+  token must name it, not hold a group such as `ci` that expands to it, and must
+  be a stored account token or one a user authorized. A token issued by an
+  exchange (CI, agents, sandbox commands) never qualifies, whatever it names:
+  narrowing one can replace `ci` with the scopes it expands to. Nor does the
+  token Tuist stores for a remote build, which runs code nobody has reviewed.
+  """
+  def scopes_granted(%AuthenticatedAccount{token_id: nil, issued_by: nil}, _object, _scope), do: false
+
+  def scopes_granted(%AuthenticatedAccount{scopes: scopes} = subject, object, scope) do
+    scope in scopes and scopes_permit(subject, object, scope) and
+      is_nil(RemoteBuilds.preview_upload(subject))
   end
+
+  def scopes_granted(_, _, _), do: false
+
+  @doc """
+  Whether the token was exchanged for a GitHub Actions run of the default
+  branch of the project's connected repository, so its workflow is the one on
+  that branch.
+
+  The ref alone doesn't tell: `pull_request_target`, `workflow_run`, comment and
+  merged pull request events also run with the default branch as their ref, and
+  can act on what a pull request supplies. The default branch is GitHub's
+  answer, not `project.default_branch`, which can name a branch the repository
+  lacks and anyone who can push could create. Refused when GitHub can't answer.
+  """
+  def default_branch_run(
+        %AuthenticatedAccount{
+          token_id: nil,
+          issued_by: nil,
+          github_run: %{"event_name" => event, "ref" => "refs/heads/" <> branch, "repository_id" => repository_id}
+        },
+        %Project{} = project
+      )
+      when event in ["push", "schedule", "workflow_dispatch"] do
+    VCS.github_default_branch(project, repository_id) == {:ok, branch}
+  end
+
+  def default_branch_run(_, _), do: false
 
   def cache_write_policy_permits_subject(%User{}, resource) do
     cache_write_policy_permits_members?(resource)
@@ -153,7 +195,7 @@ defmodule Tuist.Authorization.Checks do
   When `all_projects` is false, access is restricted to projects in `project_ids`.
   """
   def project_access_permitted(%AuthenticatedAccount{issued_by: %User{} = user, all_projects: true}, %Project{} = project) do
-    Accounts.owns_account_or_belongs_to_account_organization?(user, %{id: project.account_id})
+    user |> Access.for(%{id: project.account_id}) |> Access.contributes?()
   end
 
   def project_access_permitted(%AuthenticatedAccount{account: %Account{id: account_id}, all_projects: true}, %Project{
@@ -162,19 +204,12 @@ defmodule Tuist.Authorization.Checks do
     account_id == project_account_id
   end
 
-  def project_access_permitted(%AuthenticatedAccount{all_projects: false, project_ids: nil}, _project) do
-    false
-  end
-
-  def project_access_permitted(%AuthenticatedAccount{all_projects: false, project_ids: []}, _project) do
-    false
-  end
-
   def project_access_permitted(
         %AuthenticatedAccount{account: %Account{id: account_id}, all_projects: false, project_ids: project_ids},
-        %Project{id: project_id, account_id: project_account_id}
-      ) do
-    account_id == project_account_id and project_id in project_ids
+        %Project{id: project_id, account_id: account_id}
+      )
+      when is_list(project_ids) do
+    project_id in project_ids
   end
 
   def project_access_permitted(_, _) do
@@ -246,20 +281,17 @@ defmodule Tuist.Authorization.Checks do
     false
   end
 
-  def billing_access(%User{} = user, %Account{} = account) do
+  @doc """
+  Whether the account has billing to manage: Tuist-hosted and not on the
+  open-source plan. Who may manage it is the `account:billing:*` permission.
+  """
+  def billing_available(%User{}, %Account{} = account) do
     subscription = Tuist.Billing.get_current_active_subscription(account)
 
-    if not Tuist.Environment.tuist_hosted?() or
-         (not is_nil(subscription) and subscription.plan == :open_source) do
-      false
-    else
-      Accounts.owns_account_or_is_admin_to_account_organization?(user, account)
-    end
+    Tuist.Environment.tuist_hosted?() and (is_nil(subscription) or subscription.plan != :open_source)
   end
 
-  def billing_access(_, _) do
-    false
-  end
+  def billing_available(_, _), do: false
 
   @doc """
   Gates the INTERNAL ops admin panel (`/ops`, the `:ops` policy
@@ -343,85 +375,16 @@ defmodule Tuist.Authorization.Checks do
 
   def object_account_id(_), do: nil
 
-  def project_command_event_access(%User{} = user, %{project: %Project{} = project}) do
-    project_reader?(user, project)
-  end
-
-  def project_command_event_access(%User{} = user, command_event) when is_struct(command_event) do
-    case Map.get(command_event, :project_id) do
-      project_id when not is_nil(project_id) ->
-        project = Projects.get_project_by_id(project_id)
-        project_reader?(user, project)
-
-      _ ->
-        false
+  def command_event_project_access(subject, event) when is_struct(event) do
+    case event_project(event) do
+      %Project{} = project -> public_project(subject, project) or permits(subject, project, "project:dashboard:read")
+      nil -> false
     end
   end
 
-  def project_command_event_access(nil, command_event) when is_struct(command_event) do
-    case Map.get(command_event, :project) do
-      %Project{} = project ->
-        public_project(nil, project)
+  def command_event_project_access(_, _), do: false
 
-      _ ->
-        case Map.get(command_event, :project_id) do
-          project_id when not is_nil(project_id) ->
-            project = Projects.get_project_by_id(project_id)
-            public_project(nil, project)
-
-          _ ->
-            false
-        end
-    end
-  end
-
-  def project_command_event_access(_, _) do
-    false
-  end
-
-  # credo:disable-for-next-line Credo.Check.Refactor.CyclomaticComplexity
-  def command_event_project_access(user_or_nil, command_event) when is_struct(command_event) do
-    project =
-      case Map.get(command_event, :project) do
-        %Project{} = project ->
-          project
-
-        _ ->
-          case Map.get(command_event, :project_id) do
-            project_id when not is_nil(project_id) ->
-              Projects.get_project_by_id(project_id)
-
-            _ ->
-              nil
-          end
-      end
-
-    case project do
-      %Project{} = project ->
-        if public_project(user_or_nil, project) do
-          true
-        else
-          case user_or_nil do
-            %User{} = user ->
-              project_reader?(user, project)
-
-            _ ->
-              false
-          end
-        end
-
-      _ ->
-        false
-    end
-  end
-
-  def command_event_project_access(_, _) do
-    false
-  end
-
-  # Reading a project is where the viewer role lives, so the command-event
-  # gates accept it alongside members that can also write.
-  defp project_reader?(user, project) do
-    user_role(user, project, :user) or user_role(user, project, :viewer)
-  end
+  defp event_project(%{project: %Project{} = project}), do: project
+  defp event_project(%{project_id: id}) when not is_nil(id), do: Projects.get_project_by_id(id)
+  defp event_project(_), do: nil
 end

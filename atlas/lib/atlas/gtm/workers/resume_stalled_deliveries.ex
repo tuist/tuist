@@ -10,7 +10,7 @@ defmodule Atlas.GTM.Workers.ResumeStalledDeliveries do
   worker runs on a schedule and enqueues those jobs again.
 
   Resuming is safe because delivery is idempotent per recipient: recipients are
-  snapshotted when the broadcast is queued, `Broadcasts.list_pending_deliveries/1`
+  snapshotted when the broadcast is submitted, `Broadcasts.list_pending_deliveries/1`
   only returns recipients that are not yet delivered, and every email carries a
   per-delivery provider idempotency key.
 

@@ -1,29 +1,30 @@
 ---
 {
-  "title": "Örtük içe aktarmalar",
+  "title": "Örtük içe aktarımlar",
   "titleTemplate": ":title · İncele · Projeler · Özellikler · Kılavuzlar · Tuist",
-  "description": "Örtük içe aktarmaları bulmak için Tuist'in nasıl kullanılacağını öğrenin."
+  "description": "Tuist kullanarak örtük içe aktarımları nasıl bulacağınızı öğrenin."
 }
 ---
-# Örtük içe aktarmalar {#implicit-imports}
+# Örtük içe aktarımlar {#implicit-imports}
 
-Ham Xcode projesiyle bir Xcode proje grafiğini yönetmenin karmaşıklığını azaltmak için Apple, bağımlılıkların örtük olarak tanımlanmasına olanak tanıyan bir yapıda derleme sistemi tasarladı. Bu, bir ürünün (örneğin bir uygulamanın) bağımlılığı açıkça bildirmese bile bir çerçeveye (framework) bağlı olabileceği anlamına gelir. Küçük ölçekte bu sorun değildir, ancak proje grafiğinin karmaşıklığı arttıkça örtüklük, güvenilmez artımlı derlemeler veya ön izlemeler ve kod tamamlama gibi düzenleyici tabanlı özelliklerde kendini gösterebilir.
+Ham Xcode projeleriyle bir Xcode proje grafiğini yönetmenin karmaşıklığını azaltmak için Apple, derleme sistemini bağımlılıkların örtük olarak tanımlanmasına olanak tanıyacak şekilde tasarladı. Bu, bir ürünün, örneğin bir uygulamanın, bağımlılığı açıkça bildirmese bile bir framework'e bağımlı olabileceği anlamına gelir. Küçük ölçekte bu sorun değildir, ancak proje grafiği karmaşıklaştıkça bu örtüklük, güvenilmez artımlı derlemeler veya önizlemeler ve kod tamamlama gibi düzenleyici tabanlı özelliklerde sorunlara yol açabilir.
 
-Sorun, örtük bağımlılıkların oluşmasını engelleyememenizdir. Herhangi bir geliştirici Swift koduna bir `import` ifadesi ekleyebilir ve örtük bağımlılık oluşturulur. İşte tam burada Tuist devreye girer. Tuist, projenizdeki kodu statik olarak analiz ederek örtük bağımlılıkları inceleyen bir komut sunar. Aşağıdaki komut, projenizin örtük bağımlılıklarını listeleyecektir:
+Sorun şu ki, örtük bağımlılıkların oluşmasını engelleyemezsiniz. Herhangi bir geliştirici Swift koduna bir `import` ifadesi ekleyebilir ve örtük bağımlılık oluşturulmuş olur. İşte Tuist burada devreye giriyor. Tuist, projenizdeki kodu statik olarak analiz ederek örtük bağımlılıkları incelemenizi sağlayan bir komut sunar. Aşağıdaki komut, projenizin örtük bağımlılıklarını çıktı olarak verecektir:
 
 ```bash
 tuist inspect dependencies --only implicit
 ```
 
-Komut herhangi bir örtük içe aktarma tespit ederse, sıfırdan farklı bir çıkış koduyla sonlanır.
+Komut herhangi bir örtük içe aktırım tespit ederse, sıfırdan farklı bir çıkış koduyla sonlanır.
 
 > [!TIP]
-> **CI’da doğrulayın**
+> **CI'da doğrulayın**
 >
-> Yeni kod yukarı akışa her gönderildiğinde bu komutu <.localized_link href="/guides/integrations/continuous-integration">sürekli entegrasyon</.localized_link> sürecinizin bir parçası olarak çalıştırmanızı şiddetle öneririz.
+> Yeni kod uzak depoya her gönderildiğinde bu komutu <.localized_link href="/guides/integrations/continuous-integration">sürekli entegrasyon</.localized_link> komutunuzun bir parçası olarak çalıştırmanızı şiddetle tavsiye ederiz.
 
 
 > [!WARNING]
-> **Tüm örtük durumlar tespit edilmez**
+> **Tüm örtük durumlar tespit edilemez**
 >
-> Tuist örtük bağımlılıkları tespit etmek için statik kod analizine dayandığından tüm durumları yakalayamayabilir. Örneğin, Tuist kod içindeki derleyici yönergeleri aracılığıyla koşullu içe aktarmaları anlayamaz.
+> Tuist, örtük bağımlılıkları tespit etmek için statik kod analizine dayandığından tüm durumları yakalayamayabilir. Örneğin Tuist, koddaki derleyici yönergeleri aracılığıyla yapılan koşullu içe aktarımları anlayamaz.
+

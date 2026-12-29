@@ -2,8 +2,9 @@ defmodule LuftServerWeb.Plugs.RequireLuftAccess do
   @moduledoc """
   Admits a request for the person's own data only while Tuist still lets them
   use Luft: their account is active and has Luft enabled. Tuist answers that
-  through the personal account's context (`LuftServer.Tuist.Scope`), on every
-  request, so deactivation or losing access applies at once.
+  through the personal account's context (`LuftServer.Tuist.Scope`), whose
+  answer is reused for at most 30 seconds, so deactivation or losing access
+  applies within that time.
 
   Requests naming an `account_handle` load that account's scope themselves,
   so they pass through.

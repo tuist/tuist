@@ -2,6 +2,7 @@ import Foundation
 import Mockable
 import Path
 import TuistConfigLoader
+import TuistEncodable
 import TuistEnvironment
 import TuistLogging
 import TuistOpener
@@ -9,10 +10,11 @@ import TuistServer
 
 enum ProjectShowServiceError: Equatable, FatalError {
     case missingFullHandle
+    case conflictingWebAndJSON
 
     var type: ErrorType {
         switch self {
-        case .missingFullHandle: .abort
+        case .missingFullHandle, .conflictingWebAndJSON: .abort
         }
     }
 
@@ -21,6 +23,8 @@ enum ProjectShowServiceError: Equatable, FatalError {
         case .missingFullHandle:
             return
                 "We couldn't show the project because the full handle is missing. You can pass either its value or a path to a Tuist project."
+        case .conflictingWebAndJSON:
+            return "The --web and --json flags cannot be used together."
         }
     }
 }
@@ -46,8 +50,13 @@ struct ProjectShowService {
     func run(
         fullHandle: String?,
         web: Bool,
+        json: Bool = false,
         path: String?
     ) async throws {
+        if web, json {
+            throw ProjectShowServiceError.conflictingWebAndJSON
+        }
+
         let path = try await Environment.current.pathRelativeToWorkingDirectory(path)
 
         let config = try await configLoader.loadConfig(path: path)
@@ -60,12 +69,23 @@ struct ProjectShowService {
         if web {
             var components = URLComponents(url: serverURL, resolvingAgainstBaseURL: false)!
             components.path = "/\(fullHandle)"
-            try opener.open(url: components.url!)
+            let url = components.url!
+            if !Environment.current.isStandardOutputInteractive || Environment.current.isCI {
+                Logger.current.info("\(url.absoluteString)")
+            } else {
+                try opener.open(url: url)
+            }
         } else {
             let project = try await getProjectService.getProject(
                 fullHandle: fullHandle,
                 serverURL: serverURL
             )
+
+            if json {
+                let encoded = try project.toJSON()
+                Logger.current.info(.init(stringLiteral: encoded.toString(prettyPrint: true)), metadata: .json)
+                return
+            }
 
             var projectInfo = [
                 "Project".bold(),

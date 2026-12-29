@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { communityNotification } = require('./community-notifications.cjs');
+const { communityNotification, investigationRequest } = require('./community-notifications.cjs');
 
 function fixture({ eventName = 'issues', login = 'contributor', type = 'User', teams = {} } = {}) {
   const calls = [];
@@ -127,4 +127,53 @@ test('keeps hostile titles inert and builds a trusted GitHub link', async () => 
   assert.equal(result.unfurl_links, false);
   assert.equal(result.unfurl_media, false);
   assert.ok(!result.text.includes('<!channel>'));
+});
+
+function labeledFixture({ sender = 'maintainer', senderType = 'User', label = 'agent:investigate', ...options } = {}) {
+  const input = fixture({ teams: { company: ['Maintainer'], external: ['contractor'] }, ...options });
+  Object.assign(input.context.payload, { action: 'labeled', label: { name: label }, sender: { login: sender, type: senderType } });
+  return input;
+}
+
+for (const sender of ['maintainer', 'contractor']) {
+  test(`starts an investigation when ${sender} on staff labels a community issue`, async () => {
+    const request = await investigationRequest(labeledFixture({ sender }));
+    assert.equal(request.issue.number, 123);
+    assert.equal(request.sender.login, sender);
+    assert.equal(request.label.name, 'agent:investigate');
+  });
+}
+
+test('opening an issue never starts an investigation, even with the label already on it', async () => {
+  const input = labeledFixture();
+  input.context.payload.action = 'opened';
+  input.item.labels = [{ name: 'agent:investigate' }];
+  assert.equal(await investigationRequest(input), null);
+});
+
+for (const [name, options] of [
+  ['the issue author, through an issue form', { sender: 'contributor' }],
+  ['someone with triage access who is not staff', { sender: 'triager' }],
+  ['a bot', { sender: 'maintainer', senderType: 'Bot' }],
+]) {
+  test(`does not start an investigation when the label comes from ${name}`, async () => {
+    assert.equal(await investigationRequest(labeledFixture(options)), null);
+  });
+}
+
+test('does not start an investigation for another label, a pull request or another repository', async () => {
+  assert.equal(await investigationRequest(labeledFixture({ label: 'type:bug' })), null);
+  const pullRequest = labeledFixture();
+  pullRequest.item.pull_request = {};
+  assert.equal(await investigationRequest(pullRequest), null);
+  const fork = labeledFixture();
+  fork.context.repo.owner = 'fork-owner';
+  assert.equal(await investigationRequest(fork), null);
+});
+
+test('fails visibly instead of starting an investigation when staff cannot be verified', async () => {
+  await assert.rejects(investigationRequest({ ...labeledFixture(), hasTeamToken: false }), /Members: read/);
+  const input = labeledFixture();
+  input.github.paginate = async () => { throw new Error('Team lookup failed'); };
+  await assert.rejects(investigationRequest(input), /Team lookup failed/);
 });

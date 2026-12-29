@@ -40,6 +40,23 @@ defmodule TuistWeb.API.PulseSentryControllerTest do
     |> post("/api/accounts/#{handle}/pulse/sentry/#{path}", @envelope)
   end
 
+  test "forwards over TLS, verified against the Pulse CA, once the CA is configured", %{conn: conn, account: account} do
+    %{cert: ca} = :public_key.pkix_test_root_cert(~c"pulse-ca", [])
+    stub(Environment, :pulse_config, fn -> [cacerts: [ca]] end)
+
+    expect(Req, :request, fn request ->
+      assert URI.to_string(request.url) ==
+               "https://pulse.observability.svc.cluster.local:4000/v1/sentry/atlas/api/1/envelope/"
+
+      assert request.options.connect_options == [timeout: 5_000, transport_opts: [verify: :verify_peer, cacerts: [ca]]]
+      {:ok, %Req.Response{status: 200, body: ~s({"id":"9ec79c33ec9942ab8353589fcb2e04dc"})}}
+    end)
+
+    key = URI.encode(token(account, ["account:pulse:write"]), &URI.char_unreserved?/1)
+    conn = post_envelope(conn, account.name, "Sentry sentry_version=7, sentry_key=#{key}")
+    assert json_response(conn, 200) == %{"id" => "9ec79c33ec9942ab8353589fcb2e04dc"}
+  end
+
   test "forwards a Sentry SDK's envelope to Pulse as the server's writer", %{conn: conn, account: account} do
     token = token(account, ["account:pulse:write"])
 

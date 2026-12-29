@@ -10,13 +10,18 @@
 // Environment: TUIST_URL, KEY_SERVICE_PUBLIC_KEY, NODE_NAME, POD_NAME,
 // POD_UID, POD_NAMESPACE, SERVICE_ACCOUNT_NAME, and optionally
 // KUBE_TOKEN_DIR (token and ca.crt for the Kubernetes API; default
-// /var/run/secrets/kubernetes.io/serviceaccount) and FETCH_TIMEOUT (default
-// 10m).
+// /var/run/secrets/kubernetes.io/serviceaccount), FETCH_TIMEOUT (default
+// 10m) and NODE_LABEL. With NODE_LABEL, a node creates the volume only once
+// it carries that label set to "true"; until then it exits without a key and
+// /data/sandboxes stays plaintext. A node that already has the volume
+// (<root>.img) always reopens it, label or not, so it never falls back to
+// plaintext.
 package main
 
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -67,6 +72,30 @@ func run(logger *slog.Logger) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
+	if label := env("NODE_LABEL"); label != "" {
+		if _, err := os.Stat(os.Args[2] + ".img"); errors.Is(err, os.ErrNotExist) {
+			value, err := tokens.NodeLabel(ctx, env("NODE_NAME"), label)
+			if err != nil {
+				return err
+			}
+			if value != "true" {
+				// The template installer seeds a plaintext directory only
+				// once it holds something; on a new node this is it.
+				// Emptying the directory to opt the node in removes it, so
+				// the installer then waits for the volume.
+				if err := os.MkdirAll(os.Args[2], 0o755); err != nil {
+					return err
+				}
+				if err := os.WriteFile(os.Args[2]+"/.unencrypted", nil, 0o644); err != nil {
+					return err
+				}
+				logger.Info("node not opted in; /data/sandboxes stays unencrypted", "node", env("NODE_NAME"), "label", label)
+				return nil
+			}
+		} else if err != nil {
+			return err
+		}
+	}
 	fetchCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
@@ -79,7 +108,7 @@ func run(logger *slog.Logger) error {
 		return err
 	}
 	defer clear(key)
-	logger.Info("fetched the node key", "node", env("NODE_NAME"), "key_version", version)
+	logger.Info("fetched the node key", "node", env("NODE_NAME"), "key_version", version, "transport", "v3")
 
 	encoded := make([]byte, base64.StdEncoding.EncodedLen(len(key))+1)
 	defer clear(encoded)

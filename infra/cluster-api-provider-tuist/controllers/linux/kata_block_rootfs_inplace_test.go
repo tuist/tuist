@@ -369,6 +369,15 @@ func TestKataBlockRootfsProbeFlagsAStaleDropIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantStale("revision 3 wrapper")
+	// A revision 4 box has the wrapper without the guest RAM alignment.
+	revision4 := regexp.MustCompile(`(?m)^for a; do .*\n`).ReplaceAllString(kataQemuWrapper, "")
+	if revision4 == kataQemuWrapper {
+		t.Fatal("the wrapper no longer aligns guest RAM")
+	}
+	if err := os.WriteFile(wrapper, []byte(local(revision4)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wantStale("revision 4 wrapper")
 
 	if out, err := exec.Command("bash", "-c", local(renderKataBlockRootfsDropInScript(linuxCloudInitOptions{}))).CombinedOutput(); err != nil {
 		t.Fatalf("refresh: %v\n%s", err, out)
@@ -383,11 +392,17 @@ func TestKataBlockRootfsProbeFlagsAStaleDropIn(t *testing.T) {
 	if err := os.WriteFile(qemu, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	out, err := exec.Command(wrapper, "-name", "sandbox-a b").Output()
+	// Kata's guest RAM backend gets align=2M; one that has an align, and every
+	// other argument, empty or with spaces, pass through as they are.
+	out, err := exec.Command(wrapper, "-name", "sandbox-a b",
+		"-object", "memory-backend-file,id=dimm1,size=18432M,mem-path=/dev/shm,share=on",
+		"-object", "memory-backend-file,id=d2,align=4M", "").Output()
 	if err != nil {
 		t.Fatalf("run the wrapper: %v", err)
 	}
-	if got, want := string(out), "-object\niothread,id=tuist-blk\n-global\nvirtio-blk-device.iothread=tuist-blk\n-global\nvirtio-blk-device.write-cache=off\n-name\nsandbox-a b\n"; got != want {
+	if got, want := string(out), "-object\niothread,id=tuist-blk\n-global\nvirtio-blk-device.iothread=tuist-blk\n-global\nvirtio-blk-device.write-cache=off\n-name\nsandbox-a b\n"+
+		"-object\nmemory-backend-file,id=dimm1,size=18432M,mem-path=/dev/shm,share=on,align=2M\n"+
+		"-object\nmemory-backend-file,id=d2,align=4M\n\n"; got != want {
 		t.Fatalf("the wrapper ran QEMU with:\n%s\nwant:\n%s", got, want)
 	}
 }

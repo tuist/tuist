@@ -16,6 +16,7 @@ defmodule TuistWeb.Authentication do
   alias Tuist.Accounts.Organization
   alias Tuist.Accounts.User
   alias Tuist.Accounts.UserMFA
+  alias Tuist.Accounts.UserPasskey
   alias Tuist.Accounts.UserToken
   alias Tuist.Analytics
   alias Tuist.Authorization
@@ -119,6 +120,23 @@ defmodule TuistWeb.Authentication do
       %AuthenticatedAccount{} -> nil
       %Project{} -> nil
       nil -> nil
+    end
+  end
+
+  @doc """
+  The ID of the account to credit for an upload, or `nil` when no person made it.
+
+  An account that is a person's own is also their name in the dashboard, so an
+  upload counts as theirs only when the credential is (`attributed_user/1`), not
+  when CI used a token of the account or of one of its projects.
+  """
+  def credited_account_id(conn) do
+    %{id: id, user_id: owner_id} = authenticated_subject_account(conn)
+
+    case attributed_user(conn) do
+      _user when is_nil(owner_id) -> id
+      %User{id: ^owner_id} -> id
+      _ -> nil
     end
   end
 
@@ -233,7 +251,7 @@ defmodule TuistWeb.Authentication do
     # UserMFA under the user lock and bound by log_in_user_session/3.
     {current_token, conn} = ensure_user_token(conn)
 
-    with true <- UserMFA.enabled?(user),
+    with true <- UserMFA.challenge_required?(user, params),
          %UserToken{} = session <- UserMFA.continue_verified_session(user, current_token, params) do
       log_in_user_session(conn, session, params)
     else
@@ -557,6 +575,18 @@ defmodule TuistWeb.Authentication do
   # See require_member_sso_authentication/2.
   def on_mount(:require_member_sso_authentication, params, session, socket) do
     on_mount(:require_sso_authentication, params, session, Phoenix.Component.assign(socket, :sso_members_only?, true))
+  end
+
+  # See require_authenticated_user_for_previews/2. A live navigation inside the
+  # preview live_session runs only the on_mount hooks, not that plug, so a
+  # signed-out socket opened on a public preview must be checked here too.
+  def on_mount(:require_authenticated_user_for_previews, %{"id" => preview_id} = params, _session, socket) do
+    if authenticated?(socket.assigns) or preview_open_to_anonymous_visitors?(params) do
+      {:cont, socket}
+    else
+      path = ~p"/#{params["account_handle"]}/#{params["project_handle"]}/previews/#{preview_id}"
+      {:halt, LiveView.redirect(socket, to: login_path(~p"/users/log_in", path))}
+    end
   end
 
   defp assign_browser_session_path(socket, params) do
@@ -910,8 +940,8 @@ defmodule TuistWeb.Authentication do
   end
 
   # Enrolling a factor replaces the session with one that passed it. A member
-  # who already has a passkey signs in again with it instead, and the stored
-  # return path brings them back to the page they asked for.
+  # who already has a passkey confirms it's them with it instead, on a page
+  # that returns to the one they asked for.
   defp redirect_to_mfa_enrollment(conn, %Organization{} = organization) do
     handle =
       case Accounts.get_account_from_organization(organization) do
@@ -919,13 +949,44 @@ defmodule TuistWeb.Authentication do
         nil -> nil
       end
 
+    if TuistWeb.UserPasskeyController.enabled?() and UserPasskey.list(current_user(conn)) != [] do
+      conn
+      |> put_flash(
+        :info,
+        dgettext("dashboard_auth", "%{organization} requires two-factor authentication. Use your passkey to continue.",
+          organization: handle
+        )
+      )
+      |> redirect(to: reauthentication_path(current_path(conn), mfa: true))
+      |> halt()
+    else
+      redirect_to_authenticator_enrollment(conn, handle)
+    end
+  end
+
+  @doc """
+  The page where a signed-in user confirms it's them before a sensitive
+  change, returning to `return_to` afterwards. With `mfa: true` it only offers
+  a second factor, for an organization that requires one.
+  """
+  def reauthentication_path(return_to, opts \\ []) do
+    query =
+      Enum.reject(
+        [return_to: session_return_to(return_to), mfa: if(opts[:mfa], do: "true")],
+        fn {_key, value} -> is_nil(value) end
+      )
+
+    ~p"/users/reauthenticate?#{query}"
+  end
+
+  defp redirect_to_authenticator_enrollment(conn, handle) do
     conn
     |> put_return_to(:user_return_to, current_path(conn))
     |> put_flash(
       :error,
       dgettext(
         "dashboard_auth",
-        "%{organization} requires two-factor authentication. Set up an authenticator app, or sign in again with a passkey, to continue.",
+        "%{organization} requires two-factor authentication. Set up an authenticator app to continue.",
         organization: handle
       )
     )
@@ -991,22 +1052,23 @@ defmodule TuistWeb.Authentication do
     end
   end
 
-  def require_authenticated_user_for_previews(%{path_params: %{"id" => preview_id}} = conn, opts) do
-    case Tuist.AppBuilds.preview_by_id(preview_id, preload: :project) do
-      {:error, _} ->
-        require_authenticated_user(conn, opts)
+  def require_authenticated_user_for_previews(%{path_params: %{"id" => _} = path_params} = conn, opts) do
+    if preview_open_to_anonymous_visitors?(path_params), do: conn, else: require_authenticated_user(conn, opts)
+  end
 
-      {:ok, preview} ->
-        if (preview.visibility || preview.project.default_previews_visibility) == :public or
-             Authorization.authorize(
-               :preview_read,
-               nil,
-               preview.project
-             ) == :ok do
-          conn
-        else
-          require_authenticated_user(conn, opts)
-        end
+  # Only a preview of the project the URL names counts, so a public preview
+  # can't vouch for a URL under another project.
+  defp preview_open_to_anonymous_visitors?(%{
+         "account_handle" => account_handle,
+         "project_handle" => project_handle,
+         "id" => preview_id
+       }) do
+    with %Project{} = project <- Projects.get_project_by_account_and_project_handles(account_handle, project_handle),
+         {:ok, preview} <- Tuist.AppBuilds.preview_by_id(preview_id, project_id: project.id) do
+      (preview.visibility || project.default_previews_visibility) == :public or
+        Tuist.AppBuilds.authorize_preview_read(nil, preview, project) == :ok
+    else
+      _ -> false
     end
   end
 
@@ -1016,8 +1078,16 @@ defmodule TuistWeb.Authentication do
 
   def signed_in_path(user) do
     case signed_in_project(user) do
-      nil -> "/#{user.account.name}/projects"
+      nil -> home_path(user)
       project -> "/#{project.handle}"
+    end
+  end
+
+  @doc "The projects of the account the user lands on, or organization creation when they have none."
+  def home_path(user) do
+    case Accounts.home_account(user) do
+      nil -> "/organizations/new"
+      account -> "/#{account.name}/projects"
     end
   end
 
@@ -1029,11 +1099,11 @@ defmodule TuistWeb.Authentication do
   def signed_in_billing_path(user) do
     account =
       case signed_in_project(user) do
-        nil -> user.account
+        nil -> Accounts.home_account(user)
         project -> project.account
       end
 
-    "/#{account.name}/billing"
+    if account, do: "/#{account.name}/billing", else: "/organizations/new"
   end
 
   defp signed_in_project(user) do

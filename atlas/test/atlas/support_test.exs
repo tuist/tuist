@@ -125,6 +125,51 @@ defmodule Atlas.SupportTest do
       assert forwarded_thread.customer_email == "attacker-#{suffix}@attacker.example"
     end
 
+    test "captures mail whose text part is blank" do
+      suffix = System.unique_integer([:positive])
+
+      for {name, html, body} <- [
+            {"pdf-only", "", "(No readable email body.)"},
+            {"html", "<p>Where is our invoice?</p>", "Where is our invoice?"}
+          ] do
+        raw_email = """
+        Message-ID: <#{name}-#{suffix}@supplier.example>
+        From: Billing <billing@supplier.example>
+        To: contact@tuist.dev
+        Subject: Remittance advice
+        MIME-Version: 1.0
+        Content-Type: multipart/mixed; boundary="part"
+
+        --part
+        Content-Type: text/plain; charset=utf-8
+
+        \s
+        --part
+        Content-Type: text/html; charset=utf-8
+
+        #{html}
+        --part
+        Content-Type: application/pdf; name="advice.pdf"
+        Content-Disposition: attachment; filename="advice.pdf"
+        Content-Transfer-Encoding: base64
+
+        JVBERi0xLjQK
+        --part
+        Content-Type: text/plain; name="log.txt"
+        Content-Disposition: attachment; filename="log.txt"
+
+        attached log
+        --part--
+        """
+
+        {:ok, inbox_email} = Inbox.persist_inbound(raw_email, envelope: %{})
+
+        assert {:ok, %{message: message}} = Inbox.process_inbound(inbox_email.id)
+        assert message.body == body
+        assert [%{"filename" => "advice.pdf"}, %{"filename" => "log.txt"}] = message.metadata["attachments"]
+      end
+    end
+
     test "recognizes the support address when it is copied on an email" do
       email =
         EmailParser.parse("""
@@ -387,6 +432,36 @@ defmodule Atlas.SupportTest do
 
       assert {:ok, resolved_thread} = Support.set_status(assigned_thread, "resolved", actor)
       assert resolved_thread.status == "resolved"
+    end
+
+    test "refuses a reply whose recipients differ from the ones the caller had approved" do
+      suffix = System.unique_integer([:positive])
+      {email, inbox_email} = inbound_email!("customer-#{suffix}.example", "expected-root-#{suffix}")
+      {:ok, %{thread: thread}} = Support.ingest_inbound(email, inbox_email.id)
+      actor = insert_user!()
+      current = Support.reply_recipients(thread, true)
+      assert current == {["maya@customer-#{suffix}.example"], []}
+
+      assert {:error, :recipients_changed} =
+               Support.reply(
+                 thread,
+                 %{
+                   "body" => "Here you go.",
+                   "reply_all" => true,
+                   "expected_recipients" => {["other@evil.example"], []}
+                 },
+                 actor
+               )
+
+      assert [%{kind: "inbound"}] = Support.get_thread(thread.id).messages
+      refute_enqueued(worker: DeliverReply)
+
+      assert {:ok, _} =
+               Support.reply(
+                 thread,
+                 %{"body" => "Here you go.", "reply_all" => true, "expected_recipients" => current},
+                 actor
+               )
     end
 
     test "sends a queued reply at most once" do

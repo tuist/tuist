@@ -1,24 +1,24 @@
 ---
 {
   "title": "Gradle",
-  "titleTemplate": ":title · სნეპშოტები · ფუნქციები · სახელმძღვანელოები · Tuist",
-  "description": "გადაიღეთ ყველა Compose პრივიუ სნეპშოტი ან ატვირთეთ Paparazzi-სა და Roborazzi-ს მიერ ჩაწერილი შედეგები Tuist Gradle პლაგინის გამოყენებით."
+  "titleTemplate": ":title · სნეპშოთები · ფუნქციები · სახელმძღვანელოები · Tuist",
+  "description": "გადაიღეთ ყველა Compose preview ან ატვირთეთ Paparazzi-სა და Roborazzi-ს მიერ ჩაწერილი კადრები Tuist Gradle პლაგინის გამოყენებით."
 }
 ---
-# Gradle სნეპშოტები {#gradle-snapshots}
+# Gradle სნეპშოთები {#gradle-snapshots}
 
-> [!IMPORTANT]
+> [!მნიშვნელოვანია]
 > **მოთხოვნები**
 >
-> - სნეპშოტები ჩართულია თქვენს ანგარიშზე. ისინი ამჟამად მხოლოდ მიწვევით ხელმისაწვდომია: [დაგვიკავშირდით](mailto:contact@tuist.dev) ან მოგვწერეთ [საზოგადოების Slack-ში](https://slack.tuist.dev) წვდომის მოსათხოვნად.
-> - <.localized_link href="/guides/install-gradle-plugin">Tuist Gradle პლაგინი</.localized_link>.
-> - [Paparazzi](https://github.com/cashapp/paparazzi) ან [Roborazzi](https://github.com/takahirom/roborazzi) იმ მოდულებში, რომლებსაც სნეპშოტებს უღებთ.
+> - სნეპშოთები თქვენს ანგარიშზე უნდა იყოს ჩართული. ეს ფუნქცია ამჟამად მხოლოდ მოწვევითაა ხელმისაწვდომი: [დაგვიკავშირდით](mailto:contact@tuist.dev) ან მოგვწერეთ [საზოგადოების Discord](https://discord.gg/VDX5Tq8x99) წვდომის მოთხოვნისთვის.
+> - <.localized_link href="/guides/install-gradle-plugin">Tuist-ის Gradle პლაგინი</.localized_link>.
+> - [Paparazzi](https://github.com/cashapp/paparazzi) ან [Roborazzi](https://github.com/takahirom/roborazzi) იმ მოდულებში, რომელთა სნეპშოთებსაც იღებთ.
 
-Tuist Gradle პლაგინი ტვირთავს Paparazzi-ს და Roborazzi-ს მიერ ჩაწერილ გამოსახულებებს, ხოლო Tuist ადარებს მათ <.localized_link href="/guides/features/snapshots#how-it-works">ბაზისურ ვერსიასთან</.localized_link>. მოდულებში, სადაც Paparazzi გამოიყენება, პლაგინი ასევე ქმნის ტესტს, რომელიც აჩვენებს ყოველ Compose `@Preview`, რათა სნეპშოტ ტესტები ხელით არ დაწეროთ.
+Tuist Gradle პლაგინი ტვირთავს Paparazzi-სა და Roborazzi-ს მიერ ჩაწერილ სურათებს და Tuist მათ ადარებს <.localized_link href="/guides/features/snapshots#how-it-works">ბაზისურ ვერსიას</.localized_link>. მოდულებში, რომლებიც იყენებენ Paparazzi-ს, პლაგინი ასევე ქმნის ტესტს, რომელიც არენდერებს ყველა Compose `@Preview`-ს, ასე რომ, სნეპშოთ ტესტებს ხელით არ დაწერთ.
 
-## მორგება {#set-up}
+## კონფიგურაცია {#set-up}
 
-ჩართეთ სნეპშოტები თქვენს `settings.gradle.kts` ფაილში:
+ჩართეთ სნეპშოთები თქვენს `settings.gradle.kts` ფაილში:
 
 ```kotlin
 tuist {
@@ -31,20 +31,20 @@ tuist {
 
 ## გაშვება {#run}
 
-CI-ში `./gradlew test` აჩვენებს პრივიუებს და ტვირთავს მათ, ხოლო ბილდი ვერდება, თუ ისინი შეიცვალა და ცვლილებები არავინ დაამტკიცა. ლოკალური გაშვებები არაფერს ტვირთავს, რადგან ისინი ატვირთავდნენ კომიტის გარეშე დარჩენილ ცვლილებებს. გადაეცით `-Ptuist.snapshots=false`, რათა CI-ში ატვირთვა გამორთოთ.
+CI-ში `./gradlew test` არენდერებს preview-ებს და ტვირთავს მათ, ხოლო ბილდი წყდება, თუ ისინი შეიცვალა და ცვლილებები არავის დაადასტურა. ლოკალური გაშვებები არაფერს ტვირთავს, რადგან ეს ჩაუბარებელ ცვლილებებს ატვირთავდა. გადაეცით `-Ptuist.snapshots=false` CI-ში ატვირთვის გამოსართავად.
 
-Paparazzi-ს და Roborazzi-ს ჩაწერის ტასკები, მაგალითად `recordPaparazziDebug`, ყოველთვის ტვირთავენ მონაცემებს, როცა სნეპშოტები ჩართულია.
+Paparazzi-სა და Roborazzi-ს ჩაწერის ამოცანები, როგორიცაა `recordPaparazziDebug`, ყოველთვის ტვირთავს, როცა სნეპშოთები ჩართულია.
 
 ## პარამეტრები {#options}
 
-ბლოკი `snapshots` იღებს შემდეგ პარამეტრებს:
+`snapshots` ბლოკი იღებს შემდეგ პარამეტრებს:
 
-- `enabled`: ტვირთავს თუ არა სნეპშოტებს. ნაგულისხმევი მნიშვნელობაა `false`.
-- `set`: სიმრავლე, რომლის ფარგლებშიც ხდება ბილდების შედარება. ნაგულისხმევად იყენებს Gradle პროექტის გზას.
-- `directory`: საქაღალდე ასატვირთი გამოსახულებებით, Gradle პროექტის მიმართ. ნაგულისხმევად იყენებს იმ ადგილს, სადაც გენერირებული პრივიუ ტესტი ან სნეპშოტ ბიბლიოთეკა წერს მონაცემებს.
-- `failOnChanges`: ვერდება თუ არა ბილდი, თუ ცვლილებები არავინ დაამტკიცა. ნაგულისხმევი მნიშვნელობაა `true`.
-- `diffThreshold`: პიქსელების წილი 0-დან 1-მდე, რომელიც შეიძლება განსხვავდებოდეს, სანამ გამოსახულება შეცვლილად ჩაითვლება. ნაგულისხმევი მნიშვნელობაა `0`.
-- `previews { generateTests }`: გენერირდება თუ არა Compose პრივიუ ტესტი. ნაგულისხმევი მნიშვნელობაა `true`.
-- `previews { packageTrees }`: პაკეტები, რომლებშიც ეძებენ პრივიუებს. ნაგულისხმევად იყენებს Android ნეიმსფეისს.
-- `previews { includePrivatePreviews }`: რენდერდება თუ არა ასევე კერძო `@Preview` ფუნქციები. ნაგულისხმევი მნიშვნელობაა `false`.
-- `previews { theme }`: Android თემა, რომელშიც რენდერდება პრივიუები. ნაგულისხმევად იყენებს Paparazzi-ს თემას.
+- `enabled`: იტვირთება თუ არა სნეპშოთები. ნაგულისხმევად `false`.
+- `set`: სეტი, რომლის ფარგლებშიც ხდება ბილდების შედარება. ნაგულისხმევად Gradle პროექტის ბილიკი.
+- `directory`: ასატვირთი სურათების დირექტორია, Gradle პროექტის მიმართ. ნაგულისხმევად იქ, სადაც გენერირებული preview ტესტი ან სნეპშოთ ბიბლიოთეკა წერს.
+- `failOnChanges`: წყდება თუ არა ბილდი ცვლილებებზე, რომლებიც არავის დაადასტურა. ნაგულისხმევად `true`.
+- `diffThreshold`: პიქსელების წილი 0-დან 1-მდე, რომლებიც შეიძლება განსხვავდებოდეს, სანამ სურათი შეცვლილად ჩაითვლება. ნაგულისხმევად `0`.
+- `previews { generateTests }`: გენერირდება თუ არა Compose preview ტესტი. ნაგულისხმევად `true`.
+- `previews { packageTrees }`: პაკეტები, რომლებშიც ხდება preview-ების სკანირება. ნაგულისხმევად Android namespace.
+- `previews { includePrivatePreviews }`: რენდერდება თუ არა კერძო `@Preview` ფუნქციებიც. ნაგულისხმევად `false`.
+- `previews { theme }`: Android თემა, რომელშიც preview-ები რენდერდება. ნაგულისხმევად Paparazzi-ს თემა.

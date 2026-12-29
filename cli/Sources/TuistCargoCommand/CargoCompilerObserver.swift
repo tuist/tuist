@@ -277,14 +277,10 @@ struct CargoCompilerObserver { // swiftlint:disable:this type_body_length
         // A recorded compiler starts directly: `/usr/bin/env` is protected, and macOS drops `DYLD_*` when it starts.
         // It is the toolchain's own rustc (or `clippy-driver`), never the rustup proxy, which reads the whole
         // environment and rustup's settings: recording those would key every compilation on unrelated variables.
-        let command = (log != nil ?
-            [recorded.map(\.program) ?? Self.executablePath(
-                compiler,
-                environment: environment,
-                directory: directory
-            )]
-            : ["/usr/bin/env", wrapper ?? compiler]) + (wrapper == nil ? Array(compiled.dropFirst()) : compiled)
-            + remap
+        let program = log != nil
+            ? [recorded.map(\.program) ?? Self.executablePath(compiler, environment: environment, directory: directory)]
+            : CargoProcess.command(wrapper ?? compiler, environment: environment)
+        let command = program + (wrapper == nil ? Array(compiled.dropFirst()) : compiled) + remap
         return .compile(CargoCompilerRun(
             command: command, environment: compileEnvironment, arguments: arguments, hookEnvironment: environment,
             directory: directory, native: native, runner: runner, invocation: invocation, recorded: recorded,

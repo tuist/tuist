@@ -1,6 +1,8 @@
 defmodule Mix.Tasks.Db.Create do
   @moduledoc ~S"""
-  This task extends the ecto.create task to ensure all repos are started after database creation.
+  Creates every repo's database. It does not start the application: Oban
+  refuses to start until its tables are migrated, which on a fresh database
+  has not happened yet.
   """
   use Mix.Task
   use Boundary, classify_to: Tuist.MixTasks
@@ -9,9 +11,6 @@ defmodule Mix.Tasks.Db.Create do
 
   def run(args) do
     Mix.Tasks.Ecto.Create.run(args)
-
-    # We need to start the app to be able to access the repository
-    Mix.Task.run("app.start")
 
     repos = parse_repo(args)
 

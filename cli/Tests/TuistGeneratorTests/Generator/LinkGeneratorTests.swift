@@ -1,6 +1,7 @@
 import Foundation
 import Mockable
 import Path
+import TestCoverageAttribution
 import Testing
 import TuistCore
 import TuistTesting
@@ -20,6 +21,7 @@ final class LinkGeneratorPathTests: TuistUnitTestCase {
     }
 }
 
+@Suite(.coverageAttribution)
 struct LinkGeneratorUnlinkedDependencyTests {
     @Test func embedsButDoesNotLinkAFrameworkDependedOnWithNoneStatus() throws {
         // Given: an app that depends on a package's framework target with `.none`, which is what
@@ -75,6 +77,7 @@ struct LinkGeneratorUnlinkedDependencyTests {
     }
 }
 
+@Suite(.coverageAttribution)
 struct LinkGeneratorPackageTests {
     @Test func generatePackagesAddsRuntimePackageFromStaticTargetChainAsBuildOnlyDependency() throws {
         // Given
@@ -168,6 +171,34 @@ final class LinkGeneratorTests: XCTestCase {
         XCTAssertEqual(LinkGeneratorError.missingProduct(name: "name").type, .bug)
         XCTAssertEqual(LinkGeneratorError.missingReference(path: try AbsolutePath(validating: "/")).type, .bug)
         XCTAssertEqual(LinkGeneratorError.missingConfigurationList(targetName: "target").type, .bug)
+    }
+
+    func test_generateEmbedPhase_embedsPackageProductsThroughTheirExistingProductReference() throws {
+        // Given
+        let pbxproj = PBXProj()
+        let (pbxTarget, target) = createTargets(product: .app)
+        let productReference = XCSwiftPackageProductDependency(productName: "Pkg")
+        pbxproj.add(object: productReference)
+        pbxproj.add(object: PBXBuildFile(product: productReference))
+        let graphTraverser = MockGraphTraversing()
+        given(graphTraverser)
+            .embeddableFrameworks(path: .any, name: .any)
+            .willReturn([.packageProduct(product: "Pkg", condition: nil)])
+
+        // When
+        try subject.generateEmbedPhase(
+            target: target,
+            pbxTarget: pbxTarget,
+            pbxproj: pbxproj,
+            fileElements: ProjectFileElements(),
+            sourceRootPath: try AbsolutePath(validating: "/"),
+            path: try AbsolutePath(validating: "/path/"),
+            graphTraverser: graphTraverser
+        )
+
+        // Then
+        let embedBuildPhase = try XCTUnwrap(pbxTarget.embedFrameworksBuildPhases().first)
+        XCTAssertEqual(embedBuildPhase.files?.map(\.product), [productReference])
     }
 
     func test_generateEmbedPhase() throws {

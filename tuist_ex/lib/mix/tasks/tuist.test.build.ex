@@ -35,7 +35,8 @@ defmodule Mix.Tasks.Tuist.Test.Build do
       in `mix tuist.test`
     * `--cover` - instrument the build for native coverage once, so shards
       running `mix tuist.test --cover` don't each do it; see "Coverage" below.
-      Only a `--cover` plan selects tests, as only a `--cover` run does
+      A plan selects tests with or without it; only `--cover` shards record
+      evidence for later runs
     * `--scheme LABEL` - the execution variant the shards run as, which
       `mix tuist.test --scheme` also names: selection then decides from
       runs of the same variant
@@ -102,7 +103,7 @@ defmodule Mix.Tasks.Tuist.Test.Build do
     {options, compile_args} = Args.split(args, @switches)
     {upload?, compile_args} = pop_flag(compile_args, "--no-upload")
     {select?, compile_args} = pop_flag(compile_args, "--no-selective-testing")
-    cover? = "--cover" in compile_args
+    cover? = "--cover" in TuistEx.Analytics.Coverage.with_configured(compile_args)
     compile_args = List.delete(compile_args, "--cover")
     options = Keyword.put_new(options, :shard_max, 2)
     Application.put_env(:tuist_ex, :analytics_options, Keyword.take(options, [:url, :project]))
@@ -166,15 +167,14 @@ defmodule Mix.Tasks.Tuist.Test.Build do
   defp select(units, options, false), do: {Map.keys(units), options}
 
   defp select(units, options, true) do
+    # The commit's history goes up first, as in `mix tuist.test`: the shards
+    # upload it only once they report, long after this selection.
+    history = Mix.Tasks.Tuist.Test.selection_history(Keyword.put(options, :coverage, true))
+    decide_options = Mix.Tasks.Tuist.Test.selection_options(options, history)
     index = TestSelection.index(TestSelection.test_files())
 
     outcome =
-      case Isolated.run(
-             fn ->
-               TestSelection.decide(index, Keyword.take(options, [:url, :project, :scheme]))
-             end,
-             600_000
-           ) do
+      case Isolated.run(fn -> TestSelection.decide(index, decide_options) end, 600_000) do
         {:error, reason} -> {:failed, reason}
         outcome -> outcome
       end

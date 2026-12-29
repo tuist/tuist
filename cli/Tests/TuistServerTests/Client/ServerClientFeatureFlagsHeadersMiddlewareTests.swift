@@ -4,8 +4,10 @@ import OpenAPIRuntime
 import Testing
 import TuistEnvironment
 
+import TestCoverageAttribution
 @testable import TuistServer
 
+@Suite(.coverageAttribution)
 struct ServerClientFeatureFlagsHeadersMiddlewareTests {
     @Test func adds_feature_flag_header() async throws {
         let environment = Environment(

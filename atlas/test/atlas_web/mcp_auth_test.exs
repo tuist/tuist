@@ -86,6 +86,44 @@ defmodule AtlasWeb.MCPAuthTest do
     end
   end
 
+  test "real-router server/discover serves the 2026-07-28 stateless lifecycle", %{conn: conn} do
+    {_session_conn, user} = log_in_user(conn)
+    jwt = oauth_access_token_fixture(user)
+
+    body = %{
+      "jsonrpc" => "2.0",
+      "id" => 1,
+      "method" => "server/discover",
+      "params" => %{
+        "_meta" => %{
+          "io.modelcontextprotocol/protocolVersion" => "2026-07-28",
+          "io.modelcontextprotocol/clientCapabilities" => %{}
+        }
+      }
+    }
+
+    conn =
+      conn
+      |> put_req_header("authorization", "Bearer #{jwt}")
+      |> put_req_header("content-type", "application/json")
+      |> put_req_header("mcp-protocol-version", "2026-07-28")
+      |> put_req_header("mcp-method", "server/discover")
+      |> post("/mcp", JSON.encode!(body))
+
+    assert conn.status == 200
+    assert get_resp_header(conn, "mcp-session-id") == []
+    ["event: message", "data: " <> json | _] = String.split(conn.resp_body, "\n")
+
+    assert %{
+             "result" => %{
+               "resultType" => "complete",
+               "supportedVersions" => ["2026-07-28", "2025-06-18", "2025-03-26"],
+               "ttlMs" => 0,
+               "cacheScope" => "private"
+             }
+           } = JSON.decode!(json)
+  end
+
   describe "POST /mcp with a valid Guardian token" do
     test "resolves the user and passes the request to EMCP", %{conn: conn} do
       {_session_conn, user} = log_in_user(conn)

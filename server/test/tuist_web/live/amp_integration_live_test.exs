@@ -10,6 +10,7 @@ defmodule TuistWeb.AmpIntegrationLiveTest do
   alias Tuist.Accounts.UserToken
   alias Tuist.Repo
   alias Tuist.Sandboxes.AmpIntegrations
+  alias Tuist.Sandboxes.EgressPolicies
 
   setup %{conn: conn} do
     user = user_fixture()
@@ -61,6 +62,23 @@ defmodule TuistWeb.AmpIntegrationLiveTest do
     assert has_element?(view, "#amp-integration button", "Connect")
     refute has_element?(view, "#amp-integration input[name=provider_token]")
     assert is_nil(AmpIntegrations.get(account.id).provider_token)
+  end
+
+  test "picks the egress policy of new Orbs, only from the account's own", %{conn: conn, user: user, account: account} do
+    {:ok, policy} = EgressPolicies.create(account.id, %{name: "strict", egress: %{}})
+    {:ok, foreign} = EgressPolicies.create(account_fixture().id, %{name: "foreign", egress: %{}})
+    {:ok, _} = AmpIntegrations.connect(account.id, user, "aop_live_policy_fixture")
+    {:ok, view, _} = live(conn, "/#{account.name}/settings/integrations")
+    assert has_element?(view, "#amp-policy")
+    component = with_target(view, "#amp-integration")
+
+    render_click(component, "select_egress_policy", %{"policy" => policy.id})
+    assert AmpIntegrations.get(account.id).egress_policy_id == policy.id
+    render_click(component, "select_egress_policy", %{"policy" => foreign.id})
+    assert AmpIntegrations.get(account.id).egress_policy_id == policy.id
+    assert has_element?(view, "#amp-policy-error")
+    render_click(component, "select_egress_policy", %{"policy" => "default"})
+    assert is_nil(AmpIntegrations.get(account.id).egress_policy_id)
   end
 
   test "hidden when sandbox access is disabled", %{conn: conn, account: account} do
@@ -158,7 +176,7 @@ defmodule TuistWeb.AmpIntegrationLiveTest do
       exp: System.system_time(:second) + 600
     }
 
-    conn = conn |> log_in_user(operator) |> put_session(:operator_grants, %{account.name => grant})
+    conn = conn |> log_in_operator(operator) |> put_session(:operator_grants, %{account.name => grant})
     {:ok, view, _} = live(conn, "/#{account.name}/settings/integrations")
     view |> with_target("#amp-integration") |> render_hook("disconnect", %{})
     refute AmpIntegrations.get(account.id).enabled

@@ -5,14 +5,14 @@ use std::sync::{
 
 use gpui::{
     Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, Render, ScrollHandle,
-    SharedString, Subscription, Task, Window, div, prelude::*, px,
+    SharedString, Task, Window, div, prelude::*,
 };
 use serde_json::{Value, json};
 use tuist_app_core::{Transport, prompts};
 use tuist_session::Session;
 use url::Url;
 
-use super::{lounges::Scope, threads::Http};
+use super::threads::Http;
 use crate::{
     components::{Button, Variant},
     input::TextInput,
@@ -42,7 +42,6 @@ pub struct PromptsPanel {
     busy: bool,
     task: Option<Task<()>>,
     authorized: Arc<AtomicBool>,
-    scope: Option<Subscription>,
     scroll: ScrollHandle,
     focus: FocusHandle,
     back_focus: FocusHandle,
@@ -100,7 +99,6 @@ impl PromptsPanel {
             busy: false,
             task: None,
             authorized: Arc::new(AtomicBool::new(true)),
-            scope: None,
             scroll,
             focus: cx.focus_handle().tab_stop(true),
             back_focus: cx.focus_handle().tab_stop(true),
@@ -109,23 +107,22 @@ impl PromptsPanel {
         }
     }
 
-    pub fn bind_scope(&mut self, scope: Entity<Scope>, cx: &mut Context<Self>) {
-        self.scope = Some(cx.observe(&scope, |this, scope, cx| {
-            let organization = scope.read(cx).organization();
-            if this.organization != organization {
-                this.authorized.store(false, Ordering::SeqCst);
-                this.authorized = Arc::new(AtomicBool::new(true));
-                this.task = None;
-                this.organization = organization;
-                this.rows = None;
-                this.editing = None;
-                this.confirming = false;
-                this.can_edit = false;
-                this.error = None;
-                this.busy = false;
-                this.request("prompts", json!({}), cx);
-            }
-        }));
+    pub fn set_organization(&mut self, organization: Option<String>, cx: &mut Context<Self>) {
+        if self.organization != organization {
+            self.authorized.store(false, Ordering::SeqCst);
+            self.authorized = Arc::new(AtomicBool::new(true));
+            self.task = None;
+            self.organization = organization;
+            self.rows = None;
+            self.editing = None;
+            self.confirming = false;
+            self.can_edit = false;
+            self.error = None;
+            self.busy = false;
+            self.restore_focus = false;
+            self.request("prompts", json!({}), cx);
+            cx.notify();
+        }
     }
 
     fn request(&mut self, operation: &'static str, mut args: Value, cx: &mut Context<Self>) {
@@ -174,7 +171,7 @@ impl PromptsPanel {
                     }
                     Err(error) => {
                         this.error = Some(error.into());
-                        this.restore_focus = true;
+                        this.restore_focus |= operation != "prompts";
                     }
                 }
                 cx.notify();
@@ -231,7 +228,7 @@ impl Render for PromptsPanel {
         if self.rows.is_none() && !self.busy && self.error.is_none() {
             self.request("prompts", json!({}), cx);
         }
-        if !self.busy && (self.restore_focus || self.focus_picker) {
+        if self.focus_picker || (!self.busy && self.restore_focus) {
             self.restore_focus = false;
             self.focus_picker = false;
             window.focus(
@@ -333,13 +330,41 @@ impl Render for PromptsPanel {
                     }),
             );
         } else if let Some(organization) = self.organization.clone() {
-            content = content.child(gpui::text!(format!("Prompts for {organization}")));
-            if !self.picker {
-                content = content.child(gpui::text!(
-                    "Stored in Luft. Members can use prompts; organization admins can edit them."
-                ));
+            if self.picker {
+                content = content.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.text_muted)
+                                .child(gpui::text!("Saved prompts")),
+                        )
+                        .child(
+                            Button::new("close-prompts", "Close", Variant::Ghost)
+                                .focus(&self.focus)
+                                .render(Some(&self.scroll), window, cx, |_, _, cx| {
+                                    cx.emit(PromptEvent::Dismissed);
+                                })
+                                .debug_selector(|| "close-prompts".into()),
+                        ),
+                );
+            } else {
+                content = content
+                    .child(gpui::text!(format!("Prompts for {organization}")))
+                    .child(gpui::text!(
+                        "Stored in Luft. Members can use prompts; organization admins can edit them."
+                    ));
             }
-            for row in self.rows.clone().unwrap_or_default() {
+            for (index, row) in self
+                .rows
+                .clone()
+                .unwrap_or_default()
+                .into_iter()
+                .enumerate()
+            {
                 let name = row["name"].as_str().unwrap_or_default().to_owned();
                 let selector = format!("prompt-{name}");
                 let title = row["title"].as_str().unwrap_or_default();
@@ -348,21 +373,33 @@ impl Render for PromptsPanel {
                 } else {
                     ""
                 };
+                let mut button = Button::new(
+                    SharedString::from(format!("prompt-{name}")),
+                    if self.picker {
+                        title.to_owned()
+                    } else {
+                        format!("{title} /{name}{standard}")
+                    },
+                    if self.picker {
+                        Variant::Ghost
+                    } else {
+                        Variant::Secondary
+                    },
+                );
+                if index == 0 && !self.picker {
+                    button = button.focus(&self.focus);
+                }
                 content = content.child(
-                    Button::new(
-                        SharedString::from(format!("prompt-{name}")),
-                        format!("{title} /{name}{standard}"),
-                        Variant::Secondary,
-                    )
-                    .enabled(!self.busy)
-                    .render(Some(&self.scroll), window, cx, move |this, window, cx| {
-                        if this.picker {
-                            cx.emit(PromptEvent::Chosen(name.clone()));
-                        } else {
-                            this.edit(row.clone(), window, cx);
-                        }
-                    })
-                    .debug_selector(move || selector.clone()),
+                    button
+                        .enabled(!self.busy)
+                        .render(Some(&self.scroll), window, cx, move |this, window, cx| {
+                            if this.picker {
+                                cx.emit(PromptEvent::Chosen(name.clone()));
+                            } else {
+                                this.edit(row.clone(), window, cx);
+                            }
+                        })
+                        .debug_selector(move || selector.clone()),
                 );
             }
             if self.busy {
@@ -377,14 +414,16 @@ impl Render for PromptsPanel {
                         }),
                 );
             }
-            content = content.child(
-                Button::new("refresh-prompts", "Refresh prompts", Variant::Secondary)
-                    .focus(&self.focus)
-                    .enabled(!self.busy)
-                    .render(Some(&self.scroll), window, cx, |this, _, cx| {
-                        this.request("prompts", json!({}), cx)
-                    }),
-            );
+            if self.error.is_some() {
+                content = content.child(
+                    Button::new("retry-prompts", "Retry", Variant::Secondary)
+                        .enabled(!self.busy)
+                        .render(Some(&self.scroll), window, cx, |this, _, cx| {
+                            this.request("prompts", json!({}), cx)
+                        })
+                        .debug_selector(|| "retry-prompts".into()),
+                );
+            }
         } else {
             content = content.child(gpui::text!("Select an organization in Lounges to manage its prompts. Personal accounts have no shared prompts."));
         }
@@ -394,12 +433,9 @@ impl Render for PromptsPanel {
             .aria_label("Organization prompts")
             .key_context("OrganizationPrompts")
             .on_action(cx.listener(|this, _: &DismissPrompts, window, cx| {
-                if this.busy {
-                    return;
-                }
                 if this.picker {
                     cx.emit(PromptEvent::Dismissed);
-                } else if this.editing.is_some() {
+                } else if !this.busy && this.editing.is_some() {
                     this.editing = None;
                     this.confirming = false;
                     this.error = None;
@@ -413,7 +449,7 @@ impl Render for PromptsPanel {
             .min_w_0()
             .when(self.picker, |panel| {
                 panel
-                    .max_h(px(260.))
+                    .max_h_40()
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
             })

@@ -26,6 +26,9 @@ on:
       - infra/certificate-trust/policy.json
       - infra/certificate-trust/pem-store.sh
       - infra/helm/symptoms/**
+      # Documentation is neither in the image nor in the chart's render.
+      - '!symptoms/**/*.md'
+      - '!infra/helm/symptoms/**/*.md'
       - .github/scripts/production-source-guard.sh
       - .github/scripts/production-source-guard.test.sh
       - .github/workflows/symptoms-deployment.yml
@@ -174,15 +177,15 @@ jobs:
   build:
     name: Build and push symptoms image
     needs: [test, validate]
-    if: github.repository == 'tuist/tuist' && inputs.image_tag == ''
-    runs-on: tuist-linux
+    if: github.repository == 'tuist/tuist' && github.event_name != 'pull_request' && inputs.image_tag == ''
+    runs-on: tuist-linux-publish
     timeout-minutes: 30
     permissions:
       contents: read
       packages: write
     outputs:
       image_tag: ${{ steps.tag.outputs.image_tag }}
-    steps:
+    steps: &build-steps
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ env.DEPLOY_SHA }}
@@ -208,8 +211,17 @@ jobs:
           tags: |
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.tag.outputs.image_tag }}
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest
-          cache-from: type=gha,scope=symptoms
-          cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,mode=max,scope=symptoms' || '' }}
+          cache-from: type=registry,ref=ghcr.io/tuist/symptoms:buildcache-v2
+          cache-to: ${{ github.ref == 'refs/heads/main' && env.DEPLOY_SHA == github.sha && 'type=registry,ref=ghcr.io/tuist/symptoms:buildcache-v2,mode=max,ignore-error=true' || '' }}
+
+  # The same steps on a pull request, without a token that can publish.
+  build-pr:
+    name: Build symptoms image
+    needs: [test, validate]
+    if: github.repository == 'tuist/tuist' && github.event_name == 'pull_request'
+    runs-on: tuist-linux
+    timeout-minutes: 30
+    steps: *build-steps
 
   deploy:
     name: Deploy to ${{ matrix.environment }}
@@ -219,6 +231,9 @@ jobs:
       needs.test.result == 'success' && needs.validate.result == 'success' &&
       (needs.build.result == 'success' || needs.build.result == 'skipped')
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     timeout-minutes: 20
     strategy:
       # One environment at a time, in order; a failed environment cancels the
@@ -228,8 +243,8 @@ jobs:
       matrix:
         environment: ${{ fromJSON((inputs.environment == '' || inputs.environment == 'all') && '["staging","canary","production"]' || format('["{0}"]', inputs.environment)) }}
     environment:
-      # Same environments, OP_SERVICE_ACCOUNT_TOKEN scope and approval rules
-      # as server-deployment.yml and pulse-deployment.yml.
+      # Same environments and approval rules as server-deployment.yml and
+      # pulse-deployment.yml; the clusters trust OIDC tokens from them.
       name: server-k8s-${{ matrix.environment }}
     concurrency:
       group: server-deploy-${{ matrix.environment }}-symptoms
@@ -247,15 +262,19 @@ jobs:
         with:
           install_args: "--locked helm kubectl"
           cache: "false"
-      - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
-      - name: Load kubeconfig from 1Password
-        env:
-          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
-        run: |
-          mkdir -p "$(dirname "$KUBECONFIG")"
-          op document get "kubeconfig: tuist-$DEPLOY_ENV" \
-            --vault "tuist-k8s-$DEPLOY_ENV" --output "$KUBECONFIG"
-          chmod 600 "$KUBECONFIG"
+      # The deployed ref can predate the action, so check it out from the
+      # workflow's own commit.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .kube-oidc
+          sparse-checkout: .github/actions/kube-oidc
+          persist-credentials: false
+      - name: Authenticate to the cluster with GitHub OIDC
+        # No stored credential: see infra/k8s/ci-deployers.md.
+        uses: ./.kube-oidc/.github/actions/kube-oidc
+        with:
+          cluster: tuist-${{ env.DEPLOY_ENV }}
       - name: Verify cluster reachability
         run: |
           set -euo pipefail
@@ -275,6 +294,28 @@ jobs:
           fi
           echo "IMAGE_TAG=$IMAGE_TAG" >> "$GITHUB_ENV"
           echo "Deploying image tag $IMAGE_TAG to $NAMESPACE"
+      - name: Recover an interrupted Helm release
+        # A run cancelled during `helm upgrade` leaves the release pending, and
+        # every later deploy then fails with "another operation is in
+        # progress" (production, 2026-12-06). Drop only the pending revision's
+        # record so the last deployed revision is current again; the upgrade
+        # below owns the rollout. `helm rollback` would re-apply the old
+        # manifest, which CNPG refuses after a volume was grown.
+        run: |
+          set -euo pipefail
+          status="$(helm status "$HELM_RELEASE_NAME" -n "$NAMESPACE" 2>/dev/null | awk '/^STATUS:/ { print $2 }' || true)"
+          case "$status" in
+            pending-install|pending-upgrade|pending-rollback)
+              helm history "$HELM_RELEASE_NAME" -n "$NAMESPACE" --max 20
+              revision="$(helm status "$HELM_RELEASE_NAME" -n "$NAMESPACE" -o json | jq -r .version)"
+              echo "Release $HELM_RELEASE_NAME revision $revision is $status; deleting its record."
+              kubectl -n "$NAMESPACE" delete secret "sh.helm.release.v1.$HELM_RELEASE_NAME.v$revision"
+              helm status "$HELM_RELEASE_NAME" -n "$NAMESPACE" | awk '/^(STATUS|REVISION):/'
+              ;;
+            *)
+              echo "Release $HELM_RELEASE_NAME status is ${status:-not-installed}; no recovery needed."
+              ;;
+          esac
       - name: helm upgrade --install
         run: |
           helm upgrade --install "$HELM_RELEASE_NAME" "$HELM_CHART_PATH" \

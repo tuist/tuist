@@ -12,7 +12,7 @@ pending_source=''
 
 # A partial coordinated release is authoritative even after main advances.
 # Recover it before choosing a new version or building new package contents.
-for provider in github buildkite gitlab; do
+for provider in github buildkite gitlab bitrise; do
   while IFS= read -r tag; do
     [[ "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || continue
     if git show-ref --verify --quiet "refs/tags/cache-volume@${tag#v}"; then continue; fi
@@ -41,4 +41,5 @@ git -C "$scratch/source" checkout --quiet --detach "$source_commit"
 bash "$scratch/source/.github/actions/cache-volume/scripts/package.sh" "$output/cache-volume-action"
 bash "$scratch/source/ci/cache-volume/buildkite/package.sh" "$output/cache-volume-buildkite"
 bash "$scratch/source/ci/cache-volume/gitlab/package.sh" "$output/cache-volume-gitlab"
+bash "$scratch/source/ci/cache-volume/bitrise/package.sh" "$output/cache-volume-bitrise"
 printf 'version=%s\nsource-commit=%s\ntag=cache-volume@%s\n' "$version" "$source_commit" "${version#v}" >> "${GITHUB_OUTPUT:?GITHUB_OUTPUT required}"

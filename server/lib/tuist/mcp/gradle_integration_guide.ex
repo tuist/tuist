@@ -53,19 +53,21 @@ defmodule Tuist.MCP.GradleIntegrationGuide do
 
     1. Use `list_accounts` to discover account handles, then `list_projects` to reuse an existing Gradle project when appropriate.
     2. If needed, call `create_project` with `build_system=gradle`. Create an organization only when the user explicitly wants one.
-    3. Verify command-line authentication against the same server URL:
+    3. If an authorized `TUIST_TOKEN` is supplied to Gradle, use it directly. No Tuist CLI or stored login is required for this path. Keep the token in the environment, not in repository files or tool arguments. The verification build and its accepted reports below check whether it has the required permissions; the variable's presence alone does not prove authentication.
+
+    4. Otherwise, verify a stored command-line login against the same server URL:
 
        ```sh
        tuist auth whoami --url #{server_url}
        ```
 
-    4. If that command is not authenticated, stop and ask the user to run:
+    5. Without a usable build credential, ask the user to supply one through their secret manager or complete an authorized login:
 
        ```sh
        tuist auth login --url #{server_url}
        ```
 
-       Do not invent credentials, reuse a Model Context Protocol token as a build token, or continue to a Gradle verification build. After the user finishes, rerun `tuist auth whoami` yourself.
+       Browser login is an interactive alternative, not a headless requirement. Do not invent credentials or reuse a Model Context Protocol token as a build token. Once credentials are supplied, continue with the matching path above. If a build rejects them, report the denial and request renewal instead of silently falling back to browser login.
 
     Keep the server origin identical everywhere, including the hostname spelling. For example, credentials stored for `localhost` are not discovered when the project uses `127.0.0.1`.
 

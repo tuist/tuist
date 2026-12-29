@@ -2,31 +2,31 @@
 {
   "title": "Plugins",
   "titleTemplate": ":title · Proyectos · Funcionalidades · Guías · Tuist",
-  "description": "Aprende a crear y usar plugins en Tuist para ampliar sus funcionalidades."
+  "description": "Aprende a crear y usar plugins en Tuist para extender su funcionalidad."
 }
 ---
 # Plugins {#plugins}
 
 Los plugins son una herramienta para compartir y reutilizar artefactos de Tuist en varios proyectos. Se admiten los siguientes artefactos:
 
-- <.localized_link href="/guides/features/projects/code-sharing">Helpers de descripción de proyecto</.localized_link> en varios proyectos.
+- <.localized_link href="/guides/features/projects/code-sharing">Helpers de descripción de proyectos</.localized_link> en varios proyectos.
 - <.localized_link href="/guides/features/projects/templates">Plantillas</.localized_link> en varios proyectos.
 - Tareas en varios proyectos.
-- Plantilla de <.localized_link href="/guides/features/projects/synthesized-files">accesor de recursos</.localized_link> en varios proyectos
+- <.localized_link href="/guides/features/projects/synthesized-files">Plantilla de accesores de recursos</.localized_link> en varios proyectos
 
-Ten en cuenta que los plugins están diseñados para ser una forma sencilla de ampliar la funcionalidad de Tuist. Por ello, hay **algunas limitaciones a tener en cuenta**:
+Ten en cuenta que los plugins están diseñados para ser una forma sencilla de extender la funcionalidad de Tuist. Por lo tanto, hay **algunas limitaciones a tener en cuenta**:
 
 - Un plugin no puede depender de otro plugin.
-- Un plugin no puede depender de paquetes Swift de terceros.
-- Un plugin no puede usar helpers de descripción de proyecto del proyecto que utiliza el plugin.
+- Un plugin no puede depender de paquetes de Swift de terceros
+- Un plugin no puede usar los helpers de descripción de proyectos del proyecto que lo utiliza.
 
 Si necesitas más flexibilidad, considera sugerir una funcionalidad para la herramienta o construir tu propia solución sobre el framework de generación de Tuist, [`TuistGenerator`](https://github.com/tuist/tuist/tree/main/cli/Sources/TuistGenerator).
 
-## Tipos de plugin {#plugin-types}
+## Tipos de plugins {#plugin-types}
 
-### Plugin de helper de descripción de proyecto {#project-description-helper-plugin}
+### Plugin de helper de descripción de proyectos {#project-description-helper-plugin}
 
-Un plugin de helper de descripción de proyecto se representa mediante un directorio que contiene un archivo de manifiesto `Plugin.swift` que declara el nombre del plugin y un directorio `ProjectDescriptionHelpers` que contiene los archivos Swift de ayuda.
+Un plugin de helper de descripción de proyectos se representa mediante un directorio que contiene un archivo de manifiesto `Plugin.swift` que declara el nombre del plugin y un directorio `ProjectDescriptionHelpers` que contiene los archivos Swift del helper.
 
 ::: code-group
 ```bash [Plugin.swift]
@@ -46,7 +46,8 @@ let plugin = Plugin(name: "MyPlugin")
 
 ### Plugin de plantillas de accesores de recursos {#resource-accessor-templates-plugin}
 
-Si necesitas compartir <.localized_link href="/guides/features/projects/synthesized-files#resource-accessors">accesores de recursos sintetizados</.localized_link>, puedes usar este tipo de plugin. El plugin se representa mediante un directorio que contiene un archivo de manifiesto `Plugin.swift` que declara el nombre del plugin y un directorio `ResourceSynthesizers` que contiene los archivos de plantilla de los accesores de recursos.
+Si necesitas compartir <.localized_link href="/guides/features/projects/synthesized-files#resource-accessors">accesores de recursos sintetizados</.localized_link> puedes usar
+este tipo de plugin. El plugin se representa mediante un directorio que contiene un archivo de manifiesto `Plugin.swift` que declara el nombre del plugin y un directorio `ResourceSynthesizers` que contiene los archivos de plantilla de accesores de recursos.
 
 
 ::: code-group
@@ -68,14 +69,14 @@ let plugin = Plugin(name: "MyPlugin")
 <!-- -->
 :::
 
-El nombre de la plantilla es la versión en [camel case](https://en.wikipedia.org/wiki/Camel_case) del tipo de recurso:
+El nombre de la plantilla es la [versión en camel case](https://en.wikipedia.org/wiki/Camel_case) del tipo de recurso:
 
 | Tipo de recurso | Nombre del archivo de plantilla |
 | ------------- | ------------------ |
 | Strings | Strings.stencil |
 | Assets | Assets.stencil |
 | Property Lists | Plists.stencil |
-| Fonts | Fonts.stencil |
+| Fuentes | Fonts.stencil |
 | Core Data | CoreData.stencil |
 | Interface Builder | InterfaceBuilder.stencil |
 | JSON | JSON.stencil |
@@ -92,26 +93,26 @@ let project = Project(resourceSynthesizers: [.strings(plugin: "MyPlugin")])
 > [!WARNING]
 > **Obsoleto**
 >
-> Los plugins de tareas están obsoletos. Consulta [esta entrada del blog](https://tuist.dev/blog/2025/04/15/automation-in-swift-projects) si buscas una solución de automatización para tu proyecto.
+> Los plugins de tareas están obsoletos. Consulta [esta publicación del blog](https://tuist.dev/blog/2025/04/15/automation-in-swift-projects) si buscas una solución de automatización para tu proyecto.
 
 
-Las tareas son ejecutables expuestos en el `$PATH` que se pueden invocar mediante el comando `tuist` si siguen la convención de nomenclatura `tuist-<task-name>`. En versiones anteriores, Tuist ofrecía algunas convenciones débiles y herramientas bajo `tuist plugin` para las tareas `build`, `run`, `test` y `archive` representadas por ejecutables en paquetes Swift, pero hemos declarado obsoleta esta funcionalidad porque aumenta la carga de mantenimiento y la complejidad de la herramienta.
+Las tareas son ejecutables expuestos en `$PATH` que se pueden invocar a través del comando `tuist` si siguen la convención de nombres `tuist-<task-name>`. En versiones anteriores, Tuist ofrecía algunas convenciones y herramientas limitadas bajo `tuist plugin` para `build`, `run`, "Las tareas `test` y `archive` representadas por ejecutables en Swift Packages, pero hemos dejado esta funcionalidad obsoleta porque aumenta la carga de mantenimiento y la complejidad de la herramienta.
 
-Si distribuías tareas como plugins, constrúyelas como ejecutables independientes en su lugar:
+Si distribuías tareas como plugins, compílalas como ejecutables independientes en su lugar:
 
-- Puedes seguir usando el `ProjectAutomation.xcframework` distribuido con cada versión de Tuist para acceder al grafo del proyecto desde tu lógica con `let graph = try Tuist.graph()`. Ejecuta `tuist` como un subproceso y devuelve la representación en memoria del grafo del proyecto.
-- Para distribuir tareas, recomendamos publicar un binario universal que admita `arm64` y `x86_64` en las versiones de GitHub, y usar [Mise](https://mise.jdx.dev) como herramienta de instalación. Para indicar a Mise cómo instalar tu herramienta, necesitarás un repositorio de plugins. Puedes usar el de [Tuist](https://github.com/asdf-community/asdf-tuist) como referencia.
+- Puedes seguir usando `ProjectAutomation.xcframework`, distribuido con cada release de Tuist, para acceder al grafo del proyecto desde tu lógica con `let graph = try Tuist.graph()`. Ejecuta `tuist` como un subproceso y devuelve la representación en memoria del grafo del proyecto.
+- Para distribuir tareas, recomendamos publicar un binario universal que soporte `arm64` y `x86_64` en los releases de GitHub, y usar [Mise](https://mise.jdx.dev) como herramienta de instalación. Para indicarle a Mise cómo instalar tu herramienta, necesitarás un repositorio de plugins. Puedes usar [el de Tuist](https://github.com/asdf-community/asdf-tuist) como referencia.
 - Si nombras tu herramienta `tuist-{xxx}` y los usuarios pueden instalarla ejecutando `mise install`, podrán ejecutarla invocándola directamente o a través de `tuist xxx`.
 
 > [!NOTE]
 > **El futuro de ProjectAutomation**
 >
-> Planeamos consolidar los modelos de `ProjectAutomation` y `XcodeGraph` en un único framework compatible con versiones anteriores que exponga la totalidad del grafo del proyecto al usuario. Además, extraeremos la lógica de generación en una nueva capa, `XcodeGraph`, que también podrás usar desde tu propia CLI. Piénsalo como construir tu propio Tuist.
+> Planeamos consolidar los modelos de `ProjectAutomation` y `XcodeGraph` en un único framework compatible con versiones anteriores que exponga la totalidad del grafo del proyecto al usuario. Además, extraeremos la lógica de generación en una nueva capa, `XcodeGraph`, que también podrás usar desde tu propia CLI. Piensa en ello como construir tu propio Tuist.
 
 
 ## Uso de plugins {#using-plugins}
 
-Para usar un plugin, tendrás que añadirlo al archivo de manifiesto [`Tuist.swift`](https://projectdescription.tuist.dev/documentation/projectdescription/tuist) de tu proyecto:
+Para usar un plugin, tendrás que añadirlo al [`Tuist.swift`](https://projectdescription.tuist.dev/documentation/projectdescription/tuist) archivo de manifiesto:
 
 ```swift
 import ProjectDescription
@@ -124,7 +125,7 @@ let tuist = Tuist(
 )
 ```
 
-Si quieres reutilizar un plugin en proyectos que residen en diferentes repositorios, puedes subir tu plugin a un repositorio Git y hacer referencia a él en el archivo `Tuist.swift`:
+Si quieres reutilizar un plugin en proyectos que están en repositorios diferentes, puedes subir tu plugin a un repositorio Git y referenciarlo en el archivo `Tuist.swift`:
 
 ```swift
 import ProjectDescription
@@ -138,7 +139,7 @@ let tuist = Tuist(
 )
 ```
 
-Después de añadir los plugins, `tuist install` los obtendrá en un directorio de caché global.
+Tras añadir los plugins, `tuist install` los descargará en un directorio de caché global.
 
 > [!NOTE]
 > **Sin resolución de versiones**
@@ -147,11 +148,12 @@ Después de añadir los plugins, `tuist install` los obtendrá en un directorio 
 
 
 > [!TIP]
-> **Plugins de helpers de descripción de proyecto**
+> **Plugins de Project description helpers**
 >
-> Al usar un plugin de helpers de descripción de proyecto, el nombre del módulo que contiene los helpers es el nombre del plugin
+> Al usar un plugin de Project description helpers, el nombre del módulo que contiene los helpers es el nombre del plugin
 > ```swift
 > import ProjectDescription
 > import MyTuistPlugin
 > let project = Project.app(name: "MyCoolApp", platform: .iOS)
 > ```
+

@@ -161,7 +161,7 @@ defmodule Condukt.Session.ViewTest do
     assert View.running?(view)
     assert [%{type: :user}, %{type: :tool, id: "call-1", status: :running}] = view.run.items
 
-    assert :ok = Condukt.abort(pid)
+    assert {:ok, _} = Condukt.abort(pid)
     assert Task.await(run) == {:error, :aborted}
     send(tool, :continue)
 

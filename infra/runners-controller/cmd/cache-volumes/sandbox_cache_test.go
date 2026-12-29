@@ -106,6 +106,22 @@ func TestSandboxCacheImageStreamsTheNamedMaster(t *testing.T) {
 		t.Fatalf("the agent kept %d clones", len(entries))
 	}
 
+	// A sandboxd that does not ask reads only zstd; one that asks gets the
+	// archive itself.
+	for uncompressed, magic := range map[bool]string{false: "\x28\xb5\x2f\xfd", true: "TCVSPRS1"} {
+		w := postSandboxCacheImage(t, a, "10.0.0.9", map[string]any{"pod_name": "sandboxd-x", "grant": grant, "uncompressed": uncompressed})
+		if w.Code != 200 || !strings.HasPrefix(w.Body.String(), magic) {
+			t.Fatalf("uncompressed=%t: %d, starts %q", uncompressed, w.Code, w.Body.Bytes()[:min(8, w.Body.Len())])
+		}
+		received := filepath.Join(t.TempDir(), "received.img")
+		if err := cachevolumes.ReceiveImage(context.Background(), w.Body, received, 64<<20); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := os.ReadFile(received); !bytes.Equal(got, want) {
+			t.Fatalf("uncompressed=%t: sandboxd received other bytes than the master's", uncompressed)
+		}
+	}
+
 	// A node that kept only an older master lends it and names it; a caller
 	// that already holds that generation gets no second copy.
 	lent = 2

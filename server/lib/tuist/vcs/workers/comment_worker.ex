@@ -12,20 +12,33 @@ defmodule Tuist.VCS.Workers.CommentWorker do
   import Ecto.Query
 
   alias Tuist.EntireTrails
+  alias Tuist.Oban.Run
   alias Tuist.Projects
   alias Tuist.Repo
+  alias Tuist.Tests.Coverage.Commits
   alias Tuist.VCS
 
+  # The comment has more than coverage in it, so it waits half a minute at
+  # most for the files the coverage section reads.
+  @files_runs 6
+  @files_snooze_seconds 5
+
   @impl Oban.Worker
-  def perform(%Oban.Job{
-        id: job_id,
-        args: %{
-          "git_commit_sha" => git_commit_sha,
-          "git_ref" => git_ref,
-          "git_remote_url_origin" => git_remote_url_origin,
-          "project_id" => project_id
-        }
-      }) do
+  def perform(%Oban.Job{args: %{"git_commit_sha" => sha, "project_id" => project_id}} = job) do
+    if Run.number(job) < @files_runs and Commits.files_moving?(project_id, sha),
+      do: {:snooze, @files_snooze_seconds},
+      else: comment(job)
+  end
+
+  defp comment(%Oban.Job{
+         id: job_id,
+         args: %{
+           "git_commit_sha" => git_commit_sha,
+           "git_ref" => git_ref,
+           "git_remote_url_origin" => git_remote_url_origin,
+           "project_id" => project_id
+         }
+       }) do
     # Cancel any other running jobs targeting the same PR to implement debouncing.
     # We match on project_id + git_ref (which identifies the PR) rather than full
     # args, so jobs from different endpoints (builds, tests, analytics, previews,

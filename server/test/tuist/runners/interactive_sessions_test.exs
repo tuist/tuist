@@ -3,8 +3,10 @@ defmodule Tuist.Runners.InteractiveSessionsTest do
   use Mimic
 
   import Ecto.Query
+  import ExUnit.CaptureLog
   import TuistTestSupport.Fixtures.AccountsFixtures
 
+  alias Tuist.Accounts
   alias Tuist.Kubernetes.Client, as: K8sClient
   alias Tuist.Repo
   alias Tuist.Runners.Claims
@@ -12,8 +14,11 @@ defmodule Tuist.Runners.InteractiveSessionsTest do
   alias Tuist.Runners.InteractiveSessionConnection
   alias Tuist.Runners.InteractiveSessions
   alias Tuist.Runners.InteractiveShellBroker
+  alias Tuist.Runners.RemoteBuilds.RemoteBuild
   alias Tuist.Runners.RunnerSessions
   alias Tuist.Runners.Workers.CloseDisconnectedInteractiveSessionWorker
+  alias Tuist.Runners.WorkflowJob
+  alias Tuist.Secrets
 
   defp job(account, attrs \\ %{}) do
     Map.merge(
@@ -98,6 +103,12 @@ defmodule Tuist.Runners.InteractiveSessionsTest do
       assert {:error, :invalid_or_expired} = InteractiveSessions.validate_token(second.token, account, first_user)
       assert {:ok, validated} = InteractiveSessions.validate_token(second.token, account, second_user)
       assert validated.id == second.id
+
+      # An upgrade authorized just before rotation must not attach as the new owner.
+      assert {:error, :closed_session} = InteractiveSessions.mark_active(first)
+      assert {:ok, _} = InteractiveSessions.mark_active(second)
+      assert {:ok, :no_open_session} = InteractiveSessions.close(first, "expired")
+      assert InteractiveSessions.open?(second.id)
     end
 
     test "keeps active connection rows when refreshing an open session token" do
@@ -489,6 +500,68 @@ defmodule Tuist.Runners.InteractiveSessionsTest do
     end
   end
 
+  describe "a job that may hold the account's secrets" do
+    setup do
+      admin = user_fixture(preload: [:account])
+      %{account: account} = organization = organization_fixture(creator: admin, preload: [:account])
+      member = user_fixture()
+      Accounts.add_user_to_organization(member, organization, role: :user)
+      %{account: account, admin: admin, member: member}
+    end
+
+    defp deliver_secret(account, admin, job) do
+      actor = Secrets.actor(admin, :api)
+      {:ok, vault} = Secrets.create_vault(account, "ios", actor)
+      {:ok, _} = Secrets.put_secret(vault, "TOKEN", "s3cret", actor)
+      {:ok, _} = Secrets.connect(vault, "remote_builds", "*", actor)
+      project = TuistTestSupport.Fixtures.ProjectsFixtures.project_fixture(account_id: account.id)
+
+      build = %RemoteBuild{
+        account_id: account.id,
+        project_id: project.id,
+        created_by_user_id: admin.id,
+        receives_secrets: true
+      }
+
+      {:ok, %{"TOKEN" => "s3cret"}, false} =
+        Secrets.deliver(build, Map.merge(job, %{repository: "acme/app", commit_sha: "abc"}))
+    end
+
+    test "opens only to those who may change secrets", %{account: account, admin: admin, member: member} do
+      job = job(account)
+      deliver_secret(account, admin, job)
+
+      for request <- [&InteractiveSessions.request_shell/3, &InteractiveSessions.request_vnc/3] do
+        assert request.(job, account, member) == {:error, :secrets_access_required}
+        assert {:ok, %InteractiveSession{}} = request.(job, account, admin)
+        # A job that received none is open to whoever could open it before.
+        assert {:ok, %InteractiveSession{}} = request.(job(account), account, member)
+      end
+    end
+
+    test "closes sessions opened before it received them", %{account: account, admin: admin, member: member} do
+      job = job(account)
+      {:ok, session} = InteractiveSessions.request_shell(job, account, member)
+      assert {:ok, _} = InteractiveSessions.validate_token(session.token, account, member)
+      assert {:ok, _} = InteractiveSessions.validate_shell_pod(session.id, job.pod_name)
+
+      deliver_secret(account, admin, job)
+      assert {:error, :invalid_or_expired} = InteractiveSessions.validate_token(session.token, account, member)
+      assert {:error, :invalid_or_expired} = InteractiveSessions.validate_token(session.token, member)
+      assert {:error, _} = InteractiveSessions.validate_shell_pod(session.id, job.pod_name)
+    end
+
+    test "counts as holding them until Tuist decided", %{account: account, member: member} do
+      job = job(account, %{status: "claimed"})
+      row = %WorkflowJob{workflow_job_id: job.workflow_job_id, account_id: account.id, provider: "api", status: "claimed"}
+      row = Repo.insert!(%{row | fleet_name: job.fleet_name, enqueued_at: DateTime.utc_now()})
+      assert InteractiveSessions.request_shell(job, account, member) == {:error, :secrets_access_required}
+
+      row |> Ecto.Changeset.change(status: "running") |> Repo.update!()
+      assert {:ok, _} = InteractiveSessions.request_shell(%{job | status: "running"}, account, member)
+    end
+  end
+
   describe "request_vnc_relay/1" do
     test "patches the runner pod with the server-owned VNC request annotation" do
       account = account_fixture()
@@ -528,7 +601,16 @@ defmodule Tuist.Runners.InteractiveSessionsTest do
   end
 
   describe "sync_vnc_relay_state/1" do
-    test "marks a requested session ready from matching pod relay annotations" do
+    setup do
+      stub(System, :get_env, fn
+        "TUIST_MACOS_EGRESS_NAMESPACE", _default -> "tailscale-operator"
+        name, default -> Mimic.call_original(System, :get_env, [name, default])
+      end)
+
+      :ok
+    end
+
+    test "marks a requested session ready at its node's egress Service" do
       account = account_fixture()
       user = user_fixture()
       {:ok, session} = InteractiveSessions.request_vnc(job(account, %{pod_name: "pod-ready"}), account, user)
@@ -540,18 +622,81 @@ defmodule Tuist.Runners.InteractiveSessionsTest do
              "annotations" => %{
                InteractiveSessions.vnc_session_id_annotation() => Integer.to_string(session.id),
                InteractiveSessions.vnc_state_annotation() => "ready",
-               InteractiveSessions.vnc_relay_host_annotation() => "100.88.125.7",
-               InteractiveSessions.vnc_relay_port_annotation() => "49152"
+               InteractiveSessions.vnc_relay_host_annotation() => "macmini-1.tailscale-operator.svc.cluster.local",
+               InteractiveSessions.vnc_relay_port_annotation() => "5901"
              }
-           }
+           },
+           "spec" => %{"nodeName" => "macmini-1"}
          }}
       end)
 
       assert {:ok, ready} = InteractiveSessions.sync_vnc_relay_state(session)
       assert ready.state == :ready
+      assert ready.relay_host == "macmini-1.tailscale-operator.svc.cluster.local"
+      assert ready.relay_port == 5901
+      assert ready.relay_ready_at
+    end
+
+    test "never dials the address or a port outside the relay range a host annotates" do
+      account = account_fixture()
+      user = user_fixture()
+      {:ok, session} = InteractiveSessions.request_vnc(job(account, %{pod_name: "pod-hostile"}), account, user)
+
+      pod = fn host, port ->
+        {:ok,
+         %{
+           "metadata" => %{
+             "annotations" => %{
+               InteractiveSessions.vnc_session_id_annotation() => Integer.to_string(session.id),
+               InteractiveSessions.vnc_state_annotation() => "ready",
+               InteractiveSessions.vnc_relay_host_annotation() => host,
+               InteractiveSessions.vnc_relay_port_annotation() => port
+             }
+           },
+           "spec" => %{"nodeName" => "macmini-1"}
+         }}
+      end
+
+      # Postgres on the server pod's own network: the port is refused.
+      expect(K8sClient, :get_pod, fn "tuist-runners", "pod-hostile" -> pod.("10.0.0.12", "5432") end)
+      assert {:ok, unchanged} = InteractiveSessions.sync_vnc_relay_state(session)
+      assert unchanged.state == :requested
+      assert unchanged.relay_host == nil
+
+      # An in-range port keeps the node's Service, whatever host is annotated.
+      expect(K8sClient, :get_pod, fn "tuist-runners", "pod-hostile" -> pod.("127.0.0.1", "5900") end)
+      assert {:ok, ready} = InteractiveSessions.sync_vnc_relay_state(session)
+      assert ready.relay_host == "macmini-1.tailscale-operator.svc.cluster.local"
+      assert ready.relay_port == 5900
+    end
+
+    test "the kill switch dials the address the host annotates again" do
+      stub(Tuist.FeatureFlags, :macos_relay_derived_address_enabled?, fn -> false end)
+      account = account_fixture()
+      user = user_fixture()
+      {:ok, session} = InteractiveSessions.request_vnc(job(account, %{pod_name: "pod-legacy"}), account, user)
+
+      expect(K8sClient, :get_pod, fn "tuist-runners", "pod-legacy" ->
+        {:ok,
+         %{
+           "metadata" => %{
+             "annotations" => %{
+               InteractiveSessions.vnc_session_id_annotation() => Integer.to_string(session.id),
+               InteractiveSessions.vnc_state_annotation() => "ready",
+               InteractiveSessions.vnc_relay_host_annotation() => "100.88.125.7",
+               InteractiveSessions.vnc_relay_port_annotation() => "49152"
+             }
+           },
+           "spec" => %{"nodeName" => "macmini-1"}
+         }}
+      end)
+
+      {result, log} = with_log(fn -> InteractiveSessions.sync_vnc_relay_state(session) end)
+
+      assert {:ok, ready} = result
       assert ready.relay_host == "100.88.125.7"
       assert ready.relay_port == 49_152
-      assert ready.relay_ready_at
+      assert log =~ "dialing the reported one"
     end
 
     test "ignores stale relay annotations for a different session" do
@@ -596,6 +741,54 @@ defmodule Tuist.Runners.InteractiveSessionsTest do
     end
   end
 
+  test "shell and VNC events never move a session backwards, even with stale callbacks" do
+    account = account_fixture()
+    user = user_fixture()
+    events = [:ready, :active, :closed]
+
+    for request <- [&InteractiveSessions.request_shell/3, &InteractiveSessions.request_vnc/3],
+        first <- events,
+        second <- events,
+        third <- events do
+      {:ok, original} = request.(job(account), account, user)
+      trace = [first, second, third]
+
+      # Every callback holds the original snapshot. The furthest event seen wins.
+      Enum.reduce(trace, :requested, fn event, state ->
+        result =
+          case event do
+            :ready when original.kind == :shell -> InteractiveSessions.mark_shell_ready(original)
+            :ready -> InteractiveSessions.mark_vnc_relay_ready(original, "127.0.0.1", 5900)
+            :active -> InteractiveSessions.mark_active(original)
+            :closed -> InteractiveSessions.close(original)
+          end
+
+        expected = Enum.find([:closed, :active, :ready], &(&1 in [state, event]))
+        stored = Repo.reload!(original)
+        assert stored.state == expected, inspect({original.kind, trace, state, event, stored.state})
+        assert is_nil(stored.closed_at) == (expected != :closed)
+
+        if state == :closed and event != :closed do
+          assert result == {:error, :closed_session}
+        else
+          assert {:ok, %{state: ^expected}} = result
+        end
+
+        expected
+      end)
+    end
+  end
+
+  test "hard expiry rejects readiness and connection before the sweep runs" do
+    account = account_fixture()
+    {:ok, session} = InteractiveSessions.request_shell(job(account), account, user_fixture())
+    session |> Ecto.Changeset.change(expires_at: DateTime.utc_now(:second)) |> Repo.update!()
+
+    assert {:error, :closed_session} = InteractiveSessions.mark_active(session)
+    assert {:error, :closed_session} = InteractiveSessions.mark_shell_ready(session)
+    refute Repo.get_by(InteractiveSessionConnection, interactive_session_id: session.id)
+  end
+
   describe "mark_vnc_relay_ready/3" do
     test "marks a requested VNC session ready without touching Kubernetes" do
       account = account_fixture()
@@ -611,6 +804,15 @@ defmodule Tuist.Runners.InteractiveSessionsTest do
   end
 
   describe "close_by_pod_name/3" do
+    test "a late close keeps the first close reason and time" do
+      account = account_fixture()
+      {:ok, session} = InteractiveSessions.request_shell(job(account), account, user_fixture())
+      {:ok, closed} = InteractiveSessions.close_by_pod_name(session.pod_name, ~U[2026-07-06 12:00:00Z])
+
+      assert {:ok, ^closed} = InteractiveSessions.close(session, "expired")
+      assert Repo.reload!(session) == closed
+    end
+
     test "closes open sessions for the stopped pod" do
       account = account_fixture()
       user = user_fixture()
@@ -707,10 +909,12 @@ defmodule Tuist.Runners.InteractiveSessionsTest do
         {:ok,
          %{
            "metadata" => %{
+             "resourceVersion" => "456",
              "annotations" => %{
                InteractiveSessions.vnc_session_id_annotation() => Integer.to_string(active.id),
                InteractiveSessions.vnc_requested_at_annotation() => "2026-07-08T10:00:00Z",
-               InteractiveSessions.vnc_relay_token_hash_annotation() => "relay-token-hash",
+               InteractiveSessions.vnc_relay_token_hash_annotation() =>
+                 Base.url_encode64(active.token_hash, padding: false),
                InteractiveSessions.vnc_state_annotation() => "ready",
                InteractiveSessions.vnc_relay_host_annotation() => "100.88.125.7",
                InteractiveSessions.vnc_relay_port_annotation() => "49152",
@@ -721,6 +925,7 @@ defmodule Tuist.Runners.InteractiveSessionsTest do
       end)
 
       expect(K8sClient, :patch_pod, fn "tuist-runners", ^pod_name, patch ->
+        assert get_in(patch, ["metadata", "resourceVersion"]) == "456"
         annotations = get_in(patch, ["metadata", "annotations"])
 
         assert annotations[InteractiveSessions.vnc_session_id_annotation()] == nil
@@ -793,6 +998,31 @@ defmodule Tuist.Runners.InteractiveSessionsTest do
   end
 
   describe "close_expired/1" do
+    test "does not clear the relay or close a session renewed during the pod lookup" do
+      account = account_fixture()
+      user = user_fixture()
+      job = job(account)
+      {:ok, session} = InteractiveSessions.request_vnc(job, account, user)
+      now = DateTime.utc_now(:second)
+      session |> Ecto.Changeset.change(expires_at: now) |> Repo.update!()
+
+      reject(&K8sClient.patch_pod/3)
+
+      expect(K8sClient, :get_pod, fn _, _ ->
+        {:ok, renewed} = InteractiveSessions.request_vnc(job, account, user)
+
+        annotations = %{
+          InteractiveSessions.vnc_session_id_annotation() => Integer.to_string(renewed.id),
+          InteractiveSessions.vnc_relay_token_hash_annotation() => Base.url_encode64(renewed.token_hash, padding: false)
+        }
+
+        {:ok, %{"metadata" => %{"resourceVersion" => "789", "annotations" => annotations}}}
+      end)
+
+      assert {:ok, 0} = InteractiveSessions.close_expired(now)
+      assert InteractiveSessions.open?(session.id)
+    end
+
     test "closes open sessions whose hard TTL elapsed" do
       account = account_fixture()
       user = user_fixture()

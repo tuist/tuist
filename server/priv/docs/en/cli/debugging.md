@@ -87,6 +87,15 @@ xcodebuild build -scheme YourScheme
 
 On CI, Tuist writes this log to `~/.local/state/tuist/cas.log` without any configuration.
 
+The Xcode cache connects to the Tuist cache with post-quantum key exchange (X25519MLKEM768), which makes the first TLS message about 1.5 KB. If a firewall or proxy on your network drops that message and the cache cannot connect, turn it off and run `tuist setup cache` again:
+
+```bash
+export TUIST_CAS_CLASSICAL_KEY_EXCHANGE=1
+tuist setup cache
+```
+
+Unset the variable and run `tuist setup cache` again to turn it back on.
+
 ## Tuning network timeouts and retries {#tuning-network-timeouts}
 
 All of Tuist's [Hypertext Transfer Protocol (HTTP)](https://developer.mozilla.org/en-US/docs/Web/HTTP) traffic, including server calls, the registry, previews, and cache artifact transfers, goes through a shared `URLSession` with sensible defaults. On slow or congested network paths (for example, a self-hosted setup reaching object storage through a corporate proxy), an individual request can starve and hit the resource timeout before it completes. For cache downloads in particular, hitting the timeout makes Tuist fall back to building the module from source, which is far more expensive than waiting a bit longer for the cached binary. You can tune the underlying settings through environment variables, with the defaults applied when they are unset or set to an invalid value:

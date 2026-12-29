@@ -9,6 +9,7 @@ import TuistGit
 import TuistLogging
 import TuistProcess
 import TuistSupport
+import TuistThreadSafe
 import XcodeGraph
 
 public enum ManifestLoaderError: FatalError, Equatable {
@@ -125,7 +126,7 @@ public class ManifestLoader: ManifestLoading {
     let manifestFilesLocator: ManifestFilesLocating
     let environment: Environmenting
     private let decoder: JSONDecoder
-    private var plugins: Plugins = .none
+    private let plugins: ThreadSafe<Plugins> = ThreadSafe(.none)
     private let cacheDirectoriesProvider: CacheDirectoriesProviding
     private let projectDescriptionHelpersBuilderFactory: ProjectDescriptionHelpersBuilderFactoring
     private let swiftPackageManagerController: SwiftPackageManagerControlling
@@ -235,7 +236,7 @@ public class ManifestLoader: ManifestLoading {
     }
 
     public func register(plugins: Plugins) throws {
-        self.plugins = plugins
+        self.plugins.mutate { $0 = plugins }
     }
 
     // MARK: - Private
@@ -418,7 +419,7 @@ public class ManifestLoader: ManifestLoading {
                 .build(
                     at: path,
                     projectDescriptionSearchPaths: searchPaths,
-                    projectDescriptionHelperPlugins: plugins.projectDescriptionHelpers
+                    projectDescriptionHelperPlugins: plugins.value.projectDescriptionHelpers
                 )
             }
         }()
@@ -598,7 +599,7 @@ public class ManifestLoader: ManifestLoading {
 
         let errorMessage = standardError
 
-        let pluginHelpers = plugins.projectDescriptionHelpers
+        let pluginHelpers = plugins.value.projectDescriptionHelpers
         guard let pluginHelper = pluginHelpers.first(where: { errorMessage.contains($0.name) }) else { return }
 
         Logger.current.error("Unable to build plugin \(pluginHelper.name) located at \(pluginHelper.path)")

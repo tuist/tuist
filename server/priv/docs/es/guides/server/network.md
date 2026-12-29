@@ -1,23 +1,23 @@
 ---
 {
   "title": "Red",
-  "titleTemplate": ":title | Server | Guías | Tuist",
-  "description": "Configuración de red para Tuist, incluidas las direcciones IP salientes."
+  "titleTemplate": ":title | Server | Guides | Tuist",
+  "description": "Configuración de red para Tuist, incluidas las direcciones IP de salida."
 }
 ---
 # Red {#network}
 
-Esta página cubre la configuración relacionada con la red que puede ser necesaria al integrar Tuist con tu infraestructura.
+Esta página cubre la configuración de red que puede ser necesaria al integrar Tuist con tu infraestructura.
 
 ## Direcciones IP de salida {#outbound-ip-addresses}
 
-Si tu infraestructura restringe el tráfico entrante por dirección IP, es posible que debas incluir en la lista blanca los rangos de IP utilizados por Tuist. Esto es común cuando Tuist necesita comunicarse con servicios detrás de un firewall o VPN, como proveedores de Git autoalojados o almacenamiento de artefactos, o cuando tu organización de GitHub utiliza [listas blancas de IP](https://docs.github.com/en/organizations/keeping-your-organization-secure/managing-security-settings-for-your-organization/managing-allowed-ip-addresses-for-your-organization).
+Si tu infraestructura restringe el tráfico entrante por dirección IP, es posible que debas añadir a la lista de permitidos los rangos de IP que utiliza Tuist. Esto es habitual cuando Tuist necesita comunicarse con servicios detrás de un firewall o una VPN, como proveedores de Git autoalojados o almacenamiento de artefactos, o cuando tu organización de GitHub utiliza [listas de direcciones IP permitidas](https://docs.github.com/en/organizations/keeping-your-organization-secure/managing-security-settings-for-your-organization/managing-allowed-ip-addresses-for-your-organization).
 
-Incluye en la lista blanca las direcciones del servidor para las integraciones de Tuist y las direcciones de los runners para cada plataforma que utilicen tus flujos de trabajo.
+Añade a la lista de permitidos las direcciones del servidor para las integraciones de Tuist y las direcciones de los runners para cada plataforma que usen tus flujos de trabajo.
 
 ### Direcciones IP del servidor {#server-ip-addresses}
 
-Incluye en la lista blanca ambas direcciones para las conexiones desde los servicios e integraciones de Tuist:
+Añade a la lista de permitidos ambas direcciones para las conexiones desde los servicios e integraciones de Tuist:
 
 | Dirección IP | Notación CIDR |
 |---|---|
@@ -28,22 +28,22 @@ Tuist solo se conecta a tu infraestructura a través de HTTPS, por lo que solo n
 
 ### Tuist Runners {#tuist-runners}
 
-Los trabajos que se ejecutan en <.localized_link href="/guides/features/runners">Tuist Runners</.localized_link> utilizan las direcciones de salida siguientes. Si un trabajo necesita acceder a una infraestructura que restringe el tráfico por dirección IP, por ejemplo, para hacer checkout de un repositorio desde una organización de GitHub con una lista blanca de IP, incluye en la lista blanca las direcciones o rangos para cada plataforma en la que se ejecuten tus flujos de trabajo.
+Los trabajos que se ejecutan en <.localized_link href="/guides/features/runners">Tuist Runners</.localized_link> utilizan las direcciones de salida que se indican a continuación. Si un trabajo necesita acceder a una infraestructura que restringe el tráfico por dirección IP, por ejemplo para clonar un repositorio de una organización de GitHub con una lista de direcciones IP permitidas, añade a la lista de permitidos las direcciones o rangos de cada plataforma en la que se ejecuten tus flujos de trabajo.
 
 #### macOS {#tuist-runners-macos}
 
-Incluye en la lista blanca los siguientes rangos para los trabajos de runners de macOS:
+Añade a la lista de permitidos los siguientes rangos para los trabajos de runners en macOS:
 
-| Versión de IP | Notación CIDR |
+| Versión IP | Notación CIDR |
 |---|---|
 | IPv4 | `95.130.119.0/24` |
 | IPv6 | `2a11:83c0::/29` |
 
 #### Linux {#tuist-runners-linux}
 
-Incluye en la lista blanca todo el rango para los trabajos de runners de Linux:
+Añade a la lista de permitidos todo el rango para los trabajos de runners en Linux:
 
-| Versión de IP | Notación CIDR |
+| Versión IP | Notación CIDR |
 |---|---|
 | IPv4 | `5.135.7.160/27` |
 

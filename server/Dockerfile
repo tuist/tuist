@@ -1,19 +1,42 @@
 ARG DOCKER_IMAGE_PREFIX=
 ARG DOCKER_OFFICIAL_IMAGE_PREFIX=
-# Renovate bumps the *_IMAGE tags below. The Elixir and OTP versions in the
-# builder tag match mise.toml.
-ARG BUILDER_IMAGE="${DOCKER_IMAGE_PREFIX}hexpm/elixir:1.20.5-erlang-29.1.3-debian-bookworm-20261123-slim"
-ARG RUNNER_IMAGE="${DOCKER_OFFICIAL_IMAGE_PREFIX}debian:bookworm-20261027-slim"
+# DEBIAN_SUITE picks the Debian release the Elixir builder, the Swift parser
+# builder and the runtime share. Trixie ships OpenSSL 3.5, which OTP's crypto
+# needs at compile time for ML-KEM: only there does `:ssl.groups(:default)`
+# offer the post-quantum x25519mlkem768 TLS group. Managed deploys pick the
+# suite per environment from `server.image.debianSuite` in
+# infra/helm/tuist/values-managed-<env>.yaml, which also selects the image
+# tag (trixie builds are tagged `<tag>-trixie`). Self-host releases
+# (server-build-publish.yml) build trixie too. Drop the bookworm images
+# once nothing builds them.
+ARG DEBIAN_SUITE=bookworm
+# Renovate bumps the *_IMAGE tags and digests below, always together: a
+# reference with both is pulled by the digest alone. The Elixir and OTP versions in the
+# builder tags match mise.toml.
+ARG BOOKWORM_BUILDER_IMAGE="${DOCKER_IMAGE_PREFIX}hexpm/elixir:1.20.5-erlang-29.2-debian-bookworm-20261123-slim@sha256:87f6cbd472afca79152339b366435581745b558164a8346ea36bb1b01ed4f075"
+ARG BOOKWORM_RUNNER_IMAGE="${DOCKER_OFFICIAL_IMAGE_PREFIX}debian:bookworm-20261027-slim@sha256:99c0b25c46d0214d5a2091092e7908907dcaecd6a962cde0ac700acee222b6f3"
 # Swift 6.4 includes the FoundationNetworking fix for concurrent registry
 # redirects on Bookworm (swiftlang/swift-corelibs-foundation#5448).
-ARG SWIFT_IMAGE="${DOCKER_OFFICIAL_IMAGE_PREFIX}swift:6.4.1-bookworm"
-ARG NODE_IMAGE="${DOCKER_OFFICIAL_IMAGE_PREFIX}node:22-slim"
+ARG BOOKWORM_SWIFT_IMAGE="${DOCKER_OFFICIAL_IMAGE_PREFIX}swift:6.4.1-bookworm@sha256:e677be0af505f8888d2151774b24b996a82728b853a0eab477d82e9df49e5e55"
+ARG TRIXIE_BUILDER_IMAGE="${DOCKER_IMAGE_PREFIX}hexpm/elixir:1.20.5-erlang-29.2-debian-trixie-20261123-slim@sha256:0f79ca207fc3e2974f95b5f820361dd771262d91217e9ac4d62a91483fee6b05"
+ARG TRIXIE_RUNNER_IMAGE="${DOCKER_OFFICIAL_IMAGE_PREFIX}debian:trixie-20261123-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0"
+ARG TRIXIE_SWIFT_IMAGE="${DOCKER_OFFICIAL_IMAGE_PREFIX}swift:6.4.1-trixie@sha256:060d080a78139ef8f114a03ef0d0c036f6ed7930274a576efa0e14ec7d959c9d"
+ARG NODE_IMAGE="${DOCKER_OFFICIAL_IMAGE_PREFIX}node:22-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e"
+
+# One alias per suite; the stages below start `FROM <alias>-${DEBIAN_SUITE}`,
+# and BuildKit never pulls the suite it does not use.
+FROM ${BOOKWORM_BUILDER_IMAGE} AS elixir-bookworm
+FROM ${TRIXIE_BUILDER_IMAGE} AS elixir-trixie
+FROM ${BOOKWORM_RUNNER_IMAGE} AS debian-bookworm
+FROM ${TRIXIE_RUNNER_IMAGE} AS debian-trixie
+FROM ${BOOKWORM_SWIFT_IMAGE} AS swift-bookworm
+FROM ${TRIXIE_SWIFT_IMAGE} AS swift-trixie
 
 FROM scratch AS certificate-trust
 COPY infra/certificate-trust/pem-store.sh infra/certificate-trust/policy.json /
 
 # Keep Aube 1.6.2's esbuild behavior, but rebuild its embedded TLS verifier/roots.
-FROM rust:1.94-bookworm AS aube-builder
+FROM rust:1.94-bookworm@sha256:6ae102bdbf528294bc79ad6e1fae682f6f7c2a6e6621506ba959f9685b308a55 AS aube-builder
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates cmake \
     && sed -i -e 's|^mozilla/emSign_ECC_Root_CA_-_G3.crt|!&|' -e 's|^mozilla/Comodo_AAA_Services_root.crt|!&|' /etc/ca-certificates.conf \
     && update-ca-certificates && rm -rf /var/lib/apt/lists/*
@@ -33,7 +56,7 @@ RUN git init . && git remote add origin https://github.com/endevco/aube.git \
 # bundled into every runtime image — the same release boots as the web
 # server or as an Oban processor pod depending on TUIST_PROCESSOR_MODE.
 # ========================================
-FROM ${SWIFT_IMAGE} AS swift-builder
+FROM swift-${DEBIAN_SUITE} AS swift-builder
 
 RUN apt-get update -qq && apt-get install -y -qq unzip ca-certificates > /dev/null 2>&1 \
     && sed -i -e 's|^mozilla/emSign_ECC_Root_CA_-_G3.crt|!&|' -e 's|^mozilla/Comodo_AAA_Services_root.crt|!&|' /etc/ca-certificates.conf \
@@ -87,15 +110,10 @@ COPY noora /noora
 RUN aube run build
 WORKDIR /app
 
-# Empty by default. CI can supply production project builds with
-# --build-context mix-cache=<directory>, without replacing fetched dependencies.
-FROM ${BUILDER_IMAGE} AS mix-cache
-RUN mkdir /_build
-
 # ========================================
 # Stage 2: Base dependencies builder
 # ========================================
-FROM ${BUILDER_IMAGE} AS deps-builder
+FROM elixir-${DEBIAN_SUITE} AS deps-builder
 
 RUN apt-get update -y && apt-get upgrade -y && apt-get install -y build-essential ca-certificates curl git \
   && sed -i -e 's|^mozilla/emSign_ECC_Root_CA_-_G3.crt|!&|' -e 's|^mozilla/Comodo_AAA_Services_root.crt|!&|' /etc/ca-certificates.conf \
@@ -136,6 +154,7 @@ COPY tuist_common/mix.exs /tuist_common/mix.exs
 COPY tuist_ex/mix.exs /tuist_ex/mix.exs
 COPY noora/mix.exs /noora/mix.exs
 COPY condukt/mix.exs /condukt/mix.exs
+COPY mldsa/mix.exs /mldsa/mix.exs
 
 # Retry deps.get up to 3 times — hex.pm resolver can fall through to an empty
 # local cache on network flakes, producing "Unknown package in lockfile"
@@ -191,6 +210,9 @@ COPY tuist_ex /tuist_ex
 COPY noora /noora
 COPY condukt/lib /condukt/lib
 COPY condukt/priv /condukt/priv
+COPY mldsa/Makefile /mldsa/Makefile
+COPY mldsa/lib /mldsa/lib
+COPY mldsa/c_src /mldsa/c_src
 COPY server/priv priv
 COPY skills/skills priv/static/skills
 COPY server/assets assets
@@ -201,28 +223,11 @@ COPY examples/xcode /examples/xcode
 COPY examples/xcode priv/examples/xcode
 
 COPY server/lib lib
+# Erlang sources, such as the tuist_dist_epmd module rel/env.sh names with
+# -epmd_module once TLS distribution is on.
+COPY server/src src
 
-# Colocated hooks and CSS (phoenix-colocated) are written only when their module
-# compiles, so restored project builds without them would drop those modules'
-# assets from the bundles. Snapshots without the folder are not restored.
-RUN --mount=type=bind,from=mix-cache,source=/,target=/mix-cache \
-    mkdir -p "_build/${MIX_ENV}/lib" && \
-    if [ -d /mix-cache/phoenix-colocated ]; then \
-      cp -a /mix-cache/_build/. "_build/${MIX_ENV}/lib/" && \
-      cp -a /mix-cache/phoenix-colocated "_build/${MIX_ENV}/phoenix-colocated"; \
-    fi && \
-    mix compile --warnings-as-errors
-
-# Keep fetched dependencies layer-cached; retain only the four local projects
-# and their colocated assets.
-# Export before assets/release so the snapshot never contains an old release.
-FROM scratch AS mix-cache-export
-ARG MIX_ENV=prod
-COPY --from=compiled /app/_build/${MIX_ENV}/lib/tuist/ /_build/tuist/
-COPY --from=compiled /app/_build/${MIX_ENV}/lib/tuist_common/ /_build/tuist_common/
-COPY --from=compiled /app/_build/${MIX_ENV}/lib/tuist_ex/ /_build/tuist_ex/
-COPY --from=compiled /app/_build/${MIX_ENV}/lib/noora/ /_build/noora/
-COPY --from=compiled /app/_build/${MIX_ENV}/phoenix-colocated/ /phoenix-colocated/
+RUN mix compile --warnings-as-errors
 
 FROM compiled AS builder
 
@@ -253,18 +258,23 @@ RUN TUIST_REL_DIR=$(ls -d /app/_build/${MIX_ENV}/rel/tuist/lib/tuist-*) && \
 # ========================================
 # Stage: Common runtime
 # ========================================
-FROM ${RUNNER_IMAGE} AS runner-base
+FROM debian-${DEBIAN_SUITE} AS runner-base
 
 # Builds that pass APT_CACHE_BUST rebuild the apt layer so `apt-get upgrade`
 # picks up the latest security patches. Deployed images pass the ISO week, so
-# the layer is rebuilt once a week (and when RUNNER_IMAGE changes): that
+# the layer is rebuilt once a week (and when the runner image changes): that
 # week's deploys share it and nodes pull it once, while Debian security fixes
-# still reach production within a week.
+# still reach production within a week. When the image scan flags a fix Debian
+# published after that week's layer was built, bump `apt-layer-revision` below
+# to rebuild the layer on the next deploy.
 ARG APT_CACHE_BUST=0
-RUN : "APT_CACHE_BUST=${APT_CACHE_BUST}" \
+# Trixie no longer packages libncurses5; OTP links ncurses 6 (libtinfo6).
+ARG DEBIAN_SUITE
+RUN : "APT_CACHE_BUST=${APT_CACHE_BUST} apt-layer-revision=7" \
+  && if [ "$DEBIAN_SUITE" = bookworm ]; then ncurses=libncurses5; else ncurses=libncurses6; fi \
   && apt-get update -y && \
   apt-get upgrade -y && \
-  apt-get install -y curl build-essential chromium fonts-noto-cjk fonts-noto-core gcc wget libvips libstdc++6 openssl libncurses5 locales ca-certificates postgresql-client zip unzip git tini \
+  apt-get install -y curl build-essential chromium fonts-noto-cjk fonts-noto-core gcc wget libvips libstdc++6 openssl "$ncurses" locales ca-certificates postgresql-client zip unzip git tini \
   && sed -i -e 's|^mozilla/emSign_ECC_Root_CA_-_G3.crt|!&|' -e 's|^mozilla/Comodo_AAA_Services_root.crt|!&|' /etc/ca-certificates.conf \
   && update-ca-certificates \
   && apt-get clean && rm -f /var/lib/apt/lists/*_*
@@ -310,10 +320,12 @@ COPY --from=release-with-parser --chown=nobody:root /app/_build/${MIX_ENV}/rel/t
 # envs), not from a baked-in encrypted blob — there's nothing to copy here.
 
 # Optionally embed ClickHouse for environments without a separate ClickHouse service
-# (e.g. preview environments). Set EMBED_CLICKHOUSE=true to enable.
+# (e.g. preview environments). Set EMBED_CLICKHOUSE=true to enable. The build
+# fails unless the keyring holds exactly ClickHouse's signing key.
 RUN if [ "$EMBED_CLICKHOUSE" = "true" ]; then \
   echo "Installing embedded ClickHouse..."; \
   curl -fsSL 'https://packages.clickhouse.com/rpm/lts/repodata/repomd.xml.key' | gpg --dearmor -o /usr/share/keyrings/clickhouse-keyring.gpg && \
+  [ "$(gpg --show-keys --with-colons /usr/share/keyrings/clickhouse-keyring.gpg | awk -F: '$1 == "pub" { primary = 1 } $1 == "fpr" && primary { print $10; primary = 0 }')" = 3A9EA1193A97B548BE1457D48919F6BD2B48D754 ] && \
   echo "deb [signed-by=/usr/share/keyrings/clickhouse-keyring.gpg] https://packages.clickhouse.com/deb stable main" > /etc/apt/sources.list.d/clickhouse.list && \
   apt-get update && \
   DEBIAN_FRONTEND=noninteractive apt-get install -y clickhouse-server clickhouse-client && \

@@ -834,6 +834,13 @@ public struct ServerAuthenticationController: ServerAuthenticationControlling {
                 guard try await ServerCredentialsStore.current.read(serverURL: serverURL) == nil else {
                     return (value: true, expiresAt: nil)
                 }
+                // Credential files are per host, so storing this session would sign the person out of the origin
+                // they signed in to, such as when a repository names `http://` for their HTTPS server.
+                if let store = ServerCredentialsStore.current as? ServerCredentialsStore,
+                   try await store.holdsAnotherOrigin(serverURL: serverURL)
+                {
+                    return (value: false, expiresAt: nil)
+                }
                 do {
                     _ = try await exchangeWorkloadIdentityToken(serverURL: serverURL)
                     Logger.current.debug("Signed in to \(serverURL) with the workload identity")

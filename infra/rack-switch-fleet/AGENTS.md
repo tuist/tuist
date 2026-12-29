@@ -405,12 +405,12 @@ render, because a rack grows by editing this data.
 The model expresses a node's links individually rather than as "which ToR", so
 dual-homing is just a second link. The two edges, `ber1-edge-a` and `ber1-edge-b`,
 each have one DAC to each ToR. `ber1-edge-b`'s ToR A DAC is the one bought for
-`ber1-store-b`, lent until that node arrives in November, when a replacement
-has to come with it.
+the planned MS-01 `ber1-store-b`, which `alder-store-a` replaced with a DAC of
+its own.
 
 Everything else is single-homed, by design. The storage pair splits one node per
 ToR, matching the split across opposite ATS chains, so losing a ToR costs one
-storage node and never both. `ber1-store-a` is on ToR A and `ber1-store-b` on
+storage node and never both. `ber1-store-a` is on ToR A and `alder-store-a` on
 ToR B. That is redundancy that looks like an untidiness, so a later edit moving
 them onto one switch would remove it without appearing to remove anything; the
 tests fail if the two storage nodes ever share a ToR. Mac minis follow the same
@@ -419,9 +419,8 @@ The pairs are split the same way on power: the two edges, the two storage nodes
 and the two ToRs each resolve to different transfer switches, and the tests fail
 if a pair ever shares one (see the power section below).
 
-A node carries a `status`. `ber1-store-b` is `planned`: it is the one x86 node
-not yet bought, arriving November, and in the prep bay it is the empty slot in
-racknex #2 beside `ber1-edge-b`. Recording it as planned rather than leaving it
+A node carries a `status`. `alder-store-a` is `planned`: an ASUS RS521A
+ordered to replace `ber1-store-a`, not delivered yet. Recording it as planned rather than leaving it
 out keeps its ToR assignment reviewable before the hardware exists. A link can
 carry a `status` of its own, `planned` while its cable is not in yet on a node
 that is.
@@ -1141,6 +1140,15 @@ addresses and the gateways.
   IPv4 addresses. An edge whose WAN bond has no link never becomes master.
   The upstream's own link is not tracked: there is one, and the standby has no
   address to test it from.
+- **Connections survive a failover.** conntrackd on each edge mirrors the
+  kernel's connection tracking to the other edge over the VRRP link
+  (`conntrackd-<edge>.conf`, FTFW, port 3780), and `conntrackd.sh` commits the
+  mirrored entries into the kernel within a second of this edge taking the
+  edge address. The new master then translates the old master's connections
+  the same way, instead of dropping every NAT'd one, which a deploy of the
+  edges did twice. Tested on 2026-12-18 between two staging pods with the
+  rendered files: a TCP and a UDP flow with their source NAT moved to the new
+  master and back. ICMP is not synced (Alpine has no protocol names for it).
 - **The standby goes out through the master.** Every edge routes out through
   the other's VRRP address at metric 200, which keepalived's default route
   beats on the master; the master translates the VRRP prefix onto the WAN.
@@ -1257,6 +1265,46 @@ addresses and the gateways.
   replicate pod to pod over VXLAN between the two WAN addresses, the same
   path store-a already uses to Hetzner. Nothing routes one site's machines
   segment to the other's.
+- **Between the sites, over their link.** `management.edge.inter_site` is a
+  site's end of a carrier's layer 2 link to another site's rack: a VLAN of
+  the edges (4002), untagged and alone on the ToR port the link lands on
+  (`purpose: inter_site`, alder's ToR B 29 and larch's ToR B 28), with no
+  spanning tree: on VLAN 1 two patched ends would bridge alder's management
+  network to larch and join the racks' spanning trees. A /29 both sites
+  share holds the address the master holds on it and each edge's own. Each
+  edge bonds it as `sites0`. The two masters run iBGP (AS218377) with BFD from their floating
+  addresses and announce each other their machines segment and WAN address,
+  nothing else, and BIRD exports only those two routes into the node
+  (`protocol kernel`, which is why the `bgp` container gets NET_ADMIN at a
+  linked site). BIRD opens BFD's socket on the floating address only once,
+  so on an edge that started as the backup BFD never comes up; `bgp.sh`
+  restarts `link_bfd` whenever the edge takes the address, and
+  `error wait time 1, 10` brings a session BFD dropped back in seconds
+  (BIRD's default waits at least a minute). So:
+  - the machines segments reach each other over the link only:
+    `mgmt-path.sh` holds an unreachable route under the far segment, which
+    the learned route beats while the session is up, and the edges never
+    translate it onto the WAN. A mini keeps its own address to the far
+    segment; the far edge lets the near segment reach its storage nodes and
+    nothing else on its segment.
+  - the storage nodes, Cilium nodes at their WAN addresses, reach each other
+    over the link while the session is up and over the internet otherwise:
+    the near edge translates its storage node to its WAN address towards the
+    far WAN address, and the far edge forwards the cluster's ports arriving on
+    `sites0` as it does on `wan0` (`tuist_cluster_forwards`).
+  - the link is not tracked by keepalived: losing it changes nothing a
+    failover would fix.
+  `render` refuses a link without exactly one other site on its prefix, in
+  the same AS, with every edge a member and addresses of its own.
+  - `inter_site.status: planned` keeps the link off the edges: the link port
+    carries its VLAN, but the edges' legs and the ISL do not tag it, and every
+    edge file renders as if there were no link, so landing it rolls no edge.
+    `live` also tags it on the edges' legs and the ISL, which rewrites ports
+    on the ToR carrying the WAN. Flipping one site to `live` changes only that
+    site's edge files, and `omada-deployment.yml` rolls only that site's
+    edges. Each roll fails VRRP over and back, which has cost the site's BGP
+    to Cogent minutes before, so flip one site per change, in a quiet window,
+    and wait for its session to settle before the other.
 
 ### Addresses across sites
 

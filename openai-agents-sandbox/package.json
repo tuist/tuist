@@ -1,0 +1,74 @@
+{
+  "name": "@tuist/openai-agents-sandbox",
+  "version": "0.0.0",
+  "type": "module",
+  "description": "Tuist sandboxes (Linux and macOS) for OpenAI Agents SDK sandbox agents",
+  "license": "MIT",
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "peerDependencies": {
+    "@openai/agents-core": ">=0.23.0 <1.0.0"
+  },
+  "devDependencies": {
+    "@openai/agents": "0.23.2",
+    "@openai/agents-core": "0.23.2",
+    "@types/node": "22",
+    "@types/ws": "^8.18.2",
+    "tsx": "^4",
+    "typescript": "5",
+    "vitest": "^5.1.2",
+    "zod": "^4.0.0"
+  },
+  "exports": {
+    "./package.json": "./package.json",
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run test/client.test.ts",
+    "test:live": "tsx test/live.ts",
+    "prepack": "aube run build"
+  },
+  "keywords": [
+    "openai",
+    "agents",
+    "sandbox",
+    "tuist",
+    "macos",
+    "xcode"
+  ],
+  "homepage": "https://docs.tuist.dev",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tuist/tuist.git",
+    "directory": "openai-agents-sandbox"
+  },
+  "bugs": {
+    "url": "https://github.com/tuist/tuist/issues"
+  },
+  "sideEffects": false,
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "aube": {
+    "allowBuilds": {
+      "esbuild": "set this to true or false"
+    }
+  }
+}

@@ -375,7 +375,7 @@ defmodule Condukt.HooksTest do
     assert_receive {:before, :gate, _, hook}
     hook_ref = Process.monitor(hook)
 
-    assert :ok = Condukt.abort(pid)
+    assert {:ok, _} = Condukt.abort(pid)
     assert {:error, :aborted} = Task.await(run)
 
     assert_receive {:DOWN, ^hook_ref, :process, ^hook, _reason}
@@ -389,7 +389,7 @@ defmodule Condukt.HooksTest do
     assert_receive {:yield, :review, "draft", 0, hook}, 1_000
     hook_ref = Process.monitor(hook)
 
-    assert :ok = Condukt.abort(pid)
+    assert {:ok, _} = Condukt.abort(pid)
     assert {:error, :aborted} = Task.await(run)
     assert_receive {:DOWN, ^hook_ref, :process, ^hook, _reason}
   end

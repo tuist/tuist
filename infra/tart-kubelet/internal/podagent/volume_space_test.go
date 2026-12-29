@@ -136,3 +136,18 @@ func TestCapacityNodeLabelsAdvertiseTheBudgetedCacheDisk(t *testing.T) {
 		t.Fatalf("labels = %v, %v; want none while unmounted", labels, err)
 	}
 }
+
+func TestVerificationStopsBeforeRunningJobsRunOutOfSpace(t *testing.T) {
+	const enough = customPressureBytes + verifyHeadroomBytes
+	m, _ := newTestSpace(t, 512)
+	c := &CustomVolumes{Space: m}
+	verify := c.withRoom(func(_ string, room func() error) (int64, error) { return 0, room() })
+	for free, fits := range map[uint64]bool{enough: true, enough - 1: false} {
+		m.HostDiskSpace = func() (hostdisk.Stats, error) {
+			return hostdisk.Stats{TotalBytes: 2000 * gib, FreeBytes: free}, nil
+		}
+		if _, err := verify(""); fits != (err == nil) || !fits && !errors.Is(err, cachevolumes.ErrPressure) {
+			t.Errorf("with %d bytes free: %v", free, err)
+		}
+	}
+}

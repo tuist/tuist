@@ -23,8 +23,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use crate::client::{Result, segment};
-use crate::threads::new_request_id;
+use crate::request::{Result, new_request_id, segment};
 
 /// The error for a request that couldn't reach the server: the host reported
 /// no connectivity (`{"error":"offline"}`). Other host failures, such as a bad
@@ -90,6 +89,26 @@ CREATE TABLE thread_aliases (
         // first page keeps the pages loaded after it.
         "add_inbox_next_cursor",
         "ALTER TABLE inboxes ADD COLUMN next_cursor TEXT;",
+    ),
+    (
+        // The last Home briefing per account, shown while a refresh fails.
+        "create_homes",
+        "
+CREATE TABLE homes (
+    account TEXT PRIMARY KEY,
+    data TEXT NOT NULL
+);
+",
+    ),
+    (
+        // The last plugin list per account, shown at once and while offline.
+        "create_plugins",
+        "
+CREATE TABLE plugins (
+    account TEXT PRIMARY KEY,
+    data TEXT NOT NULL
+);
+",
     ),
 ];
 
@@ -587,12 +606,54 @@ impl Store {
         Ok(())
     }
 
+    /// The account's last Home briefing, as `home::present` returned it.
+    pub fn home(&self, account: &str) -> Result<Option<Value>> {
+        Ok(self
+            .json_rows("SELECT data FROM homes WHERE account = ?1", account)?
+            .pop())
+    }
+
+    /// Keeps `home` as the account's last briefing, or forgets it with `None`.
+    pub fn save_home(&mut self, account: &str, home: Option<&Value>) -> Result<()> {
+        match home {
+            Some(home) => self.db.execute(
+                "INSERT INTO homes (account, data) VALUES (?1, ?2)
+                 ON CONFLICT (account) DO UPDATE SET data = excluded.data",
+                params![account, home.to_string()],
+            ),
+            None => self
+                .db
+                .execute("DELETE FROM homes WHERE account = ?1", [account]),
+        }
+        .map_err(|_| SAVE)?;
+        Ok(())
+    }
+
+    /// The account's last plugin list, as `plugins::call` returned it.
+    pub fn plugins(&self, account: &str) -> Result<Option<Value>> {
+        Ok(self
+            .json_rows("SELECT data FROM plugins WHERE account = ?1", account)?
+            .pop())
+    }
+
+    pub fn save_plugins(&mut self, account: &str, plugins: &Value) -> Result<()> {
+        self.db
+            .execute(
+                "INSERT INTO plugins (account, data) VALUES (?1, ?2)
+                 ON CONFLICT (account) DO UPDATE SET data = excluded.data",
+                params![account, plugins.to_string()],
+            )
+            .map_err(|_| SAVE)?;
+        Ok(())
+    }
+
     /// Deletes every row, for sign-out.
     pub fn clear(self) -> Result<()> {
         self.db
             .execute_batch(
                 "DELETE FROM inboxes; DELETE FROM threads; DELETE FROM conversations;
-                 DELETE FROM messages; DELETE FROM outbox; DELETE FROM thread_aliases;",
+                 DELETE FROM messages; DELETE FROM outbox; DELETE FROM thread_aliases;
+                 DELETE FROM homes; DELETE FROM plugins;",
             )
             .map_err(|_| SAVE)
     }

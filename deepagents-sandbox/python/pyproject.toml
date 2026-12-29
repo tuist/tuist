@@ -1,0 +1,33 @@
+[project]
+name = "langchain-tuist"
+version = "0.0.0"
+description = "Tuist sandboxes (Linux and macOS with Xcode) as a LangChain Deep Agents backend"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11,<4.0"
+dependencies = [
+    "deepagents>=0.7.25,<0.8.0",
+    "httpx>=0.27",
+]
+keywords = ["deepagents", "langchain", "langgraph", "sandbox", "tuist", "macos", "xcode"]
+
+[project.optional-dependencies]
+code = ["deepagents-code>=0.1.80"]
+
+[project.urls]
+Homepage = "https://docs.tuist.dev"
+Repository = "https://github.com/tuist/tuist/tree/main/deepagents-sandbox/python"
+Issues = "https://github.com/tuist/tuist/issues"
+
+[project.entry-points."deepagents_code.sandbox_providers"]
+tuist = "langchain_tuist.provider:TuistProvider"
+
+[dependency-groups]
+test = ["pytest>=8", "langchain-openai>=1.0"]
+
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["langchain_tuist"]

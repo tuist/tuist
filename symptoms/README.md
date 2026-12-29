@@ -82,6 +82,14 @@ Raw likelihood ratios are invalid on our series: cache 5xx alone crossed a
 A loud failure that reaches the cap each window crosses in minutes; slow drifts
 land on the board.
 
+Null-history and observed-baseline reads share explicit, clipped hour-of-week
+ranges so PostgreSQL can index the matching hours. Observed baselines use a
+partial `(entity_id, source, window_start)` index, independent of window size,
+that excludes open windows and missing observations. The upgrade builds this
+index concurrently with database writes. Entity lookups use array containment
+for aliases so the existing GIN index can serve cross-service aliases while
+canonical keys retain priority.
+
 ## Isolated bursts (offline only)
 
 `Symptoms.Evidence.Burst.evaluate/3` is a separate, pure candidate detector
@@ -151,7 +159,11 @@ Implementation choices (`Symptoms.Lifecycle`):
   audit tier, resolved unlabelled or was labelled fine is history again.
   Each pipeline keeps its own degraded run per entity
   (`Symptoms.Store.DegradedRun`), so the 1- and 5-minute pipelines never
-  reset each other's.
+  reset each other's. Window marking reads run starts and updates associations
+  in batches of up to 2,000 entities within the detection transaction. It
+  skips windows already marked with the same symptom, but corrects missing
+  or different associations. Without a current degraded run, only the current
+  window is marked.
 - Database client spans call their resource (`postgres`, `clickhouse`), as
   do the routes that issue them, so a resource failure behind one route has
   two callers degrading together and opens one shared-cause root.
@@ -215,12 +227,38 @@ Main gets 34–152 commits and 8–25 production deploys a day.
 
 | Part | Cadence |
 | --- | --- |
-| Catalogue (routes, queues, span names, log templates) | Continuously, within minutes. A new entity borrows its service family's baseline and counts only for novelty in its first hour. Retirement requires explicit code-removal metadata; automatic per-template removal tracking is not implemented. Disappearance evidence stays disabled without removal metadata, rather than relying on a temporary deploy guard |
+| Catalogue (routes, queues, span names, log templates) | Continuously, within minutes. A new entity borrows its service family's baseline and counts only for novelty in its first hour. A source expects an entity, and fills in a zero record for it each window, for a day after it last observed samples for it (a record with `n` absent or above 0); its own zero records don't extend that day. Retirement requires explicit code-removal metadata; automatic per-template removal tracking is not implemented. Disappearance evidence stays disabled without removal metadata, rather than relying on a temporary deploy guard |
 | Baselines | Rolling, re-anchored per accepted version. A failed history read preserves the entire source's last good snapshot and timestamp, returns an error and fails the refresh job; a successful empty history is valid data |
 | Source weights within a phenomenon | Daily from outcome labels, each weight between 0.5 and 2 times the equal weight |
 | Beta-binomial variance and calibrators | Weekly on the trailing 28 days of null history |
 | Platt calibration and page price | Weekly, and right after a missed incident or a page labelled fine; an event-triggered refit moves the intercept by at most 0.5 logit and applies only if a 28-day replay loses no recall and adds no false pages |
 | Impact rates, grouping, known noise | By a person, in a pull request behind the same replay gate |
+
+Metric baseline refreshes read Pulse incrementally. Each history query's last
+result is kept in `history_reads`, and the next refresh reads only from an
+hour before its end, replacing samples that arrived late, then drops samples
+older than 28 days. Reads use a 5-minute grid of absolute time so the stored
+and new samples line up. Once a day per query, at an hour derived from the
+query, the read covers all 28 days again, so a sample later than the hour of
+overlap is missing until that query's next successful full read. A stored
+result not read again for 28 days is deleted. Rereading every query's 28 days
+hourly OOM-killed Pulse datanodes in December 2026.
+
+Metric baseline refreshes retain each entity/stream's complete history as a
+compressed Erlang-term binary, decoding only the history being evaluated.
+Keeping every sample's `DateTime` map on the heap across the entire inventory
+and its replacement snapshot can exceed the evaluator's 1 GiB memory limit.
+Packing is lossless: the 28-day window, hour-of-week selection and exclusion
+of open symptoms are unchanged. List-backed snapshots from older releases
+remain readable. Once a refresh writes packed histories, a rollback build
+must retain the binary-history reader; pre-reader builds cannot consume them.
+
+For the first rollout, provision temporary memory headroom to read the old
+snapshot: decoding its full history still exceeds 1 GiB in a 75-entity,
+28-day local reproduction. Wait for a successful metric baseline refresh
+and check memory before restoring the normal limit. The refresh also packs
+frozen histories without changing their samples; do not delete snapshots
+to avoid this transition cost.
 
 Implementation choices (`Symptoms.Deploys`): a deploy's touched entities
 are the service's span entities that served traffic on both the old and the
@@ -428,6 +466,7 @@ chart value or 1Password field.
 | Variable | Use |
 | --- | --- |
 | `DATABASE_URL`, `PHX_HOST`, `PORT`, `POOL_SIZE`, `SKIP_MIGRATIONS` | Phoenix and Ecto (no sessions or signing key) |
+| `DATABASE_SSL_CA_CERT_FILE` | CA to verify the database's certificate against; when set, Ecto connects over TLS and checks the URL's host. Unset: plaintext |
 | `SYMPTOMS_ENVIRONMENT` | Entity `environment` (default `production`) |
 | `SYMPTOMS_SERVER_NAMESPACE`, `SYMPTOMS_SERVER_SERVICE_ACCOUNT` | Exact server ServiceAccount allowed to read the evaluator API |
 | `KUBERNETES_SERVICE_HOST`, `KUBERNETES_SERVICE_PORT` | In-cluster API server for TokenReview, using the mounted ServiceAccount token and CA |
@@ -436,6 +475,7 @@ chart value or 1Password field.
 | `SYMPTOMS_STATE_URL`, `SYMPTOMS_STATE_TOKEN_PATH` | The Tuist server (state read-back) |
 | `SYMPTOMS_PULSE_URL`, `SYMPTOMS_PULSE_USER`, `SYMPTOMS_PULSE_TOKEN` | Pulse reads (default user `symptoms`, read-only). The evaluator never writes to Pulse |
 | `SYMPTOMS_PROMETHEUS_URL`, `SYMPTOMS_PROMETHEUS_USER`, `SYMPTOMS_PROMETHEUS_TOKEN` | Pulse's Prometheus-compatible API (`/v1/prometheus`, database `public`), using the same read-only identity for metrics and probes |
+| `SYMPTOMS_PULSE_CA_CERT_PEM`, `SYMPTOMS_PULSE_TLS_OVERRIDE` | TLS to Pulse: with the CA, both Pulse URLs move from `http://` to `https://` and verify Pulse against it only; `off` keeps plaintext |
 
 `KubernetesEvents` uses the in-cluster ServiceAccount. Sources are listed in
 `config :symptoms, :sources` (none in test).
@@ -448,9 +488,10 @@ is deferred: the chart supplies no webhook credentials and paging remains off.
 These stay outside the system until shadow precision covers them: server and
 cache ingress SLO fast-burn pages, oldest available job age on
 `process_xcresult`, registry and Kura region probes, and the evaluator's
-heartbeat and coverage alert in Grafana Cloud. The evaluator exports coverage
-(entities with evidence over entities expected, input freshness, disabled
-streams) to Grafana Cloud, outside the cluster it watches.
+heartbeat and coverage alerts that Grafana Cloud evaluates. The evaluator
+exports coverage (entities with evidence over entities expected, input
+freshness, disabled streams) to production's Pulse, which those rules read
+(`infra/helm/k8s-monitoring/alerts.md`, "Symptoms evaluator rules").
 
 `GET /metrics` exports, in Prometheus text, on its own listener
 (`SYMPTOMS_METRICS_PORT`), not the API port: the Service and its tailnet device

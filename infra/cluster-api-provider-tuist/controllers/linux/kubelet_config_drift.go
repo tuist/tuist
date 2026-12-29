@@ -82,8 +82,8 @@ func certificateMigrationBackingOff(node *corev1.Node, now time.Time) bool {
 // can't churn the hash (which would otherwise trigger a re-push that rewrites
 // config.yaml with a missing clusterDNS); the re-push itself always writes the
 // freshly-discovered clusterDNS, only the drift fingerprint is clusterDNS-
-// independent. The sshd start-limit drop-ins the re-push also writes are folded
-// in, so changing them re-pushes too, and so is the kernel hardening sysctl
+// independent. The sshd drop-ins the re-push also writes (start limit, no
+// passwords) are folded in, so changing them re-pushes too, and so is the kernel hardening sysctl
 // drop-in, which the self-join writes once. Kata runner hosts (exclusiveCPUs) also
 // fold in the CPU manager setup; every other host hashes exactly as before, so
 // adding it re-pushes nothing outside the runner fleets. k8sMinor is the
@@ -100,6 +100,7 @@ func desiredKubeletConfigHash(clusterCAPEM []byte, k8sMinor string, exclusiveCPU
 	h.Write(clusterCAPEM)
 	h.Write([]byte(sshServiceDropInContent))
 	h.Write([]byte(sshSocketDropInContent))
+	h.Write([]byte(sshNoPasswordsDropInContent))
 	h.Write([]byte(kernelHardeningSysctlContent))
 	if exclusiveCPUs {
 		h.Write([]byte(kubeletCPUSetupFor("", linuxCloudInitOptions{ClusterCAPEM: clusterCAPEM, K8sMinor: k8sMinor, KataRuntime: true})))
@@ -109,9 +110,10 @@ func desiredKubeletConfigHash(clusterCAPEM []byte, k8sMinor string, exclusiveCPU
 
 // renderKubeletConfigRepushScript renders the minimal, idempotent bash script
 // the drift loop pipes over SSH to an already-Ready node: rewrite
-// /var/lib/kubelet/{ca.crt,config.yaml}, write the sshd start-limit drop-ins,
-// and restart kubelet. It reloads systemd but never restarts sshd, since it runs
-// over the session sshd serves. This is the zero-downtime subset of the full
+// /var/lib/kubelet/{ca.crt,config.yaml}, write the sshd start-limit drop-ins
+// and the no-passwords sshd_config drop-in, and restart kubelet. It reloads
+// systemd and sshd but never restarts sshd, since it runs over the session sshd
+// serves; a reload keeps that session. This is the zero-downtime subset of the full
 // self-join — it never touches containerd, apt, or the /data mounts, so running
 // pods survive (a kubelet restart re-syncs them). It reuses the same heredoc +
 // kubeletConfigContent renderer as the full bootstrap so the two forms can't
@@ -144,7 +146,7 @@ func renderKubeletConfigRepushScript(opts linuxCloudInitOptions) string {
 		sudo,
 		caWrite,
 		heredoc("/var/lib/kubelet/config.yaml", opts.kubeletConfig(opts.ClusterDNS, opts.KataRuntime)),
-		sshStartLimitDropIns(sudo, writeFileFunc(sudo)),
+		sshStartLimitDropIns(sudo, writeFileFunc(sudo))+sshNoPasswordsDropIn(sudo, writeFileFunc(sudo)),
 		kubeletCPUSetupFor(sudo, opts),
 		heredoc(kernelHardeningSysctlPath, kernelHardeningSysctlContent),
 		kernelHardeningSysctlPath,

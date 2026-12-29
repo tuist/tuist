@@ -1,10 +1,10 @@
 defmodule LuftServer.LoungesTest do
   use LuftServerWeb.ConnCase, async: false
 
+  alias LuftServer.Conversations.Conversation
+  alias LuftServer.Conversations.Event
+  alias LuftServer.Conversations.Member
   alias LuftServer.Lounges
-  alias LuftServer.Lounges.Lounge
-  alias LuftServer.Lounges.Member
-  alias LuftServer.Lounges.Message
   alias LuftServer.Lounges.Presence
   alias LuftServer.Repo
   alias LuftServer.Tuist.Scope
@@ -78,7 +78,7 @@ defmodule LuftServer.LoungesTest do
 
     assert {:error, :request_conflict} = Lounges.create(scope(), Map.put(attrs, "name", "other"))
     assert {:error, :name_taken} = Lounges.create(scope(), attrs("general"))
-    assert Repo.aggregate(Lounge, :count) == 1
+    assert Repo.aggregate(Conversation, :count) == 1
   end
 
   test "message retries do not allocate positions or replay another author's write" do
@@ -98,7 +98,7 @@ defmodule LuftServer.LoungesTest do
             }} =
              Lounges.message(scope(2), lounge.id, message("next"))
 
-    assert Repo.aggregate(Message, :count) == 2
+    assert Repo.aggregate(Event, :count) == 2
     assert {:ok, %{read_position: 1}} = Lounges.get(scope(), lounge.id)
     assert {:ok, %{read_position: 2}} = Lounges.get(scope(2), lounge.id)
   end

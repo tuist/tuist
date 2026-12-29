@@ -5,13 +5,9 @@ defmodule Atlas.MCP.Automation do
 
   defdelegate signal_operation?(operation), to: Interface
 
-  # Slack currently runs as a shared operator, not the person requesting evidence.
-  def allowed_context?(%{assigns: %{audit_interface: "slack"}}, operation), do: not signal_operation?(operation)
-
-  def allowed_context?(%{assigns: %{mcp_claims: %{"slack_agent" => _}}}, operation),
-    do: not signal_operation?(operation)
-
-  def allowed_context?(_conn, _operation), do: true
+  # Slack runs as a shared operator, not the person asking, and automation
+  # authorizes each step and trigger against that actor's scopes.
+  def allowed_context?(conn, _operation), do: not Tool.shared_slack_session?(conn)
 
   defdelegate schema(operation), to: Interface
   defdelegate output_schema(), to: Interface
@@ -20,7 +16,8 @@ defmodule Atlas.MCP.Automation do
     if allowed_context?(conn, operation) do
       execute_authorized(operation, conn, args)
     else
-      {:error, "Signal tools require requester-specific authorization and are unavailable in shared Slack sessions."}
+      {:error,
+       "Automation tools require requester-specific authorization and are unavailable in shared Slack sessions."}
     end
   end
 

@@ -34,6 +34,7 @@ defmodule Tuist.Marketing.BazelShowcase do
   @cache_ttl to_timeout(minute: 1)
   @values __MODULE__.Values
   @loaders __MODULE__.Loaders
+  @visibility __MODULE__.Visibility
   # Retained timeline spans are larger than overview widgets. The 32-entry
   # fallback targets 64 MiB of serialized values, before overhead/eviction overshoot.
   @max_value_bytes 2 * 1_024 * 1_024
@@ -45,6 +46,8 @@ defmodule Tuist.Marketing.BazelShowcase do
   def init(opts) do
     children = [
       {Cachex, [@values, [hooks: [hook(module: Cachex.Limit.Evented, args: {32, []})]]]},
+      {LoadLimiter,
+       name: @visibility, max_concurrency: 2, max_pending_loads: 16, queue_timeout: 250, on_error: &report_error/1},
       {LoadLimiter,
        Keyword.merge([name: @loaders, queue_timeout: to_timeout(second: 30), on_error: &report_error/1], opts)}
     ]
@@ -61,7 +64,7 @@ defmodule Tuist.Marketing.BazelShowcase do
   def get do
     full_handle = project_handle()
 
-    with {:ok, project} <- fetch_project(full_handle) do
+    with {:ok, project} <- visible_project(full_handle) do
       cached(project, :dashboard, fn -> {:ok, analytics(project, full_handle)} end)
     end
   end
@@ -79,7 +82,7 @@ defmodule Tuist.Marketing.BazelShowcase do
   bootstrap the embed renders first.
   """
   def timeline_invocation do
-    with {:ok, project} <- fetch_project(project_handle()) do
+    with {:ok, project} <- visible_project(project_handle()) do
       selected_timeline(project)
     end
   end
@@ -104,7 +107,7 @@ defmodule Tuist.Marketing.BazelShowcase do
   """
   def timeline_steps(invocation_id) do
     # Finish selection before admitting the steps load: never nest limiter slots.
-    with {:ok, project} <- fetch_project(project_handle()),
+    with {:ok, project} <- visible_project(project_handle()),
          {:ok, %{invocation: %{invocation_id: selected_id}}} <- selected_timeline(project) do
       if selected_id == invocation_id do
         cached(project, {:steps, invocation_id}, fn -> load_steps(project, invocation_id) end)
@@ -197,6 +200,15 @@ defmodule Tuist.Marketing.BazelShowcase do
 
   defp report_error({:exception, exception, stacktrace}), do: Sentry.capture_exception(exception, stacktrace: stacktrace)
   defp report_error(_reason), do: :ok
+
+  # Even a Redis hit needs a fresh visibility and SSO check. Bound PostgreSQL
+  # separately from analytics fills, without sharing an older check in flight.
+  defp visible_project(full_handle) do
+    case LoadLimiter.run(@visibility, make_ref(), fn -> fetch_project(full_handle) end, :infinity) do
+      {:ok, result} -> result
+      {:error, _reason} -> {:error, :unavailable}
+    end
+  end
 
   # The post renders for anonymous visitors, so a project that stops being
   # public falls back to the empty state instead of publishing its analytics.

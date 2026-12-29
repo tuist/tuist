@@ -51,4 +51,15 @@ if [[ -n "${OBSERVABILITY_CHART_PATH:-}" ]] && grep -q 'pulse-dashboard-auth' "$
     exit 1
   }
 fi
+# Collectors on https, or loading the CA ahead of it (pulseClient.tlsCA), read
+# the Pulse CA from Secret pulse-tls-ca, which cert-manager issues once the
+# pulse release serves TLS (tls.mode serve). Check its Certificate, never the
+# Secret.
+if [[ -n "${OBSERVABILITY_CHART_PATH:-}" ]] && [[ "$(yq '.pulseClient.scheme == "https" or .pulseClient.tlsCA == true' "$values")" == true ]]; then
+  kubectl -n "$namespace" get certificate pulse-tls-ca -o json | jq -e '
+    any(.status.conditions[]?; .type == "Ready" and .status == "True")' >/dev/null || {
+    echo "::error::The collectors read the Pulse CA (pulseClient scheme https or tlsCA), but the Pulse CA is not ready; deploy the pulse release with tls.mode serve first."
+    exit 1
+  }
+fi
 echo "PASS: $backend"

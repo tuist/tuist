@@ -5,6 +5,9 @@ import TuistProcess
     import MachOKit
 #endif
 import Path
+#if os(Windows)
+    import TuistWindowsArchive
+#endif
 
 enum RosalindError: LocalizedError, Equatable {
     case notFound(AbsolutePath)
@@ -266,7 +269,11 @@ public struct Rosalind: Rosalindable {
             return appPath
         case "ipa":
             let unzippedPath = temporaryDirectory.appending(component: "App")
-            try await fileSystem.unzip(path, to: unzippedPath)
+            #if os(Windows)
+                try WindowsArchive(path: path.pathString).extractAll(to: URL(fileURLWithPath: unzippedPath.pathString))
+            #else
+                try await fileSystem.unzip(path, to: unzippedPath)
+            #endif
             guard let appPath = try await fileSystem.glob(
                 directory: unzippedPath.appending(component: "Payload"),
                 include: ["*.app"]

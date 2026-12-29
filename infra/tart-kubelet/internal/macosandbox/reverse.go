@@ -83,25 +83,6 @@ func (m *Manager) serveReverse(ctx context.Context, clientReader *bufio.Reader, 
 	}
 	ctx, cancel := context.WithTimeout(ctx, maxPortConnection)
 	defer cancel()
-	if t.connection != "" {
-		c, ok := m.claimReverse(t.connection)
-		if !ok || c.sandbox != t.sandbox || c.port != t.port {
-			return errors.New("the connection is gone")
-		}
-		r, done, err := m.startGuestWork(ctx, t.sandbox)
-		if err != nil {
-			return err
-		}
-		defer done()
-		guest, err := runtime.Take(ctx, r, t.port, c.guestID)
-		if err != nil {
-			return err
-		}
-		defer guest.Close()
-		splice(ctx, clientReader, client, guest)
-		return nil
-	}
-
 	r, done, err := m.startGuestWork(ctx, t.sandbox)
 	if err != nil {
 		return err

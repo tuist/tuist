@@ -21,9 +21,10 @@ import TuistTestSupport
 import TuistXcodeBuildProducts
 import XcodeGraph
 
+import TestCoverageAttribution
 @testable import TuistShareCommand
 
-@Suite(.snapshots)
+@Suite(.snapshots, .coverageAttribution)
 struct ShareCommandServiceTests {
     private let subject: ShareCommandService
     private let buildProductService: MockBuildProductServicing

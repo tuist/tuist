@@ -3,6 +3,7 @@ defmodule Tuist.Bazel do
 
   import Ecto.Query
 
+  alias Tuist.Automations.ProjectSignals
   alias Tuist.Bazel.Invocation
   alias Tuist.Bazel.InvocationLog
   alias Tuist.Bazel.InvocationStart
@@ -15,7 +16,6 @@ defmodule Tuist.Bazel do
   alias Tuist.ClickHouseRepo
   alias Tuist.ClickHouseTimeSeries
   alias Tuist.IngestRepo
-  alias Tuist.MCP.Events.Publisher
   alias Tuist.ReapiCache
   alias Tuist.Repo
   alias Tuist.Tests.Sanitizer
@@ -144,8 +144,7 @@ defmodule Tuist.Bazel do
     )
     |> Enum.group_by(& &1.project_id)
     |> Enum.each(fn {project_id, failed_invocations} ->
-      Publisher.publish_batch(
-        "build.failed",
+      entries =
         Enum.map(failed_invocations, fn invocation ->
           data = %{
             "project_id" => project_id,
@@ -156,9 +155,9 @@ defmodule Tuist.Bazel do
           }
 
           {data, "bazel:#{invocation.invocation_id}"}
-        end),
-        %{"project_id" => project_id}
-      )
+        end)
+
+      ProjectSignals.dispatch_batch("build.failed", project_id, entries)
     end)
 
     result

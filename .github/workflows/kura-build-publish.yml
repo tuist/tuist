@@ -115,7 +115,7 @@ jobs:
         # arm64 runner via --config=macos-x86_64-cross (apple_support supplies
         # the cross cc toolchain for the -sys crates). The rest are native.
         include:
-          - runner: tuist-linux
+          - runner: tuist-linux-publish
             target: x86_64-unknown-linux-gnu
           - runner: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
@@ -192,7 +192,7 @@ jobs:
   release-kura-docker:
     name: Release Kura Docker Image
     needs: [release-kura-binaries]
-    runs-on: tuist-linux
+    runs-on: tuist-linux-publish
     timeout-minutes: 30
     permissions:
       contents: read
@@ -233,6 +233,8 @@ jobs:
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
+        with:
+          cache-image: false
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
@@ -281,14 +283,16 @@ jobs:
           build-contexts: certificate-trust=./infra/certificate-trust
           push: true
           platforms: linux/amd64,linux/arm64
-          cache-from: type=gha,scope=kura-runtime
-          cache-to: type=gha,mode=max,scope=kura-runtime
+          build-args: |
+            APT_CACHE_BUST=${{ inputs.version }}
           tags: ${{ steps.tags.outputs.tags }}
 
   publish-release:
     name: Publish Kura GitHub Release
     needs: [release-kura-prepare, release-kura-binaries, release-kura-docker]
     runs-on: tuist-linux
+    # Main-only environment: the only place the Tuist Automation App key exists.
+    environment: github-automation
     timeout-minutes: 15
     permissions:
       contents: write
@@ -297,10 +301,6 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ inputs.ref }}
-      - uses: ./.github/actions/mise
-        with:
-          install_args: "--locked 1password-cli"
-          cache: "false"
       # From this workflow's revision: the checked-out source can be a release
       # branch cut before this action existed.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -315,7 +315,7 @@ jobs:
       - id: release-token
         uses: ./.github-app-token/.github/actions/github-app-token
         with:
-          op_service_account_token: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+          private-key: ${{ secrets.TUIST_AUTOMATION_APP_PRIVATE_KEY }}
           permission-contents: write
           permission-workflows: write
 

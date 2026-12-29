@@ -17,6 +17,10 @@ const (
 	DefaultHostname = "sandbox"
 	CmdlineHostname = "sbx.hostname"
 	CmdlineDNS      = "sbx.dns"
+	// CmdlineEmbeddedExecutor=1, which remote execution's sandboxd adds to
+	// its template snapshots' boot, runs actions inside sbx-agent, as the
+	// /etc/tuist-embedded-executor image marker does.
+	CmdlineEmbeddedExecutor = "sbx.embedded_executor"
 )
 
 // FallbackDNS is used when the command line names no resolver.

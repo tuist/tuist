@@ -10,7 +10,7 @@
 > [!IMPORTANT]
 > **Invite-only**
 >
-> Snapshots are currently invite-only. [Reach out](mailto:contact@tuist.dev) or ping us in the [community Slack](https://slack.tuist.dev) to request access for your account.
+> Snapshots are currently invite-only. [Reach out](mailto:contact@tuist.dev) or ping us in the [community Discord](https://discord.gg/VDX5Tq8x99) to request access for your account.
 
 Snapshot tests render your UI to images and compare them with reference images to catch visual regressions. Instead of committing those reference images to your repository, you upload the images every test run renders to Tuist. Tuist compares them with a **baseline**, shows what changed in the dashboard, and fails the run until someone approves the changes.
 
@@ -28,7 +28,7 @@ Snapshot tests render your UI to images and compare them with reference images t
 
 | Verdict | Run | When |
 | --- | --- | --- |
-| Baseline | Passes | The build is from the default branch, so later builds compare with it. |
+| Baseline | Passes | The build is from the default branch, so later builds compare with it. Its page shows what the commit changed since the previous one. |
 | Passed | Passes | No image changed or was removed. New images need no review. |
 | Needs review | Fails | Images changed or were removed, and nobody reviewed them yet. |
 | Approved | Passes | Someone approved the changes. |
@@ -57,6 +57,11 @@ Pick the integration for your project:
     link="/guides/features/snapshots/gradle"
 />
 </.home_cards>
+
+> [!TIP]
+> **Fastest on Tuist Runners**
+>
+> On <.localized_link href="/guides/features/runners">Tuist Runners</.localized_link>, snapshot images are kept in the runners' own storage, so uploads and baseline downloads don't wait on the default storage. A first baseline of 5,000 images then takes about 13 seconds instead of 46.
 
 ## Review changes in the dashboard {#dashboard}
 

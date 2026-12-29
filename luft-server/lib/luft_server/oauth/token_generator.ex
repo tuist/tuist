@@ -5,7 +5,6 @@ defmodule LuftServer.OAuth.TokenGenerator do
   alias Boruta.Ecto.Token
   alias LuftServer.OAuth.Clients
   alias LuftServer.Sessions
-  alias LuftServerWeb.Endpoint
   alias Plug.Crypto.KeyGenerator
 
   @impl true
@@ -26,10 +25,8 @@ defmodule LuftServer.OAuth.TokenGenerator do
       "jti" => Boruta.TokenGenerator.generate()
     }
 
-    secret = Application.fetch_env!(:luft_server, Endpoint)[:secret_key_base]
-
     key =
-      secret
+      LuftServer.Secrets.key_base()
       |> KeyGenerator.generate("luft native access signing v1",
         length: 32,
         cache: Plug.Crypto.Keys

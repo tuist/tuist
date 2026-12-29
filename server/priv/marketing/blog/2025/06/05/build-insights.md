@@ -18,10 +18,6 @@ At Tuist, we don’t want to just help teams optimize workflows through better t
 
 That’s why we’re thrilled to introduce [**Tuist Build Insights**](https://tuist.dev/en/docs/guides/features/build-insights): Xcode build analytics for collecting and analyzing build data across any environment—including local development.
 
-👉 If you’d like to see it in action, check out the video below:
-
-<iframe title="Tuist Build Insights" width="560" height="315" src="https://videos.tuist.dev/videos/embed/fABmyCEkN7vT1TU7n464LM" frameborder="0" allowfullscreen="" sandbox="allow-same-origin allow-scripts allow-popups allow-forms"></iframe>
-
 ## Integration
 
 To get started with build insights, you will need a [Tuist account and a project](https://tuist.dev/en/docs/guides/server/accounts-and-projects). The best way to get started is to use our [CLI](https://tuist.dev/en/docs/guides/install-tuist) and run the `tuist init` command.

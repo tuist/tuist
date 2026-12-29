@@ -17,7 +17,7 @@ defmodule Tuist.MCP.Components.Tools.OrganizationAITools do
   """
   def run(module, conn, arguments, operation) do
     with :ok <- MCPTool.validate_input(module, arguments),
-         {:ok, account} <- MCPTool.resolve_and_authorize_account(arguments, conn.assigns, :update, :account),
+         {:ok, account} <- MCPTool.resolve_and_authorize_account(arguments, conn.assigns, :ai_update, :account),
          subject = conn.assigns[:current_user] || MCPTool.authenticated_subject(conn.assigns),
          {:ok, result} <- operation.(subject, account),
          {:ok, configuration} <- configuration(result, subject, account) do

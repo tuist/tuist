@@ -25,7 +25,6 @@ defmodule Tuist.Shards do
   alias Tuist.TestImpactAnalysis
   alias Tuist.Tests.Test
   alias Tuist.Tests.TestModuleRun
-  alias Tuist.Tests.TestSuiteRun
 
   @default_module_duration_ms 30_000
   @default_suite_duration_ms 5_000
@@ -34,18 +33,32 @@ defmodule Tuist.Shards do
   @timing_quantile 0.90
   @min_parallelism_factor 0.5
   @max_parallelism_factor 16.0
+  @max_suite_parallelism_factor 256.0
   @concurrency_shard_runs 50
+  @parallelism_module_runs 20
+  # A module run whose suites' summed durations reach no more than this multiple of its wall clock ran
+  # them one after another.
+  @serial_concurrency_max 1.5
+  @mode_module_runs 5
   @nested_jvm_class_regex ~r/^(?<class>[\p{L}_][\p{L}\p{N}_.]*)\$[\p{L}\p{N}_$]+$/u
-
+  # The created plan, or `{:error, :selection_unavailable}` when its impact run
+  # can't be read yet (`plan_inputs/3`), which the client should retry.
   def create_shard_plan(%Project{} = project, params, opts \\ []) do
+    case plan_inputs(project, params) do
+      {:error, :selection_unavailable} = error -> error
+      inputs -> create_shard_plan(project, params, inputs, opts)
+    end
+  end
+
+  defp create_shard_plan(project, params, inputs, opts) do
     reference = Map.fetch!(params, :reference)
-    {granularity, units, concurrency, timing_data, test_impact_run_id} = plan_inputs(project, params)
+    {granularity, units, concurrency, timing_data, test_impact_run_id, parallelism} = inputs
 
     units_with_durations =
       units
       |> assign_durations(timing_data, granularity)
       |> fold_nested_classes(granularity)
-      |> scale_by_module_parallelism(project, params, granularity)
+      |> scale_by_module_parallelism(project, granularity, parallelism)
 
     units_with_modes = with_execution_modes(units_with_durations, params, concurrency)
 
@@ -113,17 +126,28 @@ defmodule Tuist.Shards do
 
     plan = %{plan | assignments: assignments}
 
-    insert_recent_plan!(plan)
-    {:ok, plan} = IngestRepo.insert(plan)
+    recent = insert_recent_plan!(plan)
+
+    # Best effort: when a ClickHouse insert visibly fails, the client gets an error and no job
+    # should run this plan, so its Postgres copy goes too. A write that commits and then times
+    # out, or a plan row whose assignment rows failed, still leaves the plan in ClickHouse.
+    plan =
+      try do
+        {:ok, plan} = IngestRepo.insert(plan)
+        if modules != [], do: IngestRepo.insert_all(ShardPlanModule, modules)
+        if suites != [], do: IngestRepo.insert_all(ShardPlanTestSuite, suites)
+        plan
+      rescue
+        error ->
+          {_deleted, _} = Repo.delete_all(from(r in RecentShardPlan, where: r.plan_id == ^recent.plan_id))
+          reraise error, __STACKTRACE__
+      end
 
     :telemetry.execute(
       [:tuist, :shards, :plan, :created],
       %{count: 1},
       ShardStorage.telemetry_tags(plan.storage_target, account, Keyword.get(opts, :runner_grant))
     )
-
-    if modules != [], do: IngestRepo.insert_all(ShardPlanModule, modules)
-    if suites != [], do: IngestRepo.insert_all(ShardPlanTestSuite, suites)
 
     %{
       plan: plan,
@@ -134,7 +158,14 @@ defmodule Tuist.Shards do
 
   # A plan for an impact run that selected tests distributes the suites with
   # selected tests, priced by those tests' durations, at suite granularity. An
-  # impact run that fell back, or that doesn't exist, plans as without one.
+  # impact run that fell back plans as without one but keeps the run, so its
+  # shards report it.
+  #
+  # An impact run that can't be read (`Runs.shard_units/2`) fails the plan
+  # with a retryable error: planning without it would run every test and
+  # store the plan without its run, so its shards' coverage would read as a
+  # full run. The runs request stored it in PostgreSQL before answering, so
+  # there is no replica to wait for.
   #
   # A build system whose plans distribute a selection by module (Mix) sends
   # only the modules with something to run, so its plan balances them as
@@ -149,23 +180,52 @@ defmodule Tuist.Shards do
 
         %{durations: durations} ->
           units = durations |> Map.keys() |> Enum.sort() |> reject_skipped_suites(project, params)
-          {"suite", units, nil, durations, run_id}
+          # The selection prices tests by their averages over every run, which carry no execution
+          # mode, so only the concurrency they are divided by follows the mode the plan's runs take.
+          modules = units |> Enum.map(&suite_module/1) |> Enum.uniq()
+          history = fetch_module_parallelism(project, modules, plan_branches(project, params))
+          factors = for {module, %{factor: factor}} when is_number(factor) <- history, into: %{}, do: {module, factor}
+          {"suite", units, nil, durations, run_id, factors}
       end
     else
+      {:error, :unavailable} -> {:error, :selection_unavailable}
+      {:error, :not_selected} -> project |> default_plan_inputs(params) |> put_elem(4, params.test_impact_run_id)
       _ -> default_plan_inputs(project, params)
     end
   end
 
   defp default_plan_inputs(project, params) do
     granularity = Map.get(params, :granularity, "module")
-    units = resolve_units(project, params, granularity)
-    concurrency = module_concurrency(project, params, granularity, units)
-    timing_data = fetch_timing_data(project, granularity, units, timing_estimate(concurrency))
-    {granularity, units, concurrency, timing_data, nil}
+
+    case granularity do
+      "suite" ->
+        plan_branches = plan_branches(project, params)
+        branches = suite_inventory_branches(project, plan_branches)
+        units = resolve_units(project, params, granularity, branches)
+        history = fetch_module_parallelism(project, units |> Enum.map(&suite_module/1) |> Enum.uniq(), plan_branches)
+        modes = for {module, %{mode: mode}} when is_binary(mode) <- history, into: %{}, do: {module, mode}
+        timing_data = fetch_timing_data(project, granularity, units, :p90, branches, modes)
+        factors = for {module, %{factor: factor}} when is_number(factor) <- history, into: %{}, do: {module, factor}
+        {granularity, units, nil, timing_data, nil, factors}
+
+      _ ->
+        units = resolve_units(project, params, granularity, [])
+        concurrency = module_concurrency(project, params, granularity, units)
+        timing_data = fetch_timing_data(project, granularity, units, timing_estimate(concurrency), [], %{})
+        {granularity, units, concurrency, timing_data, nil, nil}
+    end
   end
 
+  # Shards report right after they run, which can be seconds after the plan was created.
   def get_shard_plan(id) do
-    case read_plan(fn -> IngestRepo.one(from(s in ShardPlan, where: s.id == ^id, limit: 1)) end) do
+    recent =
+      case Ecto.UUID.cast(id) do
+        {:ok, id} -> Repo.get(RecentShardPlan, id)
+        :error -> nil
+      end
+
+    case recent_shard_plan(recent) ||
+           read_plan(fn -> IngestRepo.one(from(s in ShardPlan, where: s.id == ^id, limit: 1)) end) do
       nil -> {:error, :not_found}
       plan -> {:ok, plan}
     end
@@ -314,18 +374,49 @@ defmodule Tuist.Shards do
     end
   end
 
-  # Postgres keeps a new plan's upload fields until every ClickHouse replica has the plan;
-  # plans older than a day fall back to ClickHouse. A reference resolves to its
-  # latest plan, as in `get_plan/2`.
+  # Postgres keeps a copy of a new plan, assignments included, until every ClickHouse replica
+  # has it: uploads follow creation within a second and shards start as soon as the uploads
+  # finish, while replicas have lagged minutes behind. Plans older than a day fall back to
+  # ClickHouse. A reference resolves to its latest plan, as in `get_plan/2`.
   defp insert_recent_plan!(plan) do
     Repo.insert!(%RecentShardPlan{
       plan_id: plan.id,
       project_id: plan.project_id,
       reference: plan.reference,
       storage_target: plan.storage_target,
-      inserted_at: DateTime.from_naive!(plan.inserted_at, "Etc/UTC")
+      inserted_at: DateTime.from_naive!(plan.inserted_at, "Etc/UTC"),
+      shard_count: plan.shard_count,
+      granularity: plan.granularity,
+      assignments: plan.assignments,
+      reporting_version: plan.reporting_version,
+      build_run_id: plan.build_run_id,
+      gradle_build_id: plan.gradle_build_id,
+      test_impact_run_id: plan.test_impact_run_id
     })
   end
+
+  # Rows written before the plan fields were added have no assignments and are read from
+  # ClickHouse instead. An empty manifest would make `preload_assignments/2` read the
+  # replicated assignment tables, so it falls back too.
+  defp recent_shard_plan(%RecentShardPlan{assignments: assignments} = recent)
+       when is_binary(assignments) and assignments != "" do
+    %ShardPlan{
+      id: recent.plan_id,
+      reference: recent.reference,
+      project_id: recent.project_id,
+      shard_count: recent.shard_count,
+      granularity: recent.granularity,
+      build_run_id: recent.build_run_id,
+      gradle_build_id: recent.gradle_build_id,
+      inserted_at: DateTime.to_naive(recent.inserted_at),
+      reporting_version: recent.reporting_version,
+      assignments: assignments,
+      storage_target: recent.storage_target,
+      test_impact_run_id: recent.test_impact_run_id
+    }
+  end
+
+  defp recent_shard_plan(_recent), do: nil
 
   defp upload_plan_id(project_id, reference) do
     recent_plan_id =
@@ -346,7 +437,13 @@ defmodule Tuist.Shards do
 
   defp upload_plan(project_id, plan_id) do
     with {:ok, plan_id} <- Ecto.UUID.cast(plan_id),
-         %RecentShardPlan{} = plan <- Repo.get_by(RecentShardPlan, plan_id: plan_id, project_id: project_id) do
+         %{} = plan <-
+           Repo.one(
+             from(r in RecentShardPlan,
+               where: r.plan_id == ^plan_id and r.project_id == ^project_id,
+               select: %{storage_target: r.storage_target, inserted_at: r.inserted_at}
+             )
+           ) do
       plan
     else
       _ ->
@@ -360,6 +457,8 @@ defmodule Tuist.Shards do
   # Each shard downloads only the products it needs: a single `shared` artifact (frameworks,
   # dylibs, the xctestrun, etc.) plus one per-module artifact for each module assigned to the
   # shard. Falls back to the legacy single per-plan bundle when split artifacts weren't uploaded.
+  # Plans accept any module name (Mix names modules by file path), but uploads refuse one that isn't
+  # a single key segment, so such a module has no artifact and its name must not reach a signed key.
   defp shard_download_urls(account, project, %{id: plan_id} = plan, modules, actor) do
     shared_key = artifact_object_key(account, project, plan_id, "shared")
 
@@ -368,9 +467,9 @@ defmodule Tuist.Shards do
       shared_url = Storage.generate_download_url(shared_key, actor)
 
       module_urls =
-        Enum.map(modules, fn module ->
+        for module <- modules, Storage.valid_key_segment?(module) do
           Storage.generate_download_url(artifact_object_key(account, project, plan_id, "module:" <> module), actor)
-        end)
+        end
 
       {nil, [shared_url | module_urls]}
     else
@@ -542,28 +641,53 @@ defmodule Tuist.Shards do
   defp all_suite_modules(plan), do: plan.test_suites |> Enum.map(& &1.module_name) |> Enum.uniq()
 
   defp get_plan(project_id, reference) do
-    read_plan(fn ->
-      IngestRepo.one(
-        from(s in ShardPlan,
-          where: s.project_id == ^project_id,
-          where: s.reference == ^reference,
-          order_by: [desc: s.inserted_at],
+    recent =
+      Repo.one(
+        from(r in RecentShardPlan,
+          where: r.project_id == ^project_id and r.reference == ^reference,
+          order_by: [desc: r.inserted_at],
           limit: 1
         )
       )
-    end)
+
+    # A newest copy without assignments (written by code that predates them) still names the
+    # plan, so ClickHouse is read by its ID: a lagging replica could return an older plan for
+    # the reference.
+    case recent do
+      nil ->
+        read_plan(fn ->
+          IngestRepo.one(
+            from(s in ShardPlan,
+              where: s.project_id == ^project_id,
+              where: s.reference == ^reference,
+              order_by: [desc: s.inserted_at],
+              limit: 1
+            )
+          )
+        end)
+
+      recent ->
+        recent_shard_plan(recent) || get_plan_by_id(project_id, recent.plan_id)
+    end
   end
 
   defp get_plan_by_id(project_id, plan_id) do
-    read_plan(fn ->
-      IngestRepo.one(
-        from(s in ShardPlan,
-          where: s.project_id == ^project_id,
-          where: s.id == ^plan_id,
-          limit: 1
+    recent =
+      case Ecto.UUID.cast(plan_id) do
+        {:ok, plan_id} -> Repo.get_by(RecentShardPlan, plan_id: plan_id, project_id: project_id)
+        :error -> nil
+      end
+
+    recent_shard_plan(recent) ||
+      read_plan(fn ->
+        IngestRepo.one(
+          from(s in ShardPlan,
+            where: s.project_id == ^project_id,
+            where: s.id == ^plan_id,
+            limit: 1
+          )
         )
-      )
-    end)
+      end)
   end
 
   # A replica can see a plan before its separately inserted assignment rows. Keep reads atomic
@@ -614,23 +738,47 @@ defmodule Tuist.Shards do
     end
   end
 
-  # A shard of a plan for an impact run carries the tests selection skipped
-  # within what the shard runs. The catch-all shard runs every suite the
-  # other shards don't own, so its list also covers those suites.
-  # A plan that distributes it by module gives every shard the run's whole
-  # skip list, and the run, which the shard reports with its tests.
+  # A shard of a plan for an impact run carries the run, which the shard
+  # reports with its tests, and the tests selection skipped within what the
+  # shard runs. The catch-all shard runs every suite the other shards don't
+  # own, so its list also covers those suites. A plan that distributes it by
+  # module gives every shard the run's whole skip list. Shards never ask the
+  # server themselves, so each also carries the run's fallback reason and
+  # the coverage scope its run policy chose, which the plan job's client got
+  # from the runs request.
   defp put_skipped_tests(shard, _project, %ShardPlan{test_impact_run_id: nil}, _shard_index, _opts), do: shard
 
-  defp put_skipped_tests(shard, project, %ShardPlan{granularity: "module"} = plan, _shard_index, _opts) do
-    shard = Map.put(shard, :test_impact_run_id, plan.test_impact_run_id)
+  defp put_skipped_tests(shard, project, plan, shard_index, opts) do
+    shard
+    |> put_impact_run(project, plan.test_impact_run_id)
+    |> put_run_skips(project, plan, shard_index, opts)
+  end
 
+  defp put_impact_run(shard, project, run_id) do
+    shard = Map.put(shard, :test_impact_run_id, run_id)
+
+    case TestImpactAnalysis.Storage.get_run(project.id, run_id) do
+      {:ok, run} ->
+        shard
+        |> put_present(:test_impact_fallback_reason, if(run.outcome == "fallback", do: run.reason))
+        |> put_present(:coverage_scope, get_in(run.policy || %{}, ["coverage"]))
+
+      {:error, :not_found} ->
+        shard
+    end
+  end
+
+  defp put_present(map, _key, value) when value in [nil, ""], do: map
+  defp put_present(map, key, value), do: Map.put(map, key, value)
+
+  defp put_run_skips(shard, project, %ShardPlan{granularity: "module"} = plan, _shard_index, _opts) do
     case TestImpactAnalysis.Runs.skipped_tests(project.id, plan.test_impact_run_id) do
       nil -> shard
       skipped_tests -> Map.put(shard, :skipped_tests, skipped_tests)
     end
   end
 
-  defp put_skipped_tests(shard, project, plan, shard_index, opts) do
+  defp put_run_skips(shard, project, plan, shard_index, opts) do
     plan = preload_assignments(plan, [:test_suites, :modules])
     {own, other} = Enum.split_with(plan.test_suites, &(&1.shard_index == shard_index))
     own = MapSet.new(own, &{&1.module_name, &1.test_suite_name})
@@ -645,7 +793,7 @@ defmodule Tuist.Shards do
     end
   end
 
-  defp resolve_units(_project, params, "module"), do: params_modules(params)
+  defp resolve_units(_project, params, "module", _branches), do: params_modules(params)
 
   # A client whose products limit a module to specific suites knows exactly what will run for it, so
   # those suites are used as given. Modules it selected nothing for are still resolved from history:
@@ -658,12 +806,12 @@ defmodule Tuist.Shards do
   # matched against the pre-skip selection, so a module whose every selected suite is skipped is not
   # resolved from history either: the products limit it to suites that no longer run, and history
   # would answer with ones outside that limit.
-  defp resolve_units(project, params, "suite") do
+  defp resolve_units(project, params, "suite", branches) do
     selected = Map.get(params, :test_suites) || []
     selected_modules = MapSet.new(selected, &suite_module/1)
     unselected_modules = Enum.reject(params_modules(params), &MapSet.member?(selected_modules, &1))
 
-    reject_skipped_suites(selected ++ latest_branch_suite_units(project, params, unselected_modules), project, params)
+    reject_skipped_suites(selected ++ latest_branch_suite_units(project, branches, unselected_modules), project, params)
   end
 
   # The Xcode CLI names a suite the products skip by its innermost name
@@ -709,11 +857,10 @@ defmodule Tuist.Shards do
   defp unit_module(unit, "suite"), do: suite_module(unit)
   defp unit_module(unit, _granularity), do: unit
 
-  defp latest_branch_suite_units(_project, _params, []), do: []
+  defp latest_branch_suite_units(_project, _branches, []), do: []
 
-  defp latest_branch_suite_units(project, params, modules) do
+  defp latest_branch_suite_units(project, branches, modules) do
     modules = Enum.uniq(modules)
-    branches = suite_inventory_branches(project, params)
 
     {units, unresolved} = suite_units(project, branches, modules, :excluded)
 
@@ -750,12 +897,15 @@ defmodule Tuist.Shards do
     {branch_units ++ any_branch_units, Enum.reject(without_branch_history, &MapSet.member?(resolved_by_fallback, &1))}
   end
 
-  defp suite_inventory_branches(project, params) do
-    [
-      Map.get(params, :git_branch),
-      build_run_git_branch(project, Map.get(params, :build_run_id)),
-      project.default_branch
-    ]
+  # The branches the plan's tests are built from: the one the client names, then the build's.
+  defp plan_branches(project, params) do
+    [Map.get(params, :git_branch), build_run_git_branch(project, Map.get(params, :build_run_id))]
+    |> Enum.reject(&blank?/1)
+    |> Enum.uniq()
+  end
+
+  defp suite_inventory_branches(project, plan_branches) do
+    (plan_branches ++ [project.default_branch])
     |> Enum.reject(&blank?/1)
     |> Enum.uniq()
   end
@@ -934,9 +1084,9 @@ defmodule Tuist.Shards do
     from(t in Test, where: t.project_id == ^project_id and t.submission_auth == "network_trusted", select: t.id)
   end
 
-  defp fetch_timing_data(_project, _granularity, [], _estimate), do: %{}
+  defp fetch_timing_data(_project, _granularity, [], _estimate, _branches, _modes), do: %{}
 
-  defp fetch_timing_data(project, "module", modules, estimate) do
+  defp fetch_timing_data(project, "module", modules, estimate, _branches, _modes) do
     cutoff = DateTime.add(DateTime.utc_now(), -@timing_lookback_days, :day)
 
     from(mr in TestModuleRun,
@@ -952,13 +1102,23 @@ defmodule Tuist.Shards do
     |> Map.new(fn %{name: name, duration: duration} -> {name, round_timing_duration(duration)} end)
   end
 
-  defp fetch_timing_data(project, "suite", units, :p90) do
+  # A suite is priced by its runs on the first of the plan's branches (`suite_inventory_branches/2`)
+  # that has any, and by its runs on every branch otherwise. A change that restructures a suite, such
+  # as splitting one large suite into several, lives on its branch until it merges, while every other
+  # branch keeps running the suite as it was. Pooled, their runs outnumber the branch's, so the P90
+  # stays at the old duration until those runs age out of the lookback window, and the plan keeps
+  # giving the suite a shard of its own after it has stopped taking that long.
+  #
+  # Modules whose plan knows the mode they run in (`fetch_module_parallelism/3`) are priced only from
+  # their runs in that mode; the rest, and any suite with no run in that mode, as described above.
+  defp fetch_timing_data(project, "suite", units, :p90, branches, modes) when modes == %{} do
     cutoff = DateTime.add(DateTime.utc_now(), -@timing_lookback_days, :day)
     modules = units |> Enum.map(&suite_module/1) |> Enum.uniq()
 
     query = """
     SELECT
       concat(mr.name, '/', sr.name) AS name,
+      if(has({branches:Array(String)}, sr.git_branch), sr.git_branch, '') AS branch,
       quantile({timing_quantile:Float64})(sr.duration) AS duration
     FROM test_suite_runs AS sr
     INNER JOIN test_module_runs AS mr ON sr.test_module_run_id = mr.id
@@ -971,7 +1131,7 @@ defmodule Tuist.Shards do
       AND mr.ran_at >= {cutoff:DateTime64(6)}
       AND mr.name IN {modules:Array(String)}
       AND concat(mr.name, '/', sr.name) IN {units:Array(String)}
-    GROUP BY name
+    GROUP BY name, branch
     """
 
     params = %{
@@ -979,12 +1139,130 @@ defmodule Tuist.Shards do
       timing_quantile: @timing_quantile,
       cutoff: cutoff,
       modules: modules,
-      units: units
+      units: units,
+      branches: branches
     }
 
     {:ok, %{rows: rows}} = ClickHouseRepo.query(query, params)
 
-    Map.new(rows, fn [name, duration] -> {name, round_timing_duration(duration)} end)
+    # Runs on other branches share the '' bucket, which comes last.
+    rows
+    |> Enum.group_by(fn [name, _branch, _duration] -> name end, fn [_name, branch, duration] -> {branch, duration} end)
+    |> Map.new(fn {name, durations} ->
+      durations = Map.new(durations)
+      {name, round_timing_duration(Enum.find_value(branches ++ [""], &Map.get(durations, &1)))}
+    end)
+  end
+
+  # A serial run reports each suite's own duration; a parallel one reports durations stretched by
+  # the suites around it, often by an order of magnitude. Pooled, a module that runs serially on one
+  # branch and in parallel on others gets a P90 from its parallel runs and a concurrency from
+  # whichever mode its latest runs happen to be in, and the two don't describe the same runs. So
+  # each module's suites are priced from its runs in the mode the plan's runs take, classified as in
+  # `fetch_module_parallelism/3`. The quantiles read physical rows, as the pooled query does.
+  defp fetch_timing_data(project, "suite", units, :p90, branches, modes) do
+    cutoff = DateTime.add(DateTime.utc_now(), -@timing_lookback_days, :day)
+    modules = units |> Enum.map(&suite_module/1) |> Enum.uniq()
+    {target_modules, target_modes} = modes |> Enum.sort() |> Enum.unzip()
+
+    query = """
+    WITH module_runs AS (
+      SELECT id, name, argMax(duration, inserted_at) AS module_duration,
+        argMax(execution_mode, inserted_at) AS recorded_mode
+      FROM test_module_runs
+      WHERE project_id = {project_id:Int64}
+        AND is_ci = true
+        AND ran_at >= {cutoff:DateTime64(6)}
+        AND name IN {modules:Array(String)}
+        AND test_run_id NOT IN (#{network_test_run_ids_sql()})
+      GROUP BY id, name
+    ),
+    run_modes AS (
+      SELECT m.id AS module_run_id, m.name AS module_name,
+        #{run_mode_sql("m.recorded_mode", "t.suites", "t.suites_duration", "m.module_duration")} AS run_mode,
+        transform(m.name, {target_modules:Array(String)}, {target_modes:Array(String)}, '') AS target_mode
+      FROM module_runs AS m
+      LEFT JOIN (#{suite_totals_sql()}) AS t ON t.test_module_run_id = m.id
+    )
+    SELECT
+      concat(rm.module_name, '/', sr.name) AS unit,
+      if(has({branches:Array(String)}, sr.git_branch), sr.git_branch, '') AS branch,
+      quantile({timing_quantile:Float64})(sr.duration) AS duration,
+      countIf(rm.run_mode != '' AND rm.run_mode = rm.target_mode) AS matched_runs,
+      quantileIf({timing_quantile:Float64})(sr.duration, rm.run_mode != '' AND rm.run_mode = rm.target_mode) AS matched_duration
+    FROM test_suite_runs AS sr
+    INNER JOIN run_modes AS rm ON sr.test_module_run_id = rm.module_run_id
+    WHERE sr.project_id = {project_id:Int64}
+      AND sr.is_ci = true
+      AND sr.ran_at >= {cutoff:DateTime64(6)}
+      AND concat(rm.module_name, '/', sr.name) IN {units:Array(String)}
+    GROUP BY unit, branch
+    """
+
+    params = %{
+      project_id: project.id,
+      timing_quantile: @timing_quantile,
+      cutoff: cutoff,
+      modules: modules,
+      units: units,
+      branches: branches,
+      target_modules: target_modules,
+      target_modes: target_modes,
+      serial_concurrency_max: @serial_concurrency_max
+    }
+
+    {:ok, %{rows: rows}} = ClickHouseRepo.query(query, params)
+    order = branches ++ [""]
+
+    rows
+    |> Enum.group_by(fn [unit | _] -> unit end, fn [_unit, branch, duration, matched_runs, matched] ->
+      {branch, {duration, matched_runs, matched}}
+    end)
+    |> Map.new(fn {unit, by_branch} ->
+      by_branch = Map.new(by_branch)
+
+      matched =
+        Enum.find_value(order, fn branch ->
+          case Map.get(by_branch, branch) do
+            {_duration, runs, matched} when runs > 0 -> matched
+            _ -> nil
+          end
+        end)
+
+      pooled = Enum.find_value(order, fn branch -> with {duration, _, _} <- Map.get(by_branch, branch), do: duration end)
+      {unit, round_timing_duration(matched || pooled)}
+    end)
+  end
+
+  # How a module run executed its suites: as the client recorded it, else as its suites' summed
+  # durations over the module's wall clock measure it. Serial runs measure about 1 (0.4 to 0.8 when
+  # the wall clock carries setup); parallel ones measure the number of suites they overlapped, from
+  # 2 into the hundreds for Swift Testing. A run with one suite measures nothing.
+  defp run_mode_sql(recorded, suites, suites_duration, module_duration) do
+    """
+    multiIf(#{recorded} IN ('parallel', 'serial'), #{recorded},
+      #{suites} > 1 AND #{module_duration} > 0,
+      if(#{suites_duration} / #{module_duration} <= {serial_concurrency_max:Float64}, 'serial', 'parallel'),
+      '')
+    """
+  end
+
+  # Each module run's suite count and summed suite durations, for `run_mode_sql/4`, over the
+  # `module_runs` CTE of the query it goes in. A duplicate suite row would double a serial run's total,
+  # so the sum is scaled by the share of distinct ids among the run's rows: a duplicate repeats its
+  # row's duration, so this is the sum over one row per id, without the per-id grouping that holds
+  # every suite row of the lookback window in memory at once. `uniq` counts exactly up to 65,536 ids,
+  # far more suites than a module run has.
+  defp suite_totals_sql do
+    """
+    SELECT test_module_run_id, sum(duration) * uniq(id) / count() AS suites_duration, uniq(id) AS suites
+    FROM test_suite_runs
+    WHERE project_id = {project_id:Int64}
+      AND is_ci = true
+      AND ran_at >= {cutoff:DateTime64(6)}
+      AND test_module_run_id IN (SELECT id FROM module_runs)
+    GROUP BY test_module_run_id
+    """
   end
 
   defp select_timing(query, :p90),
@@ -1027,33 +1305,34 @@ defmodule Tuist.Shards do
   defp round_timing_duration(duration), do: round(duration)
 
   # A suite plan prices a shard as the sum of its suites' durations, which equals the shard's wall
-  # clock only when a module runs its suites one after another. Xcode runs a parallelizable module's
-  # suites concurrently, so summing them overstates such a module by as much as an order of
-  # magnitude, and the bin packer hands a whole shard to work that finishes in a fraction of the
-  # budget. Dividing each suite by its module's measured concurrency puts every unit back on the same
-  # wall-clock scale before packing.
+  # clock only when a module runs its suites one after another. A module whose suites run
+  # concurrently is overstated by as much as an order of magnitude, and the bin packer hands a whole
+  # shard to work that finishes in a fraction of the budget. Dividing each suite by its module's
+  # measured concurrency puts every unit back on the same wall-clock scale before packing.
   #
-  # Which modules those are is not inferable from run records: it is a property of the test plan and
-  # the `xcodebuild` invocation, and history lags a change to either by the whole lookback window. A
-  # module that just stopped running in parallel would keep being divided for a month. So the client
-  # declares the set, read from `ParallelizationEnabled` in the `.xctestrun` it is about to run, and
-  # history is left to answer only how much concurrency those modules actually achieve. A client that
-  # declares nothing gets no scaling.
-  defp scale_by_module_parallelism(units_with_durations, _project, _params, "module"), do: units_with_durations
+  # Every planned module is measured, whatever the client declares (`parallelizable_modules` is no
+  # longer read). The declaration came from `ParallelizationEnabled` in the `.xctestrun`, which
+  # governs XCTest's parallel clones only: Swift Testing runs a module's suites concurrently in
+  # process whatever it says, so modules that overlapped their suites 10x or more were declared
+  # serial and priced as if they took the sum. History is the only source that sees both. A module
+  # that runs its suites one after another measures about 1 and keeps its durations, or a little
+  # more when its wall clock carries setup its suites don't report.
+  #
+  # Nothing floors a module's price at its longest planned suite. Suite durations aren't spans of the
+  # module's wall clock: Swift Testing reports suites that run longer than the whole module (in one
+  # project, in 28 of 73 modules), so such a floor priced highly concurrent modules several times
+  # above what their shard spends on them. A module's wall clock tracks its summed suite durations
+  # divided by its concurrency, for the whole inventory and for part of it alike.
+  defp scale_by_module_parallelism(units_with_durations, _project, "module", _factors), do: units_with_durations
 
-  defp scale_by_module_parallelism(units_with_durations, project, params, "suite") do
-    parallelizable = params |> Map.get(:parallelizable_modules) |> List.wrap() |> MapSet.new()
-
-    units_by_module =
-      units_with_durations
-      |> Enum.group_by(fn {name, _duration} -> suite_module(name) end)
-      |> Map.filter(fn {module, _units} -> MapSet.member?(parallelizable, module) end)
-
+  defp scale_by_module_parallelism(units_with_durations, project, "suite", factors) do
     factors =
-      units_by_module
-      |> Map.keys()
-      |> then(&fetch_module_parallelism(project, &1))
-      |> Map.new(fn {module, factor} -> {module, cap_factor(factor, Map.fetch!(units_by_module, module))} end)
+      factors ||
+        units_with_durations
+        |> Enum.map(fn {name, _duration} -> suite_module(name) end)
+        |> Enum.uniq()
+        |> then(&fetch_module_parallelism(project, &1, []))
+        |> Map.new(fn {module, %{factor: factor}} -> {module, factor} end)
 
     Enum.map(units_with_durations, fn {name, duration} ->
       case Map.get(factors, suite_module(name)) do
@@ -1063,87 +1342,170 @@ defmodule Tuist.Shards do
     end)
   end
 
-  # Concurrency is measured over a module's whole suite set, but a plan can hold only part of it,
-  # and the suites that are missing are no longer there to overlap with. One suite of a four-way
-  # parallel module still takes that suite in full, so a shard's cost for a module can never fall
-  # below its longest planned suite. Capping the divisor at the planned set's own spread enforces
-  # that bound while leaving a complete inventory on the measured factor.
-  defp cap_factor(factor, units) do
-    durations = Enum.map(units, fn {_name, duration} -> duration end)
-    longest = Enum.max(durations)
-
-    if longest > 0 do
-      min(factor, Enum.sum(durations) / longest)
-    else
-      factor
-    end
-  end
-
   # Concurrency is measured per module run as its suites' total duration over its own wall clock,
-  # then taken as the median across runs so a single anomalous run cannot move it. A run with one
-  # suite carries no concurrency signal, and the ratio is clamped because a module row whose duration
-  # was recorded inconsistently with its suites' would otherwise scale that module to near zero.
+  # then taken as the median across the module's latest runs so a single anomalous run cannot move
+  # it. Only the latest runs count because the measurement is all that says whether a module runs
+  # in parallel: a module that stops doing so (a test plan change, `.serialized`) is priced at its
+  # summed durations again once half of them are serial, rather than once half of the lookback
+  # window is. A run with one suite carries no concurrency signal, and the ratio is clamped because a
+  # module row whose duration was recorded inconsistently with its suites' would otherwise scale that
+  # module to near zero. The upper bound is high because real modules reach it: Swift Testing modules
+  # measure over 200x, and pricing them at 16x left their shards idle.
   #
   # Both tables are `ReplacingMergeTree(inserted_at)` keyed on the row id, so a rewritten row (the
   # `is_flaky` update path) leaves a second physical copy behind until the parts merge. Summing and
   # counting physical rows would inflate a module's suite total, and a duplicate on the module side
-  # multiplies through the join into every one of its suites. The innermost grouping folds each row
-  # id back to one row first, so neither aggregate can see a duplicate.
-  defp fetch_module_parallelism(_project, []), do: %{}
+  # multiplies through the join into every one of its suites. Both sides are folded back to one row
+  # per id before the join, so neither aggregate can see a duplicate.
+  #
+  # Returns each module's `factor` and the `mode` its plan's runs take, nil when it can't be told.
+  # Without the plan's branches nothing says which mode its runs take, so every module is measured
+  # as above, whatever mode its runs were in.
+  defp fetch_module_parallelism(_project, [], _plan_branches), do: %{}
 
-  defp fetch_module_parallelism(project, modules) do
-    cutoff = DateTime.add(DateTime.utc_now(), -@timing_lookback_days, :day)
-
-    deduplicated =
-      from(sr in TestSuiteRun,
-        join: mr in TestModuleRun,
-        on: sr.test_module_run_id == mr.id,
-        where: sr.project_id == ^project.id,
-        where: sr.is_ci == true,
-        where: sr.ran_at >= ^cutoff,
-        where: mr.project_id == ^project.id,
-        where: mr.is_ci == true,
-        where: mr.test_run_id not in subquery(network_test_run_ids(project.id)),
-        where: mr.ran_at >= ^cutoff,
-        where: mr.name in ^modules,
-        group_by: [mr.name, mr.id, sr.id],
-        select: %{
-          module_name: mr.name,
-          module_run_id: mr.id,
-          module_duration: fragment("argMax(?, ?)", mr.duration, mr.inserted_at),
-          suite_duration: fragment("argMax(?, ?)", sr.duration, sr.inserted_at)
-        }
-      )
-
-    per_module_run =
-      from(d in subquery(deduplicated),
-        group_by: [d.module_name, d.module_run_id],
-        having: fragment("any(?)", d.module_duration) > 0,
-        having: count(d.module_run_id) > 1,
-        select: %{
-          module_name: d.module_name,
-          module_duration: fragment("any(?)", d.module_duration),
-          suite_sum: sum(d.suite_duration)
-        }
-      )
-
-    from(r in subquery(per_module_run),
-      group_by: r.module_name,
-      select: {r.module_name, fragment("toFloat64(median(? / ?))", r.suite_sum, r.module_duration)}
+  defp fetch_module_parallelism(project, modules, []) do
+    query = """
+    WITH module_runs AS (
+      SELECT name, id, argMax(duration, inserted_at) AS module_duration, max(ran_at) AS last_ran_at
+      FROM test_module_runs
+      WHERE project_id = {project_id:Int64}
+        AND is_ci = true
+        AND ran_at >= {cutoff:DateTime64(6)}
+        AND name IN {modules:Array(String)}
+        AND test_run_id NOT IN (#{network_test_run_ids_sql()})
+      GROUP BY name, id
+    ),
+    suite_runs AS (
+      SELECT test_module_run_id, argMax(duration, inserted_at) AS suite_duration
+      FROM test_suite_runs
+      WHERE project_id = {project_id:Int64}
+        AND is_ci = true
+        AND ran_at >= {cutoff:DateTime64(6)}
+        AND test_module_run_id IN (SELECT id FROM module_runs)
+      GROUP BY test_module_run_id, id
     )
-    |> ClickHouseRepo.all()
-    |> Map.new(fn {name, factor} ->
-      {name, factor |> max(@min_parallelism_factor) |> min(@max_parallelism_factor)}
+    SELECT module_name, toFloat64(median(concurrency))
+    FROM (
+      SELECT m.name AS module_name, sum(s.suite_duration) / any(m.module_duration) AS concurrency,
+        any(m.last_ran_at) AS module_ran_at
+      FROM module_runs AS m
+      INNER JOIN suite_runs AS s ON s.test_module_run_id = m.id
+      WHERE m.module_duration > 0
+      GROUP BY m.name, m.id
+      HAVING count() > 1
+      ORDER BY module_ran_at DESC
+      LIMIT {runs:UInt32} BY module_name
+    )
+    GROUP BY module_name
+    """
+
+    params = %{
+      project_id: project.id,
+      cutoff: DateTime.add(DateTime.utc_now(), -@timing_lookback_days, :day),
+      modules: modules,
+      runs: @parallelism_module_runs
+    }
+
+    {:ok, %{rows: rows}} = ClickHouseRepo.query(query, params)
+
+    Map.new(rows, fn [name, factor] -> {name, %{mode: nil, factor: clamp_suite_parallelism(factor)}} end)
+  end
+
+  # A module that runs serially on one branch and in parallel on another, as when a branch records
+  # per-test coverage evidence one suite at a time, has latest runs in either mode depending on which
+  # branch ran last, and its median flips between them within a few runs, from tens to below 1, which
+  # can price small modules far above their duration and keep a large module whole on one shard.
+  # Each run is classified by the mode the client recorded, else by its measured concurrency
+  # (`run_mode_sql/4`). The mode the plan's runs take is the majority of the latest classified runs on
+  # the plan's own branches, else, for a branch other than the default with no classified run yet, on
+  # the other branches but the default. The concurrency is then the median of the module's latest
+  # runs in that mode, and, when the mode is unknown or none of its runs measured anything, of its
+  # latest runs whatever the mode, as above.
+  defp fetch_module_parallelism(project, modules, plan_branches) do
+    query = """
+    WITH module_runs AS (
+      SELECT name, id, argMax(duration, inserted_at) AS module_duration, max(ran_at) AS last_ran_at,
+        argMax(execution_mode, inserted_at) AS recorded_mode, argMax(git_branch, inserted_at) AS run_branch
+      FROM test_module_runs
+      WHERE project_id = {project_id:Int64}
+        AND is_ci = true
+        AND ran_at >= {cutoff:DateTime64(6)}
+        AND name IN {modules:Array(String)}
+        AND test_run_id NOT IN (#{network_test_run_ids_sql()})
+      GROUP BY name, id
+    ),
+    suite_totals AS (#{suite_totals_sql()}),
+    classified AS (
+      SELECT m.name AS module_name, m.last_ran_at AS run_ran_at,
+        s.suites > 1 AND m.module_duration > 0 AS measured,
+        s.suites_duration / m.module_duration AS concurrency,
+        #{run_mode_sql("m.recorded_mode", "s.suites", "s.suites_duration", "m.module_duration")} AS run_mode,
+        if(run_mode = '', 0,
+          multiIf(indexOf({branches:Array(String)}, m.run_branch) > 0, indexOf({branches:Array(String)}, m.run_branch),
+            {other_branches:Bool} AND m.run_branch != {default_branch:String}, length({branches:Array(String)}) + 1,
+            0)) AS priority
+      FROM module_runs AS m
+      LEFT JOIN suite_totals AS s ON s.test_module_run_id = m.id
+    ),
+    ranked AS (
+      SELECT module_name, measured, concurrency, run_mode, priority,
+        row_number() OVER (PARTITION BY module_name, measured ORDER BY run_ran_at DESC) AS measured_rank,
+        row_number() OVER (PARTITION BY module_name, measured, run_mode ORDER BY run_ran_at DESC) AS mode_rank,
+        row_number() OVER (PARTITION BY module_name, priority ORDER BY run_ran_at DESC) AS priority_rank,
+        minIf(priority, priority > 0) OVER (PARTITION BY module_name) AS best_priority
+      FROM classified
+    )
+    SELECT module_name,
+      if(countIf(measured AND measured_rank <= {runs:UInt32}) > 0,
+        toFloat64(medianIf(concurrency, measured AND measured_rank <= {runs:UInt32})), NULL) AS factor,
+      if(countIf(measured AND run_mode = 'serial' AND mode_rank <= {runs:UInt32}) > 0,
+        toFloat64(medianIf(concurrency, measured AND run_mode = 'serial' AND mode_rank <= {runs:UInt32})), NULL) AS serial_factor,
+      if(countIf(measured AND run_mode = 'parallel' AND mode_rank <= {runs:UInt32}) > 0,
+        toFloat64(medianIf(concurrency, measured AND run_mode = 'parallel' AND mode_rank <= {runs:UInt32})), NULL) AS parallel_factor,
+      countIf(priority > 0 AND priority = best_priority AND priority_rank <= {mode_runs:UInt32} AND run_mode = 'serial') AS serial_votes,
+      countIf(priority > 0 AND priority = best_priority AND priority_rank <= {mode_runs:UInt32} AND run_mode = 'parallel') AS parallel_votes
+    FROM ranked
+    GROUP BY module_name
+    """
+
+    default_branch = project.default_branch || ""
+
+    params = %{
+      project_id: project.id,
+      cutoff: DateTime.add(DateTime.utc_now(), -@timing_lookback_days, :day),
+      modules: modules,
+      runs: @parallelism_module_runs,
+      mode_runs: @mode_module_runs,
+      branches: plan_branches,
+      other_branches: default_branch not in plan_branches,
+      default_branch: default_branch,
+      serial_concurrency_max: @serial_concurrency_max
+    }
+
+    {:ok, %{rows: rows}} = ClickHouseRepo.query(query, params)
+
+    Map.new(rows, fn [name, factor, serial_factor, parallel_factor, serial_votes, parallel_votes] ->
+      {mode, matched} =
+        cond do
+          serial_votes > parallel_votes -> {"serial", serial_factor}
+          parallel_votes > serial_votes -> {"parallel", parallel_factor}
+          true -> {nil, nil}
+        end
+
+      factor = matched || factor
+      {name, %{mode: mode, factor: factor && clamp_suite_parallelism(factor)}}
     end)
   end
 
-  # `scale_by_module_parallelism/4` handles a runner that executes a module's suites concurrently while
+  defp clamp_suite_parallelism(factor), do: factor |> max(@min_parallelism_factor) |> min(@max_suite_parallelism_factor)
+
+  # `scale_by_module_parallelism/3` handles a runner that executes a module's suites concurrently while
   # modules run one after another. ExUnit sits a level above: it runs `async: true` modules alongside
   # each other and the `async: false` ones one by one after them, so summing durations prices a serial
   # module at a fraction of what it costs its shard. The split is the same as for suites: the client
   # declares which modules run concurrently (`concurrent_modules`, read from the source it is about to
-  # run) and history answers how many run at once. `BinPacker.pack_concurrent/3` then packs them, its
-  # floor of a shard's longest concurrent module playing the role `cap_factor/2` plays for suites.
+  # run) and history answers how many run at once. `BinPacker.pack_concurrent/3` then packs them,
+  # never pricing a shard below its longest concurrent module.
   # Without a declaration or a measurement the plan sums durations.
   defp module_concurrency(project, params, "module", modules) do
     if MapSet.size(declared_concurrent_modules(params)) > 0, do: fetch_module_concurrency(project, modules)

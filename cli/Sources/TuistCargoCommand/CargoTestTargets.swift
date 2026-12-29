@@ -41,7 +41,7 @@ enum CargoTestTargets {
                 location = URL(fileURLWithPath: manifest, relativeTo: location).standardizedFileURL.deletingLastPathComponent()
             } else {
                 while !FileManager.default.fileExists(atPath: location.appendingPathComponent("Cargo.toml").path),
-                      location.path != "/"
+                      location.path != location.deletingLastPathComponent().path
                 {
                     location.deleteLastPathComponent()
                 }

@@ -15,6 +15,9 @@ defmodule Atlas.GTM.Workers.DeliverBroadcast do
       nil ->
         {:cancel, :broadcast_not_found}
 
+      %{status: status} when status in ["awaiting_approval", "rejected"] ->
+        {:cancel, :broadcast_not_approved}
+
       broadcast ->
         {:ok, broadcast} = Broadcasts.mark_sending(broadcast)
 

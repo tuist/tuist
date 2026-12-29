@@ -1,0 +1,35 @@
+diff --git a/Sources/tart/VMDirectory.swift b/Sources/tart/VMDirectory.swift
+index 7f5ad83..e1efc67 100644
+--- a/Sources/tart/VMDirectory.swift
++++ b/Sources/tart/VMDirectory.swift
+@@ -465,10 +465,29 @@ struct VMDirectory: Prunable {
+     case .raw:
+       try sizeBytes()
+     case .asif:
+-      try Diskutil.imageInfo(diskURL).totalBytes()
++      try asifDiskSizeBytes()
+     }
+   }
+ 
++  /// Reads the ASIF header in-process with DiskImageKit where it exists.
++  /// `diskutil image info` attaches the image through diskimagescontroller, and
++  /// on macOS 27 each call leaves APFS containers in the kernel that are never
++  /// freed: `tart list` every few seconds on a host caching a plain-ASIF image
++  /// wired most of its memory.
++  private func asifDiskSizeBytes() throws -> Int {
++    if DiskImageStack.isSupported {
++      let blockLayout = try DiskImageStack.diskImageBlockLayout(at: diskURL)
++      let product = blockLayout.blockSize.multipliedReportingOverflow(by: blockLayout.blockCount)
++      guard !product.overflow, let diskSizeBytes = Int(exactly: product.partialValue) else {
++        throw RuntimeError.VMConfigurationError("VM has invalid ASIF disk block layout")
++      }
++
++      return diskSizeBytes
++    }
++
++    return try Diskutil.imageInfo(diskURL).totalBytes()
++  }
++
+   func markExplicitlyPulled() {
+     FileManager.default.createFile(atPath: explicitlyPulledMark.path, contents: nil)
+   }

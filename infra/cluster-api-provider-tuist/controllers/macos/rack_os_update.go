@@ -256,7 +256,10 @@ func (r *RackAppleSiliconMachineReconciler) startOSUpdate(ctx context.Context, o
 		return r.finishOSUpdate(ctx, oc, OSUpdatePhaseFailed, "Lent",
 			"a reinstall wipes the borrower's runtime and the lease key; return the host first", false)
 	}
-	if !oc.lent && (!conditions.IsTrue(machine, BootstrappedCondition) || machine.Status.FailureReason != nil) {
+	// A host returned from another env is not bootstrapped here until it is
+	// erased (eraseReturnedHost), so a reinstall is what it waits for.
+	returned := reinstall && awaitingErase(oc.host)
+	if !oc.lent && !returned && (!conditions.IsTrue(machine, BootstrappedCondition) || machine.Status.FailureReason != nil) {
 		return r.finishOSUpdate(ctx, oc, OSUpdatePhaseFailed, "HostNotReady",
 			"the host must be bootstrapped with its host config converged before it can be updated", false)
 	}
@@ -331,6 +334,8 @@ func (r *RackAppleSiliconMachineReconciler) startOSUpdate(ctx context.Context, o
 	drained := "cordoned; waiting for running pods to finish"
 	if oc.lent {
 		drained = "the borrower drained its Node"
+	} else if returned {
+		drained = "returned from another env, with no Node here"
 	} else if err := r.cordonNodeForOSUpdate(ctx, machine.Name, target); err != nil {
 		return osUpdateWait(st, "could not cordon Node %s: %v", machine.Name, err)
 	}
@@ -557,10 +562,14 @@ func (r *RackAppleSiliconMachineReconciler) osUpdateErasing(ctx context.Context,
 	case job.State == bootstrap.OSUpdateJobAbsent:
 		// The erase wipes the host's tailnet identity. Carried over, it lets the
 		// host rejoin as the same device, which its egress Service, metrics and
-		// VNC relay address by name.
-		state, err := host.TailscaleState(ctx)
-		if err != nil {
-			return osUpdateWait(st, "could not read the host's tailnet state: %v", err)
+		// VNC relay address by name. A returned host's is the other env's, whose
+		// device the return deleted, and it logs in afresh anyway (TakeOver).
+		var state []byte
+		if !awaitingErase(oc.host) {
+			state, err = host.TailscaleState(ctx)
+			if err != nil {
+				return osUpdateWait(st, "could not read the host's tailnet state: %v", err)
+			}
 		}
 		if state != nil {
 			if err := r.CredentialsManager.SetMachineTailscaleState(ctx, oc.machine.Name, state); err != nil {

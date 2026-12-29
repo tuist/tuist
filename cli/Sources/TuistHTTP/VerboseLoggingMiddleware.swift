@@ -35,7 +35,8 @@ public struct VerboseLoggingMiddleware: ClientMiddleware {
         operationID _: String,
         next: (HTTPRequest, HTTPBody?, URL) async throws -> (HTTPResponse, HTTPBody?)
     ) async throws -> (HTTPResponse, HTTPBody?) {
-        let (requestBodyToLog, requestBodyForNext) = try await process(body)
+        let (requestBody, requestBodyForNext) = try await process(body)
+        let requestBodyToLog = Self.redacted(requestBody, contentType: request.headerFields[.contentType])
         Logger.current.debug("""
         Sending HTTP request to \(serviceName):
           - Method: \(request.method.rawValue)
@@ -46,7 +47,8 @@ public struct VerboseLoggingMiddleware: ClientMiddleware {
         """)
 
         let (response, responseBody) = try await next(request, requestBodyForNext, baseURL)
-        let (responseBodyToLog, responseBodyForNext) = try await process(responseBody)
+        let (responseBodyLog, responseBodyForNext) = try await process(responseBody)
+        let responseBodyToLog = Self.redacted(responseBodyLog, contentType: response.headerFields[.contentType])
 
         Logger.current.debug("""
         Received HTTP response from \(serviceName):
@@ -83,6 +85,12 @@ public struct VerboseLoggingMiddleware: ClientMiddleware {
                 return String(describing: data)
             }
         }
+    }
+
+    /// The session's log file records debug messages, and ships in its session archive.
+    static func redacted(_ body: BodyLog, contentType: String?) -> BodyLog {
+        guard case let .complete(data) = body else { return body }
+        return .complete(CredentialRedactor.redact(data, contentType: contentType ?? ""))
     }
 
     static func redactSensitiveHeaders(_ headers: HTTPFields) -> String {

@@ -123,6 +123,10 @@ defmodule Tuist.ReleaseTest do
       assert statement =~ "DEFINER = default SQL SECURITY DEFINER"
       assert statement =~ "FROM clusterAllReplicas('default', system.query_log)"
       assert statement =~ "WHERE event_time >= now() - INTERVAL 1 DAY"
+      # Which identity ran a query, so the xcresult processors' can be told apart.
+      assert statement =~ "  user,\n"
+      # Refused queries end before they start, which is how a missing grant shows.
+      assert statement =~ "'ExceptionBeforeStart'"
     end
 
     test "rejects a database name that could change the statement" do
@@ -161,12 +165,13 @@ defmodule Tuist.ReleaseTest do
 
     test "grants exactly the dashboard, alert and runner incident columns" do
       assert granted_columns(Enum.join(statements(), "\n"), ~s|"public"|) == %{
-               "accounts" => Enum.sort(~w(id name billing_email organization_id)),
+               "accounts" => Enum.sort(~w(id name billing_email organization_id user_id)),
                "bundles" => Enum.sort(~w(project_id inserted_at git_ref)),
                "organizations" => Enum.sort(~w(id created_at)),
                "previews" => Enum.sort(~w(project_id inserted_at)),
                "projects" => Enum.sort(~w(id name account_id created_at build_system)),
                "roles" => Enum.sort(~w(id resource_id resource_type)),
+               "account_image_builds" => Enum.sort(~w(state build_error finished_at)),
                "runner_cache_volume_uses" => Enum.sort(~w(volume_id base_generation warm attached_at)),
                "runner_cache_volumes" => Enum.sort(~w(id key platform)),
                "runner_claims" =>
@@ -231,12 +236,13 @@ defmodule Tuist.ReleaseTest do
                ~s|REVOKE ALL (account_id, event_name, project_id, refresh_before) ON TABLE "public".mcp_event_subscriptions FROM "tuist_processor"|,
                ~s(GRANT CONNECT ON DATABASE "tuist" TO "tuist_processor"),
                ~s(GRANT USAGE ON SCHEMA "public" TO "tuist_processor"),
-               ~s(GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "public".oban_jobs, "public".oban_peers, "public".test_case_run_flaky_corrections, "public".bazel_test_invocations, "public".bazel_test_results, "public".bazel_test_summaries, "public".snapshot_builds, "public".snapshot_images, "public".snapshot_commits, "public".clickhouse_inserts TO "tuist_processor"),
+               ~s(GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "public".oban_jobs, "public".oban_peers, "public".test_case_run_flaky_corrections, "public".bazel_test_invocations, "public".bazel_test_results, "public".bazel_test_summaries, "public".snapshot_builds, "public".snapshot_images, "public".snapshot_commits, "public".clickhouse_inserts, "public".coverage_receipts, "public".coverage_reports TO "tuist_processor"),
                ~s(GRANT USAGE, SELECT ON SEQUENCE "public".oban_jobs_id_seq TO "tuist_processor"),
-               ~s(GRANT SELECT ON TABLE "public".accounts, "public".projects, "public".automation_alerts, "public".webhook_endpoints, "public".feature_flags, "public".coverage_commits, "public".git_repositories, "public".git_refs, "public".git_commits, "public".git_commit_parents TO "tuist_processor"),
+               ~s(GRANT SELECT ON TABLE "public".accounts, "public".projects, "public".automation_alerts, "public".webhook_endpoints, "public".feature_flags, "public".coverage_commits, "public".git_repositories, "public".git_refs, "public".git_commits, "public".git_commit_parents, "public".recent_shard_plans TO "tuist_processor"),
                ~s|GRANT SELECT, UPDATE (compressed, state, error, updated_at) ON TABLE "public".bazel_profile_uploads TO "tuist_processor"|,
                ~s|GRANT SELECT (account_id, event_name, project_id, refresh_before) ON TABLE "public".mcp_event_subscriptions TO "tuist_processor"|,
-               ~s(GRANT SELECT, INSERT ON TABLE "public".mcp_event_job_keys TO "tuist_processor")
+               ~s(GRANT SELECT, INSERT ON TABLE "public".mcp_event_job_keys TO "tuist_processor"),
+               ~s(GRANT SELECT, INSERT ON TABLE "public".idempotent_requests TO "tuist_processor")
              ]
     end
 
@@ -248,12 +254,12 @@ defmodule Tuist.ReleaseTest do
         |> File.read!()
 
       expected_read_grant =
-        ~s(GRANT SELECT ON TABLE :"tuist_schema".accounts, :"tuist_schema".projects, :"tuist_schema".automation_alerts, :"tuist_schema".webhook_endpoints, :"tuist_schema".feature_flags, :"tuist_schema".coverage_commits, :"tuist_schema".git_repositories, :"tuist_schema".git_refs, :"tuist_schema".git_commits, :"tuist_schema".git_commit_parents TO tuist_processor;)
+        ~s(GRANT SELECT ON TABLE :"tuist_schema".accounts, :"tuist_schema".projects, :"tuist_schema".automation_alerts, :"tuist_schema".webhook_endpoints, :"tuist_schema".feature_flags, :"tuist_schema".coverage_commits, :"tuist_schema".git_repositories, :"tuist_schema".git_refs, :"tuist_schema".git_commits, :"tuist_schema".git_commit_parents, :"tuist_schema".recent_shard_plans TO tuist_processor;)
 
       assert occurrences(sql, expected_read_grant) == 1
 
       assert sql =~
-               ~s(GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE :"tuist_schema".oban_jobs, :"tuist_schema".oban_peers, :"tuist_schema".test_case_run_flaky_corrections, :"tuist_schema".bazel_test_invocations, :"tuist_schema".bazel_test_results, :"tuist_schema".bazel_test_summaries, :"tuist_schema".snapshot_builds, :"tuist_schema".snapshot_images, :"tuist_schema".snapshot_commits, :"tuist_schema".clickhouse_inserts TO tuist_processor;)
+               ~s(GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE :"tuist_schema".oban_jobs, :"tuist_schema".oban_peers, :"tuist_schema".test_case_run_flaky_corrections, :"tuist_schema".bazel_test_invocations, :"tuist_schema".bazel_test_results, :"tuist_schema".bazel_test_summaries, :"tuist_schema".snapshot_builds, :"tuist_schema".snapshot_images, :"tuist_schema".snapshot_commits, :"tuist_schema".clickhouse_inserts, :"tuist_schema".coverage_receipts, :"tuist_schema".coverage_reports TO tuist_processor;)
 
       assert sql =~ ~s(REVOKE ALL ON ALL TABLES IN SCHEMA :"tuist_schema" FROM tuist_processor;)
 
@@ -270,6 +276,7 @@ defmodule Tuist.ReleaseTest do
                ~s|GRANT SELECT (account_id, event_name, project_id, refresh_before) ON TABLE :"tuist_schema".mcp_event_subscriptions TO tuist_processor;|
 
       assert sql =~ ~s(GRANT SELECT, INSERT ON TABLE :"tuist_schema".mcp_event_job_keys TO tuist_processor;)
+      assert sql =~ ~s(GRANT SELECT, INSERT ON TABLE :"tuist_schema".idempotent_requests TO tuist_processor;)
     end
   end
 

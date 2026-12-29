@@ -308,6 +308,12 @@ excluded =
         String.contains?(name, "tuist_postgres") or String.contains?(name, "tuist_clickhouse") ->
           "Remote arbitrary-query execution is outside bounded local domain actions."
 
+        name == "get_acquisition_collection_status" ->
+          "Acquisition provider configuration and collection evidence require a dedicated workflow read adapter; MCP discovery does not enroll workflow behaviors."
+
+        name == "sync_acquisition_data" ->
+          "Provider collection and historical backfills queue external reads and snapshot replacement; require a bounded external-effect workflow adapter before enrollment."
+
         name in ~w(search_notes search_atlas recall_memory save_memory search_documents) ->
           "Vector/embedding effects need a bounded, durable operation-specific adapter; local list/get alternatives are available."
 

@@ -37,6 +37,8 @@ var fleetWideConfigFields = map[string]bool{
 	"RunnerCacheVolumeGiB":      true,
 	"CustomCacheURL":            true,
 	"ActionsCacheStoreURL":      true,
+	"VMNetworkGuard":            true,
+	"RepairMetricsJobs":         true,
 	"CustomCacheNamespace":      true,
 	"CustomCacheServiceAccount": true,
 	"BlockCacheVolumes":         true,
@@ -51,6 +53,7 @@ var fleetWideConfigFields = map[string]bool{
 	"TailscalePersistentDevice": true,
 	"VMCacheGatewayCIDRs":       true,
 	"ImageMirrors":              true,
+	"ImageMirrorOnly":           true,
 }
 
 // Every Config field is either fleet-wide or per-host, and PerHost is the

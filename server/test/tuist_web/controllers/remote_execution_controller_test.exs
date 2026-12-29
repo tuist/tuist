@@ -39,12 +39,34 @@ defmodule TuistWeb.RemoteExecutionControllerTest do
     assert %{
              "cas_endpoint" => "grpcs://cache.example:443",
              "client_cas_endpoint" => "grpcs://same-cache.example:443",
-             "max_concurrency" => 8,
+             # An Air account's 8 vCPUs hold four default VMs.
+             "max_concurrency" => 4,
              "execution_root" => "/workspace/action"
            } =
              conn
              |> get("/api/remote-execution/#{project.account.name}/#{project.name}/capabilities")
              |> json_response(:ok)
+  end
+
+  test "capabilities hand setup the rootfs identity only to accounts that pin to it", %{
+    conn: conn,
+    project: project,
+    prefix: prefix
+  } do
+    tag = "sha-" <> String.duplicate("a", 40)
+    stub(Introspection, :token_response, fn _, _ -> grant(project) end)
+    stub(FeatureFlags, :bazel_remote_execution_enabled?, fn _ -> true end)
+    stub(Capacity, :execution_rootfs_source, fn ^tag -> "sha-bbbbbbbbbbbb" end)
+
+    stub(FeatureFlags, :remote_execution_rootfs_pin_enabled?, fn _ -> false end)
+    assert %{"image" => ^tag} = conn |> get(prefix <> "/capabilities") |> json_response(:ok)
+
+    stub(FeatureFlags, :remote_execution_rootfs_pin_enabled?, fn _ -> true end)
+    assert %{"image" => "sha-bbbbbbbbbbbb"} = conn |> get(prefix <> "/capabilities") |> json_response(:ok)
+
+    # Workers that report no rootfs identity keep the tag even when pinned.
+    stub(Capacity, :execution_rootfs_source, fn _ -> nil end)
+    assert %{"image" => ^tag} = conn |> get(prefix <> "/capabilities") |> json_response(:ok)
   end
 
   test "capabilities list the sized keys only to the gateway, which asks for them", %{
@@ -94,6 +116,7 @@ defmodule TuistWeb.RemoteExecutionControllerTest do
     for {error, status} <- [
           invalid_request: :bad_request,
           allowance_exhausted: :payment_required,
+          fleet_full: :too_many_requests,
           queue_full: :too_many_requests,
           unavailable: :service_unavailable
         ] do
@@ -122,7 +145,8 @@ defmodule TuistWeb.RemoteExecutionControllerTest do
     assert conn |> post(prefix <> "/leases") |> response(:no_content)
 
     expect(RemoteExecution, :lease, fn _ -> {:error, :allowance_exhausted} end)
-    assert conn |> post(prefix <> "/leases") |> json_response(:payment_required)
+    assert %{"message" => message} = conn |> post(prefix <> "/leases") |> json_response(:payment_required)
+    assert message =~ "Upgrade to Tuist Pro"
 
     expect(RemoteExecution, :lease, fn _ -> {:error, :unsupported} end)
     assert conn |> post(prefix <> "/leases") |> json_response(:not_found)

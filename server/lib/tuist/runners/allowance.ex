@@ -20,6 +20,30 @@ defmodule Tuist.Runners.Allowance do
   of a macOS one, and a free account is cut off once the two together
   reach the macOS allowance.
 
+  ## States
+
+  `state/1` places an account in exactly one state, from the first row
+  that holds. Nothing is stored: each call reads the current trial, plan
+  and usage, so the state cannot drift from them.
+
+  | State | When | `minutes_left/1` | `exhausted?/1` |
+  | --- | --- | --- | --- |
+  | `:trial` | a runner trial covers the account | nil | false |
+  | `:billed` | a paid plan bills usage past the allowance | nil | false |
+  | `:spent` | this calendar month's usage reached the allowance | 0 | true |
+  | `:free` | otherwise | minutes left | false |
+
+  | From | Event | To |
+  | --- | --- | --- |
+  | `:free` | usage reaches the allowance | `:spent` |
+  | any | a runner trial starts / a paid plan starts | `:trial` / `:billed` |
+  | `:trial`, `:billed` | the trial or plan ends | `:free` or `:spent`, by usage |
+  | `:spent` | the calendar month ends | `:free` |
+
+  Runner jobs and remote execution refuse `:spent`. Sandboxes add one more
+  refusal on top, for an Amp user's free allowance claimed by another
+  account (`Tuist.Sandboxes.FreeCompute`).
+
   ## Why the cap is here and not in the Price
 
   Stripe can express the free tier but not refuse the work. The Price
@@ -99,8 +123,31 @@ defmodule Tuist.Runners.Allowance do
   defp allowance_milliseconds(_ms, 0, macos_free_ms), do: macos_free_ms
   defp allowance_milliseconds(ms, free_ms, macos_free_ms), do: div(ms * macos_free_ms, free_ms)
 
+  @typedoc "Where an account stands against its own free allowance this calendar month. See \"States\"."
+  @type state :: :trial | :billed | :free | :spent
+
   @doc """
-  True when `account` must not be given another runner job.
+  The account's allowance state this calendar month: the first row of
+  "States" in the moduledoc that holds. Every free-tier refusal reads it.
+  """
+  def state(%Account{} = account) do
+    cond do
+      # A runner trial is precisely "uses runners without being billed for
+      # them", so the free-tier cut-off cannot apply to it. A trial account has
+      # no subscription, so `effective_plan/1` reports `:air` and it would
+      # otherwise be cut off at the baseline — leaving the account on a trial
+      # that does not let it run runners. The trial is what makes the usage
+      # unbillable; nothing else has to hold it back.
+      Trials.on_trial?(account) -> :trial
+      Billing.effective_plan(account) != :air -> :billed
+      minutes_used(account) >= free_monthly_minutes(:macos) -> :spent
+      true -> :free
+    end
+  end
+
+  @doc """
+  True when `account` must not be given another runner job: its state is
+  `:spent`.
 
   Checked when a job is queued and again when a runner claims it, since a
   free account can queue far more than its allowance while it is unspent.
@@ -109,18 +156,17 @@ defmodule Tuist.Runners.Allowance do
   never blocked: going past the allowance is exactly what it is billed
   for.
   """
-  def exhausted?(%Account{} = account) do
-    cond do
-      # A runner trial is precisely "uses runners without being billed for
-      # them", so the free-tier cut-off cannot apply to it. A trial account has
-      # no subscription, so `effective_plan/1` reports `:air` and it would
-      # otherwise be cut off at the baseline — leaving the account on a trial
-      # that does not let it run runners. The trial is what makes the usage
-      # unbillable; nothing else has to hold it back.
-      Trials.on_trial?(account) -> false
-      Billing.effective_plan(account) == :air -> minutes_used(account) >= free_monthly_minutes(:macos)
-      true -> false
-    end
+  def exhausted?(%Account{} = account), do: state(account) == :spent
+
+  @doc """
+  The free minutes `account` has left this calendar month before
+  `exhausted?/1` holds, or nil when it is never cut off (`:trial` or
+  `:billed`). See `minutes_used/1`.
+  """
+  def minutes_left(%Account{} = account) do
+    if state(account) in [:trial, :billed],
+      do: nil,
+      else: max(free_monthly_minutes(:macos) - minutes_used(account), 0)
   end
 
   @doc """
@@ -262,10 +308,7 @@ defmodule Tuist.Runners.Allowance do
     remote_execution_ms =
       billable_units(trial_window, period_start, usage_end, &RemoteExecutionUsage.compute_units(account_id, &1, &2))
 
-    Money.subtract(
-      Prepaid.on_demand_cost_for_milliseconds(:linux, billed_milliseconds(:linux, runner_ms + remote_execution_ms)),
-      Prepaid.on_demand_cost_for_milliseconds(:linux, billed_milliseconds(:linux, runner_ms))
-    )
+    Money.subtract(billed_cost(:linux, runner_ms + remote_execution_ms), billed_cost(:linux, runner_ms))
   end
 
   @doc """
@@ -301,11 +344,7 @@ defmodule Tuist.Runners.Allowance do
        %{
          trial_covered:
            Prepaid.on_demand_cost_for_milliseconds(platform, sandbox_units.(period_start, usage_end) - sandbox_ms),
-         billed:
-           Money.subtract(
-             Prepaid.on_demand_cost_for_milliseconds(platform, billed_milliseconds(platform, before_ms + sandbox_ms)),
-             Prepaid.on_demand_cost_for_milliseconds(platform, billed_milliseconds(platform, before_ms))
-           )
+         billed: Money.subtract(billed_cost(platform, before_ms + sandbox_ms), billed_cost(platform, before_ms))
        }}
     end)
   end
@@ -425,6 +464,7 @@ defmodule Tuist.Runners.Allowance do
       %{
         id: to_string(platform),
         platform: platform,
+        compute_unit_ms: ms,
         minutes: div(ms, 60_000),
         projected_minutes: project(ms, period_start, period_end, usage_end),
         # An account with nothing billable in the period cannot reach
@@ -434,7 +474,7 @@ defmodule Tuist.Runners.Allowance do
         previous_minutes: previous_by_platform |> Map.get(platform, 0) |> div(60_000),
         gross: Prepaid.on_demand_cost_for_milliseconds(platform, ms),
         trial_covered: Prepaid.on_demand_cost_for_milliseconds(platform, ms - billable_ms),
-        billed: Prepaid.on_demand_cost_for_milliseconds(platform, billed_milliseconds(platform, billable_ms))
+        billed: billed_cost(platform, billable_ms)
       }
     end)
   end
@@ -471,6 +511,11 @@ defmodule Tuist.Runners.Allowance do
     account_id
     |> RunnerBilling.compute_units_by_platform(period_start, period_end)
     |> Map.new(&{&1.platform, &1.total_units})
+  end
+
+  @doc "The cumulative charge for a platform's compute-unit milliseconds after its free tier."
+  def billed_cost(platform, billable_ms) do
+    Prepaid.on_demand_cost_for_milliseconds(platform, billed_milliseconds(platform, billable_ms))
   end
 
   defp billed_milliseconds(platform, billable_ms), do: max(billable_ms - free_monthly_minutes(platform) * 60_000, 0)

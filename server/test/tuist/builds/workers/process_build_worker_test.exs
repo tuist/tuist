@@ -8,6 +8,7 @@ defmodule Tuist.Builds.Workers.ProcessBuildWorkerTest do
   alias Tuist.ClickHouseRepo
   alias Tuist.IngestRepo
   alias Tuist.Processor.BuildProcessor
+  alias TuistTestSupport.Fixtures.ProjectsFixtures
   alias TuistTestSupport.Fixtures.RunsFixtures
 
   setup :verify_on_exit!
@@ -18,7 +19,7 @@ defmodule Tuist.Builds.Workers.ProcessBuildWorkerTest do
     %{account: account} =
       TuistTestSupport.Fixtures.AccountsFixtures.user_fixture(preload: [:account])
 
-    project = TuistTestSupport.Fixtures.ProjectsFixtures.project_fixture()
+    project = ProjectsFixtures.project_fixture()
 
     {:ok, build} =
       RunsFixtures.build_fixture(
@@ -272,8 +273,9 @@ defmodule Tuist.Builds.Workers.ProcessBuildWorkerTest do
       expect(Tuist.Storage, :download_to_file, fn _, _, _ -> {:error, :object_not_found} end)
       reject(&Builds.create_build/1)
 
-      assert {:error, :object_not_found} =
-               ProcessBuildWorker.perform(oban_job(job_args(build.id, account.id, project.id), 3, 7))
+      job = %{oban_job(job_args(build.id, account.id, project.id)) | meta: %{"snoozed" => 2}}
+
+      assert {:error, :object_not_found} = ProcessBuildWorker.perform(job)
     end
 
     test "discards the job when the project is not found", %{
@@ -309,6 +311,37 @@ defmodule Tuist.Builds.Workers.ProcessBuildWorkerTest do
     end
   end
 
+  describe "perform/1 build identity" do
+    setup do
+      stub(Tuist.Storage, :download_to_file, fn _, _, _ -> {:ok, :done} end)
+      stub(BuildProcessor, :process_build, fn _, _, consume -> consume.(%{parsed_data() | "targets" => []}) end)
+      :ok
+    end
+
+    test "discards a job whose build id another project reported first", %{account: account, build: build} do
+      other_project = ProjectsFixtures.project_fixture()
+
+      assert {:discard, :id_conflict} =
+               ProcessBuildWorker.perform(oban_job(job_args(build.id, account.id, other_project.id)))
+
+      assert {:error, :not_found} = Builds.get_build(build.id, project_id: other_project.id)
+    end
+
+    test "keeps the time the build was reported when its placeholder isn't readable yet", %{
+      account: account,
+      project: project
+    } do
+      build_id = UUIDv7.generate()
+      reported_at = ~N[2026-12-01 10:00:00.123456]
+      metadata = %{"inserted_at" => NaiveDateTime.to_iso8601(reported_at)}
+      job = %{oban_job(job_args(build_id, account.id, project.id)) | meta: %{"build_metadata" => metadata}}
+
+      ProcessBuildWorker.perform(job)
+
+      assert {:ok, %{status: "success", inserted_at: ^reported_at}} = Builds.get_build(build_id, project_id: project.id)
+    end
+  end
+
   describe "perform/1 VCS comment" do
     test "enqueues VCS comment after successful processing when vcs_comment_params present", %{
       account: account,
@@ -333,9 +366,9 @@ defmodule Tuist.Builds.Workers.ProcessBuildWorkerTest do
         {:ok, %{}}
       end)
 
-      args = build.id |> job_args(account.id, project.id) |> Map.put("vcs_comment_params", vcs_params)
+      job = %{oban_job(job_args(build.id, account.id, project.id)) | meta: %{"vcs_comment_params" => vcs_params}}
 
-      assert ProcessBuildWorker.perform(oban_job(args))
+      assert ProcessBuildWorker.perform(job)
     end
 
     test "does not enqueue VCS comment when vcs_comment_params not present", %{
@@ -434,12 +467,12 @@ defmodule Tuist.Builds.Workers.ProcessBuildWorkerTest do
         {:ok, %{id: non_existent_build_id}}
       end)
 
-      args =
-        non_existent_build_id
-        |> job_args(account.id, project.id)
-        |> Map.put("build_metadata", build_metadata)
+      job = %{
+        oban_job(job_args(non_existent_build_id, account.id, project.id), 3, 3)
+        | meta: %{"build_metadata" => build_metadata}
+      }
 
-      assert {:error, _} = ProcessBuildWorker.perform(oban_job(args, 3, 3))
+      assert {:error, _} = ProcessBuildWorker.perform(job)
     end
   end
 
@@ -656,6 +689,81 @@ defmodule Tuist.Builds.Workers.ProcessBuildWorkerTest do
       assert {:ok, merged} = Builds.get_build(build.id, project_id: project.id)
       assert merged.status == "success"
       assert merged.duration == 1200
+    end
+  end
+
+  # The buffers hide a row from ClickHouse for seconds, so the worker can write
+  # its result before the placeholder it replaces lands. The placeholders below
+  # land afterwards, stamped three seconds later, as a duplicate create request
+  # does.
+  describe "perform/1 when the placeholder lands after the result" do
+    setup do
+      %{build_id: UUIDv7.generate(), ahead: NaiveDateTime.add(NaiveDateTime.utc_now(), 3, :second)}
+    end
+
+    test "a late download failure cannot replace a parsed result", %{
+      account: account,
+      project: project,
+      build_id: build_id
+    } do
+      process_successfully(build_id, account, project)
+      Build.Buffer.flush()
+      expect(Tuist.Storage, :download_to_file, fn _, _, _ -> {:error, :timeout} end)
+
+      assert {:error, :timeout} = ProcessBuildWorker.perform(oban_job(job_args(build_id, account.id, project.id), 3, 3))
+      assert %{status: "success", duration: 1200} = merged_build(build_id, project)
+    end
+
+    test "the processed row wins", %{account: account, project: project, build_id: build_id, ahead: ahead} do
+      process_successfully(build_id, account, project)
+
+      {:ok, _} =
+        RunsFixtures.build_fixture(
+          id: build_id,
+          project_id: project.id,
+          user_id: account.id,
+          status: "processing",
+          duration: 0,
+          inserted_at: ahead
+        )
+
+      assert %{status: "success", duration: 1200} = merged_build(build_id, project)
+    end
+
+    test "the failed processing row wins", %{account: account, project: project, build_id: build_id, ahead: ahead} do
+      expect(Tuist.Storage, :download_to_file, fn _, _, _ -> {:error, :timeout} end)
+
+      assert {:error, :timeout} =
+               ProcessBuildWorker.perform(oban_job(job_args(build_id, account.id, project.id), 3, 3))
+
+      {:ok, _} =
+        RunsFixtures.build_fixture(
+          id: build_id,
+          project_id: project.id,
+          user_id: account.id,
+          status: "processing",
+          duration: 0,
+          inserted_at: ahead
+        )
+
+      assert %{status: "failed_processing"} = merged_build(build_id, project)
+    end
+
+    defp process_successfully(build_id, account, project) do
+      expect(Tuist.Storage, :download_to_file, fn _, _, _ -> {:ok, :done} end)
+
+      expect(BuildProcessor, :process_build, fn _, _, consume ->
+        consume.(Map.put(parsed_data(), "targets", []))
+      end)
+
+      assert :ok = ProcessBuildWorker.perform(oban_job(job_args(build_id, account.id, project.id)))
+    end
+
+    defp merged_build(build_id, project) do
+      Build.Buffer.flush()
+      IngestRepo.query!("OPTIMIZE TABLE build_runs FINAL")
+      {:ok, build} = Builds.get_build(build_id, project_id: project.id)
+      build
     end
   end
 

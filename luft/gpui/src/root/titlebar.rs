@@ -4,14 +4,14 @@ use gpui::{
     App, Context, FontWeight, IntoElement, KeyBinding, MouseButton, SharedString, Window,
     WindowControlArea, actions, div, prelude::*, px,
 };
-use tuist_navigation::Tab;
 use tuist_session::{SavedAccount, Status};
 
 use super::{Operation, Root};
 use crate::keyboard::KeyboardControl;
 use crate::theme::Theme;
+use crate::workspace::settings::{Pane, SettingsWindow};
 
-actions!(tuist_accounts, [ToggleAccountMenu]);
+actions!(tuist_accounts, [ToggleAccountMenu, ShowSettings]);
 
 pub fn init(cx: &mut App) {
     let shortcut = if cfg!(target_os = "macos") {
@@ -19,15 +19,47 @@ pub fn init(cx: &mut App) {
     } else {
         "ctrl-shift-a"
     };
-    cx.bind_keys([KeyBinding::new(shortcut, ToggleAccountMenu, None)]);
+    cx.bind_keys([
+        KeyBinding::new(shortcut, ToggleAccountMenu, None),
+        KeyBinding::new(
+            if cfg!(target_os = "macos") {
+                "cmd-k"
+            } else {
+                "ctrl-k"
+            },
+            super::ToggleCommandPalette,
+            None,
+        ),
+        KeyBinding::new(
+            if cfg!(target_os = "macos") {
+                "cmd-,"
+            } else {
+                "ctrl-,"
+            },
+            ShowSettings,
+            None,
+        ),
+        KeyBinding::new(
+            if cfg!(target_os = "macos") {
+                "cmd-w"
+            } else {
+                "ctrl-w"
+            },
+            crate::workspace::settings::CloseSettings,
+            None,
+        ),
+    ]);
 }
 
 #[derive(Clone)]
 enum MenuAction {
     Profile,
+    Organizations,
     Switch(SavedAccount),
     Accounts,
     Settings,
+    Updates,
+    GitHub,
     SignOut,
 }
 
@@ -43,6 +75,9 @@ fn avatar(label: &str, theme: Theme) -> impl IntoElement {
 
 impl Root {
     pub(super) fn toggle_account_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.palette.is_some() {
+            self.close_command_palette(window, cx);
+        }
         if self.menu.is_some() {
             self.close_menu(window, cx);
         } else if !self.busy
@@ -50,6 +85,10 @@ impl Root {
             && matches!(self.status, Some(Status::SignedIn(_)))
         {
             self.menu_previous_focus = window.focused(cx);
+            self.menu = Some(self.saved_accounts.clone());
+            self.menu_selected = 0;
+            self.menu_scroll = gpui::ScrollHandle::new();
+            window.focus(&self.menu_focus, cx);
             self.perform(Operation::Menu, window, cx);
         }
     }
@@ -62,15 +101,8 @@ impl Root {
         cx.notify();
     }
 
-    fn menu_entries(&self) -> Vec<Entry> {
+    fn menu_entries(&self, cx: &App) -> Vec<Entry> {
         let mut entries = Vec::new();
-        if matches!(self.status, Some(Status::SignedIn(_))) {
-            entries.push(Entry {
-                label: "View profile".into(),
-                detail: None,
-                action: MenuAction::Profile,
-            });
-        }
         for account in self.menu.iter().flatten() {
             let active = matches!(&self.status, Some(Status::SignedIn(current)) if current.id == account.id && self.session.server().as_str() == account.server);
             let label = account
@@ -101,10 +133,32 @@ impl Root {
             action: MenuAction::Accounts,
         });
         entries.push(Entry {
+            label: crate::updates::button_label(cx).into(),
+            detail: None,
+            action: MenuAction::Updates,
+        });
+        entries.push(Entry {
             label: "App settings…".into(),
             detail: None,
             action: MenuAction::Settings,
         });
+        if matches!(self.status, Some(Status::SignedIn(_))) {
+            entries.push(Entry {
+                label: "Connect GitHub…".into(),
+                detail: None,
+                action: MenuAction::GitHub,
+            });
+            entries.push(Entry {
+                label: "Personal settings…".into(),
+                detail: None,
+                action: MenuAction::Profile,
+            });
+            entries.push(Entry {
+                label: "Organization settings…".into(),
+                detail: None,
+                action: MenuAction::Organizations,
+            });
+        }
         if matches!(self.status, Some(Status::SignedIn(_) | Status::Rejected)) {
             entries.push(Entry {
                 label: "Sign out".into(),
@@ -124,14 +178,9 @@ impl Root {
         self.close_menu(window, cx);
         match action {
             MenuAction::Profile => {
-                if let Some(status) = self.status.clone() {
-                    self.home(self.session.clone(), Ok(status), false, window, cx);
-                    self.navigation.update(cx, |navigation, cx| {
-                        navigation.select(Tab::Profile);
-                        cx.notify();
-                    });
-                }
+                self.open_settings(Pane::Account, window, cx);
             }
+            MenuAction::Organizations => self.open_settings(Pane::Organizations, window, cx),
             MenuAction::Switch(account) => {
                 let active = matches!(&self.status, Some(Status::SignedIn(current)) if current.id == account.id && self.session.server().as_str() == account.server);
                 if !active || account.rejected {
@@ -144,10 +193,131 @@ impl Root {
                 self.perform(Operation::Accounts, window, cx);
             }
             MenuAction::Settings => {
-                self.settings_open = true;
-                window.focus(&self.settings_focus, cx);
+                self.open_settings(Pane::App, window, cx);
             }
+            MenuAction::Updates => cx.dispatch_action(&crate::updates::CheckForUpdates),
+            MenuAction::GitHub => self.connect_github(window, cx),
             MenuAction::SignOut => self.perform(Operation::SignOut, window, cx),
+        }
+        cx.notify();
+    }
+
+    pub(super) fn connect_github(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(self.status, Some(Status::SignedIn(_))) || self.busy {
+            return;
+        }
+        if self.github_window.is_some_and(|handle| {
+            handle
+                .update(cx, |_, window, _| window.activate_window())
+                .is_ok()
+        }) {
+            return;
+        }
+        let session = self.session.clone();
+        let accounts = self.accounts.clone();
+        let options = gpui::WindowOptions {
+            window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds::centered(
+                None,
+                gpui::size(px(440.), px(360.)),
+                cx,
+            ))),
+            window_min_size: Some(gpui::size(px(360.), px(300.))),
+            titlebar: Some(gpui::TitlebarOptions {
+                title: Some("Connect GitHub — Luft".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        match cx.open_window(options, |window, cx| {
+            cx.new(|cx| crate::login::LogIn::github_connection(session, accounts, window, cx))
+        }) {
+            Ok(handle) => {
+                let _ = handle.update(cx, |_, window, _| window.activate_window());
+                if let Ok(view) = handle.entity(cx) {
+                    self.github_events = Some(cx.subscribe_in(
+                        &view,
+                        window,
+                        move |this, _, event, window, cx| {
+                            if matches!(event, crate::login::LoginEvent::GitHubConnected) {
+                                // Connecting leaves the session as it was. Keep the
+                                // existing workspace, draft and selected conversation.
+                                let _ = handle.update(cx, |_, window, _| window.remove_window());
+                                this.github_window = None;
+                                window.activate_window();
+                                window.focus(&this.avatar_focus, cx);
+                                cx.notify();
+                            }
+                        },
+                    ));
+                }
+                self.github_window = Some(handle);
+            }
+            Err(_) => self.error = Some("Could not open GitHub connection".into()),
+        }
+        cx.notify();
+    }
+
+    pub(super) fn close_settings(&mut self, cx: &mut Context<Self>) {
+        if let Some(handle) = self.settings_window.take() {
+            let _ = handle.update(cx, |_, window, _| window.remove_window());
+        }
+    }
+
+    pub(super) fn open_settings(
+        &mut self,
+        pane: Pane,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.busy || self.editing_accounts {
+            return;
+        }
+        if self.palette.is_some() {
+            self.close_command_palette(window, cx);
+        }
+        self.close_menu(window, cx);
+        let Ok(workspace) = self
+            .screen
+            .clone()
+            .downcast::<crate::workspace::Workspace>()
+        else {
+            self.settings_open = true;
+            window.focus(&self.settings_focus, cx);
+            return;
+        };
+        workspace.update(cx, |workspace, cx| workspace.select_settings(pane, cx));
+        if self.settings_window.is_some_and(|handle| {
+            handle
+                .update(cx, |_, window, _| window.activate_window())
+                .is_ok()
+        }) {
+            return;
+        }
+        let bounds = gpui::Bounds::centered(None, gpui::size(px(820.), px(580.)), cx);
+        match cx.open_window(
+            gpui::WindowOptions {
+                window_bounds: Some(gpui::WindowBounds::Windowed(bounds)),
+                window_min_size: Some(gpui::size(px(640.), px(400.))),
+                titlebar: Some(gpui::TitlebarOptions {
+                    title: Some("Luft Settings".into()),
+                    appears_transparent: true,
+                    traffic_light_position: Some(gpui::point(px(12.), px(10.))),
+                }),
+                ..Default::default()
+            },
+            |window, cx| cx.new(|cx| SettingsWindow::new(workspace.clone(), window, cx)),
+        ) {
+            Ok(handle) => {
+                let _ = handle.update(cx, |_, window, _| window.activate_window());
+                if let Ok(view) = handle.entity(cx) {
+                    self._settings_release = Some(cx.observe_release(&view, move |this, _, cx| {
+                        workspace.update(cx, |workspace, cx| workspace.settings_closed(cx));
+                        this.settings_window = None;
+                    }));
+                }
+                self.settings_window = Some(handle);
+            }
+            Err(_) => self.error = Some("Could not open settings".into()),
         }
         cx.notify();
     }
@@ -178,7 +348,7 @@ impl Root {
                     tree.parent_node().set_hidden();
                 }
             })
-            .h(px(44.))
+            .h(px(36.))
             .flex_none()
             .flex()
             .items_center()
@@ -215,10 +385,14 @@ impl Root {
                         div()
                             .id("account-menu-trigger")
                             .debug_selector(|| "account-menu-trigger".into())
-                            .mx_2()
-                            .px_1()
-                            .py_1()
-                            .rounded_md()
+                            .ml_2()
+                            .mr_3()
+                            .size(px(30.))
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .justify_center()
+                            .rounded_full()
                             .cursor_pointer()
                             .hover(|button| button.bg(theme.row_hover))
                             .keyboard_control_focused(
@@ -253,7 +427,7 @@ impl Root {
                                         collapse.update(cx, |root, cx| root.close_menu(window, cx));
                                 },
                             )
-                            .child(avatar(&label, theme))
+                            .child(crate::workspace::avatar(&label, px(24.), theme).text_xs())
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.toggle_account_menu(window, cx)
                             })),
@@ -309,7 +483,7 @@ impl Root {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let entries = self.menu_entries();
+        let entries = self.menu_entries(cx);
         let label = match &self.status {
             Some(Status::SignedIn(account)) => account
                 .handle
@@ -334,7 +508,7 @@ impl Root {
                 }),
             )
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                let count = this.menu_entries().len();
+                let count = this.menu_entries(cx).len();
                 match event.keystroke.key.as_str() {
                     "escape" => this.close_menu(window, cx),
                     "tab" => {
@@ -360,7 +534,7 @@ impl Root {
                 if matches!(event.keystroke.key.as_str(), "enter" | "space")
                     && !event.keystroke.modifiers.modified()
                 {
-                    if let Some(entry) = this.menu_entries().into_iter().nth(this.menu_selected) {
+                    if let Some(entry) = this.menu_entries(cx).into_iter().nth(this.menu_selected) {
                         this.select_menu_entry(entry.action, window, cx);
                     }
                     cx.stop_propagation();
@@ -414,6 +588,7 @@ impl Root {
                             .track_scroll(&self.menu_scroll)
                             .children(entries.into_iter().enumerate().map(|(index, entry)| {
                                 let sign_out = matches!(entry.action, MenuAction::SignOut);
+                                let separator = matches!(entry.action, MenuAction::Settings | MenuAction::Updates | MenuAction::SignOut);
                                 let account = matches!(entry.action, MenuAction::Switch(_));
                                 let active = match &entry.action {
                                     MenuAction::Switch(account) => matches!(&self.status, Some(Status::SignedIn(current)) if current.id == account.id && self.session.server().as_str() == account.server),
@@ -429,7 +604,7 @@ impl Root {
                                 };
                                 let root = cx.weak_entity();
                                 let assistive_action = entry.action.clone();
-                                div()
+                                let row = div()
                                     .id(SharedString::from(id))
                                     .role(if account { gpui::Role::MenuItemRadio } else { gpui::Role::MenuItem })
                                     .aria_label(accessible_label)
@@ -476,7 +651,10 @@ impl Root {
                                     )
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         this.select_menu_entry(entry.action.clone(), window, cx)
-                                    }))
+                                    }));
+                                div()
+                                    .when(separator, |group| group.mt_1().pt_1().border_t_1().border_color(theme.border))
+                                    .child(row)
                             })),
                     ),
             )
@@ -498,9 +676,9 @@ impl Root {
                 .child(div().w_full().max_w(px(480.)).flex_none().whitespace_normal().flex().flex_col().gap_3()
                     .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(gpui::text!("Appearance")))
                     .child(gpui::text!("Follows your operating system"))
-                    .child(div().text_color(theme.text_muted).child(gpui::text!("Colors follow your system appearance unless you choose a theme in Profile.")))
+                    .child(div().text_color(theme.text_muted).child(gpui::text!("Colors follow your system appearance. Sign in to choose a theme in App settings.")))
                     .child(div().mt_5().text_lg().font_weight(FontWeight::SEMIBOLD).child(gpui::text!("Updates")))
-                    .child(gpui::text!(concat!("Tuist ", env!("CARGO_PKG_VERSION"))))
+                    .child(gpui::text!(concat!("Luft ", env!("CARGO_PKG_VERSION"))))
                     .child(div().id("settings-check-updates").px_3().py_2().rounded_md().border_1().border_color(theme.border).cursor_pointer().hover(|row| row.bg(theme.row_hover))
                         .keyboard_control(crate::updates::button_label(cx), theme, Some(&self.settings_scroll), window, cx)
                         .on_a11y_action(gpui::AccessibleAction::Click, |_, _, cx| cx.dispatch_action(&crate::updates::CheckForUpdates))

@@ -2,7 +2,10 @@ defmodule Atlas.Engineering.Errors.IssueCoalescerTest do
   # credo:disable-for-next-line Credo.Check.Warning.AsyncTests
   use Atlas.DataCase, async: false
 
+  alias Atlas.Accounts
+  alias Atlas.Engineering.Errors.DropAlerter
   alias Atlas.Engineering.Errors.Issue
+  alias Atlas.Engineering.Errors.IssueAccount
   alias Atlas.Engineering.Errors.IssueCoalescer
   alias Atlas.Engineering.Errors.SentryEvent
   alias Atlas.Engineering.Projects
@@ -54,6 +57,62 @@ defmodule Atlas.Engineering.Errors.IssueCoalescerTest do
   end
 
   describe "coalescing" do
+    test "a new issue cannot lose account bumps for itself or an existing issue", ctx do
+      {:ok, account} = Accounts.create_account(%{account_key: "test:impact", name: "Impact", segment: :prospect})
+      first = String.duplicate("a", 64)
+      second = String.duplicate("b", 64)
+      early = ~U[2026-09-01 12:00:00.123Z]
+      late = ~U[2026-09-01 12:00:01.456Z]
+
+      for batch <- [[{first, late}], [{first, early}, {second, late}, {second, early}]] do
+        for {fingerprint, timestamp} <- batch do
+          IssueCoalescer.observe(ctx.pid, ctx.project, fingerprint, fake_event(timestamp: timestamp),
+            account_id: account.id
+          )
+        end
+
+        :ok = IssueCoalescer.flush(ctx.pid)
+      end
+
+      for fingerprint <- [first, second] do
+        id = Issue.deterministic_id(ctx.project.id, fingerprint)
+        assert Repo.get!(Issue, id).event_count == 2
+        impact = Repo.get_by!(IssueAccount, issue_id: id, account_id: account.id)
+        assert impact.event_count == 2
+        assert DateTime.compare(impact.first_seen, early) == :eq
+        assert DateTime.compare(impact.last_seen, late) == :eq
+      end
+    end
+
+    test "failed account attribution reports every lost bump without losing the issue", ctx do
+      Process.register(self(), DropAlerter)
+      fingerprint = String.duplicate("c", 64)
+      missing = Ecto.UUID.generate()
+
+      for _ <- 1..2 do
+        IssueCoalescer.observe(ctx.pid, ctx.project, fingerprint, fake_event(), account_id: missing)
+      end
+
+      :ok = IssueCoalescer.flush(ctx.pid)
+      assert_receive {:"$gen_cast", {:report, :issue_account_failure, %{count: 2}}}
+      assert Repo.get!(Issue, Issue.deterministic_id(ctx.project.id, fingerprint)).event_count == 2
+    end
+
+    test "failed issue writes report the dropped observations once", ctx do
+      Process.register(self(), DropAlerter)
+      missing = %{ctx.project | id: Ecto.UUID.generate()}
+
+      for _ <- 1..3 do
+        IssueCoalescer.observe(ctx.pid, missing, String.duplicate("d", 64), fake_event(),
+          account_id: Ecto.UUID.generate()
+        )
+      end
+
+      :ok = IssueCoalescer.flush(ctx.pid)
+      assert_receive {:"$gen_cast", {:report, :issue_failure, %{count: 3}}}
+      refute_received {:"$gen_cast", {:report, :issue_account_failure, _}}
+    end
+
     test "inserts a new issue on first observation", ctx do
       fingerprint = String.duplicate("a", 64)
       event = fake_event()

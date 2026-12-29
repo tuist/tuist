@@ -4,11 +4,51 @@ import Foundation
 import GRPCCore
 import GRPCNIOTransportHTTP2
 import Synchronization
+import TestCoverageAttribution
 import Testing
 @testable import TuistCargoCommand
 @testable import TuistREAPI
 
+@Suite(.coverageAttribution)
 struct CargoRemoteCacheTests {
+    /// A build ends by cancelling its prefetch and waiting for it; a token server that never answers must not hold it.
+    @Test func aLazyRemoteStopsWaitingForItsConnectionWhenCancelled() async throws {
+        let connection = Task<(any REAPICacheStoring)?, Never> {
+            try? await Task.sleep(for: .seconds(30))
+            return nil
+        }
+        defer { connection.cancel() }
+        let remote = CargoLazyRemote(connection: connection)
+        let lookup = Task { try await remote.downloadBlobs([:]) }
+        try await Task.sleep(for: .milliseconds(100))
+        let clock = ContinuousClock()
+        let started = clock.now
+        lookup.cancel()
+        await #expect(throws: CancellationError.self) { try await lookup.value }
+        #expect(clock.now - started < .seconds(5))
+    }
+
+    /// Hooks wait for the session's connection only until its deadline, then compile without the remote.
+    @Test func waitingForATaskUntilADeadlineGivesUpAtTheDeadline() async throws {
+        let never = Task<Int, Never> {
+            try? await Task.sleep(for: .seconds(30))
+            return 1
+        }
+        defer { never.cancel() }
+        let clock = ContinuousClock()
+        let started = clock.now
+        #expect(await never.value(before: started + .milliseconds(200)) == nil)
+        let waited = clock.now - started
+        #expect(waited >= .milliseconds(200) && waited < .seconds(5))
+
+        let prompt = Task<Int, Never> {
+            try? await Task.sleep(for: .milliseconds(50))
+            return 2
+        }
+        #expect(await prompt.value(before: clock.now + .seconds(10)) == 2)
+        #expect(clock.now - started < .seconds(5))
+    }
+
     @Test(.inTemporaryDirectory, arguments: [false, true])
     func metadataRetriesSurviveTheRelayWatchdog(drain: Bool) async throws {
         let root = URL(fileURLWithPath: try #require(FileSystem.temporaryTestDirectory).pathString)
@@ -456,7 +496,11 @@ struct CargoRemoteCacheTests {
         let broker = root.appendingPathComponent("broker")
         let remote = BrokerMemoryCache(blockUploads: true)
         let service = Task { try await CargoRemoteCache.serve(directory: broker, remote: remote) }
-        let uploads = (0 ..< 24).map { _ in Task { try await CargoRemoteCache(directory: broker).uploadBlobs([:]) } }
+        // A loaded machine can take longer than the client's acceptance deadline to admit the first
+        // requests, which then fail as busy before the test cancels them.
+        let uploads = CargoRemoteCache.$timing.withValue(Self.frozenTiming()) {
+            (0 ..< 24).map { _ in Task { try await CargoRemoteCache(directory: broker).uploadBlobs([:]) } }
+        }
         do {
             try await Self.waitUntil { await remote.activeUploads == 8 }
             if cancelServer { service.cancel() } else { uploads.forEach { $0.cancel() } }
@@ -498,11 +542,7 @@ struct CargoRemoteCacheTests {
     ) async throws {
         let root = try directory()
         let broker = root.appendingPathComponent("broker")
-        // These tests exercise lane admission and backend cleanup, not client delivery deadlines.
-        // Keep executor scheduling delays out of that clock; deadline tests control it separately.
-        let now = CargoRemoteCache.timing.now()
-        let timing = CargoRemoteCache.Timing(now: { now }, sleep: CargoRemoteCache.timing.sleep)
-        try await CargoRemoteCache.$timing.withValue(timing) {
+        try await CargoRemoteCache.$timing.withValue(Self.frozenTiming()) {
             try await withThrowingTaskGroup(of: Void.self) { group in
                 defer { group.cancelAll() }
                 group.addTask { try await CargoRemoteCache.serve(directory: broker, remote: remote) }
@@ -511,6 +551,13 @@ struct CargoRemoteCacheTests {
             }
         }
         #expect(!FileManager.default.fileExists(atPath: broker.appendingPathComponent("server.json").path))
+    }
+
+    /// These tests exercise lane admission and backend cleanup, not client delivery deadlines.
+    /// Keep executor scheduling delays out of that clock; deadline tests control it separately.
+    private static func frozenTiming() -> CargoRemoteCache.Timing {
+        let now = CargoRemoteCache.timing.now()
+        return CargoRemoteCache.Timing(now: { now }, sleep: CargoRemoteCache.timing.sleep)
     }
 
     private static func pendingFiles(_ directory: URL) throws -> [String] {

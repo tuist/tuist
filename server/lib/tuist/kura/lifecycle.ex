@@ -81,8 +81,11 @@ defmodule Tuist.Kura.Lifecycle do
   per-replica snapshot count, with each date capped at the time in service. Partial boundary days need not have a row: provisioning and
   rollup delivery can cross midnight. Insufficient telemetry is left to the
   inactivity window.
-  Demand does not cancel that drain, and once archived the account-region is
-  provisioned again only by demand recorded after the archival.
+  Resolution demand and reads do not cancel that drain; a cache write through
+  the activation gateway after it began does, and restarts the unused window as
+  a return would (`activation_hold/1`). Once archived the
+  account-region is provisioned again only by demand recorded after the
+  archival.
 
   ## Plans
 
@@ -207,6 +210,51 @@ defmodule Tuist.Kura.Lifecycle do
         order_by: [asc: s.region]
       )
     )
+  end
+
+  @doc """
+  What holds back an account that has no instance serving, for the activation
+  gateway: `:unused` while an instance drains as never used and teardown has
+  not begun, `:teardown` once every draining instance is past teardown, or
+  `nil` when nothing does (no drain, or one that demand can still cancel).
+
+  Either hold means nothing provisions for the account until the drain
+  resolves, an hour or more once teardown waits out the stable DNS barrier.
+  Only a write cancels an `:unused` drain (`record_unused_drain_upload/1`).
+  """
+  def activation_hold(account_id) do
+    drains =
+      Repo.all(
+        from(l in AccountRegionLifecycle,
+          join: s in Server,
+          on: s.account_id == l.account_id and s.region == l.service_region,
+          where: l.account_id == ^account_id and s.status == :drain_pending,
+          select: {l.drain_reason, l.teardown_started_at}
+        )
+      )
+
+    cond do
+      drains == [] -> nil
+      Enum.any?(drains, fn {reason, teardown} -> is_nil(teardown) and reason != :unused end) -> nil
+      Enum.any?(drains, fn {_reason, teardown} -> is_nil(teardown) end) -> :unused
+      true -> :teardown
+    end
+  end
+
+  @doc """
+  Records a cache write for an account whose instance drains as `:unused`, so
+  the next reconciler tick cancels the drain. Written through, not buffered: the
+  tick may run on another node, and teardown follows within minutes.
+  """
+  def record_unused_drain_upload(account_id) do
+    Repo.update_all(
+      from(l in AccountRegionLifecycle,
+        where: l.account_id == ^account_id and l.drain_reason == :unused and is_nil(l.teardown_started_at)
+      ),
+      set: [last_cache_upload_at: now()]
+    )
+
+    :ok
   end
 
   @doc """
@@ -1059,9 +1107,16 @@ defmodule Tuist.Kura.Lifecycle do
   # timestamp newer than the drain start can only be a client that came back.
   defp demand_returned?(%AccountRegionLifecycle{drain_started_at: nil}, _plan), do: false
 
-  # A never-used instance holds no cache to keep, so demand does not cancel its
-  # drain. Demand recorded after the archival returns it instead.
-  defp demand_returned?(%AccountRegionLifecycle{drain_reason: :unused}, _plan), do: false
+  # A never-used instance holds no cache to keep, so neither resolution nor
+  # reads cancel its drain: a client that only reads gets misses either way
+  # (activation answers its reads `404` while the drain runs). A write does,
+  # because it is the client starting to use the instance, and the drain
+  # would otherwise make it wait out the teardown's hour-long DNS barrier.
+  # `cancel_drain/3` restarts the unused window.
+  defp demand_returned?(%AccountRegionLifecycle{drain_reason: :unused} = lifecycle, _plan) do
+    is_struct(lifecycle.last_cache_upload_at, DateTime) and
+      DateTime.compare(lifecycle.last_cache_upload_at, lifecycle.drain_started_at) != :lt
+  end
 
   # Air entered the drain on its traffic clock, so only traffic cancels it. The
   # resolution that failed to keep it warm would otherwise cancel every drain
@@ -1091,7 +1146,16 @@ defmodule Tuist.Kura.Lifecycle do
       {:ok, _server} ->
         {:ok, _lifecycle} =
           lifecycle
-          |> AccountRegionLifecycle.phase_changeset(%{drain_started_at: nil, teardown_started_at: nil, drain_reason: nil})
+          |> AccountRegionLifecycle.phase_changeset(
+            Map.merge(
+              %{drain_started_at: nil, teardown_started_at: nil, drain_reason: nil},
+              # A cancelled unused drain stands in for the return its archival
+              # would have led to, so it gets the same fresh window instead of
+              # draining again on the next hourly sweep, before the write that
+              # cancelled it shows up in storage telemetry.
+              if(lifecycle.drain_reason == :unused, do: %{last_returned_at: now()}, else: %{})
+            )
+          )
           |> Repo.update()
 
         Telemetry.archive_cancelled(plan, server.region)

@@ -1,25 +1,21 @@
 defmodule Tuist.GitHistory.FileChange do
   @moduledoc """
-  A path a commit changed against the nearest listed commit below it on the
+  A path a commit changed against the nearest written commit below it on the
   first-parent tree (`Tuist.GitHistory.FileChanges`), keyed by the commit's
-  place (`ref_id`, `position`). An empty `git_blob_id` marks a path the
-  commit no longer has, and `is_deleted` a row retired because its key
-  moved.
+  place (`ref_id`, `position`) and the path's number
+  (`Tuist.GitHistory.Path`). A nil `blob` marks a path the commit no longer
+  has. `blob` holds the object id's bytes. The rows of a ref expire together,
+  at its `file_changes_expires_at` (`Tuist.GitHistory.Ref`).
   """
   use Ecto.Schema
 
   @primary_key false
   schema "git_file_changes" do
-    field :repository_id, Ch, type: "Int64"
-    field :ref_id, Ch, type: "Int64"
-    field :position, Ch, type: "UInt32"
-    field :generation, Ch, type: "UInt32"
-    field :sha, Ch, type: "String"
-    field :path, Ch, type: "String"
-    field :git_blob_id, Ch, type: "String"
-    field :mode, Ch, type: "UInt32"
-    field :expires_at, Ch, type: "DateTime"
-    field :row_version, Ch, type: "UInt64"
-    field :is_deleted, Ch, type: "UInt8", default: 0
+    field :repository_id, :integer, primary_key: true
+    field :ref_id, :integer, primary_key: true
+    field :path_id, :integer, primary_key: true
+    field :position, :integer, primary_key: true
+    field :blob, :binary
+    field :mode, :integer, default: 0
   end
 end

@@ -2,31 +2,31 @@
 {
   "title": "Kod paylaşımı",
   "titleTemplate": ":title · Projeler · Özellikler · Kılavuzlar · Tuist",
-  "description": "Tekrarları azaltmak ve tutarlılığı sağlamak için kodun bildirim dosyaları arasında nasıl paylaşılacağını öğrenin"
+  "description": "Tekrarları azaltmak ve tutarlılığı sağlamak için manifest dosyaları arasında kodun nasıl paylaşılacağını öğrenin"
 }
 ---
 # Kod paylaşımı {#code-sharing}
 
-Büyük projelerde Xcode kullanırken yaşanan sıkıntılardan biri, derleme ayarları dışında proje öğelerinin `.xcconfig` dosyaları aracılığıyla yeniden kullanılmasına izin vermemesidir. Proje tanımlarını yeniden kullanabilmek aşağıdaki nedenlerle faydalıdır:
+Xcode'u büyük projelerle kullandığımızda karşılaştığımız rahatsızlıklardan biri, derleme ayarları dışında proje öğelerini `.xcconfig` dosyaları aracılığıyla yeniden kullanmaya izin vermemesidir. Proje tanımlarını yeniden kullanabilmek aşağıdaki nedenlerle faydalıdır:
 
-- Değişiklikler tek bir yerde uygulanabilir ve tüm projeler bu değişiklikleri otomatik olarak aldığı için **bakımı** kolaylaştırır.
-- Yeni projelerin uyabileceği **kurallar** tanımlamayı mümkün kılar.
-- Projeler daha **tutarlı** hale gelir ve bu nedenle tutarsızlıklardan kaynaklanan başarısız derlemelerin olasılığı önemli ölçüde azalır.
-- Mevcut mantığı yeniden kullanabildiğimiz için yeni projeler eklemek kolay bir görev haline gelir.
+- Şunu kolaylaştırır **bakımı** çünkü değişiklikler tek bir yerde uygulanabilir ve tüm projeler değişiklikleri otomatik olarak alır.
+- Tanımlamayı mümkün kılar **kuralları** yeni projelerin uymasını sağlar.
+- Projeler daha **tutarlıdır** ve bu nedenle tutarsızlıklardan kaynaklanan hatalı derlemelerin olasılığı önemli ölçüde azalır.
+- Mevcut mantığı yeniden kullanabildiğimiz için yeni projeler eklemek kolay bir iş haline gelir.
 
-Manifest dosyaları arasında kodun yeniden kullanılması, Tuist'te **proje açıklama yardımcıları** kavramı sayesinde mümkündür.
+Tuist'te manifest dosyaları arasında kodu yeniden kullanmak, şu kavram sayesinde mümkündür: **proje tanımı yardımcıları**.
 
 > [!TIP]
-> **Tuist'e özgü bir avantaj**
+> **Tuist'in benzersiz bir özelliği**
 >
-> Birçok kuruluş, proje açıklama yardımcılarında platform ekiplerinin kendi kurallarını kodlaması ve projelerini tanımlamak için kendi dillerini geliştirmesi için bir platform gördüğü için Tuist'i tercih eder. Örneğin, YAML tabanlı proje oluşturucuların kendi YAML tabanlı özel şablonlama çözümlerini geliştirmesi veya kuruluşları araçlarını bunun üzerine inşa etmeye zorlaması gerekir.
+> Birçok kuruluş Tuist'i seviyor çünkü proje tanımı yardımcılarında, platform ekiplerinin kendi kurallarını kodlamaları ve projelerini tanımlamak için kendi dillerini oluşturmaları için bir platform görüyorlar. Örneğin, YAML tabanlı proje oluşturucuların kendi YAML tabanlı tescilli şablon çözümlerini bulmaları veya kuruluşları kendi araçlarını bunun üzerine inşa etmeye zorlamaları gerekir.
 
 
-## Proje açıklama yardımcıları {#project-description-helpers}
+## Proje tanımı yardımcıları {#project-description-helpers}
 
-Proje açıklama yardımcıları, manifest dosyalarının içe aktarabileceği `ProjectDescriptionHelpers` adlı bir modüle derlenen Swift dosyalarıdır. Modül, `Tuist/ProjectDescriptionHelpers` dizinindeki tüm dosyalar toplanarak derlenir.
+Proje tanımı yardımcıları, manifest dosyalarının içe aktarabileceği bir modüle, `ProjectDescriptionHelpers` modülüne derlenen Swift dosyalarıdır. Modül, `Tuist/ProjectDescriptionHelpers` dizinindeki tüm dosyalar toplanarak derlenir.
 
-Dosyanın başına bir import ifadesi ekleyerek bunları manifest dosyanıza içe aktarabilirsiniz:
+Dosyanın en üstüne bir import ifadesi ekleyerek bunları manifest dosyanıza içe aktarabilirsiniz:
 
 ```swift
 // Project.swift
@@ -36,12 +36,12 @@ import ProjectDescriptionHelpers
 
 `ProjectDescriptionHelpers` aşağıdaki manifestlerde kullanılabilir:
 - `Project.swift`
-- `Package.swift` (yalnızca `#TUIST` derleyici bayrağı etkin olduğunda)
+- `Package.swift` (yalnızca `#TUIST` derleyici bayrağının arkasında)
 - `Workspace.swift`
 
 ## Örnek {#example}
 
-Aşağıdaki kod parçacıkları, statik oluşturucular eklemek için `Project` modelini nasıl genişlettiğimizi ve bunları bir `Project.swift` dosyasından nasıl kullandığımızı gösteren bir örnek içerir:
+Aşağıdaki kod parçacıkları, `Project` modelini genişleterek statik oluşturucular eklediğimizin ve bunları bir `Project.swift` dosyasından nasıl kullandığımızın bir örneğini içermektedir:
 
 ::: code-group
 ```swift [Tuist/Project+Templates.swift]
@@ -90,4 +90,5 @@ let project = Project.featureFramework(name: "MyFeature")
 > [!TIP]
 > **Kuralları belirlemek için bir araç**
 >
-> Fonksiyon aracılığıyla hedeflerin adları, paket kimliği ve klasör yapısı hakkında kurallar tanımladığımıza dikkat edin.
+> Fonksiyon aracılığıyla hedeflerin adı, paket tanımlayıcısı ve klasör yapısı hakkında nasıl kurallar tanımladığımıza dikkat edin.
+

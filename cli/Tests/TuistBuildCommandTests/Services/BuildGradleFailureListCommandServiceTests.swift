@@ -8,8 +8,10 @@ import TuistEnvironmentTesting
 import TuistNooraTesting
 import TuistServer
 
+import TestCoverageAttribution
 @testable import TuistBuildCommand
 
+@Suite(.coverageAttribution)
 struct BuildGradleFailureListCommandServiceTests {
     private let listGradleBuildFailuresService = MockListGradleBuildFailuresServicing()
     private let serverEnvironmentService = MockServerEnvironmentServicing()

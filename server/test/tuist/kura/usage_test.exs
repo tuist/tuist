@@ -170,8 +170,10 @@ defmodule Tuist.Kura.UsageTest do
           account
         )
 
+      stored_id = "self-hosted:#{account.id}:#{event_id}"
+
       assert [%UsageEvent{account_id: a_id, project_id: p_id}] =
-               ClickHouseRepo.all(from(e in UsageEvent, where: e.event_id == ^event_id))
+               ClickHouseRepo.all(from(e in UsageEvent, where: e.event_id == ^stored_id))
 
       assert a_id == account.id
       assert p_id == project.id
@@ -184,7 +186,8 @@ defmodule Tuist.Kura.UsageTest do
       {:ok, 1} =
         Usage.create_events([wire_event(%{"event_id" => event_id, "origin" => "US-IL"})], account)
 
-      assert [""] = ClickHouseRepo.all(from(e in UsageEvent, where: e.event_id == ^event_id, select: e.origin))
+      stored_id = "self-hosted:#{account.id}:#{event_id}"
+      assert [""] = ClickHouseRepo.all(from(e in UsageEvent, where: e.event_id == ^stored_id, select: e.origin))
     end
   end
 end

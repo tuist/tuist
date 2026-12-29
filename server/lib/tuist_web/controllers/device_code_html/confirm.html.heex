@@ -17,6 +17,19 @@
     size="small"
     title={dgettext("dashboard_auth", "Signed in to Tuist as %{email}", email: @email)}
   />
+  <.alert
+    id="device-code-link-deprecated"
+    type="secondary"
+    status="warning"
+    size="small"
+    title={
+      dgettext(
+        "dashboard_auth",
+        "This version of Tuist signs in through a link that stops working on %{date}. Update Tuist to keep signing in through the browser.",
+        date: link_sign_in_end_date()
+      )
+    }
+  />
   <form
     method="post"
     action={~p"/auth/device_codes/#{@device_code}?type=#{@type}"}

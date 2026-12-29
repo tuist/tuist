@@ -12,6 +12,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	listersv1 "k8s.io/client-go/listers/core/v1"
+
+	"github.com/tuist/tuist/infra/egress-tree-agent/internal/load"
 )
 
 // Agent reconciles the shared per-node egress HTB tree: the trampoline
@@ -332,6 +334,30 @@ func diffStrings(old, current []string) (added, removed []string) {
 		}
 	}
 	return added, removed
+}
+
+// LoadCounters reads the sent-byte counter of every tenant class the last
+// reconcile applied, with the budget it applied, for the load published on
+// the Node (internal/load). A kernel class with no applied class behind it is
+// one being pruned and is left out. Call it from the reconcile goroutine: it
+// reads the reconcile's state.
+func (a *Agent) LoadCounters(ctx context.Context) (map[load.Class]uint64, int64, error) {
+	if a.appliedBudget <= 0 {
+		return nil, 0, nil
+	}
+	stats, _, err := a.Tree.Stats(ctx)
+	if stats == nil {
+		return nil, 0, err
+	}
+	counters := make(map[load.Class]uint64, len(stats))
+	for _, class := range stats {
+		applied, ok := a.appliedClasses[class.Minor]
+		if !ok {
+			continue
+		}
+		counters[load.Class{Minor: class.Minor, Account: applied.Account}] = class.SentBytes
+	}
+	return counters, a.appliedBudget, nil
 }
 
 func (a *Agent) exportStats(ctx context.Context, classes map[uint16]TenantClass, attachments []PodAttachment, deviceOf map[string]string) {

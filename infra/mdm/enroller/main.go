@@ -23,8 +23,10 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/md5"
+	"crypto/pbkdf2"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/sha512"
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
@@ -46,19 +48,18 @@ import (
 )
 
 type config struct {
-	listen          string
-	publicURL       string
-	nanomdmURL      string
-	nanomdmAPIKey   string
-	pushTopic       string
-	scepChallenge   string
-	enrollToken     string
-	webhookHMACKey  string
-	svcShortName    string
-	svcFullName     string
-	svcPasswordHash []byte
-	assetsDir       string
-	orgName         string
+	listen         string
+	publicURL      string
+	nanomdmURL     string
+	nanomdmAPIKey  string
+	pushTopic      string
+	scepChallenge  string
+	enrollToken    string
+	webhookHMACKey string
+	svcShortName   string
+	svcFullName    string
+	assetsDir      string
+	orgName        string
 }
 
 func envOr(key, def string) string {
@@ -88,13 +89,6 @@ func loadConfig() (config, error) {
 	}
 	if c.nanomdmAPIKey == "" {
 		return c, fmt.Errorf("ENROLLER_NANOMDM_API_KEY is required")
-	}
-	if h := os.Getenv("ENROLLER_SVC_ACCOUNT_PASSWORD_HASH_B64"); h != "" {
-		decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(h))
-		if err != nil {
-			return c, fmt.Errorf("decoding ENROLLER_SVC_ACCOUNT_PASSWORD_HASH_B64: %w", err)
-		}
-		c.svcPasswordHash = decoded
 	}
 	return c, nil
 }
@@ -242,16 +236,52 @@ func commandPlist(requestType string, fields map[string]any) ([]byte, error) {
 	return plist.MarshalIndent(envelope, plist.XMLFormat, "\t")
 }
 
-func accountConfigurationCommand(c config) ([]byte, error) {
+func accountConfigurationCommand(c config, passwordHash []byte) ([]byte, error) {
 	return commandPlist("AccountConfiguration", map[string]any{
 		"SkipPrimarySetupAccountCreation": true,
 		"AutoSetupAdminAccounts": []map[string]any{{
 			"shortName":    c.svcShortName,
 			"fullName":     c.svcFullName,
-			"passwordHash": c.svcPasswordHash,
+			"passwordHash": passwordHash,
 			"hidden":       false,
 		}},
 	})
+}
+
+// shadowHashData builds the SALTED-SHA512-PBKDF2 ShadowHashData blob
+// AccountConfiguration takes, the construction the README's generator
+// (and macadmins/pycreateuserpkg) uses.
+func shadowHashData(password, salt []byte, iterations int) ([]byte, error) {
+	entropy, err := pbkdf2.Key(sha512.New, string(password), salt, iterations, 128)
+	if err != nil {
+		return nil, err
+	}
+	return plist.Marshal(map[string]any{
+		"SALTED-SHA512-PBKDF2": map[string]any{
+			"entropy":    entropy,
+			"salt":       salt,
+			"iterations": iterations,
+		},
+	}, plist.BinaryFormat)
+}
+
+// throwawayPasswordHash hashes a random password that is dropped on
+// return, so whoever receives the command learns nothing that unlocks
+// any Mac, this one included. AccountConfiguration always carries one:
+// the operator SSH bootstrap logs in with the fleet key and sets the
+// fleet password (ensureUserPassword in infra/macos-host-bootstrap), so
+// the MDM never holds a password that is the same on every Mac. See
+// "Service account password" in infra/mdm/README.md.
+func throwawayPasswordHash() ([]byte, error) {
+	password := make([]byte, 32)
+	salt := make([]byte, 32)
+	if _, err := rand.Read(password); err != nil {
+		return nil, err
+	}
+	if _, err := rand.Read(salt); err != nil {
+		return nil, err
+	}
+	return shadowHashData(password, salt, 39999)
 }
 
 func installProfileCommand(profile []byte) ([]byte, error) {
@@ -448,9 +478,14 @@ func (s *server) runEnrollSequence(id string) {
 	// the package guard at the wrong command.
 	steps := []step{
 		{
-			name:  "AccountConfiguration",
-			build: func() ([]byte, error) { return accountConfigurationCommand(s.cfg) },
-			skip:  skipIf(len(s.cfg.svcPasswordHash) == 0, "no service-account password hash configured"),
+			name: "AccountConfiguration(throwaway password)",
+			build: func() ([]byte, error) {
+				hash, err := throwawayPasswordHash()
+				if err != nil {
+					return nil, err
+				}
+				return accountConfigurationCommand(s.cfg, hash)
+			},
 		},
 		{
 			name:  "InstallProfile(usb)",

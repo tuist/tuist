@@ -5,6 +5,7 @@ defmodule Atlas.Inbox do
 
   import Ecto.Query
 
+  alias Atlas.Accounts.Account
   alias Atlas.Accounts.Agents.EmailEventAgent
   alias Atlas.Accounts.Event
   alias Atlas.Accounts.EventRouting
@@ -18,6 +19,7 @@ defmodule Atlas.Inbox do
   alias Atlas.Repo
   alias Atlas.Search
   alias Atlas.Support
+  alias Atlas.Users.User
 
   require Logger
 
@@ -44,24 +46,150 @@ defmodule Atlas.Inbox do
   Authorizes an inbound email by its sender.
 
   The Cloudflare worker only proves the message came through our relay (HMAC),
-  not who sent it, so authenticity is decided here. The visible `From` and the
-  SMTP envelope sender are both considered, and a sender is authorized when
-  either:
+  not who sent it, so authenticity is decided here. The SMTP envelope sender
+  is ignored: only the single address in the single
+  `From` header field counts. It is authorized only when a DKIM signature that
+  covers `From` cryptographically verifies with a signing domain aligned with
+  the address's domain (see `domains_aligned?/2`), and then either:
 
-    * a DKIM signature cryptographically verifies and its signing domain is in
-      `allowed_sender_domains/0` and aligned with the sender domain. This is
-      the spoof-proof path for internal/allowlisted domains, since a forged
-      `From: x@tuist.dev` carries no valid tuist.dev signature; or
-    * the sender domain matches an existing account. Customer mail is routed by
-      account, and account matching already excludes internal domains, so this
-      path can never authorize an allowlisted/internal domain on its own.
+    * the signing domain is in `allowed_sender_domains/0` (internal mail); or
+    * the address matches an existing account by contact, handle, or primary
+      domain. Account matching excludes internal domains, so this path can
+      never authorize an allowlisted/internal domain on its own.
+
+  Without the DKIM requirement anyone could write `From: cto@customer.example`
+  and have the agent file forged timeline events, documents, and contacts on
+  that customer's account.
   """
-  def authorized_sender?(email) do
-    verified_domains = Dkim.verified_domains(Map.get(email, :raw))
+  def authorized_sender?(email), do: sender_check(email) == :ok
 
-    email
-    |> sender_addresses()
-    |> Enum.any?(&address_authorized?(&1, verified_domains))
+  @doc """
+  Like `authorized_sender?/1`, but says why a sender is refused:
+  `"no_single_from"`, `"no_aligned_signature"` or `"unknown_sender"` (signed,
+  but neither internal nor matching an account). Staff see the reason on the
+  Unverified inbox mail page.
+  """
+  def sender_check(email) do
+    with {:from, address} when is_binary(address) <- {:from, sender_address(email)},
+         domain when is_binary(domain) and domain != "" <- EmailParser.email_domain(address),
+         {:aligned, [_ | _] = aligned} <-
+           {:aligned, email |> Map.get(:raw) |> Dkim.verified_domains() |> Enum.filter(&domains_aligned?(domain, &1))} do
+      allowed = allowed_sender_domains()
+
+      if Enum.any?(aligned, &(&1 in allowed)) or match?(%{}, EventRouting.find_account([address])) do
+        :ok
+      else
+        {:error, "unknown_sender"}
+      end
+    else
+      {:aligned, _} -> {:error, "no_aligned_signature"}
+      _ -> {:error, "no_single_from"}
+    end
+  end
+
+  @doc """
+  The participant addresses an authorized email vouches for: its sender plus
+  the To, Cc and Reply-To addresses that a DKIM signature aligned with the
+  sender covers.
+
+  Unsigned headers can be added to a replayed, genuinely signed message, so
+  the email agent only considers these addresses. `routing_addresses/2` and
+  `contact_allowed?/3` then decide what each may do.
+  """
+  def trusted_addresses(email) do
+    case sender_address(email) do
+      nil -> []
+      sender -> Enum.uniq([sender | signed_addresses(email, sender)])
+    end
+  end
+
+  defp signed_addresses(email, sender) do
+    domain = EmailParser.email_domain(sender)
+
+    signed =
+      email
+      |> Map.get(:raw)
+      |> Dkim.verified_signatures()
+      |> Enum.filter(&domains_aligned?(domain, &1.domain))
+      |> Enum.flat_map(& &1.signed_headers)
+
+    # Only addresses written in the header itself count. The parser fills an
+    # empty To from the SMTP envelope, which no signature covers, and reads
+    # addresses out of some quoted display names.
+    [to: "to", cc: "cc", reply_to: "reply-to"]
+    |> Enum.filter(fn {_field, header} -> header in signed end)
+    |> Enum.flat_map(fn {field, header} ->
+      written = written_addresses(email.raw, header)
+      email |> Map.get(field) |> List.wrap() |> Enum.map(&normalize_address(&1.email)) |> Enum.filter(&(&1 in written))
+    end)
+    |> Enum.reject(&is_nil/1)
+  end
+
+  @doc """
+  The addresses that decide which account an email is filed on.
+
+  A sender who matches an account files on that account. Otherwise a customer
+  could name another customer's contact in `Cc` and write to that account's
+  timeline. The given `addresses` decide only when the sender matches no
+  account, as with mail from staff, or is already a contact of the account
+  they match, as with a consultant who works for two customers.
+  """
+  def routing_addresses(_email, []), do: []
+
+  def routing_addresses(email, addresses) do
+    sender = sender_address(email)
+    others = Enum.reject(addresses, &(normalize_address(&1) == sender))
+
+    cond do
+      is_nil(sender) or is_nil(EventRouting.find_account([sender])) -> addresses
+      shares_account?(sender, EventRouting.find_account(others)) -> others
+      true -> [sender]
+    end
+  end
+
+  defp shares_account?(_sender, nil), do: false
+  defp shares_account?(sender, %{account: account}), do: contact_of?(account.id, sender)
+
+  @doc """
+  Whether the email agent may save `address`, one of the email's trusted
+  addresses, as a contact of the account the email is filed on.
+
+  A contact authorizes that person's later mail, so a signature over the
+  address is not enough: anyone who received a signed message can replay it to
+  the inbox, and its signed `To` is then the attacker. A customer copying a
+  consultant on mail to us looks the same as a customer's reply to an attacker
+  who copied us, so the address must belong to this account already, as a
+  contact or by its domain. Staff add anyone else by hand.
+
+  Mail a person accepted on the review page may also add participants who belong
+  to nobody, because the page listed them. It never adds another account's
+  people: that would pull their later mail onto this account.
+  """
+  def contact_allowed?(email, account_id, address) do
+    address = normalize_address(address)
+
+    cond do
+      contact_of?(account_id, address) ->
+        true
+
+      EventRouting.find_non_account([address]) ->
+        false
+
+      match = EventRouting.find_account([address]) ->
+        match.account.id == account_id or at_domain_of?(account_id, address)
+
+      true ->
+        Map.get(email, :sender_accepted, false)
+    end
+  end
+
+  # Two accounts can share a primary domain, and a lookup returns only one.
+  defp at_domain_of?(account_id, address) do
+    normalize_domain(Repo.get!(Account, account_id).primary_domain) == EmailParser.email_domain(address)
+  end
+
+  defp contact_of?(account_id, address) do
+    account_id |> list_account_contacts() |> Enum.any?(&(&1.email == address))
   end
 
   def verify_timestamp(nil), do: {:error, :stale_timestamp}
@@ -178,35 +306,274 @@ defmodule Atlas.Inbox do
     end
   end
 
-  defp do_process_inbound(%InboxEmail{} = inbox_email) do
-    envelope =
-      %{"from" => inbox_email.envelope_from, "to" => inbox_email.envelope_to}
-      |> Enum.reject(fn {_k, v} -> is_nil(v) or v == "" end)
-      |> Map.new()
-
-    email = EmailParser.parse(inbox_email.raw_email, envelope)
-
-    result =
-      if Support.support_address?(email) do
-        Support.ingest_inbound(email, inbox_email.id)
-      else
-        ingest_parsed_email(email)
+  @doc """
+  Lists inbox emails ignored because their sender could not be verified and
+  that no one has accepted yet, newest first, with the sender, subject and
+  recipients parsed from the stored message for staff review.
+  """
+  def list_unverified_emails(params \\ %{}) do
+    page =
+      case Integer.parse(to_string(Map.get(params, "page", "1"))) do
+        {page, ""} when page > 0 -> page
+        _ -> 1
       end
 
-    record_outcome(inbox_email, result)
+    {rows, meta} =
+      unverified_query()
+      |> order_by([e], desc: e.received_at, desc: e.id)
+      |> Flop.run(%Flop{page: page, page_size: 25})
+
+    {Enum.map(rows, &unverified_summary/1), meta}
+  end
+
+  @doc """
+  Shows what processing would do to each email that never finished, without
+  running the email agent or writing anything.
+
+  `status` is `"pending"` or `"failed"`. Either may still have a live job: mail
+  that just arrived is pending, and a failed attempt is retried for a while.
+  For mail that reaches the agent, the preview assumes the agent passes every
+  trusted address to `find_account`, as its prompt says, and files the email.
+  Oldest first, ten per page.
+  """
+  def preview_unfinished_emails(status, page) when status in ["pending", "failed"] do
+    {rows, meta} =
+      InboxEmail
+      |> where([e], e.status == ^status)
+      |> order_by([e], asc: e.received_at, asc: e.id)
+      |> Flop.run(%Flop{page: page, page_size: 10})
+
+    {Enum.map(rows, &preview/1), meta}
+  end
+
+  defp preview(%InboxEmail{} = inbox_email) do
+    base = %{
+      id: inbox_email.id,
+      received_at: inbox_email.received_at,
+      last_error: inbox_email.last_error && String.slice(inbox_email.last_error, 0, 500),
+      from: [],
+      subject: nil,
+      pdf_attachments: 0,
+      result: "crash",
+      reason: nil,
+      already_captured: false,
+      account: nil,
+      new_contacts: [],
+      existing_contacts: []
+    }
+
+    # The emails may be stuck because reading or routing them raises.
+    with {:ok, email} <- preview_step(base, fn -> EmailParser.parse(inbox_email.raw_email, envelope(inbox_email)) end),
+         base = Map.merge(base, preview_headers(email)),
+         {:ok, result} <- preview_step(base, fn -> preview_result(inbox_email, email) end) do
+      Map.merge(base, result)
+    end
+  end
+
+  defp preview_step(base, fun) do
+    {:ok, fun.()}
+  rescue
+    error in DBConnection.ConnectionError -> reraise error, __STACKTRACE__
+    error -> %{base | reason: inspect(error.__struct__)}
+  end
+
+  defp preview_headers(email) do
+    %{
+      from: email.from |> List.wrap() |> Enum.map(& &1.email),
+      subject: email.subject,
+      pdf_attachments: email |> EmailParser.pdf_attachments() |> length()
+    }
+  end
+
+  defp preview_result(inbox_email, email) do
+    if Support.support_address?(email) do
+      Map.put(Support.preview_inbound(email, inbox_email.id), :result, "support_conversation")
+    else
+      check = inbox_check(inbox_email, email)
+
+      cond do
+        match?({:error, _reason}, check) -> %{result: "unverified", reason: elem(check, 1)}
+        internal_only?(email) -> %{result: "internal"}
+        true -> preview_agent(email, check)
+      end
+    end
+  end
+
+  defp preview_agent(email, check) do
+    accepted? = check == :accepted
+    trusted = if accepted?, do: participant_addresses(email), else: trusted_addresses(email)
+    routing = routing_addresses(email, trusted)
+
+    cond do
+      EventRouting.find_non_account(trusted ++ routing) ->
+        %{result: "not_filed", reason: "not_account"}
+
+      match = EventRouting.find_account(routing) ->
+        email
+        |> Map.put(:sender_accepted, accepted?)
+        |> preview_contacts(match.account, trusted)
+        |> Map.merge(preview_event(email, match.account))
+
+      true ->
+        %{result: "not_filed", reason: "no_matching_account"}
+    end
+  end
+
+  defp preview_contacts(email, account, trusted) do
+    {existing, new} =
+      trusted
+      |> Enum.reject(&EventRouting.internal_email?/1)
+      |> Enum.filter(&contact_allowed?(email, account.id, &1))
+      |> Enum.split_with(&contact_of?(account.id, &1))
+
+    %{account: account, new_contacts: new, existing_contacts: existing}
+  end
+
+  # A Message-ID can be on one timeline only. When another account has it, the
+  # agent may still save the contacts, but storing the event fails. As in
+  # `fetch_captured_event/3`, the same sender's event counts as this email's.
+  defp preview_event(email, account) do
+    event = Event |> Repo.get_by(source: "email", external_id: external_id(email)) |> Repo.preload(:account)
+
+    cond do
+      is_nil(event) ->
+        %{result: "timeline"}
+
+      event.account_id == account.id or
+          (event.metadata || %{})["from"] == EmailParser.participant_metadata(email.from) ->
+        %{result: "timeline", already_captured: true, account: event.account}
+
+      true ->
+        %{result: "not_filed", reason: "message_id_taken"}
+    end
+  end
+
+  defp unverified_query do
+    where(
+      InboxEmail,
+      [e],
+      e.status == "ignored" and is_nil(e.sender_accepted_at) and
+        fragment("?->>'reason' = 'unauthorized_sender'", e.outcome)
+    )
+  end
+
+  # `participants` lists every address accepting would trust (From, To, Cc,
+  # Reply-To, parsed with the same envelope as processing), so staff see
+  # exactly what may become a contact.
+  defp unverified_summary(%InboxEmail{} = inbox_email) do
+    email = EmailParser.parse(inbox_email.raw_email, envelope(inbox_email))
+    sender = email.from |> List.wrap() |> Enum.map_join(", ", & &1.email)
+    participants = participant_addresses(email)
+
+    %{
+      id: inbox_email.id,
+      received_at: inbox_email.received_at,
+      sender: if(sender == "", do: inbox_email.envelope_from, else: sender),
+      subject: email.subject,
+      participants: participants,
+      reason: (inbox_email.outcome || %{})["sender_check"],
+      account: accepted_account(email, participants)
+    }
+  end
+
+  # The account the agent's find_account returns once this mail is accepted, or
+  # nil when accepting files nothing.
+  defp accepted_account(email, participants) do
+    routing = routing_addresses(email, participants)
+
+    with nil <- EventRouting.find_non_account(participants ++ routing),
+         %{account: account} <- EventRouting.find_account(routing) do
+      account
+    else
+      _ -> nil
+    end
+  end
+
+  defp participant_addresses(email) do
+    email
+    |> EmailParser.participant_emails()
+    |> Enum.map(&normalize_address/1)
+    |> Enum.reject(&is_nil/1)
+    |> Enum.uniq()
+  end
+
+  @doc """
+  Accepts an inbox email whose sender could not be verified, on `user`'s say,
+  and queues it for processing as if its sender had been verified: the email
+  agent may then file it on an account and add its participants as contacts.
+
+  Only staff with `accounts:write` may accept. This is deliberately not an MCP
+  or agent tool: an unverified message must not reach the agent without a
+  person deciding so.
+  """
+  def accept_unverified_email(id, %User{} = user) do
+    if Atlas.Users.has_scope?(user, "accounts:write") do
+      Repo.transaction(fn ->
+        with {:ok, id} <- Atlas.UUIDv7.cast(id),
+             %InboxEmail{} = inbox_email <-
+               unverified_query() |> where([e], e.id == ^id) |> lock("FOR UPDATE") |> Repo.one(),
+             {:ok, accepted} <- inbox_email |> InboxEmail.accept_sender_changeset(user.id) |> Repo.update(),
+             {:ok, _job} <- IngestEmail.enqueue(accepted.id) do
+          Audit.record(
+            "inbox_email.sender_accepted",
+            %{
+              target_type: "inbox_email",
+              target_id: accepted.id,
+              target_label: "Inbound email",
+              metadata: %{"sender_check" => (inbox_email.outcome || %{})["sender_check"]}
+            },
+            interface: "dashboard",
+            actor_id: user.id,
+            actor_email: user.email
+          )
+
+          accepted
+        else
+          {:error, reason} -> Repo.rollback(reason)
+          _ -> Repo.rollback(:not_found)
+        end
+      end)
+    else
+      {:error, :unauthorized}
+    end
+  end
+
+  defp envelope(%InboxEmail{} = inbox_email) do
+    %{"from" => inbox_email.envelope_from, "to" => inbox_email.envelope_to}
+    |> Enum.reject(fn {_k, v} -> is_nil(v) or v == "" end)
+    |> Map.new()
+  end
+
+  defp do_process_inbound(%InboxEmail{} = inbox_email) do
+    email = EmailParser.parse(inbox_email.raw_email, envelope(inbox_email))
+
+    {result, check} =
+      if Support.support_address?(email) do
+        {Support.ingest_inbound(email, inbox_email.id), :ok}
+      else
+        check = inbox_check(inbox_email, email)
+        {ingest_parsed_email(email, check), check}
+      end
+
+    record_outcome(inbox_email, result, check)
     result
   end
+
+  # A staff member accepted this sender on the Unverified inbox mail page; that
+  # decision stands in for the DKIM check.
+  defp inbox_check(%InboxEmail{sender_accepted_at: nil}, email), do: sender_check(email)
+  defp inbox_check(%InboxEmail{}, _email), do: :accepted
 
   def ingest_email(raw_email, opts \\ []) when is_binary(raw_email) do
     envelope = Keyword.get(opts, :envelope, %{})
     email = EmailParser.parse(raw_email, envelope)
 
-    ingest_parsed_email(email)
+    ingest_parsed_email(email, sender_check(email))
   end
 
-  defp ingest_parsed_email(email) do
+  defp ingest_parsed_email(email, check) do
     cond do
-      not authorized_sender?(email) ->
+      match?({:error, _reason}, check) ->
         Logger.info("Ignoring inbound inbox email: unauthorized sender")
         {:ignored, :unauthorized_sender}
 
@@ -218,7 +585,7 @@ defmodule Atlas.Inbox do
         ingest_ignored_email(email, %{"status" => "ignored", "reason" => "internal_email"})
 
       true ->
-        ingest_authorized_email(email)
+        ingest_authorized_email(email, check)
     end
   end
 
@@ -236,8 +603,12 @@ defmodule Atlas.Inbox do
     end
   end
 
-  defp record_outcome(%InboxEmail{} = inbox_email, result) do
-    attrs = outcome_attrs(result)
+  defp record_outcome(%InboxEmail{} = inbox_email, result, check) do
+    attrs =
+      case {outcome_attrs(result), check} do
+        {%{outcome: outcome} = attrs, {:error, reason}} -> %{attrs | outcome: Map.put(outcome, "sender_check", reason)}
+        {attrs, _check} -> attrs
+      end
 
     result =
       inbox_email
@@ -306,12 +677,29 @@ defmodule Atlas.Inbox do
 
   defp now, do: DateTime.utc_now() |> DateTime.truncate(:second)
 
-  defp ingest_authorized_email(email) do
-    case EmailEventAgent.run(email) do
+  # Mail a person accepted trusts every participant the review page listed.
+  defp ingest_authorized_email(email, check) do
+    accepted? = check == :accepted
+
+    trusted = if accepted?, do: participant_addresses(email), else: trusted_addresses(email)
+
+    account = email |> routing_addresses(trusted) |> EventRouting.find_account()
+
+    verified = %{
+      trusted_addresses: trusted,
+      sender_accepted: accepted?
+    }
+
+    case EmailEventAgent.run(Map.merge(email, verified)) do
       {:ok, %{status: "captured"} = result} ->
-        with {:ok, event} <- fetch_captured_event(email, result),
+        with {:ok, event} <- fetch_captured_event(email, account, result),
              {:ok, documents} <- store_pdf_attachments(email, event) do
           attach_document_ids(event, documents)
+        else
+          # A retry cannot free the Message-ID, so keep the attachments
+          # unmatched instead of running the agent again.
+          {:error, :message_id_taken} -> ingest_ignored_email(email, %{"reason" => "no_matching_account"})
+          error -> error
         end
 
       {:ok, %{status: "ignored"} = result} ->
@@ -333,7 +721,7 @@ defmodule Atlas.Inbox do
   defp ingest_ignored_email(email, result) do
     reason = ignored_reason(result)
 
-    with {:ok, documents} <- store_pdf_attachments(email, {:unmatched, reason}) do
+    with {:ok, documents} <- store_pdf_attachments(email, reason) do
       case documents do
         [] ->
           Logger.info("Ignoring inbound inbox email: #{reason}")
@@ -358,37 +746,45 @@ defmodule Atlas.Inbox do
     end
   end
 
-  defp fetch_captured_event(email, result) do
+  defp fetch_captured_event(email, account, result) do
     maybe_log_invalid_captured_ids(result)
 
-    event =
+    # Senders choose their Message-ID, so another account's event can carry the
+    # same one. Attachments may only join an event of the account this email
+    # routes to, or one stored for this sender. A copy delivered through a
+    # mailing list has the same Message-ID but a rewritten From.
+    from = EmailParser.participant_metadata(email.from)
+
+    events =
       Event
       |> where([event], event.source == "email" and event.external_id == ^external_id(email))
       |> order_by([event], desc: event.inserted_at)
-      |> limit(1)
-      |> Repo.one()
+      |> Repo.all()
 
-    case event do
-      %Event{} = event -> {:ok, event}
-      nil -> {:error, {:invalid_agent_result, result}}
+    ours =
+      Enum.find(events, &((account && &1.account_id == account.account.id) || (&1.metadata || %{})["from"] == from))
+
+    cond do
+      ours -> {:ok, ours}
+      events == [] -> {:error, {:invalid_agent_result, result}}
+      true -> {:error, :message_id_taken}
     end
   end
 
-  defp store_pdf_attachments(email, %Event{} = event) do
-    store_pdf_attachments(email, event, &find_or_create_attachment_document/3)
-  end
-
-  defp store_pdf_attachments(email, {:unmatched, reason}) do
-    store_pdf_attachments(email, {:unmatched, reason}, &find_or_create_attachment_document/3)
-  end
-
-  defp store_pdf_attachments(email, context, find_or_create) do
+  defp store_pdf_attachments(email, context) do
     email
     |> EmailParser.pdf_attachments()
     |> Enum.reduce_while({:ok, []}, fn attachment, {:ok, documents} ->
-      case find_or_create.(email, context, attachment) do
-        {:ok, %Document{} = document} -> {:cont, {:ok, [document | documents]}}
-        {:error, reason} -> {:halt, {:error, {:attachment_document_failed, attachment.filename, reason}}}
+      case store_pdf_attachment(email, context, attachment) do
+        {:ok, nil} ->
+          Logger.info("Skipped an inbox PDF another account owns: sha256=#{attachment.checksum_sha256}")
+          {:cont, {:ok, documents}}
+
+        {:ok, %Document{} = document} ->
+          {:cont, {:ok, [document | documents]}}
+
+        {:error, reason} ->
+          {:halt, {:error, {:attachment_document_failed, attachment.filename, reason}}}
       end
     end)
     |> case do
@@ -397,70 +793,44 @@ defmodule Atlas.Inbox do
     end
   end
 
-  defp find_or_create_attachment_document(email, %Event{} = event, attachment) do
-    case existing_attachment_document(event, attachment) do
-      %Document{} = document ->
-        {:ok, document}
+  # An earlier email or a person may already have saved this PDF. Reuse that
+  # document instead of storing the file twice. Returns nil when only other
+  # accounts have it: the email is then processed without the attachment.
+  defp store_pdf_attachment(email, context, attachment) do
+    attrs = attachment_document_attrs(email, context, attachment)
+    account_id = attrs["account_id"]
 
-      nil ->
-        Documents.create_from_binary(attachment.body, attachment_document_attrs(email, event, attachment))
-    end
-  end
-
-  defp find_or_create_attachment_document(email, {:unmatched, reason}, attachment) do
-    case existing_attachment_document(email, attachment) do
-      %Document{} = document ->
-        {:ok, document}
-
-      nil ->
-        Documents.create_from_binary(attachment.body, attachment_document_attrs(email, reason, attachment))
-    end
-  end
-
-  defp existing_attachment_document(%Event{} = event, attachment) do
-    Document
-    |> where([document], document.source == "email")
-    |> where([document], document.account_id == ^event.account_id)
-    |> where([document], fragment("?->'email'->>'event_id' = ?", document.attributes, ^event.id))
-    |> where(
-      [document],
-      fragment("?->'email'->>'attachment_checksum_sha256' = ?", document.attributes, ^attachment.checksum_sha256)
-    )
-    |> Repo.one()
-  end
-
-  defp existing_attachment_document(email, attachment) do
-    event_external_id = external_id(email)
-
-    match =
+    stored =
       Document
-      |> where([document], document.source == "email")
-      |> where([document], is_nil(document.account_id))
-      |> where([document], fragment("?->'email'->>'event_external_id' = ?", document.attributes, ^event_external_id))
-      |> where(
-        [document],
-        fragment("?->'email'->>'attachment_checksum_sha256' = ?", document.attributes, ^attachment.checksum_sha256)
-      )
-      |> Repo.one()
+      |> where([document], document.checksum_sha256 == ^attachment.checksum_sha256)
+      |> order_by([document], asc: document.inserted_at, asc: document.id)
+      |> Repo.all()
 
-    # Same email retrying — return the existing per-message row. Otherwise
-    # a different email is forwarding the same PDF (e.g. a reply on the
-    # same thread that also CCs inbox). Storage keys are checksum-derived,
-    # so inserting again would trip the unique constraint; reuse whatever
-    # row already holds those bytes.
-    match || existing_attachment_document_by_checksum(attachment)
+    if stored == [] do
+      with {:ok, document, _created_or_existing} <- Documents.find_or_create_from_binary(attachment.body, attrs) do
+        {:ok, linkable_document([document], email, account_id)}
+      end
+    else
+      {:ok, linkable_document(stored, email, account_id)}
+    end
   end
 
-  defp existing_attachment_document_by_checksum(attachment) do
-    Document
-    |> where([document], document.source == "email")
-    |> where(
-      [document],
-      fragment("?->'email'->>'attachment_checksum_sha256' = ?", document.attributes, ^attachment.checksum_sha256)
-    )
-    |> limit(1)
-    |> Repo.one()
+  defp linkable_document(documents, email, account_id) do
+    Enum.find(documents, &(&1.account_id == account_id)) ||
+      Enum.find(documents, &is_nil(&1.account_id)) ||
+      if(is_nil(account_id), do: Enum.find(documents, &stored_from?(&1, email)))
   end
+
+  # Processing can assign an account to a document this email stored without
+  # one. A retry of the email still finds its own document. Senders choose their
+  # Message-ID, so the sender must match too.
+  defp stored_from?(%Document{source: "email", attributes: attributes}, email) do
+    external_id = external_id(email)
+    from = EmailParser.participant_metadata(email.from)
+    match?(%{"email" => %{"event_external_id" => ^external_id, "from" => ^from}}, attributes)
+  end
+
+  defp stored_from?(_document, _email), do: false
 
   defp attachment_document_attrs(email, %Event{} = event, attachment) do
     filename = pdf_document_filename(attachment.filename)
@@ -487,7 +857,7 @@ defmodule Atlas.Inbox do
   end
 
   defp attachment_document_attrs(email, reason, attachment)
-       when reason in [:internal_email, :no_matching_account, :agent_no_result] do
+       when reason in [:internal_email, :no_matching_account, :not_account, :agent_no_result] do
     filename = pdf_document_filename(attachment.filename)
 
     %{
@@ -616,7 +986,8 @@ defmodule Atlas.Inbox do
 
   Skips internal addresses (atlas.tuist.dev and the configured allowed domain).
   `params` keys: `"email"`, `"full_name"`, `"title"` (optional), `"notes"` (optional).
-  Returns `{:ok, contact}`, `{:ok, :skipped}`, or `{:error, changeset}`.
+  Never replaces what an existing contact has; see
+  `Atlas.Accounts.EventRouting.upsert_contact/2`.
   """
   def upsert_contact(account_id, params) do
     EventRouting.upsert_contact(account_id, params)
@@ -685,33 +1056,112 @@ defmodule Atlas.Inbox do
     end
   end
 
-  defp sender_addresses(email) do
-    from = email.from |> List.wrap() |> Enum.map(& &1.email)
-    envelope_from = email.envelope |> Kernel.||(%{}) |> Map.get("from")
-
-    [envelope_from | from]
-    |> Enum.reject(&(is_nil(&1) or &1 == ""))
-    |> Enum.map(&(&1 |> String.trim() |> String.downcase()))
-    |> Enum.uniq()
-  end
-
-  defp address_authorized?(address, verified_domains) do
-    case EmailParser.email_domain(address) do
-      domain when is_binary(domain) and domain != "" ->
-        dkim_allowed?(domain, verified_domains) or match?(%{}, EventRouting.find_account([address]))
-
-      _ ->
-        false
+  # The sender is the one address in the single From header field. The SMTP
+  # envelope sender is never mixed in: it is chosen independently of the
+  # signed header, so pairing it with someone else's valid signature would
+  # authorize an address that signature never vouched for. Header-name
+  # differences between the DKIM verifier and the MIME parser (`From :` versus
+  # `From:`, a second From field) could make them read different senders, so
+  # anything but exactly one plainly written From field is refused.
+  defp sender_address(email) do
+    with raw when is_binary(raw) <- Map.get(email, :raw),
+         [written] when is_binary(written) <- plain_from_addresses(raw),
+         # The parser fills `from` from the envelope when it reads no From
+         # header (a leading blank line hides every header from it), so the
+         # parsed headers must hold the From the raw check saw.
+         true <- Map.has_key?(Map.get(email, :headers) || %{}, "from"),
+         [%{email: address}] <- List.wrap(email.from),
+         ^written <- normalize_address(address) do
+      written
+    else
+      _ -> nil
     end
   end
 
-  defp dkim_allowed?(domain, verified_domains) do
-    allowed = allowed_sender_domains()
+  # The addresses of the single plainly written From field, or [] when there
+  # is not exactly one. The MIME parser keeps only the first address of
+  # `From: a, b`, so the raw field must hold exactly one address too.
+  defp plain_from_addresses(raw) do
+    fields = header_fields(raw)
 
-    Enum.any?(verified_domains, fn signing_domain ->
-      signing_domain in allowed and domains_aligned?(domain, signing_domain)
+    case Enum.filter(fields, fn {name, _value} -> String.downcase(name) == "from" end) do
+      [_from] ->
+        if Enum.all?(fields, fn {name, _value} -> name == String.trim(name) end),
+          do: written_addresses(raw, "from"),
+          else: []
+
+      _ ->
+        []
+    end
+  end
+
+  # The addresses in every `name` field, without its quoted strings and
+  # comments. The MIME parser reads `"e\" <a@x>, \"" <b@x>` and
+  # `(a@x) <b@x>` as `a@x`, although both come from `b@x`, so a parsed address
+  # counts only when it is also here. A malformed entry is nil.
+  defp written_addresses(raw, name) do
+    for {field, value} <- header_fields(raw),
+        String.downcase(field) == name,
+        entry <- value |> strip_quotes_and_comments() |> String.split(~r/[,;:]/),
+        String.contains?(entry, "@") do
+      case Regex.run(~r/\A(?:[^<>]*<\s*([^\s<>@]+@[^\s<>@]+)\s*>|\s*([^\s<>@]+@[^\s<>@]+))\s*\z/, entry) do
+        nil -> nil
+        match -> match |> List.last() |> normalize_address()
+      end
+    end
+  end
+
+  # Real names hold stray quotes and parentheses, as in `Maya :) <a@x>`. Text
+  # with one `@` has only one address to read, so it is kept as written. With
+  # more, no address can be told apart from quoted text.
+  defp strip_quotes_and_comments(value) do
+    case unquoted(value, :text, []) do
+      :unbalanced -> if length(String.split(value, "@")) == 2, do: value, else: ""
+      stripped -> stripped
+    end
+  end
+
+  # Quotes and comments can contain each other's delimiters, so whichever opens
+  # first wins. One pass over the bytes keeps a hostile header cheap. The state
+  # is `:text`, `:quote` or the depth of nested comments.
+  defp unquoted("", :text, acc), do: acc |> Enum.reverse() |> IO.iodata_to_binary()
+  defp unquoted("", _open, _acc), do: :unbalanced
+  defp unquoted(<<?\\, _escaped, rest::binary>>, state, acc) when state != :text, do: unquoted(rest, state, acc)
+  defp unquoted(<<?", rest::binary>>, :text, acc), do: unquoted(rest, :quote, [?\s | acc])
+  defp unquoted(<<?", rest::binary>>, :quote, acc), do: unquoted(rest, :text, acc)
+  defp unquoted(<<?(, rest::binary>>, :text, acc), do: unquoted(rest, 1, [?\s | acc])
+  defp unquoted(<<?(, rest::binary>>, depth, acc) when is_integer(depth), do: unquoted(rest, depth + 1, acc)
+  defp unquoted(<<?), _rest::binary>>, :text, _acc), do: :unbalanced
+  defp unquoted(<<?), rest::binary>>, 1, acc), do: unquoted(rest, :text, acc)
+  defp unquoted(<<?), rest::binary>>, depth, acc) when is_integer(depth), do: unquoted(rest, depth - 1, acc)
+  defp unquoted(<<byte, rest::binary>>, :text, acc), do: unquoted(rest, :text, [byte | acc])
+  defp unquoted(<<_byte, rest::binary>>, state, acc), do: unquoted(rest, state, acc)
+
+  defp header_fields(raw) do
+    raw
+    |> String.split(~r/\r?\n\r?\n/, parts: 2)
+    |> hd()
+    |> String.split(~r/\r?\n(?![ \t])/)
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.map(fn field ->
+      case String.split(field, ":", parts: 2) do
+        [name, value] -> {name, value}
+        [name] -> {name, ""}
+      end
     end)
   end
+
+  defp normalize_address(address) when is_binary(address) do
+    address
+    |> String.trim()
+    |> String.downcase()
+    |> case do
+      "" -> nil
+      address -> address
+    end
+  end
+
+  defp normalize_address(_address), do: nil
 
   @doc """
   Whether a DKIM `signing_domain` may authenticate a `domain` sender.

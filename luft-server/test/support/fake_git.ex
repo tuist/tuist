@@ -7,14 +7,15 @@ defmodule LuftServer.FakeGit do
   def child_spec(opts), do: %{id: __MODULE__, start: {__MODULE__, :start_link, [opts]}}
 
   def call(operation, request) do
-    if operation in [:object, :fork] do
+    if operation in [:object, :fork, :commit] do
       hook =
         Agent.get_and_update(
           __MODULE__,
-          &Map.pop(&1, if(operation == :object, do: :on_object, else: :on_fork))
+          &Map.pop(&1, :"on_#{operation}")
         )
 
       if hook, do: hook.()
+      if operation == :object, do: Process.sleep(Agent.get(__MODULE__, &(&1[:object_delay] || 0)))
     end
 
     case Agent.get_and_update(__MODULE__, &handle(&1, operation, request)) do
@@ -48,28 +49,31 @@ defmodule LuftServer.FakeGit do
     {%API.ListRefsResponse{refs: refs}, state}
   end
 
-  defp handle_repo(state, data, :fork, %{repo: repo, updates: [update]}) do
-    current = data.refs[update.refname]
-    expected = update.old_object_id && update.old_object_id.hex
+  defp handle_repo(state, data, :fork, %{repo: repo, updates: updates}) do
+    moved =
+      Enum.reduce_while(updates, data.refs, fn update, refs ->
+        if refs[update.refname] == (update.old_object_id && update.old_object_id.hex),
+          do: {:cont, move(refs, update)},
+          else: {:halt, nil}
+      end)
 
-    if current != expected do
-      {%API.UpdateRefsResponse{
-         outcomes: [
-           %API.RefUpdateOutcome{
-             refname: update.refname,
-             rejection: %API.RefUpdateOutcome.Rejection{reason: :REASON_NON_FAST_FORWARD}
-           }
-         ]
-       }, state}
-    else
-      next = put_in(state, [repo.key, :refs, update.refname], update.new_object_id.hex)
+    outcome = fn rejection ->
+      %API.UpdateRefsResponse{
+        outcomes:
+          Enum.map(updates, &%API.RefUpdateOutcome{refname: &1.refname, rejection: rejection})
+      }
+    end
 
-      if update.refname == "refs/heads/main" and state[:lose_merge_response] do
+    cond do
+      is_nil(moved) ->
+        {outcome.(%API.RefUpdateOutcome.Rejection{reason: :REASON_NON_FAST_FORWARD}), state}
+
+      hd(updates).refname == "refs/heads/main" and state[:lose_merge_response] ->
+        next = put_in(state, [repo.key, :refs], moved)
         {{:error, 14}, Map.delete(next, :lose_merge_response)}
-      else
-        {%API.UpdateRefsResponse{outcomes: [%API.RefUpdateOutcome{refname: update.refname}]},
-         next}
-      end
+
+      true ->
+        {outcome.(nil), put_in(state, [repo.key, :refs], moved)}
     end
   end
 
@@ -82,25 +86,32 @@ defmodule LuftServer.FakeGit do
 
   defp handle_repo(state, data, :commit, request) do
     parent = data.refs[request.branch]
-    expected = request.expected_old_commit.expectation
+    expected = request.expected_old_commit && request.expected_old_commit.expectation
 
     matches =
-      (is_nil(parent) and match?({:absent, _}, expected)) or
+      is_nil(expected) or
+        (is_nil(parent) and match?({:absent, _}, expected)) or
         match?({:commit_id, %Common.ObjectId{hex: ^parent}}, expected)
 
     if matches do
-      [%{path: path, change: {:put, %{content: bytes}}}] = request.changes
-      blob = hash("blob #{byte_size(bytes)}\0" <> bytes)
-      commit = hash(bytes <> request.branch <> (parent || ""))
       tree = if parent, do: data.commits[parent].tree, else: %{}
+
+      {blobs, tree} =
+        Enum.reduce(request.changes, {data.blobs, tree}, fn
+          %{path: path, change: {:put, %{content: bytes}}}, {blobs, tree} ->
+            blob = hash("blob #{byte_size(bytes)}\0" <> bytes)
+            {Map.put(blobs, blob, bytes), Map.put(tree, path, blob)}
+
+          %{path: path, change: {:delete, _}}, {blobs, tree} ->
+            {blobs, Map.delete(tree, path)}
+        end)
+
+      commit = hash(inspect(tree) <> request.branch <> (parent || ""))
 
       state =
         state
-        |> put_in([request.repo.key, :blobs, blob], bytes)
-        |> put_in([request.repo.key, :commits, commit], %{
-          tree: Map.put(tree, path, blob),
-          parent: parent
-        })
+        |> put_in([request.repo.key, :blobs], blobs)
+        |> put_in([request.repo.key, :commits, commit], %{tree: tree, parent: parent})
         |> put_in([request.repo.key, :refs, request.branch], commit)
 
       {%API.CreateCommitResponse{commit_id: %Common.ObjectId{hex: commit}}, state}
@@ -145,6 +156,9 @@ defmodule LuftServer.FakeGit do
          ], state}
     end
   end
+
+  defp move(refs, %{refname: name, new_object_id: nil}), do: Map.delete(refs, name)
+  defp move(refs, %{refname: name, new_object_id: id}), do: Map.put(refs, name, id.hex)
 
   defp hash(bytes), do: :crypto.hash(:sha, bytes) |> Base.encode16(case: :lower)
 

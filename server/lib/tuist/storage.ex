@@ -21,6 +21,9 @@ defmodule Tuist.Storage do
   # single stall killed the whole download before any retry could run.
   @file_download_chunk_timeout to_timeout(minute: 3)
   @file_download_http_opts [receive_timeout: 15_000, pool_timeout: 5_000]
+  # The same holds for a streamed upload's parts, up to 32 MiB each: ExAws'
+  # default of 30s per part is less than one HTTP attempt may take.
+  @upload_part_timeout to_timeout(minute: 3)
   # `object_exists?/2` collapses every error into `false`, so the pool timeout
   # stays at the global default rather than turning pool contention into
   # "object not found".
@@ -39,7 +42,9 @@ defmodule Tuist.Storage do
   `SafePathComponent`, plus control characters such as a trailing newline,
   which that pattern's `$` lets through.
   """
-  def valid_key_segment?(value) when is_binary(value), do: value =~ ~r/^(?!\.{1,2}\z)[^\/\\\x{0}-\x{1f}\x{7f}]+\z/u
+  def valid_key_segment?(value) when is_binary(value),
+    do: String.valid?(value) and value =~ ~r/^(?!\.{1,2}\z)[^\/\\\x{0}-\x{1f}\x{7f}]+\z/u
+
   def valid_key_segment?(_value), do: false
 
   def multipart_generate_url(object_key, upload_id, part_number, actor, opts \\ []) do
@@ -131,6 +136,14 @@ defmodule Tuist.Storage do
   def supports_signed_upload_headers?(actor) do
     storage_provider(actor) == :s3
   end
+
+  @doc """
+  Whether whoever holds a multipart part URL can write the object itself with
+  it. S3 signs the upload and part into the URL. An Azure SAS leaves out the
+  query parameters that make the request a block upload, so without them it
+  writes the whole blob.
+  """
+  def part_urls_can_write_object?(actor), do: storage_provider(actor) == :azure_blob
 
   def multipart_complete_upload(object_key, upload_id, parts, actor) do
     {time, result} =
@@ -248,8 +261,8 @@ defmodule Tuist.Storage do
           {config, bucket_name} = s3_config_and_bucket(actor)
 
           bucket_name
-          |> ExAws.S3.download_file(object_key, :memory)
-          |> ExAws.stream!(config)
+          |> ExAws.S3.download_file(object_key, :memory, timeout: @file_download_chunk_timeout)
+          |> ExAws.stream!(with_http_opts(config, @file_download_http_opts))
       end
 
     :telemetry.execute(
@@ -269,9 +282,11 @@ defmodule Tuist.Storage do
       :s3 ->
         {config, bucket_name} = s3_config_and_bucket(actor)
 
+        # Its parts go through their own pool (`Tuist.Application`'s
+        # `transfer_finch_pools/0`), so the connections that keep them stay few.
         source
-        |> ExAws.S3.upload(bucket_name, object_key)
-        |> ExAws.request!(config)
+        |> ExAws.S3.upload(bucket_name, object_key, timeout: @upload_part_timeout)
+        |> ExAws.request!(with_http_opts(config, finch: Tuist.TransferFinch))
     end
   end
 
@@ -368,6 +383,27 @@ defmodule Tuist.Storage do
     )
 
     exists
+  end
+
+  @doc """
+  Whether the store answered that `object_key` does not exist. Unlike
+  `object_exists?/2`, an unreachable or failing store is not a missing object.
+  """
+  def object_missing?(object_key, actor) do
+    case storage_provider(actor) do
+      :azure_blob ->
+        false
+
+      :s3 ->
+        {config, bucket_name} = s3_config_and_bucket(actor)
+
+        case bucket_name
+             |> ExAws.S3.head_object(object_key)
+             |> ExAws.request(with_http_opts(config, @metadata_http_opts)) do
+          {:error, {:http_error, 404, _}} -> true
+          _ -> false
+        end
+    end
   end
 
   def download_to_file(object_key, file_path, actor) do
@@ -513,15 +549,7 @@ defmodule Tuist.Storage do
 
   def delete_all_objects(prefix, actor) do
     {time, result} =
-      Performance.measure_time_in_milliseconds(fn ->
-        case storage_provider(actor) do
-          :azure_blob ->
-            AzureBlob.delete_all_objects(prefix)
-
-          :s3 ->
-            s3_delete_all_objects(prefix, actor)
-        end
-      end)
+      Performance.measure_time_in_milliseconds(fn -> delete_pages(prefix, actor, nil) end)
 
     :telemetry.execute(
       Tuist.Telemetry.event_name_storage_delete_all_objects(),
@@ -788,7 +816,14 @@ defmodule Tuist.Storage do
     |> String.to_integer()
   end
 
-  def available?(%S3Target{} = target) do
+  def available?(%S3Target{} = target), do: probe(target) == :ok
+
+  @doc """
+  A signed HEAD on the target's bucket: `:ok`, or `{:error, reason}` with the
+  HTTP or transport reason, so a caller can tell a certificate it refused from
+  an endpoint that did not answer.
+  """
+  def probe(%S3Target{} = target) do
     {config, bucket} = s3_config_and_bucket(target)
 
     config =
@@ -796,9 +831,12 @@ defmodule Tuist.Storage do
       |> Map.put(:retries, max_attempts: 1)
       |> with_http_opts(receive_timeout: 1000, pool_timeout: 1000, retry: false, redirect: false)
 
-    match?({:ok, _}, ExAws.request(ExAws.S3.head_bucket(bucket), config))
+    case ExAws.request(ExAws.S3.head_bucket(bucket), config) do
+      {:ok, _} -> :ok
+      {:error, reason} -> {:error, reason}
+    end
   rescue
-    _ -> false
+    exception -> {:error, exception}
   end
 
   defp presign_config_and_bucket(%S3Target{presign_config: %{} = config, bucket: bucket}), do: {config, bucket}
@@ -829,37 +867,24 @@ defmodule Tuist.Storage do
   defp normalize_upload_file_result(:ok), do: {:ok, :done}
   defp normalize_upload_file_result(response), do: {:ok, response}
 
-  defp s3_delete_all_objects(prefix, actor) do
-    {config, bucket_name} = s3_config_and_bucket(actor)
-
-    if s3_objects_with_prefix?(bucket_name, prefix, config) do
-      s3_delete_all_objects_with_prefix(bucket_name, prefix, config)
-    else
-      :ok
+  defp delete_pages(prefix, actor, token) do
+    with {:ok, %{body: page}} <- list_objects(prefix, actor, continuation_token: token),
+         {:ok, next} <- next_page(page, token),
+         :ok <- delete_objects(Enum.map(page.contents, & &1.key), actor) do
+      if next, do: delete_pages(prefix, actor, next), else: :ok
     end
   end
 
-  defp s3_objects_with_prefix?(bucket_name, prefix, config) do
-    bucket_name
-    |> ExAws.S3.list_objects_v2(prefix: prefix, max_keys: 1)
-    |> ExAws.request!(config)
-    |> Map.get(:body)
-    |> Map.get(:contents)
-    |> Enum.any?()
-  end
-
-  defp s3_delete_all_objects_with_prefix(bucket_name, prefix, config) do
-    stream =
-      bucket_name
-      |> ExAws.S3.list_objects_v2(prefix: prefix, max_keys: 1000)
-      |> ExAws.stream!(config)
-      |> Stream.map(& &1.key)
-
-    case bucket_name |> ExAws.S3.delete_all_objects(stream) |> ExAws.request(config) do
-      {:ok, _response} -> :ok
-      {:error, reason} -> {:error, reason}
+  # Only a final page may finish a sweep. A truncated page must make progress
+  # or the caller retries without committing a cursor.
+  def next_page(%{is_truncated: flag} = page, current) when flag in [true, "true"] do
+    case Map.get(page, :next_continuation_token) do
+      token when is_binary(token) and token != "" and token != current -> {:ok, token}
+      _ -> {:error, :invalid_continuation_token}
     end
   end
+
+  def next_page(_page, _current), do: {:ok, nil}
 
   defp s3_upload_file(file_path, object_key, actor, bucket_name_override) do
     {config, bucket_name} = s3_config_and_bucket(actor)

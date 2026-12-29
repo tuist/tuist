@@ -5,9 +5,15 @@ defmodule Tuist.VCS.GitHubAppInstallation do
   credentials live in environment variables and the installation row only
   carries the `installation_id` GitHub assigned at install time. For
   GitHub Enterprise Server (a custom `client_url`), the row also stores
-  per-installation App credentials (`app_id`, `client_id`, `client_secret`,
-  `private_key`, `webhook_secret`) registered through GitHub's App
-  manifest flow. An optional `api_url` routes server-side requests through a
+  per-installation App credentials (`app_id`, `client_id`, `private_key`,
+  `webhook_secret`) registered through GitHub's App manifest flow. The App's
+  OAuth `client_secret` is not kept: Tuist only authenticates as the App.
+
+  An organization rotates the private key and webhook secret from the
+  integrations page (`Tuist.VCS.rotate_github_app_private_key/2` and
+  `Tuist.VCS.rotate_github_app_webhook_secret/1`). After a webhook secret
+  rotation the replaced secret stays in `previous_webhook_secret` and is
+  accepted until `previous_webhook_secret_expires_at`. An optional `api_url` routes server-side requests through a
   public proxy while `client_url` remains the browser URL and instance identity.
 
   `installation_id` is `nil` while a manifest-flow registration is pending
@@ -39,6 +45,9 @@ defmodule Tuist.VCS.GitHubAppInstallation do
     field :client_secret, Binary
     field :private_key, Binary
     field :webhook_secret, Binary
+    field :previous_webhook_secret, Binary
+    field :webhook_secret_rotation_pending, :boolean, default: false
+    field :previous_webhook_secret_expires_at, :utc_datetime
 
     belongs_to :account, Account, type: :integer
 
@@ -123,6 +132,39 @@ defmodule Tuist.VCS.GitHubAppInstallation do
       "" -> false
       _ -> true
     end
+  end
+
+  @doc """
+  Changes the App credentials of an installation that has its own, for
+  rotation. Leaves identity and install state untouched.
+  """
+  def credentials_changeset(%__MODULE__{} = github_app_installation, attrs) do
+    github_app_installation
+    |> cast(attrs, [
+      :private_key,
+      :webhook_secret,
+      :previous_webhook_secret,
+      :previous_webhook_secret_expires_at,
+      :webhook_secret_rotation_pending
+    ])
+    |> validate_required([:private_key, :webhook_secret])
+  end
+
+  @doc """
+  The webhook secrets that verify a delivery for this installation at `now`:
+  the current one, plus the one a rotation replaced while its overlap lasts.
+  """
+  def accepted_webhook_secrets(%__MODULE__{} = installation, now \\ DateTime.utc_now()) do
+    previous =
+      with secret when is_binary(secret) <- installation.previous_webhook_secret,
+           %DateTime{} = expires_at <- installation.previous_webhook_secret_expires_at,
+           :gt <- DateTime.compare(expires_at, now) do
+        [secret]
+      else
+        _ -> []
+      end
+
+    Enum.filter([installation.webhook_secret], &is_binary/1) ++ previous
   end
 
   def update_changeset(github_app_installation, attrs) do

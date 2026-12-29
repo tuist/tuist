@@ -15,13 +15,15 @@ extension FileListGlob {
         }
 
         let resolvedPath = try generatorPaths.resolve(path: glob)
-        let resolvedExcluding = try await resolvedExcluding(
-            generatorPaths: generatorPaths,
-            fileSystem: fileSystem
-        )
+        // Excluded directories (`dir/**`) are pruned from the walk; other excluded paths are expanded and subtracted.
+        let excludes = try excluding.map { String(try generatorPaths.resolve(path: $0).pathString.dropFirst()) }
+        let (prunedExcludes, otherExcludes) = ManifestLookupExcludes.walkPrunable(excludes)
+        let resolvedExcluding = try await resolvedExcluding(otherExcludes, fileSystem: fileSystem)
         let pattern = String(resolvedPath.pathString.dropFirst())
 
-        return try await fileSystem.manifestGlob(directory: AbsolutePath.root, include: [pattern]).collect().filter { path in
+        let paths = try await fileSystem.manifestGlob(directory: AbsolutePath.root, include: [pattern], exclude: prunedExcludes)
+            .collect()
+        return paths.filter { path in
             guard !resolvedExcluding.contains(path) else {
                 return false
             }
@@ -33,19 +35,12 @@ extension FileListGlob {
     }
 
     private func resolvedExcluding(
-        generatorPaths: GeneratorPaths,
+        _ excludes: [String],
         fileSystem: FileSysteming
     ) async throws -> Set<AbsolutePath> {
-        guard !excluding.isEmpty else { return [] }
         var result: Set<AbsolutePath> = []
-        for path in excluding {
-            let resolved = try generatorPaths.resolve(path: path)
-            let globs = try await fileSystem.manifestGlob(
-                directory: .root,
-                include: [String(resolved.pathString.dropFirst())]
-            )
-            .collect()
-            result.formUnion(globs)
+        for exclude in excludes {
+            result.formUnion(try await fileSystem.manifestGlob(directory: .root, include: [exclude]).collect())
         }
         return result
     }

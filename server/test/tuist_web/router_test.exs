@@ -138,7 +138,7 @@ defmodule TuistWeb.RouterTest do
 
     conn =
       conn
-      |> log_in_user(user)
+      |> log_in_operator(user)
       |> get("/ops/flags/assets/details.js")
 
     assert conn.status == 200

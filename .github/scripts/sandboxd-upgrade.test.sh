@@ -15,21 +15,30 @@ config=$'SERVER_URL=http://server\nLOG_LEVEL=info\n'
 config_sum=$(printf '%s' "$config" | sha256sum | cut -d' ' -f1)
 digest=sha256:$(printf 'd%.0s' $(seq 64))
 
-# template <daemon tag> <vmm tag>
+# template <daemon tag> <vmm tag> [init container tag: adds an init container
+# and a volume only it mounts]
 template() {
-  jq -cn --arg d "$repo:$1" --arg v "$repo:$2" '{
+  jq -cn --arg d "$repo:$1" --arg v "$repo:$2" --arg i "${3:-}" '{
     metadata: {labels: {"app.kubernetes.io/name": "sandboxd"}},
     spec: {
-      containers: [{name: "sandboxd", image: $d}, {name: "vmm", image: $v}],
-      volumes: [{name: "config", configMap: {name: "sandboxd-config"}}]}}'
+      containers: [{name: "sandboxd", image: $d, volumeMounts: [{name: "config", mountPath: "/etc/sandboxd"}]}, {name: "vmm", image: $v}],
+      volumes: [{name: "config", configMap: {name: "sandboxd-config"}}]}}
+    | if $i != "" then
+        .spec.initContainers = [{name: "data-key", image: ("\($d | split(":")[0]):" + $i), volumeMounts: [{name: "host-data", mountPath: "/data"}]}]
+        | .spec.volumes += [{name: "host-data", hostPath: {path: "/data"}}]
+      else . end'
 }
 
 # scenario <pod's daemon tag> <pod's vmm tag> <arms: yes|no> [loaded config
 # sum, default the ConfigMap's]; the
 # DaemonSet always wants daemon sha-new and vmm sha-vmm. NODE_TAINTS (a JSON
 # array) gives the Pod's node those taints; without it the node is unreadable.
-# POD_IMAGE overrides
-# the Pod's daemon image, IMAGE_ID the image it runs (default
+# WANT_IMAGE overrides the DaemonSet's daemon image (its Pod is then on the old
+# revision unless POD_HASH says new), POD_IMAGE
+# the Pod's daemon image, WANT_VMM the DaemonSet's vmm image, HAVE_VMM the
+# Pod's, VMM_ID the vmm image it runs VMM_CONTAINER its
+# container ID and VMM_WAITING and INIT_WAITING why it and
+# the init container wait, IMAGE_ID the image it runs (default
 # $repo@$digest), LAZY how many restores the daemon reports streaming disks
 # (one fewer on each read), BUSY how many sandboxes it holds (one fewer on
 # each read) and IDLE_WAIT the replacement's wait for none.
@@ -38,18 +47,26 @@ scenario() {
   rm -rf "$state"
   mkdir -p "$state/bin"
   local want have
-  want=$(template sha-new sha-vmm)
-  have=$(template "$1" "$2")
+  want=$(template sha-new sha-vmm "${WANT_INIT:-}")
+  [ -z "${WANT_TOLERATIONS:-}" ] || want=$(jq -c --argjson t "$WANT_TOLERATIONS" '.spec.tolerations = $t' <<< "$want")
+  have=$(template "$1" "$2" "${HAVE_INIT:-}")
+  [ -z "${HAVE_VMM:-}" ] || have=$(jq -c --arg i "$HAVE_VMM" '.spec.containers[1].image = $i' <<< "$have")
+  [ -z "${WANT_VMM:-}" ] || want=$(jq -c --arg i "$WANT_VMM" '.spec.containers[1].image = $i' <<< "$want")
+  [ -z "${WANT_IMAGE:-}" ] || want=$(jq -c --arg i "$WANT_IMAGE" '.spec.containers[0].image = $i' <<< "$want")
   jq -n --argjson t "$want" '{metadata: {uid: "ds-uid"}, spec: {selector: {matchLabels: {"app.kubernetes.io/name": "sandboxd"}}, template: $t}}' > "$state/ds.json"
   jq -n --argjson old "$have" --argjson new "$want" '{items: [
     {metadata: {labels: {"controller-revision-hash": "old"}, ownerReferences: [{uid: "ds-uid"}]}, revision: 1, data: {spec: {template: ($old + {"$patch": "replace"})}}},
     {metadata: {labels: {"controller-revision-hash": "new"}, ownerReferences: [{uid: "ds-uid"}]}, revision: 2, data: {spec: {template: ($new + {"$patch": "replace"})}}}]}' > "$state/revisions.json"
+  # The controller has not created the new template's revision yet.
+  [ -z "${STALE_REVISION:-}" ] || { jq '.items |= .[:1]' "$state/revisions.json" > "$state/r" && mv "$state/r" "$state/revisions.json"; }
   local hash=old
-  [ "$1" = sha-new ] && [ "$2" = sha-vmm ] && hash=new
+  [ "$1" = sha-new ] && [ "$2" = sha-vmm ] && [ "${WANT_INIT:-}" = "${HAVE_INIT:-}" ] && [ -z "${WANT_TOLERATIONS:-}" ] && hash=new
+  [ -z "${WANT_IMAGE:-}${WANT_VMM:-}" ] || hash=${POD_HASH:-old}
   [ -n "${POD_IMAGE:-}" ] && have=$(jq -c --arg i "$POD_IMAGE" '.spec.containers[0].image = $i' <<< "$have")
-  jq -n --argjson t "$have" --arg id "$old_id" --arg h "$hash" --arg iid "${IMAGE_ID-$repo@$digest}" '{items: [
+  jq -n --argjson t "$have" --arg id "$old_id" --arg h "$hash" --arg iid "${IMAGE_ID-$repo@$digest}" --arg vid "${VMM_ID:-}" --arg vcid "${VMM_CONTAINER-containerd://vmm}" --arg vwait "${VMM_WAITING:-}" --arg iwait "${INIT_WAITING:-}" '{items: [
     {metadata: {name: "sandboxd-x", labels: {"controller-revision-hash": $h}}, spec: ($t.spec + {nodeName: "node-1"}),
-     status: {containerStatuses: [{name: "sandboxd", containerID: $id, ready: true, image: $t.spec.containers[0].image, imageID: $iid}]}}]}' > "$state/pods.json"
+     status: {initContainerStatuses: [{name: "cache-image-dir", state: {waiting: {reason: $iwait}}}], containerStatuses: [{name: "sandboxd", containerID: $id, ready: true, image: $t.spec.containers[0].image, imageID: $iid},
+       {name: "vmm", containerID: $vcid, ready: true, image: $t.spec.containers[1].image, imageID: $vid, state: {waiting: {reason: $vwait}}}]}}]}' > "$state/pods.json"
   echo "${LAZY:-0}" > "$state/lazy"
   echo "${LOADING:-0}" > "$state/loading"
   echo "${BUSY:-0}" > "$state/busy"
@@ -189,6 +206,91 @@ POD_IMAGE=$repo:sha-new@$digest scenario sha-new sha-vmm yes
 check "a Pod running its image by digest is current" \
   '! grep -qE "^(delete|patch|annotate)" "$state/calls"'
 
+# The DaemonSet pins the digest its deploy verified (WANT_IMAGE).
+pinned=$repo:sha-new@$digest
+other=sha256:$(printf 'e%.0s' $(seq 64))
+WANT_IMAGE=$pinned POD_IMAGE=$repo:sha-new scenario sha-new sha-vmm yes
+check "the first deploy that pins the digest a Pod already runs only moves its revision" \
+  '! grep -qE "^(delete|annotate)" "$state/calls" && grep -q "^Adopting sandboxd-x" "$state/out"'
+
+WANT_IMAGE=$repo:sha-new@$other POD_IMAGE=$repo:sha-new scenario sha-new sha-vmm yes
+check "a Pod whose tag served another image than the pinned one is upgraded in place" \
+  '! grep -q "^delete" "$state/calls" && jq -e --arg i "$repo:sha-new@$other" ".spec.containers[0].image == \$i" "$state/patch" >/dev/null'
+
+WANT_IMAGE=$pinned IMAGE_ID="" POD_IMAGE=$repo:sha-new scenario sha-new sha-vmm yes
+check "a Pod that does not report its digest is upgraded in place to the pinned one" \
+  '! grep -q "^delete" "$state/calls" && jq -e --arg i "$pinned" ".spec.containers[0].image == \$i" "$state/patch" >/dev/null'
+
+WANT_IMAGE=$pinned POD_IMAGE=$repo:sha-old@$other scenario sha-old sha-vmm yes
+check "a daemon change between pinned images patches the Pod in place" \
+  '! grep -q "^delete" "$state/calls" && jq -e --arg i "$pinned" ".spec.containers[0].image == \$i" "$state/patch" >/dev/null'
+
+WANT_IMAGE=$pinned POD_IMAGE=$pinned POD_HASH=new scenario sha-new sha-vmm yes "$stale"
+check "a config-only restart of a pinned Pod drops the tag and keeps the digest" \
+  '[ ! -e "$state/killed" ] && jq -e --arg i "$repo@$digest" ".spec.containers[0].image == \$i" "$state/patch" >/dev/null'
+
+WANT_IMAGE=$pinned POD_IMAGE=$repo@$digest POD_HASH=new scenario sha-new sha-vmm yes "$stale"
+check "the next config-only restart of a pinned Pod names the tag again" \
+  '[ ! -e "$state/killed" ] && jq -e --arg i "$pinned" ".spec.containers[0].image == \$i" "$state/patch" >/dev/null'
+
+WANT_IMAGE=$pinned POD_IMAGE=$repo@$digest POD_HASH=new scenario sha-new sha-vmm yes
+check "a pinned Pod running its image without the tag is current" \
+  '! grep -qE "^(delete|patch|annotate)" "$state/calls"'
+
+POD_IMAGE=$pinned scenario sha-old sha-vmm yes
+check "going back to a DaemonSet without a digest keeps a Pod that runs the same tag" \
+  '! grep -qE "^(delete|annotate)" "$state/calls" && grep -q "^Adopting sandboxd-x" "$state/out"'
+
+# The DaemonSet pins vmm's digest (WANT_VMM), which the Pod runs by tag.
+vmm_pinned=$repo:sha-vmm@$digest
+WANT_VMM=$vmm_pinned VMM_ID=$repo@$digest scenario sha-new sha-vmm yes
+check "pinning the vmm digest a Pod already runs only moves its revision" \
+  '! grep -qE "^(delete|annotate)" "$state/calls" && grep -q "^Adopting sandboxd-x" "$state/out"'
+
+WANT_VMM=$vmm_pinned VMM_ID=$repo@$digest scenario sha-old sha-vmm yes
+check "pinning vmm's digest with a daemon upgrade still upgrades in place" \
+  '! grep -q "^delete" "$state/calls" && jq -e --arg i "$repo:sha-new" ".spec.containers[0].image == \$i" "$state/patch" >/dev/null'
+
+WANT_VMM=$vmm_pinned VMM_ID=$repo@$other scenario sha-new sha-vmm yes
+check "a Pod that runs another vmm digest than the pinned one is replaced" \
+  'grep -q "^delete pod sandboxd-x" "$state/calls" && ! grep -q "^Adopting" "$state/out"'
+
+WANT_VMM=$vmm_pinned scenario sha-new sha-vmm yes
+check "a Pod that does not report vmm's digest is not replaced over the pin" \
+  '! grep -q "^delete" "$state/calls" && grep -q "^Adopting sandboxd-x" "$state/out"'
+
+HAVE_VMM=$repo:sha-vmm@$other VMM_CONTAINER="" VMM_WAITING=ImagePullBackOff WANT_VMM=$vmm_pinned scenario sha-new sha-vmm yes
+check "a Pod whose vmm never started on a wrong digest is replaced" \
+  'grep -q "^delete pod sandboxd-x" "$state/calls" && ! grep -q "^Adopting" "$state/out"'
+
+VMM_CONTAINER="" VMM_WAITING=PodInitializing INIT_WAITING=ErrImagePull HAVE_VMM=$repo:sha-vmm@$other WANT_VMM=$vmm_pinned scenario sha-new sha-vmm yes
+check "a Pod whose init container cannot pull the vmm image is replaced" \
+  'grep -q "^delete pod sandboxd-x" "$state/calls" && ! grep -q "^Adopting" "$state/out"'
+
+INIT_WAITING=ErrImagePull WANT_VMM=$vmm_pinned VMM_ID=$repo@$digest scenario sha-new sha-vmm yes
+check "a Pod whose vmm runs is kept whatever its init containers report" \
+  '! grep -q "^delete" "$state/calls" && grep -q "^Adopting sandboxd-x" "$state/out"'
+
+VMM_CONTAINER="" VMM_WAITING=ContainerCreating WANT_VMM=$vmm_pinned scenario sha-new sha-vmm yes
+check "a Pod whose vmm is still starting is kept" \
+  '! grep -q "^delete" "$state/calls" && grep -q "^Adopting sandboxd-x" "$state/out"'
+
+HAVE_VMM=$vmm_pinned WANT_VMM=$vmm_pinned VMM_ID=$repo@$other scenario sha-old sha-vmm yes
+check "a Pod already on the pinned digest is kept when the kubelet reports a sibling digest" \
+  '! grep -q "^delete" "$state/calls" && [ -e "$state/patched" ]'
+
+STALE_REVISION=1 scenario sha-old sha-oldvmm yes
+check "a changed vmm replaces the Pod before the DaemonSet's new revision exists" \
+  'grep -q "^delete pod sandboxd-x" "$state/calls" && [ ! -e "$state/patched" ]'
+
+WANT_VMM=$repo:sha-vmm2@$digest VMM_ID=$repo@$other scenario sha-new sha-vmm yes
+check "a new pinned vmm tag still replaces the Pod" \
+  'grep -q "^delete pod sandboxd-x" "$state/calls" && ! grep -q "^Adopting" "$state/out"'
+
+HAVE_VMM=$vmm_pinned VMM_ID=$repo@$digest WANT_VMM=$repo:sha-vmm scenario sha-new sha-vmm yes
+check "going back to vmm's tag alone keeps the Pod" \
+  '! grep -qE "^(delete|annotate)" "$state/calls" && grep -q "^Adopting sandboxd-x" "$state/out"'
+
 IMAGE_ID="" scenario sha-new sha-vmm yes "$stale"
 check "without the running digest, a config-only change falls back to a SIGTERM" \
   '[ -e "$state/killed" ] && [ ! -e "$state/patch" ]'
@@ -226,6 +328,27 @@ IDLE_WAIT=20 BUSY=2 scenario sha-old sha-vmm yes
 check "an in-place upgrade does not wait for the worker to drain" \
   '! grep -q "holds" "$state/out" && [ -e "$state/patched" ]'
 
+WANT_INIT=sha-key scenario sha-new sha-vmm yes
+check "a new init container leaves the Pod running and only moves its revision" \
+  '! grep -qE "^(delete|annotate)" "$state/calls" && grep -q "^Adopting sandboxd-x" "$state/out" &&
+   jq -e "{metadata: {labels: {\"controller-revision-hash\": \"new\"}}} == ." "$state/patch" >/dev/null'
+
+WANT_INIT=sha-key2 HAVE_INIT=sha-key1 scenario sha-old sha-vmm yes
+check "an init container change with a daemon upgrade still upgrades in place" \
+  '! grep -q "^delete" "$state/calls" && jq -e --arg i "$repo:sha-new" ".spec.containers[0].image == \$i" "$state/patch" >/dev/null'
+
+WANT_TOLERATIONS='[{"key":"tuist.dev/disk-guard","operator":"Exists","effect":"NoSchedule"}]' scenario sha-new sha-vmm yes
+check "a new NoSchedule toleration leaves the Pod running and only moves its revision" \
+  '! grep -qE "^(delete|annotate)" "$state/calls" && grep -q "^Adopting sandboxd-x" "$state/out"'
+
+WANT_TOLERATIONS='[{"key":"tuist.dev/drain","operator":"Exists","effect":"NoExecute"}]' scenario sha-new sha-vmm yes
+check "a new NoExecute toleration still replaces the Pod" \
+  'grep -q "^delete pod sandboxd-x" "$state/calls" && ! grep -q "^Adopting" "$state/out"'
+
+WANT_INIT=sha-key scenario sha-new sha-oldvmm yes
+check "an init container change does not hide a vmm change" \
+  'grep -q "^delete pod sandboxd-x" "$state/calls" && ! grep -q "^Adopting" "$state/out"'
+
 NODE_TAINTS='[{"key":"tuist.dev/disk-hold","value":"true","effect":"NoSchedule"}]' scenario sha-old sha-oldvmm yes
 check "a Pod on a node the DaemonSet no longer schedules onto is left, not deleted" \
   '! grep -q "^delete" "$state/calls" && grep -q "Leaving sandboxd-x on node-1: .*taint tuist.dev/disk-hold=true:NoSchedule" "$state/out"'
@@ -234,5 +357,79 @@ NODE_TAINTS='[{"key":"node.kubernetes.io/unschedulable","effect":"NoSchedule"},{
   scenario sha-old sha-oldvmm yes
 check "a cordoned node under disk pressure still gets its Pod replaced" \
   'grep -q "^delete pod sandboxd-x" "$state/calls" && ! grep -q "Leaving" "$state/out"'
+
+# fleet <Pods> [Pod that streams a restore at first] [Pod whose replacement
+# never gets ready]: Pods p1..pN on nodes n1..nN all need a replacement (a vmm
+# change). Each replacement takes a second to get ready, so Pods rolling at
+# once overlap; the fake records the most at once and the delete order.
+fleet() {
+  state="$scratch/fleet"
+  rm -rf "$state"
+  mkdir -p "$state/bin"
+  local want have
+  want=$(template sha-new sha-vmm)
+  have=$(template sha-old sha-oldvmm)
+  jq -n --argjson t "$want" '{metadata: {uid: "ds-uid"}, spec: {selector: {matchLabels: {"app.kubernetes.io/name": "sandboxd"}}, template: $t}}' > "$state/ds.json"
+  jq -n --argjson old "$have" --argjson new "$want" '{items: [
+    {metadata: {labels: {"controller-revision-hash": "old"}, ownerReferences: [{uid: "ds-uid"}]}, revision: 1, data: {spec: {template: $old}}},
+    {metadata: {labels: {"controller-revision-hash": "new"}, ownerReferences: [{uid: "ds-uid"}]}, revision: 2, data: {spec: {template: $new}}}]}' > "$state/revisions.json"
+  jq -n --argjson t "$have" --argjson n "$1" --arg id "$old_id" '{items: [range(1; $n + 1) | tostring as $i
+    | {metadata: {name: "p\($i)", labels: {"controller-revision-hash": "old"}}, spec: ($t.spec + {nodeName: "n\($i)"}),
+       status: {containerStatuses: [{name: "sandboxd", containerID: $id, ready: true}]}}]}' > "$state/pods.json"
+  jq -n --arg c "$config" '{data: {"config.env": $c}}' > "$state/cm.json"
+  [ -n "${2:-}" ] && echo 1 > "$state/lazy-$2"
+  echo 0 > "$state/now"
+  echo 0 > "$state/max"
+  cat > "$state/bin/kubectl" <<EOF
+#!/usr/bin/env bash
+state="$state"
+broken="${3:-}"
+EOF
+  cat >> "$state/bin/kubectl" <<'EOF'
+shift 2
+case "$1 $2" in
+  "get daemonset") cat "$state/ds.json" ;;
+  "get controllerrevisions") cat "$state/revisions.json" ;;
+  "get configmap") cat "$state/cm.json" ;;
+  "get pods")
+    # Each deleted Pod's replacement, scheduled on its node.
+    jq --arg d "$(cat "$state/deleted" 2>/dev/null)" '.items += [$d | split("\n")[] | select(. != "")
+      | {metadata: {name: "\(.)-new"}, spec: {nodeName: ("n" + ltrimstr("p"))}}]' "$state/pods.json" ;;
+  "exec "*)
+    f="$state/lazy-$2"
+    if [ -e "$f" ]; then
+      echo "sandboxd_handover_blocked{reason=\"lazy_disks\"} $(cat "$f")"
+      rm "$f"
+    fi ;;
+  "delete pod")
+    echo "$3" >> "$state/deleted"
+    flock "$state/lock" sh -c 'n=$(($(cat "$1/now") + 1)); echo $n > "$1/now"; [ $n -gt $(cat "$1/max") ] && echo $n > "$1/max"; true' _ "$state" ;;
+  "wait --for=condition=Ready")
+    pod=${3#pod/}
+    [ "${pod%-new}" = "$broken" ] && exit 1
+    /bin/sleep 1
+    flock "$state/lock" sh -c 'echo $(($(cat "$1/now") - 1)) > "$1/now"' _ "$state" ;;
+  *) ;;
+esac
+EOF
+  printf '#!/bin/sh\n' > "$state/bin/sleep"
+  chmod +x "$state/bin/kubectl" "$state/bin/sleep"
+  fleet_status=0
+  PATH="$state/bin:$PATH" KUBECTL="$state/bin/kubectl" SANDBOXD_UPGRADE_SLEEP=1 SANDBOXD_UPGRADE_LAZY_WAIT_SECONDS=3 \
+    SANDBOXD_UPGRADE_REPLACE_READY_SECONDS=2 \
+    bash "$script" tuist-sandboxes sandboxd > "$state/out" 2>&1 || fleet_status=$?
+}
+
+fleet 7 p2
+check "seven Pods roll three at a time" \
+  '[ "$fleet_status" = 0 ] && [ "$(cat "$state/max")" = 3 ] && [ "$(wc -l < "$state/deleted")" = 7 ] &&
+   grep -q "^Rolled 7 sandboxd Pods" "$state/out"'
+check "a Pod still streaming a restore rolls after the others" \
+  '[ "$(tail -1 "$state/deleted")" = p2 ] && grep -q "p2: 1 sandboxes still receive their disks or memory; rolling it after the others" "$state/out"'
+
+fleet 12 "" p1
+check "a Pod that fails to roll fails the run and stops the rest" \
+  '[ "$fleet_status" != 0 ] && grep -q "p1-new on n1 was not ready" "$state/out" &&
+   [ "$(wc -l < "$state/deleted")" -lt 12 ] && ! grep -q "^Rolled" "$state/out"'
 
 [ "$failures" -eq 0 ] || { echo "$failures failures"; exit 1; }

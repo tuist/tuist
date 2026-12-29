@@ -124,6 +124,7 @@ defmodule TuistWeb.Runs.SelectiveTestingTab do
             <.filter_dropdown
               id="selective-testing-filter-dropdown"
               label={dgettext("dashboard_tests", "Filter")}
+              all_used_label={dgettext("dashboard_tests", "All filters in use")}
               available_filters={@available_filters}
               active_filters={@selective_testing_active_filters}
             />
@@ -133,6 +134,10 @@ defmodule TuistWeb.Runs.SelectiveTestingTab do
             data-part="active-filters"
           >
             <.active_filter :for={filter <- @selective_testing_active_filters} filter={filter} />
+            <.clear_filters
+              active_filters={@selective_testing_active_filters}
+              label={dgettext("dashboard_tests", "Clear filters")}
+            />
           </div>
           <.table
             id="selective-testing-table"

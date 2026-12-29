@@ -13,16 +13,9 @@ defmodule TuistWeb.AcceptInvitationLive do
 
     socket =
       assign(socket,
-        accepted: false,
-        declined: false,
-        invitation: nil,
-        organization: nil,
-        organization_name: nil,
         invitee_state: resolve(token, user),
         post_invitation_return_to: post_invitation_return_to(session, user, token)
       )
-
-    socket = hydrate_invitation(socket, token)
 
     if socket.assigns.invitee_state in [:expired, :not_found] and
          is_binary(socket.assigns.post_invitation_return_to) do
@@ -64,35 +57,17 @@ defmodule TuistWeb.AcceptInvitationLive do
 
   defp resolve(token, user) do
     case Accounts.get_invitation_by_token(token) do
+      {:ok, invitation} when user.email != invitation.invitee_email ->
+        {:mismatched, invitation.invitee_email}
+
       {:ok, invitation} ->
-        if user.email == invitation.invitee_email do
-          {:ok, invitation}
-        else
-          {:mismatched, invitation.invitee_email}
+        case Accounts.get_organization_by_id(invitation.organization_id) do
+          {:ok, organization} -> {:pending, invitation, organization}
+          {:error, :not_found} -> :not_found
         end
 
-      {:error, :not_found} ->
-        :not_found
-
-      {:error, :expired} ->
-        :expired
-    end
-  end
-
-  defp hydrate_invitation(socket, _token) do
-    case socket.assigns.invitee_state do
-      {:ok, invitation} ->
-        {:ok, organization} = Accounts.get_organization_by_id(invitation.organization_id)
-        account = Accounts.get_account_from_organization(organization)
-
-        assign(socket,
-          invitation: invitation,
-          organization: organization,
-          organization_name: account.name
-        )
-
-      _ ->
-        socket
+      {:error, reason} ->
+        reason
     end
   end
 
@@ -113,8 +88,8 @@ defmodule TuistWeb.AcceptInvitationLive do
               <.dots_light />
               <.dots_dark />
             </div>
-            <%= cond do %>
-              <% @accepted -> %>
+            <%= case @invitee_state do %>
+              <% {:accepted, organization_name} -> %>
                 <div data-part="header">
                   <h1 data-part="title">
                     {dgettext("dashboard_account", "Invitation accepted!")}
@@ -135,11 +110,11 @@ defmodule TuistWeb.AcceptInvitationLive do
                     dgettext(
                       "dashboard_account",
                       "You are now a part of %{organization} organization",
-                      organization: @organization_name
+                      organization: organization_name
                     )
                   }
                 />
-              <% @declined -> %>
+              <% :declined -> %>
                 <div data-part="header">
                   <h1 data-part="title">
                     {dgettext("dashboard_account", "Invitation rejected")}
@@ -163,7 +138,7 @@ defmodule TuistWeb.AcceptInvitationLive do
                     )
                   }
                 />
-              <% match?({:ok, _}, @invitee_state) -> %>
+              <% {:pending, invitation, organization} -> %>
                 <div data-part="header">
                   <h1 data-part="title">
                     {dgettext("dashboard_account", "You have been invited")}
@@ -172,8 +147,8 @@ defmodule TuistWeb.AcceptInvitationLive do
                     {dgettext(
                       "dashboard_account",
                       "%{inviter} has invited you to join the %{organization} organization",
-                      inviter: @invitation.inviter.account.name,
-                      organization: @organization_name
+                      inviter: invitation.inviter.account.name,
+                      organization: organization.account.name
                     )}
                   </span>
                 </div>
@@ -191,7 +166,7 @@ defmodule TuistWeb.AcceptInvitationLive do
                     phx-click="decline_invitation"
                   />
                 </div>
-              <% match?({:mismatched, _}, @invitee_state) -> %>
+              <% {:mismatched, email} -> %>
                 <div data-part="header">
                   <h1 data-part="title">
                     {dgettext("dashboard_account", "Wrong account")}
@@ -200,11 +175,11 @@ defmodule TuistWeb.AcceptInvitationLive do
                     {dgettext(
                       "dashboard_account",
                       "This invitation is addressed to %{email}. Log out and sign in with that account to accept it.",
-                      email: elem(@invitee_state, 1)
+                      email: email
                     )}
                   </span>
                 </div>
-              <% @invitee_state == :expired -> %>
+              <% :expired -> %>
                 <div data-part="header">
                   <h1 data-part="title">
                     {dgettext("dashboard_account", "Invitation expired")}
@@ -222,7 +197,25 @@ defmodule TuistWeb.AcceptInvitationLive do
                     )
                   }
                 />
-              <% true -> %>
+              <% :inviter_not_authorized -> %>
+                <div data-part="header">
+                  <h1 data-part="title">
+                    {dgettext("dashboard_account", "Invitation no longer valid")}
+                  </h1>
+                </div>
+                <.alert
+                  id="invitation-inviter-not-authorized"
+                  type="secondary"
+                  status="error"
+                  size="small"
+                  title={
+                    dgettext(
+                      "dashboard_account",
+                      "The person who invited you can no longer invite people with this role. Please ask an admin of the organization to resend the invitation."
+                    )
+                  }
+                />
+              <% :not_found -> %>
                 <div data-part="header">
                   <h1 data-part="title">
                     {dgettext("dashboard_account", "Invitation not found")}
@@ -243,11 +236,7 @@ defmodule TuistWeb.AcceptInvitationLive do
             <% end %>
 
             <div
-              :if={
-                @invitee_state in [:not_found, :expired] or match?({:mismatched, _}, @invitee_state) or
-                  @accepted or
-                  @declined
-              }
+              :if={!match?({:pending, _, _}, @invitee_state)}
               data-part="actions"
             >
               <.button
@@ -275,67 +264,31 @@ defmodule TuistWeb.AcceptInvitationLive do
     """
   end
 
-  # Both event handlers re-check `@invitee_state` on the server before
-  # mutating. The Accept/Decline buttons are only rendered in the
-  # `{:ok, invitation}` state, but a crafted client could still push the
-  # event from the not-found / mismatched / declined / accepted states.
-  # In those cases `@invitation` and `@organization` are nil and the
-  # `Accounts.*` functions would crash on a pattern-match guard.
-  def handle_event("accept_invitation", _params, %{assigns: %{invitee_state: {:ok, _}}} = socket) do
-    user = Authentication.current_user(socket)
+  def handle_event(event, _params, %{assigns: %{invitee_state: {:pending, invitation, organization}}} = socket)
+      when event in ["accept_invitation", "decline_invitation"] do
+    attrs = %{invitation: invitation, invitee: Authentication.current_user(socket), organization: organization}
 
-    result =
-      Accounts.accept_invitation(%{
-        invitation: socket.assigns.invitation,
-        invitee: user,
-        organization: socket.assigns.organization
-      })
+    {result, outcome} =
+      case event do
+        "accept_invitation" -> {Accounts.accept_invitation(attrs), {:accepted, organization.account.name}}
+        "decline_invitation" -> {Accounts.decline_invitation(attrs), :declined}
+      end
 
-    case {result, socket.assigns.post_invitation_return_to} do
-      {{:ok, _invitation}, nil} ->
-        {:noreply, assign(socket, accepted: true)}
-
-      {{:ok, _invitation}, path} when is_binary(path) ->
-        # Resume the flow only when its stored user and invitation context
-        # matched this page during mount.
-        {:noreply, redirect(socket, to: path)}
-
-      {{:error, :expired}, _path} ->
-        resume_or_assign_invitation_state(socket, :expired)
-
-      {{:error, :not_found}, _path} ->
-        resume_or_assign_invitation_state(socket, :not_found)
+    case result do
+      {:ok, _} -> resume_or_assign_invitation_state(socket, outcome)
+      {:error, :credentials_revoked} -> {:noreply, redirect(socket, to: ~p"/users/log_in")}
+      {:error, state} -> resume_or_assign_invitation_state(socket, state)
     end
   end
 
-  def handle_event("accept_invitation", _params, socket), do: {:noreply, socket}
-
-  def handle_event("decline_invitation", _params, %{assigns: %{invitee_state: {:ok, _}}} = socket) do
-    case Accounts.get_invitation_by_token(socket.assigns.invitation.token) do
-      {:ok, invitation} ->
-        Accounts.delete_invitation(%{invitation: invitation})
-
-        if is_binary(socket.assigns.post_invitation_return_to) do
-          {:noreply, redirect(socket, to: socket.assigns.post_invitation_return_to)}
-        else
-          {:noreply, assign(socket, declined: true)}
-        end
-
-      {:error, :expired} ->
-        resume_or_assign_invitation_state(socket, :expired)
-
-      {:error, :not_found} ->
-        resume_or_assign_invitation_state(socket, :not_found)
-    end
-  end
-
-  def handle_event("decline_invitation", _params, socket), do: {:noreply, socket}
+  def handle_event(event, _params, socket) when event in ["accept_invitation", "decline_invitation"],
+    do: {:noreply, socket}
 
   defp resume_or_assign_invitation_state(socket, state) do
     if is_binary(socket.assigns.post_invitation_return_to) do
       {:noreply, redirect(socket, to: socket.assigns.post_invitation_return_to)}
     else
-      {:noreply, assign(socket, invitee_state: state, invitation: nil, organization: nil)}
+      {:noreply, assign(socket, invitee_state: state)}
     end
   end
 end

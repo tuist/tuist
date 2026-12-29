@@ -411,7 +411,8 @@ impl MetasrvBuilder {
                 meta_peer_client.clone(),
                 leader_cached_kv_backend.clone(),
             )
-            .with_state(state.clone());
+            .with_state(state.clone())
+            .with_rebalance(is_remote_wal, meta_peer_client.clone());
 
             Some(RegionFailureHandler::new(
                 region_supervisor,

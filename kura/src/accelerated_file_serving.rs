@@ -46,6 +46,9 @@ use crate::{
     utils::{blob_key, module_key},
 };
 
+#[cfg(target_os = "linux")]
+mod file_range;
+
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 const HEADER_TIMEOUT: Duration = Duration::from_secs(30);
 // A connection on the hyper fallback path is recycled after this age: the
@@ -232,7 +235,9 @@ async fn serve_connection(
             )
             .await;
         };
-        let keep_alive = request_wants_keep_alive(&parsed) && !state.runtime.retiring_connections();
+        let keep_alive = request_wants_keep_alive(&parsed)
+            && !state.runtime.retiring_connections()
+            && !*retirement.borrow();
         let request_started_at = Instant::now();
         let Ok(permit) = semaphore.clone().try_acquire_owned() else {
             return serve_hyper(
@@ -436,8 +441,79 @@ fn connection_recycle_signal(
     }
 }
 
-async fn serve_hyper<I>(
+async fn serve_hyper(
+    stream: TcpStream,
+    router: Router,
+    configure_http2: Http2BuilderConfig,
+    accepted_at: tokio::time::Instant,
+    shutdown: watch::Receiver<bool>,
+    retirement: watch::Receiver<bool>,
+) -> std::io::Result<()> {
+    // Linux is where a page that cannot be read was shown to fail a socket
+    // write instead of killing the process, and where gathering frames was
+    // measured (see `frame_batching`). Other platforms write as they always
+    // did.
+    if cfg!(target_os = "linux") {
+        let stream = crate::frame_batching::BatchingStream::new(stream);
+        let turn = stream.clone();
+        return serve_hyper_io(
+            stream,
+            Some(turn),
+            |body, chunks| crate::frame_batching::TrackedBody { body, chunks },
+            router,
+            configure_http2,
+            accepted_at,
+            shutdown,
+            retirement,
+        )
+        .await;
+    }
+    serve_hyper_io(
+        stream,
+        None,
+        |body, _| body,
+        router,
+        configure_http2,
+        accepted_at,
+        shutdown,
+        retirement,
+    )
+    .await
+}
+
+/// Polls the connection and then writes what `turn` queued, so that a
+/// connection whose frames are held back (`frame_batching`) writes them before
+/// this task sleeps. `completed` records that the connection finished; from
+/// then on only the queue is written, because a socket that was full must not
+/// lose the final DATA frames or trailers. Either failing ends the connection.
+fn poll_with_turn(
+    cx: &mut std::task::Context<'_>,
+    connection: impl FnOnce(&mut std::task::Context<'_>) -> std::task::Poll<std::io::Result<()>>,
+    turn: Option<&crate::frame_batching::BatchingStream>,
+    completed: &mut bool,
+) -> std::task::Poll<std::io::Result<()>> {
+    if !*completed {
+        *completed = connection(cx)?.is_ready();
+    }
+    if let Some(turn) = turn
+        && turn.end_turn(cx)?.is_pending()
+    {
+        return std::task::Poll::Pending;
+    }
+    if *completed {
+        std::task::Poll::Ready(Ok(()))
+    } else {
+        std::task::Poll::Pending
+    }
+}
+
+/// `wrap_body` records response chunks for a connection that gathers them. One
+/// that never does passes the body through, which spares it the wrapper.
+#[allow(clippy::too_many_arguments)]
+async fn serve_hyper_io<I, B>(
     stream: I,
+    turn: Option<crate::frame_batching::BatchingStream>,
+    wrap_body: fn(axum::body::Body, Option<crate::frame_batching::LiveChunks>) -> B,
     router: Router,
     configure_http2: Http2BuilderConfig,
     accepted_at: tokio::time::Instant,
@@ -446,6 +522,8 @@ async fn serve_hyper<I>(
 ) -> std::io::Result<()>
 where
     I: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    B: hyper::body::Body<Error = axum::Error> + Send + 'static,
+    B::Data: Send,
 {
     let (protocol_tx, protocol) = watch::channel(None);
     let stream = PrefaceProbe {
@@ -455,17 +533,37 @@ where
     };
     let mut builder = HttpBuilder::new(TokioExecutor::new());
     configure_http2(&mut builder);
-    let service = service_fn(move |request: Request<Incoming>| {
+    let connection_retirement = crate::runtime::ConnectionRetirement(retirement.clone());
+    let writer = turn.clone();
+    let service = service_fn(move |mut request: Request<Incoming>| {
         let router = router.clone();
+        // Only an HTTP/2 request on a connection whose frames are gathered
+        // may answer from a mapped segment, and only its responses are
+        // recorded: this writer hands their bytes to the kernel unread.
+        let chunks = writer
+            .as_ref()
+            .filter(|_| request.version() == hyper::Version::HTTP_2)
+            .map(|writer| {
+                request
+                    .extensions_mut()
+                    .insert(kura_core::segment::mapping::MappedWrites);
+                writer.enable();
+                writer.chunks.clone()
+            });
+        request
+            .extensions_mut()
+            .insert(connection_retirement.clone());
         async move {
             router
                 .oneshot(crate::utils::guard_incoming_request(request))
                 .await
+                .map(|response| response.map(|body| wrap_body(body, chunks)))
                 .map_err(std::io::Error::other)
         }
     });
     let connection = builder.serve_connection(TokioIo::new(stream), service);
     let mut connection = std::pin::pin!(connection);
+    let mut completed = false;
 
     // Serve until the connection ends on its own, ages out, the node starts
     // draining, or an HTTP/2 connection's cohort is retired. The others recycle
@@ -473,15 +571,33 @@ where
     // and reconnect elsewhere), keep-alive off for HTTP/1.
     if !*shutdown.borrow() {
         tokio::select! {
-            result = connection.as_mut() => return result.map_err(std::io::Error::other),
+            result = std::future::poll_fn(|cx| {
+                poll_with_turn(
+                    cx,
+                    |cx| connection.as_mut().poll(cx).map_err(std::io::Error::other),
+                    turn.as_ref(),
+                    &mut completed,
+                )
+            }) => return result,
             _ = tokio::time::sleep_until(accepted_at + CONNECTION_MAX_AGE) => {}
             _ = shutdown.changed() => {}
             _ = http2_retired(retirement, protocol) => {}
         }
     }
-    connection.as_mut().graceful_shutdown();
-    match tokio::time::timeout(CONNECTION_MAX_AGE_GRACE, connection).await {
-        Ok(result) => result.map_err(std::io::Error::other),
+    // A connection that already finished only has its queue left to write.
+    if !completed {
+        connection.as_mut().graceful_shutdown();
+    }
+    let finishing = std::future::poll_fn(|cx| {
+        poll_with_turn(
+            cx,
+            |cx| connection.as_mut().poll(cx).map_err(std::io::Error::other),
+            turn.as_ref(),
+            &mut completed,
+        )
+    });
+    match tokio::time::timeout(CONNECTION_MAX_AGE_GRACE, finishing).await {
+        Ok(result) => result,
         // Dropping the connection severs the streams still open on it.
         Err(_) => Err(std::io::Error::other(format!(
             "severed with streams still open {}s after graceful shutdown",
@@ -675,7 +791,7 @@ pub async fn serve_public_tls(
                             }
                         };
                         if let Err(error) =
-                            serve_hyper(stream, router, configure_http2, accepted_at, shutdown, retirement)
+                            serve_hyper_io(stream, None, |body, _| body, router, configure_http2, accepted_at, shutdown, retirement)
                                 .await
                         {
                             tracing::debug!("public HTTPS connection failed: {error}");
@@ -1156,8 +1272,7 @@ async fn serve_accelerated(
                 stream.set_write_timeout(Some(IO_TIMEOUT))?;
                 let (status, reason) = range.status();
                 let content_type = sanitized_content_type(&file.content_type);
-                write_headers(
-                    &mut stream,
+                let head = format_headers(
                     status,
                     reason,
                     content_type,
@@ -1168,6 +1283,10 @@ async fn serve_accelerated(
                     &response_request_id,
                     keep_alive,
                 )?;
+                // Coalesce the response head with the first body segment via
+                // `MSG_MORE` only when body bytes actually follow; an empty
+                // response must flush immediately.
+                send_response_head(&mut stream, &head, range.length > 0)?;
                 // Time to first byte is measured once the headers are on the
                 // wire, before the body transfer, so large downloads do not
                 // inflate the responsiveness signal.
@@ -1701,8 +1820,7 @@ async fn write_response(
 const RESPONSE_HEAD_CAPACITY_BYTES: usize = 512;
 
 #[allow(clippy::too_many_arguments)]
-fn write_headers(
-    stream: &mut impl Write,
+fn format_headers(
     status: u16,
     reason: &str,
     content_type: &str,
@@ -1712,7 +1830,7 @@ fn write_headers(
     content_sha256: Option<&str>,
     request_id: &str,
     keep_alive: bool,
-) -> std::io::Result<()> {
+) -> std::io::Result<Vec<u8>> {
     let connection = if keep_alive { "keep-alive" } else { "close" };
     // The socket is unbuffered and has `TCP_NODELAY` set, so formatting into
     // it sends every literal and argument as its own system call and segment.
@@ -1740,7 +1858,85 @@ fn write_headers(
         write!(head, "tuist-checksum-sha256: {content_sha256}\r\n")?;
     }
     head.extend_from_slice(b"\r\n");
+    Ok(head)
+}
+
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+fn write_headers(
+    stream: &mut impl Write,
+    status: u16,
+    reason: &str,
+    content_type: &str,
+    content_length: u64,
+    content_range: Option<&str>,
+    etag: Option<&str>,
+    content_sha256: Option<&str>,
+    request_id: &str,
+    keep_alive: bool,
+) -> std::io::Result<()> {
+    let head = format_headers(
+        status,
+        reason,
+        content_type,
+        content_length,
+        content_range,
+        etag,
+        content_sha256,
+        request_id,
+        keep_alive,
+    )?;
     stream.write_all(&head)
+}
+
+#[cfg(target_os = "linux")]
+fn send_response_head(
+    stream: &mut std::net::TcpStream,
+    head: &[u8],
+    body_follows: bool,
+) -> std::io::Result<()> {
+    use std::os::fd::AsRawFd;
+
+    if !body_follows {
+        return stream.write_all(head);
+    }
+    let out_fd = stream.as_raw_fd();
+    let mut written = 0;
+    while written < head.len() {
+        let remaining = &head[written..];
+        let sent = unsafe {
+            libc::send(
+                out_fd,
+                remaining.as_ptr().cast::<libc::c_void>(),
+                remaining.len(),
+                libc::MSG_MORE | libc::MSG_NOSIGNAL,
+            )
+        };
+        if sent < 0 {
+            let error = std::io::Error::last_os_error();
+            if error.kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(error);
+        }
+        if sent == 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::WriteZero,
+                "failed to write accelerated response headers",
+            ));
+        }
+        written += sent as usize;
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn send_response_head(
+    stream: &mut std::net::TcpStream,
+    head: &[u8],
+    _body_follows: bool,
+) -> std::io::Result<()> {
+    stream.write_all(head)
 }
 
 fn append_headers(
@@ -1804,12 +2000,22 @@ fn transfer_file(
     cache_drop: &mut AcceleratedReadCacheDrop,
     sent: &mut u64,
 ) -> std::io::Result<()> {
+    let (start, end) = file_range::bounds(
+        file.offset,
+        range.start,
+        range.length,
+        libc::off_t::MAX as u64,
+    )
+    .ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::InvalidData, "file range exceeds off_t")
+    })?;
+    let bounds = (start as libc::off_t, end);
     match mode {
         AcceleratedFileServingMode::Sendfile => {
-            transfer_sendfile(stream, file, chunk_bytes, range, memory, cache_drop, sent)
+            transfer_sendfile(stream, file, chunk_bytes, bounds, memory, cache_drop, sent)
         }
         AcceleratedFileServingMode::Splice => {
-            transfer_splice(stream, file, chunk_bytes, range, memory, cache_drop, sent)
+            transfer_splice(stream, file, chunk_bytes, bounds, memory, cache_drop, sent)
         }
     }
 }
@@ -1838,7 +2044,7 @@ fn transfer_sendfile(
     stream: &mut std::net::TcpStream,
     file: &AcceleratedArtifactFile,
     chunk_bytes: usize,
-    range: ServedRange,
+    (mut offset, end): (libc::off_t, u64),
     memory: &MemoryController,
     cache_drop: &mut AcceleratedReadCacheDrop,
     sent_total: &mut u64,
@@ -1847,12 +2053,9 @@ fn transfer_sendfile(
 
     let in_fd = file.handle.as_std().as_raw_fd();
     let out_fd = stream.as_raw_fd();
-    let start = file.offset.saturating_add(range.start);
-    let mut offset = start as libc::off_t;
-    let end = start.saturating_add(range.length);
+    let length = end - offset as u64;
     while (offset as u64) < end {
-        let remaining = end - offset as u64;
-        let chunk = remaining.min(chunk_bytes as u64) as usize;
+        let chunk = file_range::chunk(offset as u64, end, chunk_bytes as u64) as usize;
         let sent = unsafe { libc::sendfile(out_fd, in_fd, &mut offset, chunk) };
         if sent < 0 {
             let error = std::io::Error::last_os_error();
@@ -1871,7 +2074,7 @@ fn transfer_sendfile(
         *sent_total += sent as u64;
         cache_drop.observe_progress(file, memory, *sent_total, false);
     }
-    ensure_complete_transfer("sendfile", *sent_total, range.length)
+    ensure_complete_transfer("sendfile", *sent_total, length)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1880,7 +2083,7 @@ fn transfer_splice(
     stream: &mut std::net::TcpStream,
     file: &AcceleratedArtifactFile,
     chunk_bytes: usize,
-    range: ServedRange,
+    (mut offset, end): (libc::off_t, u64),
     memory: &MemoryController,
     cache_drop: &mut AcceleratedReadCacheDrop,
     sent_total: &mut u64,
@@ -1895,12 +2098,9 @@ fn transfer_splice(
     }
 
     let result = (|| {
-        let start = file.offset.saturating_add(range.start);
-        let mut offset = start as libc::off_t;
-        let end = start.saturating_add(range.length);
+        let length = end - offset as u64;
         while (offset as u64) < end {
-            let remaining = end - offset as u64;
-            let chunk = remaining.min(chunk_bytes as u64) as usize;
+            let chunk = file_range::chunk(offset as u64, end, chunk_bytes as u64) as usize;
             let spliced_in = unsafe {
                 libc::splice(
                     in_fd,
@@ -1961,7 +2161,7 @@ fn transfer_splice(
             }
             cache_drop.observe_progress(file, memory, *sent_total, false);
         }
-        ensure_complete_transfer("splice", *sent_total, range.length)
+        ensure_complete_transfer("splice", *sent_total, length)
     })();
 
     unsafe {
@@ -2308,82 +2508,170 @@ mod tests {
         assert!(other.status().is_server_error());
     }
 
-    // Accelerated transfers are sendfile/splice, so the body path only exists on
-    // Linux; off it `transfer_file` refuses up front and never reaches the peer.
     #[cfg(target_os = "linux")]
     #[tokio::test]
-    async fn client_that_hangs_up_mid_transfer_is_not_recorded_as_a_5xx() {
-        let context = crate::test_support::test_context(|_| {}).await;
-        // Comfortably past the socket send buffer, so the transfer cannot land
-        // entirely in kernel buffers before the peer is gone.
-        let size = 64 * 1024 * 1024;
-        let path = context.state.config.tmp_dir.join("aborted-artifact");
-        let artifact = std::fs::File::create(&path).expect("create artifact");
-        artifact.set_len(size).expect("size artifact");
-        drop(artifact);
-        let file = AcceleratedArtifactFile {
-            handle: Arc::new(
-                context
-                    .state
-                    .io
-                    .open_persistent_read_file(&path)
-                    .await
-                    .expect("open accelerated artifact"),
-            ),
-            offset: 0,
-            size,
-            content_type: "application/octet-stream".into(),
-            version_ms: 1,
-            content_sha256: None,
+    async fn accelerated_download_resumes_after_a_real_disconnect() {
+        for mode in [
+            super::AcceleratedFileServingMode::Sendfile,
+            super::AcceleratedFileServingMode::Splice,
+        ] {
+            tokio::time::timeout(Duration::from_secs(10), assert_disconnect_and_resume(mode))
+                .await
+                .unwrap_or_else(|_| panic!("{} disconnect and resume timed out", mode.as_str()));
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    async fn assert_disconnect_and_resume(mode: super::AcceleratedFileServingMode) {
+        use tokio::{
+            io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+            net::TcpSocket,
+            sync::{Semaphore, watch},
         };
-        let candidate = AcceleratedCandidate {
-            header_len: 0,
-            transfer: ArtifactRequest {
-                producer: ArtifactProducer::Module,
-                tenant_id: context.state.config.tenant_id.clone(),
-                namespace_id: "ios".into(),
-                key: "builds/hash/Module.framework".into(),
-                analytics_key: None,
-                artifact_hash: Some("hash".into()),
-                route: "/api/cache/module/{id}",
-                path: "/api/cache/module/hash".into(),
-                query: BTreeMap::new(),
+
+        async fn read_head(client: &mut BufReader<tokio::net::TcpStream>) -> String {
+            let mut headers = String::new();
+            loop {
+                let start = headers.len();
+                assert_ne!(
+                    client.read_line(&mut headers).await.unwrap(),
+                    0,
+                    "EOF in headers"
+                );
+                if &headers[start..] == "\r\n" {
+                    return headers;
+                }
             }
-            .into(),
-            file,
-            range: ServedRange::full(size),
-            origin: None,
+        }
+
+        let context = crate::test_support::test_context(|config| {
+            config.accelerated_file_serving.mode = mode;
+        })
+        .await;
+        let payload: Vec<u8> = (0..2 * 1024 * 1024_usize)
+            .map(|i| (i * 97 + (i >> 8) * 31 + (i >> 16)) as u8)
+            .collect();
+        context
+            .state
+            .store
+            .persist_artifact_from_bytes(
+                ArtifactProducer::Xcode,
+                "ios",
+                &super::blob_key("resumable"),
+                "application/octet-stream",
+                &payload,
+            )
+            .await
+            .expect("persist file-backed artifact");
+
+        let listener = TcpSocket::new_v4().unwrap();
+        // Accepted sockets inherit this limit. The full payload cannot drain
+        // into kernel buffers before the first client resets the connection.
+        listener.set_send_buffer_size(64 * 1024).unwrap();
+        listener.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let listener = listener.listen(2).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (_shutdown_tx, shutdown) = watch::channel(false);
+        let semaphore = Arc::new(Semaphore::new(1));
+        let get = async |socket: TcpSocket, range_headers: &str| {
+            let mut client = socket.connect(addr).await.expect("connect test client");
+            let (server, _) = listener.accept().await.expect("accept test client");
+            let task = tokio::spawn(super::serve_connection(
+                server,
+                axum::Router::new(), // A fallback response cannot pass this test.
+                context.state.clone(),
+                context.state.config.accelerated_file_serving.clone(),
+                semaphore.clone(),
+                |_| {},
+                tokio::time::Instant::now(),
+                shutdown.clone(),
+                shutdown.clone(),
+            ));
+            let tenant = &context.state.config.tenant_id;
+            client.write_all(format!(
+                "GET /api/cache/cas/resumable?tenant_id={tenant}&namespace_id=ios HTTP/1.1\r\n\
+                 Host: localhost\r\nConnection: close\r\n{range_headers}\r\n"
+            ).as_bytes()).await.expect("send GET");
+            (BufReader::new(client), task)
         };
 
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        let socket = TcpSocket::new_v4().unwrap();
+        socket.set_recv_buffer_size(32 * 1024).unwrap();
+        // Zero linger resets immediately; only a positive timeout can block on drop.
+        #[allow(deprecated)]
+        socket.set_linger(Some(Duration::ZERO)).unwrap(); // Drop sends a TCP reset.
+        let (mut client, first) = get(socket, "").await;
+        let headers = read_head(&mut client).await;
+        assert!(headers.starts_with("HTTP/1.1 200 OK\r\n"), "{headers}");
+        let etag = headers
+            .lines()
+            .find_map(|line| line.strip_prefix("etag: "))
+            .expect("first download must advertise a validator");
+        let mut downloaded = vec![0; 73_193];
+        client
+            .read_exact(&mut downloaded)
             .await
-            .expect("bind test listener");
-        let address = listener.local_addr().expect("test listener address");
-        let client = tokio::net::TcpStream::connect(address)
-            .await
-            .expect("connect test client");
-        let (server, _) = listener.accept().await.expect("accept test client");
-        drop(client);
-
-        let result = serve_accelerated(
-            server,
-            &context.state,
-            &context.state.config.accelerated_file_serving,
-            candidate,
-            test_request_context("client-aborted-test", "/api/cache/module/{id}"),
-            false,
-        )
-        .await;
-        assert!(result.is_err(), "aborted transfer should surface an error");
-
-        let rendered = context.state.metrics.render();
+            .expect("receive part of the artifact");
         assert!(
-            rendered.contains(r#"result="client_aborted""#),
-            "expected a client_aborted artifact read, got:\n{rendered}"
+            downloaded == payload[..downloaded.len()],
+            "first response must carry the prefix"
+        );
+        drop(client);
+        first
+            .await
+            .expect("first connection task")
+            .expect_err("interrupted body must fail");
+
+        let reads = "kura_artifact_reads_total_total";
+        let ok = format!(r#"{reads}{{producer="xcode",result="ok"}}"#);
+        let aborted = format!(r#"{reads}{{producer="xcode",result="client_aborted"}} 1"#);
+        let rendered = context.state.metrics.render();
+        assert!(rendered.lines().any(|line| line == aborted), "{rendered}");
+        assert!(
+            !rendered.contains(&ok),
+            "a disconnected transfer is not a success"
         );
         assert!(
             !rendered.contains(r#"status="500""#),
-            "client hangup must not be recorded as a 500, got:\n{rendered}"
+            "a disconnect is not a 5xx"
+        );
+
+        let offset = downloaded.len();
+        let range_headers = format!("Range: bytes={offset}-\r\nIf-Range: {etag}\r\n");
+        let (mut client, resumed) = get(TcpSocket::new_v4().unwrap(), &range_headers).await;
+        let headers = read_head(&mut client).await;
+        assert!(
+            headers.starts_with("HTTP/1.1 206 Partial Content\r\n"),
+            "{headers}"
+        );
+        let size = payload.len();
+        assert!(
+            headers.contains(&format!(
+                "content-range: bytes {offset}-{}/{size}\r\n",
+                size - 1
+            )),
+            "{headers}"
+        );
+        assert!(
+            headers.contains(&format!("content-length: {}\r\n", size - offset)),
+            "{headers}"
+        );
+        client
+            .read_to_end(&mut downloaded)
+            .await
+            .expect("receive remainder of artifact");
+        resumed
+            .await
+            .expect("resume connection task")
+            .expect("resume completes");
+        assert!(
+            downloaded == payload,
+            "resuming must reconstruct the original bytes"
+        );
+        let rendered = context.state.metrics.render();
+        assert!(
+            rendered.lines().any(|line| line == format!("{ok} 1")),
+            "{rendered}"
         );
     }
 
@@ -2626,7 +2914,7 @@ mod tests {
     async fn an_accelerated_ranged_read_writes_a_206_and_only_the_requested_tail() {
         let context = crate::test_support::test_context(|_| {}).await;
         let path = context.state.config.tmp_dir.join("ranged-artifact");
-        std::fs::write(&path, b"0123456789").expect("write accelerated artifact");
+        std::fs::write(&path, b"previous0123456789next").expect("write segment with neighbors");
         let file = AcceleratedArtifactFile {
             handle: Arc::new(
                 context
@@ -2636,7 +2924,7 @@ mod tests {
                     .await
                     .expect("open accelerated artifact"),
             ),
-            offset: 0,
+            offset: 8,
             size: 10,
             content_type: "application/octet-stream".into(),
             version_ms: 1,
@@ -2928,6 +3216,279 @@ mod tests {
         assert_eq!(parsed.headers.get("host"), Some(&"localhost".to_owned()));
     }
 
+    /// Serves `router` on whatever clients connect to the returned address,
+    /// gathering the frames of an HTTP/2 connection when `gathered`.
+    async fn serve_router(router: axum::Router, gathered: bool) -> std::net::SocketAddr {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (shutdown_tx, shutdown) = tokio::sync::watch::channel(false);
+        let (retirement_tx, retirement) = tokio::sync::watch::channel(false);
+        tokio::spawn(async move {
+            // A dropped sender reads as a drain and closes the connections.
+            let _senders = (shutdown_tx, retirement_tx);
+            while let Ok((stream, _)) = listener.accept().await {
+                let router = router.clone();
+                let shutdown = shutdown.clone();
+                let retirement = retirement.clone();
+                tokio::spawn(async move {
+                    let now = tokio::time::Instant::now();
+                    if gathered {
+                        let stream = crate::frame_batching::BatchingStream::new(stream);
+                        let turn = stream.clone();
+                        super::serve_hyper_io(
+                            stream,
+                            Some(turn),
+                            |body, chunks| crate::frame_batching::TrackedBody { body, chunks },
+                            router,
+                            |_| {},
+                            now,
+                            shutdown,
+                            retirement,
+                        )
+                        .await
+                    } else {
+                        super::serve_hyper_io(
+                            stream,
+                            None,
+                            |body, chunks| crate::frame_batching::TrackedBody { body, chunks },
+                            router,
+                            |_| {},
+                            now,
+                            shutdown,
+                            retirement,
+                        )
+                        .await
+                    }
+                });
+            }
+        });
+        address
+    }
+
+    /// An HTTP/2 client connection to `address`.
+    async fn http2_client(
+        address: std::net::SocketAddr,
+    ) -> hyper::client::conn::http2::SendRequest<axum::body::Body> {
+        use hyper_util::rt::{TokioExecutor, TokioIo};
+
+        let stream = tokio::net::TcpStream::connect(address).await.unwrap();
+        let (client, connection) =
+            hyper::client::conn::http2::handshake(TokioExecutor::new(), TokioIo::new(stream))
+                .await
+                .expect("h2c handshake");
+        tokio::spawn(connection);
+        client
+    }
+
+    /// The body of `response`.
+    async fn response_bytes(response: hyper::Response<hyper::body::Incoming>) -> Vec<u8> {
+        use http_body_util::BodyExt as _;
+
+        response
+            .into_body()
+            .collect()
+            .await
+            .expect("response body")
+            .to_bytes()
+            .to_vec()
+    }
+
+    /// What the client got for one blob of a mapped segment, after the
+    /// segment lost every page from `lost_from` on: touching one then fails
+    /// as a page that cannot be read from disk does.
+    async fn read_mapped_blob(gathered: bool, lost_from: Option<u64>) -> Result<Vec<u8>, String> {
+        use http_body_util::BodyExt as _;
+
+        let directory = tempdir().expect("temporary directory");
+        let path = directory.path().join("segment");
+        std::fs::write(&path, mapped_blob()).expect("write segment");
+        let metrics = Metrics::new("eu-west".into(), "tenant".into());
+        let io = IoController::new(
+            metrics.clone(),
+            1,
+            Duration::from_secs(1),
+            vec![directory.path().to_path_buf()],
+        )
+        .expect("create input-output controller");
+        let file = io.open_persistent_read_file(&path).await.expect("open");
+        let len = mapped_blob().len();
+        let region = kura_core::memory::MmapRegion {
+            source: Arc::from("segment"),
+            offset: 0,
+            len: len as u64,
+        };
+        let permit = MemoryController::new(metrics, 128 << 20, 192 << 20)
+            .try_acquire_mmap_serving(region, len)
+            .expect("mapping permit");
+        let blob = kura_core::segment::mapping::resident_slice(&Arc::new(file), 0, len, permit)
+            .await
+            .expect("a segment just written should be resident");
+        if let Some(lost_from) = lost_from {
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(&path)
+                .and_then(|file| file.set_len(lost_from))
+                .expect("lose pages");
+        }
+
+        let router = axum::Router::new().route(
+            "/blob",
+            axum::routing::get(move || async move { axum::body::Body::from(blob) }),
+        );
+        let address = serve_router(router, gathered).await;
+        let mut client = http2_client(address).await;
+        let request = hyper::Request::get(format!("http://{address}/blob"))
+            .body(axum::body::Body::empty())
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let response = client
+                .send_request(request)
+                .await
+                .map_err(|error| error.to_string())?;
+            response
+                .into_body()
+                .collect()
+                .await
+                .map(|body| body.to_bytes().to_vec())
+                .map_err(|error| error.to_string())
+        })
+        .await
+        .expect("the client should not be left waiting")
+    }
+
+    fn mapped_blob() -> Vec<u8> {
+        (0..200_000_u32).map(|index| (index % 251) as u8).collect()
+    }
+
+    // A read of a lost page by this process kills it, and the test with it.
+    // The page is read here by the kernel alone, for the socket write.
+    #[tokio::test]
+    async fn a_gathered_connection_fails_the_response_on_a_mapped_page_that_cannot_be_read() {
+        assert_eq!(
+            read_mapped_blob(true, None).await.as_deref(),
+            Ok(&mapped_blob()[..])
+        );
+        // The first byte, the start of a later frame, the middle of a frame,
+        // and the last page.
+        for lost_from in [0, 16_384, 20_480, 196_608] {
+            let read = read_mapped_blob(true, Some(lost_from)).await;
+            assert!(
+                read.is_err(),
+                "lost from {lost_from}: got {} bytes",
+                read.unwrap().len()
+            );
+        }
+    }
+
+    // A connection that reads what it writes, as one behind TLS does, is
+    // given a copy of a mapped blob. Reading it fails the same way.
+    #[tokio::test]
+    async fn an_ungathered_connection_fails_the_response_on_a_mapped_page_that_cannot_be_read() {
+        assert_eq!(
+            read_mapped_blob(false, None).await.as_deref(),
+            Ok(&mapped_blob()[..])
+        );
+        for lost_from in [0, 16_384, 20_480, 196_608] {
+            let read = read_mapped_blob(false, Some(lost_from)).await;
+            assert!(
+                read.is_err(),
+                "lost from {lost_from}: got {} bytes",
+                read.unwrap().len()
+            );
+        }
+    }
+
+    // A blob may only be sent from its mapped segment to a writer that hands
+    // its bytes to the kernel: an HTTP/2 request on a gathering connection.
+    #[tokio::test]
+    async fn only_http2_requests_on_a_gathering_connection_may_answer_from_a_mapped_segment() {
+        use hyper_util::rt::TokioIo;
+
+        let router = axum::Router::new().route(
+            "/mapped",
+            axum::routing::get(|request: hyper::Request<axum::body::Body>| async move {
+                if request
+                    .extensions()
+                    .get::<kura_core::segment::mapping::MappedWrites>()
+                    .is_some()
+                {
+                    "mapped"
+                } else {
+                    "plain"
+                }
+            }),
+        );
+        for gathered in [true, false] {
+            let address = serve_router(router.clone(), gathered).await;
+
+            let mut client = http2_client(address).await;
+            let request = hyper::Request::get(format!("http://{address}/mapped"))
+                .body(axum::body::Body::empty())
+                .unwrap();
+            let expected = if gathered { "mapped" } else { "plain" };
+            assert_eq!(
+                response_bytes(client.send_request(request).await.unwrap()).await,
+                expected.as_bytes()
+            );
+
+            // HTTP/1 reaches the socket as it always did, even where HTTP/2
+            // frames are gathered.
+            let stream = tokio::net::TcpStream::connect(address).await.unwrap();
+            let (mut client, connection) =
+                hyper::client::conn::http1::handshake(TokioIo::new(stream))
+                    .await
+                    .expect("http/1.1 handshake");
+            tokio::spawn(connection);
+            let request = hyper::Request::get(format!("http://{address}/mapped"))
+                .body(axum::body::Body::empty())
+                .unwrap();
+            assert_eq!(
+                response_bytes(client.send_request(request).await.unwrap()).await,
+                b"plain"
+            );
+        }
+    }
+
+    // The frames of every stream sharing a connection reach its client in
+    // order, copied ones and shared ones alike.
+    #[tokio::test]
+    async fn gathered_frames_reach_each_stream_in_order() {
+        use axum::extract::Path;
+
+        const STREAMS: usize = 64;
+
+        let router = axum::Router::new().route(
+            "/bytes/{len}",
+            axum::routing::get(|Path(len): Path<usize>| async move {
+                axum::body::Body::from(bytes_of(len))
+            }),
+        );
+        let address = serve_router(router, true).await;
+        let mut client = http2_client(address).await;
+        // From well under what is copied to several HTTP/2 frames long.
+        let lengths: Vec<usize> = (0..STREAMS).map(|stream| 17 + stream * 3_337).collect();
+        let responses = lengths.iter().map(|len| {
+            let request = hyper::Request::get(format!("http://{address}/bytes/{len}"))
+                .body(axum::body::Body::empty())
+                .unwrap();
+            let response = client.send_request(request);
+            async move { (*len, response_bytes(response.await.unwrap()).await) }
+        });
+        let responses = tokio::time::timeout(
+            Duration::from_secs(10),
+            futures_util::future::join_all(responses),
+        )
+        .await
+        .expect("every response should arrive");
+        for (len, body) in responses {
+            assert_eq!(body, bytes_of(len), "stream of {len} bytes");
+        }
+    }
+
+    fn bytes_of(len: usize) -> Vec<u8> {
+        (0..len).map(|index| (index % 251) as u8).collect()
+    }
+
     #[tokio::test]
     async fn serve_hyper_recycles_connections_gracefully_on_drain() {
         use std::time::Duration;
@@ -3173,5 +3734,143 @@ mod tests {
                 "HTTP/1.1 206 Partial Content\r\ncontent-length: 100\r\ncontent-type: application/octet-stream\r\naccept-ranges: bytes\r\nx-request-id: request-1\r\nconnection: keep-alive\r\ncontent-range: bytes 5-104/2000\r\netag: \"17-2000\"\r\ntuist-checksum-sha256: {checksum}\r\n\r\n"
             )
         );
+    }
+
+    // `send_response_head` passes `MSG_MORE` only when body bytes follow so the
+    // head coalesces with the first body segment. A zero-byte response must
+    // flush without waiting on Linux's ~200 ms cork timer, and a tiny body must
+    // uncork the head immediately on a reused keep-alive connection.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn accelerated_empty_and_tiny_responses_flush_without_cork_delay() {
+        use tokio::io::AsyncReadExt;
+
+        let context = crate::test_support::test_context(|_| {}).await;
+
+        for mode in [
+            super::AcceleratedFileServingMode::Sendfile,
+            super::AcceleratedFileServingMode::Splice,
+        ] {
+            let mut config = context.state.config.accelerated_file_serving.clone();
+            config.mode = mode;
+
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+                .await
+                .expect("bind test listener");
+            let address = listener.local_addr().expect("test listener address");
+            let mut client = tokio::net::TcpStream::connect(address)
+                .await
+                .expect("connect test client");
+            let (mut server, _) = listener.accept().await.expect("accept test client");
+            server.set_nodelay(true).expect("enable TCP_NODELAY");
+
+            for (idx, payload) in [b"".as_slice(), b"0123456789".as_slice()]
+                .into_iter()
+                .enumerate()
+            {
+                let path = context
+                    .state
+                    .config
+                    .tmp_dir
+                    .join(format!("flush-{}-{idx}", mode.as_str()));
+                std::fs::write(&path, payload).expect("write test payload");
+                let file = AcceleratedArtifactFile {
+                    handle: Arc::new(
+                        context
+                            .state
+                            .io
+                            .open_persistent_read_file(&path)
+                            .await
+                            .expect("open test artifact"),
+                    ),
+                    offset: 0,
+                    size: payload.len() as u64,
+                    content_type: "application/octet-stream".into(),
+                    version_ms: 1,
+                    content_sha256: None,
+                };
+                let candidate = AcceleratedCandidate {
+                    header_len: 0,
+                    transfer: ArtifactRequest {
+                        producer: ArtifactProducer::Gradle,
+                        tenant_id: context.state.config.tenant_id.clone(),
+                        namespace_id: "bench".into(),
+                        key: format!("key-{idx}"),
+                        analytics_key: None,
+                        artifact_hash: Some(format!("hash-{idx}")),
+                        route: "/api/cache/gradle/{cache_key}",
+                        path: format!("/api/cache/gradle/key-{idx}"),
+                        query: BTreeMap::new(),
+                    }
+                    .into(),
+                    file,
+                    range: ServedRange::full(payload.len() as u64),
+                    origin: None,
+                };
+
+                let serve_task = tokio::spawn({
+                    let state = context.state.clone();
+                    let config = config.clone();
+                    async move {
+                        serve_accelerated(
+                            server,
+                            &state,
+                            &config,
+                            candidate,
+                            test_request_context(
+                                &format!("flush-{idx}"),
+                                "/api/cache/gradle/{cache_key}",
+                            ),
+                            true,
+                        )
+                        .await
+                    }
+                });
+
+                let mut received = Vec::new();
+                let mut buf = [0_u8; 1024];
+                let mut header_end = None;
+                let response = tokio::time::timeout(Duration::from_millis(100), async {
+                    loop {
+                        let read = client.read(&mut buf).await.expect("read response");
+                        assert!(read > 0, "unexpected EOF reading accelerated response");
+                        received.extend_from_slice(&buf[..read]);
+                        if header_end.is_none()
+                            && let Some(pos) = received.windows(4).position(|w| w == b"\r\n\r\n")
+                        {
+                            header_end = Some(pos + 4);
+                        }
+                        if let Some(end) = header_end
+                            && received.len() >= end + payload.len()
+                        {
+                            break (end, received);
+                        }
+                    }
+                })
+                .await
+                .unwrap_or_else(|_| {
+                    panic!(
+                        "mode={} payload_len={} stalled past 100ms",
+                        mode.as_str(),
+                        payload.len()
+                    )
+                });
+
+                let (end, received) = response;
+                let head = std::str::from_utf8(&received[..end]).expect("ASCII response head");
+                assert!(head.starts_with("HTTP/1.1 200 OK\r\n"), "head: {head}");
+                assert!(
+                    head.contains(&format!("content-length: {}\r\n", payload.len())),
+                    "head: {head}"
+                );
+                assert_eq!(&received[end..], payload);
+
+                server = serve_task
+                    .await
+                    .expect("serve task joined")
+                    .expect("serve succeeded")
+                    .expect("keep-alive stream returned");
+            }
+        }
     }
 }

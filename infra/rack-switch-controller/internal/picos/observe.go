@@ -14,6 +14,9 @@ const Filter = `<system xmlns="http://pica8.com/xorplus/system"><hostname/></sys
 	`<interface xmlns="http://pica8.com/xorplus/interface"/>` +
 	`<lacp xmlns="http://pica8.com/xorplus/lacp"/>`
 
+// defaultMTU is the mtu every PicOS port echoes until one is set.
+const defaultMTU = "1514"
+
 type ethernetSwitching struct {
 	NativeVLAN string `xml:"native-vlan-id"`
 	PortMode   string `xml:"port-mode"`
@@ -31,6 +34,7 @@ type runningConfig struct {
 	Ports []struct {
 		Name        string             `xml:"name"`
 		Description string             `xml:"description"`
+		MTU         string             `xml:"mtu"`
 		LAG         string             `xml:"ether-options>_802.3ad"`
 		Switching   *ethernetSwitching `xml:"family>ethernet-switching"`
 	} `xml:"interface>gigabit-ethernet"`
@@ -68,6 +72,10 @@ func Observed(data []byte) ([]Item, error) {
 		ge := "interface gigabit-ethernet " + p.Name
 		if p.Description != "" {
 			items = append(items, Item{Path: ge + " description", Value: quote(p.Description)})
+		}
+		// Every port echoes an mtu, 1514 unless set.
+		if p.MTU != "" && p.MTU != defaultMTU {
+			items = append(items, Item{Path: ge + " mtu", Value: p.MTU})
 		}
 		if p.LAG != "" {
 			items = append(items, Item{Path: ge + " ether-options 802.3ad", Value: p.LAG})
@@ -137,7 +145,7 @@ func Owned(path string) bool {
 		}
 	}
 	if strings.HasPrefix(path, "interface gigabit-ethernet ") {
-		for _, leaf := range []string{" description", " ether-options 802.3ad", " family ethernet-switching "} {
+		for _, leaf := range []string{" description", " mtu", " ether-options 802.3ad", " family ethernet-switching "} {
 			if strings.Contains(path, leaf) {
 				return true
 			}

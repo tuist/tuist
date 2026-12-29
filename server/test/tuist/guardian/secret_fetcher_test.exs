@@ -8,11 +8,9 @@ defmodule Tuist.Guardian.SecretFetcherTest do
   @old String.duplicate("o", 64)
   @new String.duplicate("n", 64)
 
-  defp use_keys(current, previous) do
-    stub(Tuist.Guardian, :config, fn
-      :secret_key -> current
-      :previous_secret_key -> previous
-    end)
+  defp use_keys(current, previous, access_until \\ nil) do
+    keys = %{secret_key: current, previous_secret_key: previous, previous_secret_key_access_until: access_until}
+    stub(Tuist.Guardian, :config, &Map.fetch!(keys, &1))
   end
 
   # Signs as Guardian does: with the fetcher's key, copying its `kid` into the header.
@@ -73,6 +71,50 @@ defmodule Tuist.Guardian.SecretFetcherTest do
     use_keys(@new, "   ")
     refute verifies?(legacy_sign("   "))
     assert verifies?(legacy_sign(@new))
+  end
+
+  describe "accepted?/3 with a time after which the previous key verifies only refresh tokens" do
+    setup do
+      use_keys(@old, nil)
+      signed_before = sign()
+      %{old: signed_before, without_kid: legacy_sign(@old)}
+    end
+
+    defp accepted?(token, typ), do: SecretFetcher.accepted?(Tuist.Guardian, token, %{"typ" => typ})
+
+    test "ends access tokens signed with the previous key at that time", %{old: old, without_kid: without_kid} do
+      use_keys(@new, @old, ~U[2026-12-28 12:00:00Z])
+
+      stub(Tuist.Time, :utc_now, fn -> ~U[2026-12-28 11:59:59Z] end)
+      assert accepted?(old, "access")
+
+      stub(Tuist.Time, :utc_now, fn -> ~U[2026-12-28 12:00:00Z] end)
+      for token <- [old, without_kid], typ <- ["access", "access_token", "cache", nil], do: refute(accepted?(token, typ))
+      for token <- [old, without_kid], typ <- ["refresh", "refresh_token"], do: assert(accepted?(token, typ))
+      assert accepted?(sign(), "access")
+    end
+
+    test "keeps every token without such a time, or when both keys are the same", %{old: old} do
+      stub(Tuist.Time, :utc_now, fn -> ~U[2027-01-20 12:00:00Z] end)
+      use_keys(@new, @old)
+      assert accepted?(old, "access")
+
+      use_keys(@old, @old, ~U[2026-12-28 12:00:00Z])
+      assert accepted?(old, "access")
+    end
+  end
+
+  test "pods verify the new key before any pod signs with it" do
+    use_keys(@old, @new)
+    old = sign()
+    use_keys(@new, @old)
+    new = sign()
+
+    for {current, previous} <- [{@old, @new}, {@new, @old}] do
+      use_keys(current, previous)
+      assert verifies?(old)
+      assert verifies?(new)
+    end
   end
 
   test "refuses a kid that names neither key" do

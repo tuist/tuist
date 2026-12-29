@@ -514,7 +514,7 @@ class GitHistoryServiceTest {
         var uploads = 0
         val publisher = GitHistoryPublisher(
             collect = { collections += 1; collected },
-            upload = { uploads += 1; uploadResults.removeFirst() }
+            upload = { uploads += 1; GitHistorySync(uploadResults.removeFirst()) }
         )
 
         assertEquals(collected, publisher.publish())
@@ -528,7 +528,7 @@ class GitHistoryServiceTest {
     @Test
     fun `the publisher collects once even when there is nothing to collect`() {
         var collections = 0
-        val publisher = GitHistoryPublisher(collect = { collections += 1; null }, upload = { true })
+        val publisher = GitHistoryPublisher(collect = { collections += 1; null }, upload = { GitHistorySync(true) })
 
         assertNull(publisher.publish())
         assertNull(publisher.publish())

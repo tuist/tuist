@@ -2,14 +2,51 @@
 
 `workflows/community-notifications.yml` posts newly opened issues and pull
 requests in `tuist/tuist` to `#support` in the Tuist Company Slack workspace
-through the existing GitHub Notifications app's incoming webhook.
+through the existing GitHub Notifications app's incoming webhook. An issue goes
+to the Amp Support Space when a maintainer asks for it (below).
 Draft PRs are included. Edits, pushes, comments, reopening, and marking a PR ready
 do not send another notification. This is an intake feed; GitHub remains the
 place to assign, review, and close work. It does not backfill existing items.
 
+## Amp Support Space intake
+
+To have Amp investigate an issue, read it, then add the `agent:investigate`
+label (exactly that, in lowercase; create it if the repository lacks it). The
+workflow checks that the person who added the label is in
+`@tuist/company` or `@tuist/external` and sends the issue to the listener,
+`.amp/plugins/github-community-issues.ts`, which runs in the
+[Community issue intake](https://ampcode.com/threads/T-01a283e6-ac1c-754a-a23f-a3de18e3b6a5)
+thread. That thread starts one support thread per issue, or reuses an existing
+one, in the Support Space.
+
+An outsider opening an issue never starts an agent, and must not. The support thread's orb
+pushes to GitHub as the listener's owner, a repository admin whose direct pushes
+to `main` bypass the pull request rule, and Amp has no per-thread read-only mode. The prompt tells the agent to
+treat the issue as untrusted, but only the label keeps an outsider from
+starting one. The check is on who added the label because issue forms add
+labels for any author and triage collaborators can add any label. When someone
+else added it, the run warns and does nothing; a staff member removes the label
+and adds it again. Agents must never add it: they act as a staff member.
+
+The request is a GitHub-format `issues` event signed
+with `X-Hub-Signature-256`; the URL and secret are the `AMP_SUPPORT_WEBHOOK_URL`
+and `AMP_SUPPORT_WEBHOOK_SECRET` secrets of the main-only `amp-listeners`
+environment. The listener remembers each issue number, so
+rerunning the workflow does not start a second investigation. Archiving the
+listener thread stops intake; Slack cards are not affected.
+
+The listener quotes the title so it cannot close its quotes. A synthetic test
+delivery sets `"test": true` in the signed body; the workflow never sends it, so
+no title can turn a real request into a test.
+
+Before restoring an archived listener or changing its secrets, update
+that thread's checkout to `main` and reload its plugins. Do not rerun issue runs
+from before December 23, 2026: a rerun uses the old workflow, which asked an old
+listener to start an agent for any community issue.
+
 ## Author filtering
 
-The workflow checks the issue/PR author, not the event sender. It excludes:
+For Slack cards, the workflow checks the issue/PR author, not the event sender. It excludes:
 
 - GitHub accounts of type `Bot` and logins ending in `[bot]`.
 - Members of `@tuist/company` (employees) or `@tuist/external` (contractors).
@@ -70,6 +107,7 @@ webhook secret if the destination changes or the URL is exposed.
 
 ```sh
 node --test .github/scripts/community-notifications.test.cjs
+node --test .github/scripts/amp-listener-prompts.test.mjs
 actionlint .github/workflows/community-notifications.yml
 ```
 

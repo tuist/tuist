@@ -76,6 +76,76 @@ build:
 <!-- -->
 :::
 
+#### Share it through the remote cache {#xcode-remote-cache}
+
+The volume keeps compilation outputs on the runner, so only jobs that restore a
+warm volume reuse them. To share them between runners and with developer
+machines, also turn on Tuist's
+<.localized_link href="/guides/features/cache/xcode-cache">remote Xcode cache</.localized_link>:
+set `enableCaching` in `Tuist.swift` and run `tuist setup cache` before
+building. `tuist generate` adds the cache settings; for a project Tuist doesn't
+generate, add the ones `tuist setup cache` prints.
+
+::: code-group
+
+```yaml [GitHub Actions]
+jobs:
+  build:
+    runs-on: tuist-macos
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: tuist/xcode-cache@v1
+      - uses: jdx/mise-action@v4
+      - run: tuist auth login
+      - run: tuist setup cache
+      - run: tuist generate --no-open
+      - run: tuist test
+```
+
+```yaml [Buildkite]
+steps:
+  - label: Test
+    agents:
+      queue: tuist-macos
+    plugins:
+      - tuist/xcode-cache#v1: ~
+    command: |
+      mise install
+      tuist auth login
+      tuist setup cache
+      tuist generate --no-open
+      tuist test
+```
+
+```yaml [GitLab CI]
+include:
+  - remote: https://raw.githubusercontent.com/tuist/xcode-cache-gitlab/v1/xcode-cache.yml
+
+test:
+  tags: [tuist-macos]
+  before_script:
+    - !reference [.tuist-xcode-cache, before_script]
+  script:
+    - mise install
+    - tuist auth login
+    - tuist setup cache
+    - tuist generate --no-open
+    - tuist test
+```
+<!-- -->
+:::
+
+The store stays on the volume: a job that restores a warm volume reuses it
+locally, and one that starts with an empty volume fetches outputs from the
+remote cache. Before the volume is saved, the runner waits up to two minutes for
+the job's uploads to reach the remote cache, so a saved store never names
+outputs the remote cache doesn't have. If the uploads don't finish in time, the
+job's changes to the volume are discarded. To upload only from CI, see
+<.localized_link href="/guides/features/cache/xcode-cache#cache-upload-policy">Cache upload policy</.localized_link>.
+
 ### Module cache {#module-cache}
 
 Keeps Tuist's local cache on macOS runners:
@@ -133,6 +203,40 @@ test:
 <!-- -->
 :::
 
+### Separate caches per app {#separate-caches-per-app}
+
+Jobs of one repository share its Xcode cache and its module cache. When jobs
+build different apps, give each app its own cache with `key`, so a job restores
+the cache its app filled. Each key is a separate volume, `tuist-xcode-<key>` or
+`tuist-module-<key>`, with its own capacity, saves and retention. A key is up
+to 64 letters, digits, `.`, `_` or `-`; jobs without one keep sharing the
+default cache.
+
+::: code-group
+
+```yaml [GitHub Actions]
+- uses: tuist/xcode-cache@v1
+  with:
+    key: rider
+```
+
+```yaml [Buildkite]
+plugins:
+  - tuist/xcode-cache#v1:
+      key: rider
+```
+
+```yaml [GitLab CI]
+build-rider:
+  variables:
+    TUIST_XCODE_CACHE_KEY: rider
+```
+<!-- -->
+:::
+
+The module cache takes the same input (`TUIST_MODULE_CACHE_KEY` in GitLab CI).
+Runner images without key support warn and use the shared cache.
+
 ### Gradle cache {#gradle-cache}
 
 Keeps the `caches` and `wrapper` directories of Gradle's user home on Linux and
@@ -180,6 +284,11 @@ test:
 ```
 <!-- -->
 :::
+
+The Gradle cache takes a `key` too (`TUIST_GRADLE_CACHE_KEY` in GitLab CI), so
+projects of one repository keep separate caches (`tuist-gradle-<key>`). Gradle
+cleans its user home only when its daemon stops, so the step has the job's
+first build clean instead and leaves later builds alone.
 
 ## Custom volumes {#custom-volumes}
 
@@ -335,14 +444,16 @@ your own repository, on any branch:
 
 | Provider | Jobs that save changes |
 | --- | --- |
-| GitHub Actions | Push, schedule, manual dispatch and pull request jobs from the repository itself |
+| GitHub Actions | Push, schedule, manual dispatch, pull request and merge queue jobs from the repository itself |
 | Buildkite | Webhook and schedule builds of the pipeline's repository, including its pull requests |
 | GitLab CI | Push, schedule and web pipelines of the project, and pipelines of its own merge requests when the connection has an <.localized_link href="/guides/features/runners/ci-providers/gitlab-ci#merge-request-pipelines">API access token</.localized_link> |
 
 Other jobs can use the cache, but their changes are discarded. These include
-fork pull requests, `pull_request_target` jobs, Buildkite builds started from
-the API or the dashboard, GitLab merge requests from forks or without an API
-access token, and tags. A job that doesn't change a volume leaves the saved
+fork pull requests, merge queue jobs that build a fork's pull request,
+`pull_request_target` jobs, Buildkite builds started from
+the API or the dashboard, GitLab merge requests from forks, merge train
+pipelines that build one, GitLab merge requests without an API access token, and Buildkite and GitLab tag builds. On GitHub Actions, jobs of a
+tag push save like jobs of a branch push. A job that doesn't change a volume leaves the saved
 version in place. You can narrow which branches save on the runner profile; see
 [Choose which branches save](#choose-which-branches-save).
 
@@ -370,6 +481,12 @@ only from some branches, turn on **Limit to specific branches**:
 The jobs listed in [Saving changes](#saving-changes) save their changes when
 their branch matches. On GitHub Actions push and manual-dispatch runs, a tag
 with a matching name also matches.
+
+With **Limit to specific branches** on, GitHub Actions merge queue jobs save only
+when an additional branch names the queue, as `gh-readonly-queue/*` does; `*`
+alone doesn't include them. A merge queue job saves nothing when any queued pull
+request it builds comes from a fork, or when Tuist can't confirm with GitHub
+that none does.
 
 Jobs on other branches can still use the cache, but their changes are
 discarded. Jobs that never save, such as fork pull requests, don't save on a
@@ -422,7 +539,7 @@ one place.
 All of them expire after **7 days without a job mount**, and the next job
 starts with an empty volume after expiry. Tuist prunes the Xcode and module
 caches to fit their capacity, and the Gradle cache step has Gradle remove
-entries unused for seven days after every build.
+entries unused for seven days after each job's first build.
 
 Custom volumes do not prune old dependencies: use your tool's cleanup settings
 to keep them small. Writes to a full volume can fail the job. When saved

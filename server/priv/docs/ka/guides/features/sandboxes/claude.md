@@ -1,25 +1,20 @@
 ---
 {
   "title": "Claude",
-  "titleTemplate": ":title · სენდბოქსები · ფუნქციები · სახელმძღვანელოები · Tuist",
-  "description": "გაუშვით Claude Managed Agents-ის სესიები და Claude Code-ის ღრუბლოვანი სესიები (claude.ai, დესკტოპისა და მობილური აპლიკაციები, და claude --cloud) Tuist-ის სენდბოქსებზე, Linux-ზე ან macOS-ზე."
+  "titleTemplate": ":title · Sandboxes · Features · Guides · Tuist",
+  "description": "გაუშვით Claude Managed Agents სესიები და Claude Code ღრუბლოვანი სესიები (claude.ai, დესკტოპ და მობილური აპები, და claude --cloud) Tuist Sandboxes-ზე, Linux-ზე ან macOS-ზე."
 }
 ---
 # Claude {#claude}
 
-> [!IMPORTANT]
-> **მხოლოდ მოწვევით**
->
-> Tuist Sandboxes, როგორც Linux-ზე, ისე macOS-ზე, ამჟამად მხოლოდ მოწვევითაა ხელმისაწვდომი. [დაგვიკავშირდით](mailto:contact@tuist.dev) ან მოგვწერეთ [საზოგადოების Slack-ში](https://slack.tuist.dev), რათა თქვენს ანგარიშზე წვდომა მოითხოვოთ.
+Anthropic უზრუნველყოფს Claude-ის აგენტის ციკლს, ხოლო *თვითჰოსტინგის გარემო* წყვეტს, სად გაეშვება Claude-ის ინსტრუმენტები. დააკავშირეთ ის Tuist-თან და მასში ყველა სესიას მიიღებს საკუთარ Tuist <.localized_link href="/guides/features/sandboxes">sandbox-ს</.localized_link>, Linux-ზე ან macOS-ზე. Tuist უზრუნველყოფს worker-ებსა და runner-ებს, რომლებიც ამ გარემოებს სჭირდებათ, ასე რომ თქვენ არაფრის ჰოსტინგი არ გჭირდებათ.
 
-Anthropic მართავს Claude-ის აგენტის ციკლს, ხოლო *თვითმასპინძელი გარემო* განსაზღვრავს, სად გაეშვება Claude-ის ინსტრუმენტები. დააკავშირეთ ერთ-ერთი Tuist-თან და მასში არსებული ყოველი სესია მიიღებს საკუთარ Tuist <.localized_link href="/guides/features/sandboxes">sandbox-ს</.localized_link>, Linux-ზე ან macOS-ზე. Tuist უზრუნველყოფს ამ გარემოებისთვის საჭირო worker-ებსა და runner-ებს, ასე რომ, თქვენ არაფერს მასპინძლობთ.
+არსებობს გარემოს ორი ტიპი, თითოეული Claude-ის პროდუქტისთვის:
 
-არსებობს გარემოების ორი ტიპი, თითოეული Claude-ის პროდუქტისთვის:
+- **[Claude Managed Agents](#managed-agents)**: სესიები, რომლებსაც იწყებთ Claude API-ით ან Tuist-ის agent-sessions API-ით. თქვენ ქმნით გარემოს (`env_…`) [Claude Console](https://platform.claude.com/environments)-ში, და თითოეულ სესიას შეუძლია აირჩიოს Linux ან macOS.
+- **[Claude Code](#claude-code)**: ღრუბლოვანი სესიები, რომლებსაც დეველოპერები იწყებენ claude.ai-დან, Claude-ის დესკტოპ და მობილური აპებიდან და `claude --cloud`-დან. Claude Team ან Enterprise Owner ქმნის გარემოებს (`ccpool_…`) claude.ai-ის ადმინისტრატორის პარამეტრებში, თითო თითოეული პლატფორმისთვის, და დეველოპერები ირჩევენ Linux-ს ან macOS-ს გარემოს არჩევით.
 
-- **[Claude Managed Agents](#managed-agents)**: სესიები, რომლებსაც იწყებთ Claude API-ით ან Tuist-ის agent-sessions API-ით. თქვენ ქმნით გარემოს (`env_…`) [Claude Console-ში](https://platform.claude.com/environments) და ყოველ სესიას შეუძლია აირჩიოს Linux ან macOS.
-- **[Claude Code](#claude-code)**: ღრუბლოვანი სესიები, რომლებსაც დეველოპერები იწყებენ claude.ai-დან, Claude-ის desktop და მობილური აპლიკაციებიდან და `claude --cloud`-დან. Claude Team ან Enterprise Owner ქმნის გარემოებს (`ccpool_…`) claude.ai-ის ადმინისტრატორულ პარამეტრებში, თითოეული პლატფორმისთვის ერთს, ხოლო დეველოპერები ირჩევენ Linux ან macOS გარემოს შერჩევით.
-
-ორივე ტიპი კავშირდება Tuist API-ის მეშვეობით ანგარიშის ადმინისტრატორის მიერ. გაიარეთ ავტორიზაცია `tuist auth login`-ით, შემდეგ:
+ორივე მათგანი დაკავშირებულია Tuist API-ის მეშვეობით ანგარიშის ადმინისტრატორის მიერ. გაიარეთ ავთენტიფიკაცია `tuist auth login`-ით, შემდეგ:
 
 ```bash
 export TUIST_TOKEN=$(tuist auth token)
@@ -29,28 +24,28 @@ export TUIST_TOKEN=$(tuist auth token)
 
 ### გარემოს დაკავშირება {#managed-agents-connect}
 
-დააკავშირეთ თქვენი ანგარიშის **Settings → Integrations → Claude** განყოფილებიდან. ფორმა ითხოვს თვითმასპინძელ გარემოს და credential-ს, რომლითაც Tuist იწყებს სესიებს:
+დააკავშირეთ თქვენი ანგარიშის **Settings → Integrations → Claude**. ფორმა ითხოვს თვითჰოსტინგის გარემოს და იმ ავთენტიკაციის მონაცემებს, რომლითაც Tuist იწყებს სესიებს:
 
-1. **შექმენით გარემო.** Claude Console-ში, [Environments](https://platform.claude.com/environments) გვერდზე შექმენით თვითმასპინძელი გარემო, გახსენით ის და დააჭირეთ **Generate environment key**. Anthropic გარემოს გასაღებებს მხოლოდ Console-ში ქმნის.
-2. **აირჩიეთ credential** ფორმის ზედა ნაწილში მდებარე სელექტორით (იხილეთ ქვემოთ).
-3. **ჩასვით გარემოს ID და გასაღები** და აირჩიეთ გარემოს sandbox-ების პლატფორმა და კონფიგურაცია (shape).
+1. **შექმენით გარემო.** Claude Console-ში, შექმენით თვითჰოსტინგის გარემო [Environments](https://platform.claude.com/environments) გვერდზე, გახსენით ის და დააჭირეთ **Generate environment key**. Anthropic გარემოს გასაღებებს მხოლოდ Console-ში აგენერირებს.
+2. **აირჩიეთ ავთენტიკაციის მონაცემები** ფორმის თავში არსებული სელექტორით (იხილეთ ქვემოთ).
+3. **ჩასვით გარემოს ID და გასაღები** და აირჩიეთ გარემოს sandbox-ების პლატფორმა და ფორმა.
 
-Tuist ინახავს მონაცემების შენახვამდე იღებს გარემოს credential-ით, ამიტომ არასწორი credential, ID ან workspace გამოიწვევს შეცდომას ფორმაში. ის ინახავს გასაღებებს დაშიფრულად და აღარასდროს აჩვენებს მათ. ერთი წუთის განმავლობაში, Tuist იწყებს გარემოს სესიების მომსახურებას. კონფიგურაციების (shapes) სანახავად იხილეთ <.localized_link href="/guides/features/sandboxes#platforms">Linux და macOS</.localized_link>.
+Tuist იღებს გარემოს ავთენტიკაციის მონაცემებით სანამ რაიმეს შეინახავს, ამიტომ არასწორი ავთენტიკაციის მონაცემები, ID ან სამუშაო სივრცე ფორმაში შეცდომას გამოიწვევს. ის ინახავს გასაღებებს დაშიფრულად და მათ აღარასდროს აჩვენებს. ერთ წუთში, Tuist იწყებს გარემოს სესიების მომსახურებას. ფორმებისთვის იხილეთ <.localized_link href="/guides/features/sandboxes#platforms">Linux და macOS</.localized_link>.
 
 #### API გასაღებით {#managed-agents-connect-api-key}
 
-ეს არის ნაგულისხმები და sandbox-ების გამოსაცდელად ყველაზე სწრაფი გზა. ჩასვით API გასაღები, რომელსაც აქვს developer როლი გარემოს workspace-ში. ინტეგრაცია აღნიშნავს გარემოებს, რომლებიც იყენებენ API გასაღებს; სანამ ერთ-ერთს ენდობოდეთ, დააკავშირეთ ის federated identity-ით, რათა Tuist-მა არ შეინახოს ხანგრძლივი ვადის გასაღები.
+ნაგულისხმევი და sandbox-ების გამოსაცდელად ყველაზე სწრაფი გზა. ჩასვით API გასაღები დეველოპერის როლით გარემოს სამუშაო სივრცეში. ინტეგრაცია მონიშნავს გარემოებს, რომლებიც იყენებენ API გასაღებს; სანამ ერთს დაეყრდნობით, სჯობს დააკავშიროთ ის ფედერირებული იდენტობით, რათა Tuist-მა არ ინახოს ხანგრძლივი მოქმედების გასაღები.
 
-#### Federated identity-ით {#managed-agents-connect-federated}
+#### ფედერირებული იდენტობით {#managed-agents-connect-federated}
 
-Tuist ავტორიზაციას გადის Anthropic-ის [Workload Identity Federation](https://platform.claude.com/docs/en/manage-claude/workload-identity-federation)-ის მეშვეობით, ამიტომ თქვენ არასდროს აწვდით მას Anthropic-ის API გასაღებს. თქვენ გჭირდებათ admin როლი თქვენს Anthropic ორგანიზაციაში.
+Tuist ავთენტიფიცირდება Anthropic-ის [Workload Identity Federation](https://platform.claude.com/docs/en/manage-claude/workload-identity-federation), რათა არასდროს მისცეთ მას Anthropic API-ის გასაღები. თქვენ გჭირდებათ ადმინისტრატორის როლი თქვენს Anthropic ორგანიზაციაში.
 
-1. **ენდეთ Tuist-ს.** ფორმა აჩვენებს თქვენი ანგარიშის issuer URL-სა და subject prefix-ს. Claude Console-ში გახსენით [Workload identity](https://platform.claude.com/settings/workload-identity-federation), დააჭირეთ **Connect workload**, აირჩიეთ **Custom OIDC** და შეიყვანეთ ისინი `workspace:developer` scope-ით. დაამატეთ wizard-ის მიერ შექმნილი service account გარემოს workspace-ში.
-2. **შეიყვანეთ ID-ები.** ორგანიზაციის ID მდებარეობს **Settings → Organization** ქვეშ, ხოლო workspace ID — **Settings → Workspaces** ქვეშ. Connect workload დასრულებისას აჩვენებს service account-ისა და federation rule-ის ID-ებს, ხოლო Workload identity-ში წესის გვერდი მათ კიდევ ერთხელ აჩვენებს. არცერთი მათგანი არ არის საიდუმლო. თუ Anthropic უარყოფს Tuist-ის token-ს, Console-ის [authentication history](https://platform.claude.com/settings/workload-identity-federation?tab=history) აჩვენებს მიზეზს.
+1. **ენდეთ Tuist-ს.** ფორმა აჩვენებს თქვენი ანგარიშის გამომცემელ URL-ს და სუბიექტის პრეფიქსს. Claude Console-ში გახსენით [Workload identity](https://platform.claude.com/settings/workload-identity-federation), დააჭირეთ **Connect workload**, აირჩიეთ **Custom OIDC**,  და შეიყვანეთ ისინი `workspace:developer` სკოპით. დაამატეთ ვიზარდის მიერ შექმნილი სერვისის ანგარიში გარემოს სამუშაო სივრცეს.
+2. **შეიყვანეთ ID-ები.** ორგანიზაციის ID არის **Settings → Organization**  ხოლო სამუშაო სივრცის ID - **Settings → Workspaces**. Connect workload ასრულების შემდეგ აჩვენებს სერვისის ანგარიშისა და ფედერაციის წესის ID-ებს, ხოლო წესის გვერდი Workload identity-ში მათ კიდევ ერთხელ აჩვენებს. არცერთი მათგანი არ არის საიდუმლო. თუ Anthropic უარყოფს Tuist-ის ტოკენს, Console-ის [ავთენტიფიკაციის ისტორია](https://platform.claude.com/settings/workload-identity-federation?tab=history)  აჩვენებს მიზეზს.
 
 #### API-ით {#managed-agents-connect-api}
 
-ავტომატიზაციიდან დასაკავშირებლად, შექმენით თვითმასპინძელი გარემო [Claude Console-ში](https://platform.claude.com/environments), შექმენით მისი გასაღები და გაუგზავნეთ ორივე Tuist-ს:
+ავტომატიზაციიდან დასაკავშირებლად, შექმენით საკუთარი ჰოსტინგის მქონე გარემო [Claude Console](https://platform.claude.com/environments), შექმენით მისი გასაღები და გაუგზავნეთ ორივე Tuist-ს:
 
 ```bash
 curl -X POST "https://tuist.dev/api/accounts/my-org/sandboxes/agent-environments" \
@@ -61,13 +56,13 @@ curl -X POST "https://tuist.dev/api/accounts/my-org/sandboxes/agent-environments
   }'
 ```
 
-Tuist-ის API-ით სესიების დასაწყებად, ასევე გაუგზავნეთ ან ოთხივე federation ID (იხილეთ [დაკავშირება API გასაღების გარეშე](#managed-agents-federation)) ან `anthropic_api_key`. გარემო გაეშვება Linux-ზე, თუ არ გადასცემთ `"platform": "darwin"`-ს; `vcpus`, `memory_mb` და `workspace_gb` ცვლიან მისი sandbox-ების კონფიგურაციას (shape), ხოლო `xcode_version` — მისი macOS sandbox-ების [Xcode](#xcode)-ს.
+Tuist-ის API-ის მეშვეობით სესიების დასაწყებად, ასევე გაუგზავნეთ ან ოთხივე ფედერაციის ID (იხ. [დაკავშირება API გასაღების გარეშე](#managed-agents-federation)) ან `anthropic_api_key`. გარემო გაეშვება Linux-ზე, თუ არ გადასცემთ `"platform": "darwin"`-ს; `vcpus`, `memory_mb` და `workspace_gb` ცვლიან მისი სენდბოქსების კონფიგურაციას, ხოლო `xcode_version` - [Xcode](#xcode) -ის ვერსიას მისი macOS სენდბოქსებისთვის.
 
 ### სესიის დაწყება {#managed-agents-sessions}
 
-ყოველი სესია გაეშვება გარემოს პლატფორმაზე, თუ სესია სხვას არ ითხოვს.
+თითოეული სესია გაეშვება გარემოს პლატფორმაზე, თუ სესია სხვა პლატფორმას არ მოითხოვს.
 
-**Claude API-ით**, შექმენით სესია ჩვეულებრივად გარემოს ID-ით და დააყენეთ `tuist_platform` სესიის metadata-ში `macos` ან `linux` მნიშვნელობად:
+**Claude API-ით**, შექმენით სესია ჩვეულებრივად გარემოს ID-ით და დააყენეთ `tuist_platform` სესიის მეტამონაცემებში `macos` ან `linux` მნიშვნელობაზე:
 
 ```bash
 curl https://api.anthropic.com/v1/sessions \
@@ -85,9 +80,9 @@ curl https://api.anthropic.com/v1/sessions \
   }'
 ```
 
-`repository_url` და, სურვილისამებრ, `repository_ref` (branch ან commit) აიძულებს Tuist-ს, კლონიროს საჯარო რეპოზიტორია sandbox-ში აგენტის პირველ ბრუნვამდე.
+`repository_url` და, სურვილისამებრ, `repository_ref` (ბრანჩი ან კომიტი) აიძულებს Tuist-ს, დაკლონოს საჯარო რეპოზიტორია სენდბოქსში აგენტის პირველ სვლამდე.
 
-**Tuist-ის agent-sessions API-ით**, Tuist ქმნის აგენტსა და სესიას თქვენთვის და კლონირებს კერძო GitHub რეპოზიტორიებს, რომლებიც დაკავშირებულია თქვენს Tuist ანგარიშთან:
+**Tuist-ის agent-sessions API-ით**, Tuist ქმნის აგენტს და სესიას თქვენთვის და კლონავს კერძო GitHub რეპოზიტორიებს, რომლებიც დაკავშირებულია თქვენს Tuist ანგარიშთან:
 
 ```bash
 curl -X POST "https://tuist.dev/api/accounts/my-org/sandboxes/agent-sessions" \
@@ -100,52 +95,52 @@ curl -X POST "https://tuist.dev/api/accounts/my-org/sandboxes/agent-sessions" \
   }'
 ```
 
-როდესაც ანგარიშს აქვს ერთზე მეტი გარემო, გადასცეთ `agent_environment_id`. სესიის თვალყურის დევნა შეგიძლიათ `GET /agent-sessions/{id}/events`-ით, პასუხის გაგზავნა `POST /agent-sessions/{id}/messages`-ით, ხოლო დასრულება `POST /agent-sessions/{id}/archive`-ით.
+როდესაც ანგარიშს აქვს ერთზე მეტი გარემო, გადაეცით `agent_environment_id`. თქვენ შეგიძლიათ მიყვეთ სესიას `GET /agent-sessions/{id}/events`-ით, უპასუხოთ `POST /agent-sessions/{id}/messages`-ით და დაასრულოთ ის `POST /agent-sessions/{id}/archive`-ით.
 
-რეპოზიტორია იშლება `/workspace` დირექტორიაში Linux-ზე და `/Users/runner/work` დირექტორიაში macOS-ზე. სესიის sandbox იჩერდება აგენტის ბრუნვის დასრულების შემდეგ და განახლდება შემდეგი შეტყობინებისას.
+რეპოზიტორია განთავსდება `/workspace`-ში Linux-ზე და `/Users/runner/work`-ში macOS-ზე. სესიის სენდბოქსი ჩერდება აგენტის მიერ სვლის დასრულების შემდეგ და განახლდება შემდეგი შეტყობინებისას.
 
-### სესიის Xcode-ის არჩევა {#managed-agents-xcode}
+### აირჩიეთ სესიის Xcode {#managed-agents-xcode}
 
-სესიის Mac იტვირთება მანამ, სანამ Claude რაიმე ინსტრუმენტს გაუშვებს, ამიტომ Claude ვერ ირჩევს საკუთარ Xcode-ს. მას ირჩევს ის, ვინც ქმნის სესიას, ისევე, როგორც macOS-ს. Tuist იყენებს პირველს, რომელიც დაყენებულია:
+სესიის Mac იტვირთება მანამ, სანამ Claude რაიმე ინსტრუმენტს გაუშვებს, ამიტომ Claude-ს არ შეუძლია აირჩიოს საკუთარი Xcode. ვინც ქმნის სესიას, ის ირჩევს მას, ისევე როგორც macOS-ს. Tuist იყენებს პირველს ამ ჩამონათვალიდან, რომელიც დაყენებულია:
 
-1. `xcode_version` Tuist-ის agent-sessions API-ში, `platform`-ის გვერდით. ვერსია, რომელსაც Tuist არ სთავაზობს, უარყოფილი იქნება სესიის შექმნისას, თქვენთვის ხელმისაწვდომი ვერსიების სიით.
-2. `tuist_xcode_version` სესიის metadata-ში, როდესაც სესიას ქმნით Claude API-ით:
+1. `xcode_version` Tuist-ის agent-sessions API-ში, `platform`-ის გვერდით. ვერსია, რომელსაც Tuist არ გთავაზობთ, უარყოფილი იქნება სესიის შექმნისას, ასევე მოგეწოდებათ იმ ვერსიების სია, რომელთა არჩევაც შეგიძლიათ.
+2. `tuist_xcode_version` სესიის მეტამონაცემებში, როდესაც სესიას Claude API-ით ქმნით:
 
    ```json
    "metadata": { "tuist_platform": "macos", "tuist_xcode_version": "26.1.1" }
    ```
 
-3. გარემოს `xcode_version`, როდესაც სესია გაეშვება გარემოს პლატფორმაზე.
-4. ნაგულისხმები Xcode.
+3. გარემოს `xcode_version`, როცა სესია გარემოს პლატფორმაზე ეშვება.
+4. ნაგულისხმევი Xcode.
 
-Xcode პლატფორმის მითითების გარეშე ითხოვს macOS-ს. რამდენიმე რამ, რაც უნდა იცოდეთ:
+Xcode პლატფორმის გარეშე macOS-ს ითხოვს. რაც უნდა იცოდეთ:
 
-- **სესია ინარჩუნებს თავის Xcode-ს.** მისი sandbox ერთხელ იტვირთება და მოგვიანებით შეტყობინება ან შეცვლილი metadata არ ცვლის მას. სხვა Xcode-ისთვის გამოიყენეთ ახალი სესია.
-- **Tuist ამოწმებს metadata-ს, როდესაც პირველი ბრუნვა მოდის.** თუ `tuist_xcode_version` მიუთითებს Xcode-ზე, რომელსაც Tuist არ სთავაზობს, Tuist აჩერებს იმ ბრუნვას sandbox-ის გაშვების გარეშე და აღრიცხავს ვერსიებს, რომელთა არჩევაც შეგიძლიათ. გამოიყენეთ Tuist-ის agent-sessions API, რათა მიიღოთ შეცდომა სესიის შექმნისას.
-- **macOS გარემოში Tuist ელოდება, ნაცვლად ვარაუდის.** თუ Tuist ვერ კითხულობს ახალი სესიის metadata-ს, ის აჩერებს ბრუნვას და ცდილობს ხელახლა, ნაცვლად გარემოს Xcode-ის ჩატვირთვის.
+- **სესია ინარჩუნებს თავის Xcode-ს.** მისი სენდბოქსი ერთხელ იტვირთება და მოგვიანებით შეტყობინება ან შეცვლილი მეტამონაცემები მას ვერ გადაიტანს. სხვა Xcode-ისთვის გამოიყენეთ ახალი სესია.
+- **Tuist ამოწმებს მეტამონაცემებს პირველივე მორიგის მიღებისას.** თუ `tuist_xcode_version` ისეთ Xcode-ს მიუთითებს, რომელსაც Tuist არ გთავაზობთ, Tuist წყვეტს ამ მოთხოვნას სენდბოქსის გაშვების გარეშე და აღრიცხავს ხელმისაწვდომ ვერსიებს. გამოიყენეთ Tuist-ის agent-sessions API შეცდომის მისაღებად სესიის შექმნისას.
+- **macOS გარემოში Tuist იცდის ვარაუდის ნაცვლად.** თუ Tuist ვერ კითხულობს ახალი სესიის მეტამონაცემებს, ის აჩერებს მორიგს და ხელახლა ცდის გარემოს Xcode-ის ჩატვირთვის ნაცვლად.
 
 > [!WARNING]
-> ნებისმიერს, ვისაც შეუძლია შექმნას სესიები Claude workspace-ში, რომელიც ფლობს გარემოს, შეუძლია გაუშვას სესიები თქვენს Tuist ანგარიშზე და მოითხოვოს macOS და მისი Xcode სესიის metadata-ს მეშვეობით. შესაბამისად, შეზღუდეთ წვდომა იმ workspace-ზე.
+> ნებისმიერს, ვისაც შეუძლია სესიების შექმნა იმ Claude სამუშაო სივრცეში, რომელიც ფლობს გარემოს, შეუძლია გაუშვას სესიები თქვენს Tuist ანგარიშზე და მოითხოვოს macOS და მისი Xcode სესიის მეტამონაცემებით. შესაბამისად შეზღუდეთ წვდომა ამ სამუშაო სივრცეზე.
 
 ### დაკავშირება API გასაღების გარეშე {#managed-agents-federation}
 
-დაფა (dashboard) ამას თქვენთვის აწყობს. API-ს მეშვეობით, Tuist იგივენაირად მუშაობს: ყოველ ანგარიშს აქვს საკუთარი OpenID Connect გამომცემელი Tuist-ზე, `https://tuist.dev/oidc/accounts/<account id>`, და ხელს აწერს მოკლე ვადიან ტოკენს Anthropic-ის ყოველი გამოძახებისთვის, რომელსაც ის ცვლის Anthropic-ის წვდომის ტოკენზე, რომელიც რამდენიმე წუთს ძლებს. ფედერაციის წესი, რომელიც ენდობა თქვენს გამომცემელს, არასდროს იღებს ტოკენებს, რომლებსაც Tuist სხვა ანგარიშებისთვის აწერს.
+პანელი ამას თქვენთვის ასეწყობს. API-ის მეშვეობით, Tuist იგივე პრინციპით მუშაობს: ყველა ანგარიშს აქვს საკუთარი OpenID Connect გამომცემელი Tuist-ში, `https://tuist.dev/oidc/accounts/<account id>`, და ხელს აწერს მოკლევადიან ტოკენს Anthropic-ის ყველა გამოძახებისთვის, რომელსაც შემდეგ ცვლის Anthropic-ის წვდომის ტოკენში, რომელიც რამდენიმე წუთი მოქმედებს. ფედერაციის წესი, რომელიც ენდობა თქვენს გამომცემელს, არასდროს მიიღებს ტოკენებს, რომლებსაც Tuist სხვა ანგარიშებისთვის გასცემს.
 
-- ყოველი აგენტის გარემოს პასუხი შეიცავს `federation_issuer_url`-ს და `federation_subject`-ს (`account:123:agent-environment:456`). Console-ის Custom OIDC ოსტატში, გამოიყენეთ გამომცემლის URL და ან ზუსტად ეს სუბიექტი, რათა დაუშვათ მხოლოდ ეს გარემო, ან `account:123:*`, რათა დაუშვათ ანგარიშის ყოველი გარემო. დაფის (dashboard) შემოწმებები იყენებენ სუბიექტს `account:123:setup`, რომელსაც მხოლოდ პრეფიქსი უშვებს. გამოიყენეთ სკოპი `workspace:developer`.
-- გაგზავნეთ ორგანიზაციის, workspace-ის, სერვისის ანგარიშის და წესის ID-ები, როგორც `anthropic_organization_id`, `anthropic_workspace_id`, `anthropic_service_account_id` და `anthropic_federation_rule_id`, შექმნისას ან `PATCH /agent-environments/{id}`-ით. როდესაც გარემოს აქვს როგორც ID-ები, ასევე API გასაღები, Tuist იყენებს ფედერაციას.
+- ყველა აგენტის გარემოს პასუხი შეიცავს `federation_issuer_url` და `federation_subject` (`account:123:agent-environment:456`). კონსოლის Custom OIDC ოსტატში, გამოიყენეთ გამომცემელი URL და ან ზუსტად ეს subject, რომ დაუშვათ მხოლოდ ეს გარემო, ან `account:123:*`, რომ დაუშვათ ანგარიშის ყველა გარემო. პანელის დაყენების შემოწმებები იყენებს subject-ს `account:123:setup`, რომელსაც მხოლოდ პრეფიქსი უშვებს. გამოიყენეთ scope `workspace:developer`.
+- გააგზავნეთ ორგანიზაციის, სამუშაო სივრცის, სერვისის ანგარიშისა და წესის ID-ები, როგორც `anthropic_organization_id`, `anthropic_workspace_id`, `anthropic_service_account_id` და `anthropic_federation_rule_id`, შექმნისას ან `PATCH /agent-environments/{id}`-ით. როცა გარემოს აქვს ორივე ID და API გასაღები, Tuist იყენებს ფედერაციას.
 
 > [!NOTE]
-> Anthropic იღებს გამომცემლის გასაღებებს HTTPS-ით 443 პორტზე საჯარო ჰოსტნეიმიდან. თუ თქვენი self-hosted Tuist სერვერი ინტერნეტიდან მიუწვდომელია, აირჩიეთ **inline** JWKS წყარო Console-ში და ჩასვით გასაღებების ნაკრები, რომელსაც თქვენი სერვერი აწვდის `<issuer>/jwks.json`-ზე. ჩასვით ის ხელახლა ყოველ ჯერზე, როდესაც Tuist-ის ხელმოწერის გასაღები იცვლება, რაც ხდება მაშინ, როდესაც სერვერის `TUIST_SECRET_KEY_TOKENS` (ან, როდესაც ის დაყენებული არ არის, `TUIST_SECRET_KEY_BASE`) იცვლება.
+> Anthropic იღებს გამომცემლის გასაღებებს HTTPS-ით 443 პორტზე საჯარო ჰოსტისგან. თუ თქვენი საკუთარი ჰოსტინგის Tuist სერვერი ინტერნეტიდან მიუწვდომელია, აირჩიეთ **inline** JWKS წყარო კონსოლში და ჩასვით გასაღებების ნაკრები, რომელსაც თქვენი სერვერი გასცემს მისამართზე `<issuer>/jwks.json`. ჩასვით ის ხელახლა ყოველ ჯერზე, როცა Tuist-ის ხელმოწერის გასაღები იცვლება, რაც ხდება მაშინ, როცა სერვერის `TUIST_SECRET_KEY_TOKENS` (ან, თუ ის დაყენებული არ არის, `TUIST_SECRET_KEY_BASE`) იცვლება.
 
 ## Claude Code {#claude-code}
 
-Claude Code cloud სესიები არის ისინი, რომლებსაც დეველოპერები იწყებენ [claude.ai/code](https://claude.ai/code)-დან, Claude desktop და მობილური აპლიკაციებიდან და `claude --cloud`-დან. ისინი ირჩევენ, სად გაეშვება სესია მისი გარემოს მიხედვით, ამიტომ თქვენ აკავშირებთ ერთ გარემოს ყოველი პლატფორმისთვის, რომლის შეთავაზებაც გსურთ.
+Claude Code-ის ღრუბლოვანი სესიები არის ის, რომლებსაც დეველოპერები იწყებენ [claude.ai/code](https://claude.ai/code), Claude-ის დესკტოპ და მობილური აპლიკაციები და `claude --cloud`. ისინი ირჩევენ, სად გაეშვება სესია მისი გარემოს მიხედვით, ამიტომ თქვენ აკავშირებთ ერთ გარემოს თითოეული პლატფორმისთვის, რომლის შეთავაზებაც გსურთ.
 
 ### გარემოების დაკავშირება {#claude-code-connect}
 
-1. Claude ორგანიზაციის მფლობელი რთავს **Allow self-hosted environments**-ს [Cloud environments](https://claude.ai/admin-settings/cloud-environments) ადმინისტრატორის გვერდზე. ამას სჭირდება Team ან Enterprise გეგმა; იხილეთ Anthropic-ის [self-hosted environments](https://code.claude.com/docs/en/self-hosted-environments) სახელმძღვანელო.
-2. იმავე გვერდზე, შექმენით self-hosted გარემო ყოველი პლატფორმისთვის, იმ სახელით, რომელსაც დეველოპერები ნახავენ, მაგალითად **Tuist Linux** და **Tuist macOS**. დააკოპირეთ ყოველი გარემოს `ccpool_…` ID და მისი გარემოს გასაღები, რომელიც მხოლოდ ერთხელ ჩანს.
-3. დააკავშირეთ ყოველი გარემო თქვენს Tuist ანგარიშთან `kind`-ით, დაყენებული `claude_code`-ზე და მის პლატფორმაზე:
+1. Claude-ის ორგანიზაციის მფლობელი რთავს **საკუთარი ჰოსტინგის გარემოების დაშვება** გვერდზე [ღრუბლოვანი გარემოები](https://claude.ai/admin-settings/cloud-environments) ადმინისტრატორის გვერდზე. ამას სჭირდება Team ან Enterprise გეგმა; იხილეთ Anthropic-ის [საკუთარი ჰოსტინგის გარემოები](https://code.claude.com/docs/en/self-hosted-environments) სახელმძღვანელოს.
+2. იმავე გვერდზე შექმენით საკუთარი ჰოსტინგის გარემო თითოეული პლატფორმისთვის, დეველოპერებისთვის ხილული სახელით, მაგალითად **Tuist Linux** და **Tuist macOS**. დააკოპირეთ თითოეული გარემოს `ccpool_…` ID და მისი გარემოს გასაღები, რომელიც მხოლოდ ერთხელ ჩანს.
+3. დააკავშირეთ თითოეული გარემო თქვენს Tuist-ის ანგარიშთან, სადაც `kind` დაყენებულია როგორც `claude_code` და მისი პლატფორმა:
 
    ```bash
    curl -X POST "https://tuist.dev/api/accounts/my-org/sandboxes/agent-environments" \
@@ -159,29 +154,29 @@ Claude Code cloud სესიები არის ისინი, რომ�
      }'
    ```
 
-   გაიმეორეთ `"platform": "linux"`-ით და სხვა გარემოს ID-ით და გასაღებით.
+   გაიმეორეთ `"platform": "linux"`-ით და მეორე გარემოს ID-ითა და გასაღებით.
 
-ერთ წუთში, გარემოები მზად იქნება სესიების მიღებისთვის. უმოქმედო სესია ინარჩუნებს თავის sandbox-ს გაშვებულს 30 წუთის განმავლობაში, შემდეგ აჩერებს მას; სესიის შემდეგი შეტყობინება აღადგენს იმავე sandbox-ს. შეცვალეთ ლოდინის დრო `max_idle_seconds`-ით (3600-მდე).
+წუთში გარემოები მზად იქნება სესიების მისაღებად. არააქტიური სესია თავის სენდბოქსს 30 წუთის განმავლობაში აგრძელებინებს მუშაობას, შემდეგ კი აჩერებს; სესიის შემდეგი შეტყობინება იმავე სენდბოქსს განაახლებს. ლოდინის დრო შეცვალეთ `max_idle_seconds`-ით (3600-მდე).
 
-### Linux-ის ან macOS-ის არჩევა {#claude-code-choose}
+### აირჩიეთ Linux ან macOS {#claude-code-choose}
 
-დეველოპერები ირჩევენ გარემოს და, შესაბამისად, პლატფორმას, როდესაც იწყებენ cloud სესიას:
+დეველოპერები ირჩევენ გარემოს და მასთან ერთად პლატფორმასაც, როდესაც იწყებენ ღრუბლოვან სესიას:
 
-- **claude.ai, desktop და მობილური აპლიკაციები:** აირჩიეთ **Tuist Linux** ან **Tuist macOS** ახალი სესიის გარემოს ამრჩევში.
-- **Claude Code CLI:** გაუშვით `/remote-env` `claude`-ში და აირჩიეთ გარემო სახელით. `claude --cloud "<task>"` შემდეგ ეშვება მასზე. ერთი სესიისთვის არჩევისას, გადაეცით მისი ID: `claude --cloud "<task>" --environment ccpool_...`.
-- **მთელი გუნდი ან რეპოზიტორია:** დააყენეთ ნაგულისხმები გარემოს ID Claude Code [settings](https://code.claude.com/docs/en/settings)-ში, მაგალითად რეპოზიტორიის `.claude/settings.json`-ში:
+- **claude.ai, დესკტოპისა და მობილური აპები:** აირჩიეთ **Tuist Linux** ან **Tuist macOS** ახალი სესიის გარემოს ამომრჩევში.
+- **Claude Code CLI:** გაუშვით `/remote-env` `claude`-ში და აირჩიეთ გარემო სახელით. `claude --cloud "<task>"` შემდეგ გაეშვება მასზე. ერთი სესიისთვის ასარჩევად გადაეცით მისი ID: `claude --cloud "<task>" --environment ccpool_...`.
+- **მთელი გუნდის ან რეპოზიტორიისთვის:** დააყენეთ ნაგულისხმევი გარემოს ID Claude Code-ის [პარამეტრებში](https://code.claude.com/docs/en/settings), მაგალითად, რეპოზიტორიის `.claude/settings.json`-ში:
 
   ```json
   { "remote": { "defaultEnvironmentId": "ccpool_..." } }
   ```
 
-ამ გარემოებში სესიები იყენებენ თქვენი ორგანიზაციის Claude Code გამოყენებას, როგორც ჩვეულებრივ, და მათი sandboxes ითვლება თქვენს Tuist ანგარიშზე.
+ამ გარემოებში სესიები თქვენი ორგანიზაციის Claude Code-ის გამოყენებას ჩვეულებრივად იყენებენ და მათი სენდბოქსები თქვენი Tuist-ის ანგარიშში აისახება.
 
-### Xcode-ის არჩევა {#xcode}
+### აირჩიეთ Xcode {#xcode}
 
-ყოველი macOS გარემო ტვირთავს ერთ <.localized_link href="/guides/features/sandboxes#xcode">Xcode</.localized_link>-ს, ნაგულისხმევს, თუ არ დააკავშირებთ მას `xcode_version`-ით, მაგალითად `"xcode_version": "26.1.1"`. ერთზე მეტის შესათავაზებლად, დააკავშირეთ გარემო ყოველისთვის და დაარქვით მათ სახელი მის მიხედვით, მაგალითად **Tuist macOS · Xcode 26.1.1**. დეველოპერები შემდეგ ირჩევენ Xcode-ს გარემოს არჩევით.
+თითოეული macOS გარემო ჩატვირთავს ერთ <.localized_link href="/guides/features/sandboxes#xcode">Xcode</.localized_link>-ს, ნაგულისხმევად, თუ არ დააკავშირებთ მას `xcode_version`-ით, მაგალითად `"xcode_version": "26.1.1"`. ერთზე მეტის შესათავაზებლად, დააკავშირეთ გარემო თითოეულისთვის და დაარქვით მათი სახელები, მაგალითად **Tuist macOS · Xcode 26.1.1**. დეველოპერები შემდეგ ირჩევენ Xcode-ს გარემოს არჩევით.
 
-გარემოს სხვა Xcode-ზე გადასაყვანად, განაახლეთ ის:
+გარემოს სხვა Xcode-ზე გადასატანად განაახლეთ ის:
 
 ```bash
 curl -X PATCH "https://tuist.dev/api/accounts/my-org/sandboxes/agent-environments/<id>" \
@@ -189,32 +184,32 @@ curl -X PATCH "https://tuist.dev/api/accounts/my-org/sandboxes/agent-environment
   -d '{ "xcode_version": "27.0" }'
 ```
 
-ახალი სესიები იღებენ ახალ Xcode-ს, და სესიებს, რომლებსაც უკვე აქვთ sandbox, ინარჩუნებენ თავისას. `null` ბრუნდება ნაგულისხმევზე. იგივე ეხება Managed Agents გარემოებს, რომელთა სესიებსაც ასევე შეუძლიათ [აირჩიონ საკუთარი](#managed-agents-xcode).
+ახალი სესიები მიიღებენ ახალ Xcode-ს, ხოლო სესიები, რომლებსაც უკვე აქვთ სენდბოქსი, შეინარჩუნებენ მათს. `null` დააბრუნებს ნაგულისხმევზე. იგივე ეხება Managed Agents გარემოებს, რომელთა სესიებსაც შეუძლიათ [აირჩიონ საკუთარი](#managed-agents-xcode).
 
-### სესიების უფრო სწრაფი გაშვება და ბილდები {#claude-code-caching}
+### სესიების სწრაფი გაშვება და ბილდები {#claude-code-caching}
 
-- **Tuist cache:** სესიები იღებენ `TUIST_URL`-ს და, როდესაც თქვენს ანგარიშს აქვს cache იმავე rack-ში, `TUIST_CACHE_ENDPOINT`-ს. Tuist CLI და `tuist_ex` Mix tasks სესიაში თავისთავად შედიან სესიის identity token-ით. იხილეთ <.localized_link href="/guides/server/authentication#claude-code-sessions">Claude Code sessions</.localized_link> ავტორიზაციის სახელმძღვანელოში.
-- **Cached checkouts:** როდესაც თქვენი ანგარიშის Tuist GitHub აპლიკაციას შეუძლია წაიკითხოს სესიის რეპოზიტორია, ახალი სესია იწყება იმავე cached checkout-დან, რომელსაც თქვენი Tuist runners იყენებენ, ამიტომ ის იღებს მხოლოდ იმ კომიტებს, რომლებიც აკლია, ნაცვლად კლონირებისა. როდესაც სესია მთავრდება, ის აბრუნებს ნაგულისხმები ბრენჩის უახლესი კომიტის ობიექტებს, რაც cached checkout-ს აქტუალურს ინარჩუნებს იმ რეპოზიტორიებისთვისაც, რომლებიც არ აწარმოებენ CI-ს Tuist-ზე. მხოლოდ კომიტი, რომელსაც GitHub აცხადებს ნაგულისხმები ბრენჩისთვის, ანახლებს მას; სესიის საკუთარი ბრენჩები არასდროს. გამორთეთ sandboxes ან წაშალეთ აპლიკაცია ამის შესაჩერებლად.
-- **macOS:** Mac-ი იზიარებს Claude Code build სესიებს, რომლებიც გაეშვა თითოეულ VM-ზე, ამიტომ ახალი სესია არ ჩამოტვირთავს მას.
+- **Tuist ქეში:** სესიები იღებენ `TUIST_URL`-ს და, როცა თქვენს ანგარიშს აქვს ქეში იმავე რეკში, `TUIST_CACHE_ENDPOINT`-ს. Tuist CLI და `tuist_ex` Mix ამოცანები სესიაში ავტომატურად შედიან სესიის იდენტობის ტოკენით. იხილეთ <.localized_link href="/guides/server/authentication#claude-code-sessions">Claude Code სესიები</.localized_link> ავთენტიფიკაციის სახელმძღვანელოში.
+- **ქეშირებული ჩექაუთები:** როდესაც თქვენი ანგარიშის Tuist GitHub აპს შეუძლია წაიკითხოს სესიის რეპოზიტორი, ახალი სესია იწყება იმავე ქეშირებული ჩექაუთიდან, რომელსაც თქვენი Tuist რანერები იყენებენ, ასე რომ ის იღებს მხოლოდ იმ კომიტებს, რომლებიც აკლია, კლონირების ნაცვლად. როდესაც სესია მთავრდება, ის აბრუნებს ნაგულისხმევი ბრენჩის უახლესი კომიტის ობიექტებს, რაც ქეშირებულ ჩექაუთს აქტუალურს ინახავს მაშინაც კი, როცა რეპოზიტორიები CI-ს Tuist-ზე არ უშვებენ. მას განაახლებს მხოლოდ კომიტი, რომელსაც GitHub ანგარიშებს ნაგულისხმევი ბრენჩისთვის; სესიის საკუთარი ბრენჩები მას ვერასდროს განაახლებენ. ამის გასათიშად გამორთეთ სენდბოქსები ან წაშალეთ აპი.
+- **macOS:** Mac-ი იზიარებს Claude Code-ის ბილდის სესიებს თითოეულ VM-თან, ასე რომ ახალი სესია მას თავიდან არ ჩამოტვირთავს.
 
-## Mac-ის გამოყენება ნებისმიერი Claude Code სესიიდან {#remote-mac}
+## გამოიყენეთ Mac sidecar ნებისმიერი Claude Code სესიიდან {#remote-mac}
 
-Claude Code სესიები, რომლებიც ეშვებიან Linux-ზე, როგორიცაა cloud სესიები Anthropic-ის მიერ დაჰოსტებულ გარემოში, მაინც შეუძლიათ ააწყონ და დატესტონ Apple-პლატფორმის კოდი Tuist macOS sandbox-ზე, როგორც აღწერილია <.localized_link href="/guides/features/sandboxes#coding-agents">Build on a Mac from a coding agent</.localized_link>-ში. განსხვავებით **Tuist macOS** გარემოსგან, სესია ინარჩუნებს თავის გარემოს.
+Linux-ზე გაშვებულ Claude Code-ის სესიებს, როგორიცაა ღრუბლოვანი სესიები Anthropic-ის ჰოსტინგ გარემოში, მაინც შეუძლიათ Apple-ის პლატფორმის კოდის კომპილაცია და ტესტირება Tuist-ის macOS სენდბოქსზე, რომელიც Mac sidecar-ად გამოიყენება, როგორც აღწერილია <.localized_link href="/guides/features/sandboxes#coding-agents">Mac sidecar კოდინგ-აგენტებისთვის</.localized_link>-ში. განსხვავებით **Tuist macOS** გარემოსგან, სესია ინარჩუნებს საკუთარ გარემოს.
 
-**Tuist Linux** გარემოში არაფერია დასაყენებელი: Tuist CLI და Tuist MCP სერვერი უკვე დაყენებულია და შედიან სესიის identity-ით.
+ერთ **Tuist Linux** გარემოში არაფერია დასაყენებელი: Tuist CLI და Tuist MCP სერვერი უკვე დაინსტალირებულია და სესიის იდენტობით შედის.
 
-Anthropic-ის მიერ დაჰოსტებულ გარემოში cloud სესიებისთვის:
+Anthropic-ის ჰოსტინგზე არსებულ გარემოში ღრუბლოვანი სესიებისთვის:
 
-1. გახადეთ Tuist <.localized_link href="/guides/features/agentic-coding/mcp">MCP server</.localized_link> ხელმისაწვდომი სესიებისთვის: დაამატეთ `https://tuist.dev/mcp` როგორც connector claude.ai-ში და ჩართეთ ის სესიისთვის, ან გამოაცხადეთ ის რეპოზიტორიის commited `.mcp.json`-ში.
-2. დააყენეთ Tuist CLI გარემოს [setup script](https://code.claude.com/docs/en/cloud-environments#setup-scripts)-ში, მაგალითად `curl -fsSL https://github.com/tuist/tuist/releases/download/<version>/tuist-linux-x86_64.tar.gz | tar -xz -C /usr/local/bin tuist`-ით.
-3. შექმენით <.localized_link href="/guides/server/authentication#account-tokens">account token</.localized_link> `account:sandboxes:write` სკოპით და დაამატეთ ის გარემოს [environment variables](https://code.claude.com/docs/en/cloud-environments#set-environment-variables)-ში როგორც `TUIST_TOKEN`. ყველას, ვინც იყენებს ამ გარემოს, შეუძლია მისი წაკითხვა, ამიტომ არ მიანიჭოთ მას სხვა სკოპი, თუ მათ არ აქვთ თქვენი cache-ის გამოყენების უფლება: Mac-ის ბრძანებები იღებენ <.localized_link href="/guides/features/sandboxes#tuist-in-sandbox">cache access</.localized_link>-ს მხოლოდ იმ ფარგლებში, რაც ტოკენს აქვს, ამიტომ დაამატეთ `ci` Mac-ზე ბილდებისთვის, რათა მათ შეძლონ თქვენი cache-ის წაკითხვა და ჩაწერა.
-4. მიეცით გარემოს Tuist-თან წვდომა. Anthropic-ის ნაგულისხმევი **Trusted** ქსელური წვდომა არ მოიცავს `tuist.dev`-ს, ამიტომ აირჩიეთ **Custom**, დატოვეთ ნაგულისხმევი დომენები და დაამატეთ `tuist.dev` **Allowed domains**-ში. CLI ატვირთავს სესიის ფაილებს Mac-ზე `tuist.dev`-ის მეშვეობით, ამიტომ სხვა დომენი არ სჭირდება.
+1. გახადეთ Tuist <.localized_link href="/guides/features/agentic-coding/mcp">MCP სერვერი</.localized_link> ხელმისაწვდომი სესიებისთვის: დაამატეთ `https://tuist.dev/mcp` როგორც კონექტორი claude.ai-ში და ჩართეთ ის სესიისთვის, ან განაცხადეთ ის რეპოზიტორიის კომიტირებულ `.mcp.json`-ში.
+2. დააინსტალირეთ Tuist CLI გარემოს [setup სკრიპტში](https://code.claude.com/docs/en/cloud-environments#setup-scripts), მაგალითად, `curl -fsSL https://github.com/tuist/tuist/releases/download/<version>/tuist-linux-x86_64.tar.gz | tar -xz -C /usr/local/bin tuist` ბრძანებით.
+3. შექმენით <.localized_link href="/guides/server/authentication#account-tokens">ანგარიშის ტოკენი</.localized_link> `account:sandboxes:write` სკოუპით და დაამატეთ ის გარემოს [გარემოს ცვლადებში](https://code.claude.com/docs/en/cloud-environments#set-environment-variables) `TUIST_TOKEN` სახელით. გარემოს ყველა მომხმარებელს შეუძლია მისი წაკითხვა, ამიტომ მიანიჭეთ მას სხვა სკოუპი მხოლოდ იმ შემთხვევაში, თუ მათ ასევე შეუძლიათ თქვენი ქეშის გამოყენება: Mac-ის ბრძანებები იღებენ <.localized_link href="/guides/features/sandboxes#tuist-in-sandbox">ქეშზე წვდომას</.localized_link> მხოლოდ იმ ფარგლებში, რა ფარგლებშიც ტოკენს აქვს, ამიტომ დაამატეთ `ci`, რომ Mac-ზე ბილდებმა შეძლონ თქვენი ქეშის წაკითხვა და ჩაწერა.
+4. მისცით გარემოს Tuist-თან წვდომა. Anthropic-ის ნაგულისხმევი **სანდო** ქსელური წვდომა არ მოიცავს `tuist.dev`-ს, ამიტომ აირჩიეთ **მორგებული**, შეინარჩუნეთ ნაგულისხმევი დომეინები და დაამატეთ `tuist.dev` **დაშვებულ დომეინებში**. CLI ტვირთავს სესიის ფაილებს Mac-ზე `tuist.dev`-ის მეშვეობით, ამიტომ მას სხვა დომეინი არ სჭირდება.
 
-Mac-ს აქვს Tuist CLI და გაუშვებს პროექტის საკუთარ ვერსიას, როდესაც ის pinned-ია mise-ის მეშვეობით; Tuist 4.218.0 და მოგვიანებითი ვერსიები თვითონ შედიან თქვენი ანგარიშის cache-ში ყოველ ბრძანებაში.
+Mac-ს აქვს Tuist CLI და უშვებს პროექტის საკუთარ ვერსიას, როდესაც ის მყარდება mise-ის მეშვეობით; Tuist 4.218.0 და უფრო ახალი ვერსიები ავტომატურად შედიან თქვენი ანგარიშის ქეშში თითოეული ბრძანების დროს.
 
 ### მზა Mac-ები {#remote-mac-snapshots}
 
-**Tuist Linux** გარემოს შეუძლია წინასწარ მოამზადოს ეს Mac-ები. დააყენეთ მისი macOS setup script API-ის მეშვეობით (`macos_setup_script` on `PATCH /api/accounts/{account}/sandboxes/agent-environments/{id}`), მაგალითად:
+დააკომიტეთ `[sandbox.macos]` setup-ი რეპოზიტორიაში <.localized_link href="/guides/features/sandboxes#ready-macs">მზა Mac-ებისთვის</.localized_link>, რომლებიც მუშაობს ყველა აგენტისთვის და აქვთ პრიორიტეტი. ალტერნატიულად, **Tuist Linux** გარემოს შეუძლია წინასწარ მოამზადოს ეს Mac-ები. დააყენეთ მისი macOS setup სკრიპტი API-ის მეშვეობით (`macos_setup_script` მისამართზე `PATCH /api/accounts/{account}/sandboxes/agent-environments/{id}`), მაგალითად:
 
 ```bash
 mise install
@@ -223,6 +218,6 @@ tuist generate --no-open
 xcodebuild build -workspace App.xcworkspace -scheme App -destination 'platform=iOS Simulator,name=iPhone 17'
 ```
 
-როდესაც Claude ქმნის Mac-ს რეპოზიტორიისთვის, რომელიც დაკავშირებულია თქვენს ერთ-ერთ Tuist პროექტთან, `create_sandbox` იღებს რეპოზიტორიას და Mac იტვირთება ამ რეპოზიტორიის snapshot-დან მისი Xcode-ისთვის: ნაგულისხმევი branch კლონირდება `~/work/<name>`-ში, სკრიპტი იქ გაეშვა და build პროდუქტები ადგილზეა. პირველი `tuist sandbox sync` აგზავნის მხოლოდ იმ ფაილებს, რომლებიც განსხვავდება ამ commit-ისგან, ამიტომ Xcode ხელახლა აწყობს მხოლოდ იმას, რაც შეიცვალა. რეპოზიტორიისა და Xcode-ის პირველი Mac იტვირთება ცარიელი და მისი snapshot აშენდება idle Mac-ზე, ერთ საათამდე, შემდგომი Mac-ებისთვის. სკრიპტის, Xcode-ის ან image-ის შეცვლა ხელახლა აშენებს მას. Snapshot ინარჩუნებს image-ის simulator-ებს და შლის იმას, რაც სკრიპტმა შექმნა, და თითოეული ასეთი Mac იწყებს image-ის უახლესი Pro iPhone-ის (iPhone 18 Pro Xcode 27.2-ზე) ჩატვირთვას მისი გაშვებისთანავე, ამიტომ ის მზად არის პირველი build-ის დასრულების დროისთვის; ააწყეთ ასევე ამ simulator-ისთვის სკრიპტში, რათა სესიის build-ებმა მისთვის ხელახლა გამოიყენონ snapshot-ის შედეგები.
+როდესაც Claude ქმნის Mac-ს თქვენს ერთ-ერთ Tuist პროექტთან დაკავშირებული რეპოზიტორიისთვის, `create_sandbox` იღებს რეპოზიტორიას და Mac-ი იტვირთება ამ რეპოზიტორიის სნეპშოტიდან Xcode-სთვის: ნაგულისხმევი ბრანჩი კლონირდება `~/work/<name>`-ში, სკრიპტი უკვე გაშვებულია იქ და ბილდის პროდუქტები მზადაა. პირველი `tuist sandbox sync` აგზავნის მხოლოდ იმ ფაილებს, რომლებიც განსხვავდება იმ კომიტისგან, ამიტომ Xcode აკომპილირებს მხოლოდ იმ ნაწილს, რაც მათ შეცვალეს. რეპოზიტორიისა და Xcode-ს პირველი Mac-ი იტვირთება ცარიელად და მისი სნეპშოტი აიგება უქმე Mac-ზე, ერთი საათის განმავლობაში, მის შემდეგ მომდევნო Mac-ებისთვის. სკრიპტის, Xcode-ს ან იმიჯის შეცვლა მას ხელახლა აგებს. სნეპშოტი ინარჩუნებს იმიჯის სიმულატორებს და შლის მათ, რომლებიც სკრიპტმა შექმნა, და ამ Mac-ებიდან თითოეული იწყებს იმიჯის უახლესი Pro iPhone-ის (iPhone 18 Pro Xcode 27.2-ზე) ჩატვირთვას გაშვებისთანავე, ასე რომ ის მზად იქნება პირველი ბილდის დასრულებისთვის; ააგეთ ამ სიმულატორისთვის სკრიპტშიც, რათა სესიის ბილდებმა მისთვის სნეპშოტი ხელახლა გამოიყენონ.
 
-Claude შლის Mac-ს, როდესაც დავალება დასრულდება. დარჩენილი Mac ჩერდება idle მდგომარეობაში და იშლება 14 დღის ჩერების შემდეგ. ასე შექმნილი Mac-ები ითვლებიან თქვენს Tuist ანგარიშში, როგორც ნებისმიერი სხვა sandbox.
+Claude შლის Mac-ს ამოცანის დასრულებისას. უყურადღებოდ მიტოვებული Mac-ი უქმობისას პაუზდება და 30 დღის პაუზის შემდეგ იშლება. ამ გზით შექმნილი Mac-ები ითვლება თქვენი Tuist-ის ანგარიშისთვის, ნებისმიერი სხვა სენდბოქსის მსგავსად.

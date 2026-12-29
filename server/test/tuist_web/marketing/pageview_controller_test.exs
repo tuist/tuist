@@ -7,6 +7,7 @@ defmodule TuistWeb.Marketing.PageviewControllerTest do
   alias Tuist.ClickHouseRepo
   alias Tuist.KeyValueStore
   alias Tuist.Marketing.Attribution
+  alias Tuist.Marketing.Attribution.Conversion
   alias Tuist.Marketing.Attribution.Landing
   alias Tuist.Marketing.Attribution.Pageview
 
@@ -61,6 +62,29 @@ defmodule TuistWeb.Marketing.PageviewControllerTest do
                campaign: "launch"
              }
            ] = views(path)
+  end
+
+  test "counts a \"Talk to us\" click by the page it was clicked on, without a view or a visitor hash", %{
+    conn: conn,
+    host: host
+  } do
+    path = "/pricing-#{System.unique_integer([:positive])}"
+
+    conn =
+      conn
+      |> put_req_header("user-agent", @browser)
+      |> put_req_header("origin", "https://#{host}")
+      |> put_req_header("content-type", "text/plain;charset=UTF-8")
+      |> post("/api/marketing/pageviews", JSON.encode!(%{u: "https://#{host}/en#{path}/?utm_source=x", k: "talk_to_us"}))
+
+    assert response(conn, 204)
+    Conversion.Buffer.flush()
+    week = Date.beginning_of_week(Date.utc_today(), :monday)
+
+    assert [%{kind: "talk_to_us", site: ^host, week: ^week}] =
+             ClickHouseRepo.all(from(c in Conversion, where: c.path == ^path))
+
+    assert views(path) == []
   end
 
   test "counts a link followed within the site as a view but not an entrance", %{conn: conn, host: host} do
@@ -191,5 +215,25 @@ defmodule TuistWeb.Marketing.PageviewControllerTest do
            |> response(204)
 
     assert views(path) == []
+  end
+
+  test "stores the verified bot category Cloudflare gave the browser, and none for anyone else", %{host: host} do
+    agent_path = "/pv-agent-#{System.unique_integer([:positive])}"
+    person_path = "/pv-person-#{System.unique_integer([:positive])}"
+    edge = %{build_conn() | remote_ip: {104, 22, 160, 71}}
+
+    edge
+    |> put_req_header("x-tuist-known-bot", "true")
+    |> put_req_header("x-tuist-bot-category", "AI Assistant")
+    |> beacon("https://#{host}#{agent_path}", "")
+
+    # A client claiming a category without Cloudflare's known-bot flag.
+    edge
+    |> put_req_header("x-tuist-known-bot", "false")
+    |> put_req_header("x-tuist-bot-category", "AI Assistant")
+    |> beacon("https://#{host}#{person_path}", "")
+
+    assert [%{bot_category: "AI Assistant"}] = views(agent_path)
+    assert [%{bot_category: ""}] = views(person_path)
   end
 end

@@ -1,18 +1,18 @@
 ---
 {
-  "title": "Swift-пакет",
+  "title": "Пакет Swift",
   "titleTemplate": ":title · Swift · Реестры пакетов · Возможности · Руководства · Tuist",
-  "description": "Узнайте, как использовать реестр Tuist в Swift-пакете."
+  "description": "Узнайте, как использовать Tuist Registry в пакете Swift."
 }
 ---
 # Пакет Swift {#swift-package}
 
-Если вы работаете с пакетом Swift, можете использовать флаг `--replace-scm-with-registry`, чтобы разрешать зависимости из реестра, если они доступны:
+Если вы работаете над пакетом Swift, можете использовать флаг `--replace-scm-with-registry` для разрешения зависимостей из реестра, если они там доступны:
 
 ```bash
 swift package --replace-scm-with-registry resolve
 ```
 
-Чтобы гарантировать использование реестра при каждом разрешении зависимостей, нужно обновить `dependencies` в файле `Package.swift`, заменив URL на идентификатор реестра.
+Чтобы гарантировать использование реестра при каждом разрешении зависимостей, обновите раздел `dependencies` в файле `Package.swift`, указав идентификатор реестра вместо URL.
 
 <!-- @snippet: ./_registry-identifier -->

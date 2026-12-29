@@ -4,7 +4,9 @@ defmodule Tuist.Sandboxes.AnalyticsTest do
 
   import TuistTestSupport.Fixtures.AccountsFixtures
 
+  alias Tuist.Repo
   alias Tuist.Sandboxes.Analytics
+  alias Tuist.Sandboxes.RepositorySnapshotBuild
   alias Tuist.Sandboxes.SandboxEvent
   alias Tuist.Sandboxes.UsageEvent
 
@@ -43,11 +45,13 @@ defmodule Tuist.Sandboxes.AnalyticsTest do
           workspace_gb: 10,
           boot_source: boot_source,
           duration_ms: duration_ms,
+          wait_ms: 0,
           guaranteed_cpu_milli: 0,
           error_message: "",
           node_name: "",
           template: "",
           platform: "",
+          repository: "",
           inserted_at: NaiveDateTime.from_iso8601!(at <> ".000000")
         }
       end
@@ -154,11 +158,13 @@ defmodule Tuist.Sandboxes.AnalyticsTest do
         workspace_gb: 10,
         boot_source: "",
         duration_ms: 0,
+        wait_ms: 0,
         guaranteed_cpu_milli: guaranteed,
         error_message: "",
         node_name: "",
         template: "",
         platform: "",
+        repository: "",
         inserted_at: NaiveDateTime.from_iso8601!(at <> ".000000")
       }
     end
@@ -185,6 +191,7 @@ defmodule Tuist.Sandboxes.AnalyticsTest do
         billed_cpu_ms: billed_ms,
         used_memory_bytes: 0,
         excess_memory_mib_ms: 0,
+        stored_mib_ms: 0,
         inserted_at: NaiveDateTime.from_iso8601!(at <> ".000000")
       }
     end
@@ -248,5 +255,40 @@ defmodule Tuist.Sandboxes.AnalyticsTest do
 
     assert length(result.dates) == 4
     assert result.concurrency.vcpus == [0, 6, 4, 0]
+  end
+
+  test "summarises prebuilds and how long they ran", %{account: account} do
+    now = DateTime.utc_now(:second)
+    ago = &DateTime.add(now, -&1, :minute)
+
+    build = fn state, started, finished ->
+      Repo.insert!(%RepositorySnapshotBuild{
+        id: Ecto.UUID.generate(),
+        account_id: account.id,
+        repository: "acme/app",
+        setup_sha256: "hash",
+        template: "macos",
+        vcpus: 8,
+        platform: "darwin",
+        state: state,
+        inserted_at: started,
+        started_at: started,
+        finished_at: finished
+      })
+    end
+
+    build.("ready", ago.(10), ago.(5))
+    build.("failed", ago.(3), ago.(2))
+    build.("building", ago.(1), nil)
+
+    result = Analytics.prebuilds(account.id, start_datetime: DateTime.add(now, -1, :day), end_datetime: now)
+
+    assert %{count: 3, failed: 1} = result.builds
+    # The build still running is not finished, so one of two succeeded.
+    assert result.success_rate.value == 50.0
+    # Nothing finished in the previous day to compare against: no change, as the other widgets read it.
+    assert result.success_rate.trend == 0.0
+    assert Enum.sum(result.builds.ready_values) == 1
+    assert %{count: 2, avg: 180_000, p50: 60_000, p90: 300_000} = result.build_duration
   end
 end

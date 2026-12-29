@@ -3,9 +3,11 @@ import Testing
 import TuistSupport
 import XcodeGraph
 
+import TestCoverageAttribution
 @testable import TuistCache
 @testable import TuistTesting
 
+@Suite(.coverageAttribution)
 struct CacheWarmForeignBuildOutputValidatorTests {
     private let subject = CacheWarmForeignBuildOutputValidator()
 

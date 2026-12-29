@@ -7,7 +7,7 @@ defmodule Atlas.GTM.Broadcast do
   alias Atlas.GTM.Delivery
   alias Atlas.Users.User
 
-  @statuses ~w(pending sending sent failed)
+  @statuses ~w(awaiting_approval rejected pending sending sent failed)
 
   schema "gtm_broadcasts" do
     field :subject, :string
@@ -22,9 +22,12 @@ defmodule Atlas.GTM.Broadcast do
     field :failed_count, :integer, default: 0
     field :skipped_count, :integer, default: 0
     field :sent_at, :utc_datetime
+    field :decided_at, :utc_datetime
 
     belongs_to :audience, Audience
     belongs_to :sender, User
+    # Who approved the broadcast, never its sender, or who rejected it.
+    belongs_to :decided_by, User
     has_many :deliveries, Delivery
 
     timestamps()

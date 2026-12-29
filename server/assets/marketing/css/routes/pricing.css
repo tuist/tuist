@@ -832,24 +832,13 @@
         box-sizing: border-box;
         border-top: 1px solid var(--marketing-stroke-default);
         padding: var(--noora-spacing-7);
+        color: var(--noora-surface-label-primary);
+        font: var(--noora-font-weight-medium) var(--noora-font-body-large);
+        font-variant-numeric: tabular-nums;
 
         /* Stacked full width, each term gets more air above and below. */
         @media (max-width: 1023px) {
           padding-block: var(--noora-spacing-9);
-        }
-
-        & [data-part="term-title"] {
-          color: var(--noora-surface-label-primary);
-          font: var(--noora-font-weight-medium) var(--noora-font-body-large);
-          font-variant-numeric: tabular-nums;
-        }
-
-        & [data-part="term-description"] {
-          margin-top: var(--noora-spacing-2);
-          color: var(--noora-surface-label-secondary);
-          font: var(--noora-font-weight-regular) var(--noora-font-body-medium);
-          font-variant-numeric: tabular-nums;
-          text-wrap: pretty;
         }
       }
     }

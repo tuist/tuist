@@ -337,11 +337,11 @@ mod cold_replay_benchmark {
                     .unwrap());
             }
             let guard = state.cas.read().unwrap();
-            let cas = guard.unwrap();
+            let OpenStore { up, cas } = guard.unwrap();
             unsafe {
                 let mut id = llcas_objectid_t { opaque: 0 };
                 let mut error = std::ptr::null_mut();
-                assert!(!(state.up.llcas_cas_get_objectid)(
+                assert!(!(up.llcas_cas_get_objectid)(
                     cas,
                     llcas_digest_t {
                         data: digest.as_ptr(),
@@ -352,20 +352,77 @@ mod cold_replay_benchmark {
                 ));
                 let mut loaded = llcas_loaded_object_t { opaque: 0 };
                 assert_eq!(
-                    (state.up.llcas_cas_load_object)(cas, id, &mut loaded, &mut error),
+                    (up.llcas_cas_load_object)(cas, id, &mut loaded, &mut error),
                     LLCAS_LOOKUP_RESULT_SUCCESS
                 );
                 assert!(error.is_null());
-                std::hint::black_box((state.up.llcas_loaded_object_get_data)(cas, loaded));
-                let refs = (state.up.llcas_loaded_object_get_refs)(cas, loaded);
-                for i in 0..(state.up.llcas_object_refs_get_count)(cas, refs) {
-                    let child = (state.up.llcas_object_refs_get_id)(cas, refs, i);
-                    let child = (state.up.llcas_objectid_get_digest)(cas, child);
+                std::hint::black_box((up.llcas_loaded_object_get_data)(cas, loaded));
+                let refs = (up.llcas_loaded_object_get_refs)(cas, loaded);
+                for i in 0..(up.llcas_object_refs_get_count)(cas, refs) {
+                    let child = (up.llcas_object_refs_get_id)(cas, refs, i);
+                    let child = (up.llcas_objectid_get_digest)(cas, child);
                     todo.push(std::slice::from_raw_parts(child.data, child.size).to_vec());
                 }
             }
         }
         assert_eq!(seen.len(), 41);
+    }
+
+    /// A kept store is worth what its demand loads no longer download, so the
+    /// stats line must carry their bytes per store, not only their count. The
+    /// materializer is parked, so every blob the server sends after the resolve
+    /// is one a demand load pulled.
+    #[test]
+    fn demand_loads_report_the_bytes_they_pull_from_the_remote() {
+        if run_in_cas_subprocess() {
+            return;
+        }
+        let source_dir = TempCasDir::new("demand-bytes-source");
+        let source = path_state_for(&source_dir.path());
+        let (server, keys) = dataset(1, source);
+        let (endpoint, stop, serving) = start_server(server.clone());
+        let dir = TempCasDir::new("demand-bytes");
+        let proxy = Proxy::new(
+            endpoint.clone(),
+            crate::token::TokenProvider::from_env(),
+            crate::upstream_path(),
+            None,
+            None,
+        );
+        proxy.materializer.configure(1, |_| {});
+        let remote = Remote::new(
+            reapi::RemoteConfig { grpc_url: endpoint, instance: "project".into() },
+            crate::token::TokenProvider::from_env(),
+        );
+        proxy
+            .remotes
+            .lock()
+            .unwrap()
+            .insert("bench/project".into(), (0, remote.clone()));
+        let state = proxy.path_state(&dir.path()).unwrap();
+        let root = proxy
+            .resolve(&remote, "bench/project", state, &keys[0], None)
+            .unwrap()
+            .unwrap();
+        let before = server.bytes.load(Ordering::Relaxed);
+
+        replay(proxy, state, root);
+
+        let pulled = server.bytes.load(Ordering::Relaxed) - before;
+        assert!(pulled > 0, "the replay downloaded its objects");
+        assert_eq!(state.stats_demand_fetched.load(Ordering::Relaxed), 41);
+        assert_eq!(state.stats_demand_fetched_bytes.load(Ordering::Relaxed), pulled);
+        assert!(
+            proxy.stats_line().contains(&format!("demand_fetched_bytes={pulled} ")),
+            "{}",
+            proxy.stats_line()
+        );
+        proxy.materializer.drain_stop_timeout(Duration::from_secs(5));
+        unsafe {
+            state.cas.write().unwrap().take().unwrap().dispose();
+        }
+        stop.send(()).unwrap();
+        serving.join().unwrap();
     }
 
     #[test]
@@ -477,7 +534,7 @@ mod cold_replay_benchmark {
                 // Close handles and release per-sample caches before the next
                 // fresh store; Proxy intentionally has process lifetime.
                 unsafe {
-                    (state.up.llcas_cas_dispose)(state.cas.write().unwrap().take().unwrap());
+                    state.cas.write().unwrap().take().unwrap().dispose();
                 }
                 state.pending_objects.lock().unwrap().clear();
                 state.resolved.lock().unwrap().clear();

@@ -27,20 +27,68 @@ export TUIST_CACHE_ENDPOINT=https://cache.example.com
 
 This override takes precedence on both server types and is optional for self-hosted Tuist servers. For the Xcode cache daemon, rerun `tuist setup cache` after setting it so the LaunchAgent receives the updated environment.
 
-A self-hosted Tuist server takes endpoints from static configuration. On the Tuist-hosted server, nodes authenticate with a credential and register themselves. Deploy a node first with one of the two sections below, then see [Connect nodes to Tuist](#connect-nodes-to-tuist).
+A self-hosted Tuist server takes endpoints from static configuration. On the Tuist-hosted server, nodes authenticate with a credential and register themselves. Decide how the node [authorizes requests](#authorize-requests), deploy it with one of the two sections after that, then see [Connect nodes to Tuist](#connect-nodes-to-tuist).
+
+## Authorize requests {#authorize-requests}
+
+`KURA_AUTH_TUIST_URL` tells a node which Tuist server to check tokens against. The deployment examples below set it, so cache requests on the public port need a valid Tuist token for your account.
+
+> [!WARNING]
+> **A node without `KURA_AUTH_TUIST_URL` is open.** Anyone who can reach its port can read your build outputs and overwrite them, which lets them put their own code into your developers' and CI's builds. On a self-hosted server, <.localized_link href="/guides/server/self-host/server#network-trusted-access">network-trusted access</.localized_link> also lets anyone on the network read and overwrite the cache without signing in, but the node still rejects invalid tokens and requests for other accounts. Use either only on a network you trust.
+
+You need three values:
+
+- **The Tuist server URL:** `https://tuist.dev`, or the URL of your self-hosted server.
+- **A client ID and secret**, which the node uses to check tokens with that server. On the Tuist-hosted server, [generate a node credential](#generate-a-node-credential). On a self-hosted server, <.localized_link href="/guides/cache/self-host#control-plane-client">create the pair yourself</.localized_link> and set it on the server too.
+- **Your account's [permanent tenant identifier](#match-the-tenant-identifier).** The node refuses requests for any other account, so the default value, `default`, does not work with authorization on.
+
+> [!WARNING]
+> **Renaming an account can lock everyone out of a node with authorization.** Until the node learns the new name, it refuses requests under both the old name and the new one. Keep `KURA_TENANT_ID` at its original value. A node that you [enrolled](#enroll-the-node-on-boot) learns the new name by itself, but enrolling needs a credential generated in the dashboard and a Tuist-managed cache region. Without those, which includes most self-hosted servers, contact us at [contact@tuist.dev](mailto:contact@tuist.dev) before you rename the account, or before you turn authorization on for an account that was already renamed.
+
+> [!IMPORTANT]
+> `KURA_AUTH_TUIST_URL` protects the public port only. The peer port, 7443 in these examples, never checks tokens, and anyone who can reach it can read, write, and delete the cache. Allow only your other nodes to reach it, or [secure it with mTLS](#build-a-cache-mesh).
+
+To turn authorization on for a node that already runs with the tenant `default`, you also have to change its tenant. Artifacts are stored per tenant, so the node no longer uses the ones it already has. In a mesh, change every node: nodes copy artifacts from each other, so artifacts that someone writes to an open node can reach the others.
+
+If people you do not trust could reach the cache while it was open, stop all nodes, empty all their data volumes, and only then start them again. A node that you empty while another still runs copies the old artifacts back. If you enrolled the nodes, Tuist-managed nodes can hold those artifacts too, so contact us at [contact@tuist.dev](mailto:contact@tuist.dev) first.
+
+If your network already controls who can reach the node, or you are running a local trial, you can keep the node open: set `KURA_AUTH_ENABLED=false` and leave `KURA_AUTH_TUIST_URL` unset. Anyone who can reach the node can then read, overwrite, and clean the cache.
+
+With the Helm chart, leave `auth.enabled` at its default and set the variable in your values file. `auth.enabled: false` alone does not set it:
+
+```yaml
+extraEnv:
+  - name: KURA_AUTH_ENABLED
+    value: "false"
+```
+
+> [!IMPORTANT]
+> **Set one of the two variables on every node.** A node with neither still serves the cache, but it logs a warning on every start and refuses `tuist clean --remote`, because it cannot tell who is asking. A later version will not start without one of them.
 
 ## Deploy on Kubernetes {#deploy-on-kubernetes}
 
 Kura is distributed as a Helm chart through GitHub Container Registry. It deploys Kura as a `StatefulSet` with persistent volumes, a headless service for peer discovery, and a regular service for HTTP and gRPC traffic.
 
+Store the node's credential in a Secret, then install the chart with authorization on:
+
 ```bash
+kubectl create namespace kura
+kubectl --namespace kura create secret generic kura-credentials \
+  --from-literal=KURA_CONTROL_PLANE_CLIENT_ID=<client ID> \
+  --from-literal=KURA_CONTROL_PLANE_CLIENT_SECRET=<client secret>
+
 helm upgrade --install kura oci://ghcr.io/tuist/charts/kura \
   --namespace kura \
-  --create-namespace \
   --version <version> \
   --set image.tag=<tag> \
-  --set config.region=local
+  --set config.region=local \
+  --set config.tenantId=<permanent-kura-tenant> \
+  --set auth.enabled=true \
+  --set auth.tuistUrl=https://tuist.dev \
+  --set 'extraEnvFrom[0].secretRef.name=kura-credentials'
 ```
+
+Set `auth.enabled` and `auth.tuistUrl` together. With only the URL, the chart leaves authorization off. With only `auth.enabled`, the node does not start.
 
 For a self-hosted Tuist server in the same cluster, configure its main cache endpoint:
 
@@ -67,12 +115,17 @@ docker run -d --name kura \
   -v /var/lib/kura:/var/cache/kura \
   -e KURA_PORT=4000 \
   -e KURA_INTERNAL_PORT=7443 \
-  -e KURA_TENANT_ID=default \
+  -e KURA_TENANT_ID=<permanent-kura-tenant> \
   -e KURA_REGION=local \
   -e KURA_TMP_DIR=/var/cache/kura/tmp \
   -e KURA_DATA_DIR=/var/cache/kura \
   -e KURA_NODE_URL=http://kura-1.internal:7443 \
   -e KURA_PEERS=http://kura-1.internal:7443,http://kura-2.internal:7443 \
+  -e KURA_OTEL_SERVICE_NAME=kura-1 \
+  -e KURA_OTEL_DEPLOYMENT_ENVIRONMENT=production \
+  -e KURA_AUTH_TUIST_URL=https://tuist.dev \
+  -e KURA_CONTROL_PLANE_CLIENT_ID=<client ID> \
+  -e KURA_CONTROL_PLANE_CLIENT_SECRET=<client secret> \
   ghcr.io/tuist/kura:<tag>
 ```
 
@@ -205,13 +258,18 @@ Enrollment is the recommended way to bring a node up. Set `KURA_ENROLL_ON_BOOT` 
 
 ```bash
 KURA_ENROLL_ON_BOOT=true
+KURA_AUTH_TUIST_URL=https://tuist.dev
 KURA_CONTROL_PLANE_URL=https://tuist.dev
 KURA_CONTROL_PLANE_CLIENT_ID=<client ID>
 KURA_CONTROL_PLANE_CLIENT_SECRET=<client secret>
 KURA_NODE_URL=https://kura-1.internal:7443
 ```
 
-The node generates its keypair locally, so the private key never leaves it, and receives a signed peer certificate, the account CA, its tenant identifier, and the peer list. That is everything you would otherwise configure by hand: an enrolled node needs no `KURA_TENANT_ID`, no `KURA_PEERS`, and no peer TLS setup.
+Add these to the node's other required settings: its ports, region, data and temporary directories, and the `KURA_OTEL_*` variables. Leave `KURA_PEERS` unset, because `http://` peer URLs stop an enrolled node from starting. Leave `KURA_TENANT_ID` unset too, or set it to the permanent tenant: enrollment does not replace a value you set.
+
+To enroll a node, run it as a container. The Helm chart has no settings for enrollment, and its default `http://` peer URLs stop an enrolled node from starting.
+
+The node generates its keypair locally, so the private key never leaves it, and receives a signed peer certificate, the account CA, its tenant identifier, and the peer list. That is everything you would otherwise configure by hand: an enrolled node needs no `KURA_TENANT_ID`, no `KURA_PEERS`, and no peer TLS setup. It does need `KURA_AUTH_TUIST_URL`: enrolling does not turn on [authorization](#authorize-requests).
 
 Leave `KURA_INTERNAL_TLS_*` unset: enrollment writes the certificate material to a `tls` directory under `KURA_DATA_DIR`. Set those paths yourself only when you supply the certificates instead of enrolling, as described in [Build a cache mesh](#build-a-cache-mesh).
 
@@ -234,14 +292,14 @@ Back in **Cache** in the dashboard, the node appears under **Registered nodes** 
 
 ### Use the account's permanent tenant identifier {#match-the-tenant-identifier}
 
-`KURA_TENANT_ID` is the account's permanent cache identity. For an account that has never been renamed, it equals the account handle. After a rename, keep the original value on every node, including replacement nodes: changing it selects a different storage namespace, and renaming the account does not migrate stored artifacts. Reuse the tenant from an existing node or the `tenant_id` returned by enrollment rather than inferring it from the account's current URL.
+`KURA_TENANT_ID` is the account's permanent cache identity. For an account that has never been renamed, it equals the account handle in lowercase. After a rename, keep the original value on every node, including replacement nodes: changing it selects a different storage namespace, and renaming the account does not migrate stored artifacts. Reuse the tenant from a node that already authorizes requests, or the `tenant_id` returned by enrollment, rather than inferring it from the account's current URL. On a self-hosted server, you can also read the account's `kura_tenant_id` database field. Do not copy `default` from an open node.
 
 The control plane compares the heartbeat's tenant against the account resolved from the credential and rejects a mismatch with `409 tenant_mismatch`, so a node with the wrong value authenticates successfully and still never registers.
 
 > [!IMPORTANT]
-> Both the Helm chart and the container example earlier in this guide default this to `default`. Replace it with the account's tenant identifier before registering the node. Enrolling the node avoids the question entirely, because the control plane supplies the value.
+> The Helm chart defaults this to `default`. Replace it with the account's tenant identifier before registering the node. A container that enrolls can leave it unset, because enrollment supplies the value.
 
-An unset `KURA_TENANT_ID` does not skip the check. It disables registration altogether: the node keeps serving cache traffic, nothing appears in the dashboard, and no error is reported. If a node is healthy but missing from **Registered nodes**, check this variable first.
+A node that does not enroll needs `KURA_TENANT_ID` and does not start without it. If the variable is set but empty, registration is disabled: nothing appears in the dashboard, and no error is reported. If a node is healthy but missing from **Registered nodes**, check this variable first.
 
 ### Choose an advertised URL your clients can reach {#choose-an-advertised-url}
 
@@ -354,7 +412,7 @@ The Helm chart renders the common runtime settings from `values.yaml`. If you ru
 | `KURA_SENTRY_DSN` | Sentry DSN for panic and error reporting. | No | Disabled | `extraEnv` or `extraEnvFrom` |
 | `KURA_NODE_COUNTRY` | ISO 3166-1 alpha-2 country of the datacenter the node runs in, stamped on exported traces as `geo.country.iso_code`. | No | Derived from `KURA_REGION` when its prefix is a country code | `extraEnv` |
 | `KURA_NODE_SUBDIVISION` | ISO 3166-2 subdivision of that datacenter (e.g. `US-CA`), stamped as `geo.region.iso_code`. | No | Unset | `extraEnv` |
-| `KURA_AUTH_ENABLED` | Requires callers to present a valid Tuist token. Setting `KURA_AUTH_TUIST_URL` enables authorization on its own, and setting this to `false` does not turn it back off — unset the URL to run a node without authorization. | No | Disabled | `auth.enabled` |
+| `KURA_AUTH_ENABLED` | Requires callers to present a valid Tuist token. Setting `KURA_AUTH_TUIST_URL` enables authorization on its own, and setting this to `false` does not turn it back off — unset the URL to run a node without authorization. With the URL unset, `false` keeps the node open on purpose, without the startup warning, and lets anyone who can reach it clean the cache. | No | Disabled | `auth.enabled`, or `extraEnv` for `false` |
 | `KURA_AUTH_TUIST_URL` | Tuist server the node authorizes against. Enables authorization on its own. | Required when authorization is enabled | No default | `auth.tuistUrl` |
 | `KURA_AUTH_TUIST_CONNECT_TIMEOUT_MS` | Connect timeout for calls to that server. | No | `500` | `extraEnv` |
 | `KURA_AUTH_TUIST_REQUEST_TIMEOUT_MS` | Request timeout for calls to that server. | No | `1500` | `extraEnv` |
@@ -364,10 +422,10 @@ The Helm chart renders the common runtime settings from `values.yaml`. If you ru
 | `KURA_AUTH_JWT_ISSUER` | Issuer that tokens must carry. | No | Unchecked | `extraEnv` |
 | `KURA_AUTH_JWT_AUDIENCES` | Comma-separated audiences that tokens must carry. | No | Unchecked | `extraEnv` |
 | `KURA_AUTH_CACHE_MAX_ENTRIES` | Maximum entries kept in each of the authentication and authorization caches. | No | `100000` | `extraEnv` |
-| `KURA_ENROLL_ON_BOOT` | Enrolls the node with the control plane on every boot, provisioning its peer certificate and supplying `KURA_TENANT_ID` and `KURA_PEERS`. | No | Disabled | `extraEnv` |
+| `KURA_ENROLL_ON_BOOT` | Enrolls the node with the control plane on every boot, provisioning its peer certificate and supplying `KURA_TENANT_ID` and `KURA_PEERS`. | No | Disabled | Not supported by the chart |
 | `KURA_CONTROL_PLANE_URL` | Tuist server the node enrolls against. | Required when enrolling | No default | `extraEnv` |
-| `KURA_CONTROL_PLANE_CLIENT_ID` | Client ID of the node credential generated in the dashboard. | Required when enrolling or registering | No default | `extraEnv` |
-| `KURA_CONTROL_PLANE_CLIENT_SECRET` | Client secret paired with `KURA_CONTROL_PLANE_CLIENT_ID`. | Required when enrolling or registering | No default | `extraEnv` |
+| `KURA_CONTROL_PLANE_CLIENT_ID` | Client ID of the node credential generated in the dashboard. | Required when authorizing, enrolling, or registering | No default | `extraEnv` or `extraEnvFrom` |
+| `KURA_CONTROL_PLANE_CLIENT_SECRET` | Client secret paired with `KURA_CONTROL_PLANE_CLIENT_ID`. | Required when authorizing, enrolling, or registering | No default | `extraEnv` or `extraEnvFrom` |
 | `KURA_REGISTRATION_URL` | Absolute URL the node posts registration heartbeats to, advertising its client-facing endpoint. | Required when registering | No default | `extraEnv` |
 | `KURA_ADVERTISED_HTTP_URL` | Client-facing cache URL the control plane hands to clients. Must be reachable by every client on the account. | Required when registering | No default | `extraEnv` |
 | `KURA_REGISTRATION_INTERVAL_MS` | Registration heartbeat cadence. The lease is several missed heartbeats wide, so a single dropped heartbeat does not drop the endpoint. | No | `60000` | `extraEnv` |

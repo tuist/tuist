@@ -18,6 +18,10 @@ if [ "$1" = -h ]; then
   exit 2
 fi
 jq -cn --args '$ARGS.positional' -- "$@" >> "$CALL_LOG"
+if [ -n "${ROUTING_LOG:-}" ]; then
+  printf '%s|%s|%s|%s\n' "${TUIST_CACHE_VOLUME_URL-}" "${TUIST_CACHE_VOLUME_POD-}" "${TUIST_CACHE_VOLUME_UID-}" \
+    "${TUIST_RUNNER_REPORT_TOKEN-}" >> "$ROUTING_LOG"
+fi
 exit "${CLIENT_EXIT:-0}"
 CLIENT
 chmod +x "$fixture/tuist-cache-volume"
@@ -133,3 +137,64 @@ fi
 [[ ! -e "$CALL_LOG" ]]
 grep -q 'at least one path' "$fixture/error"
 echo 'ok: GitLab rejects blank paths before calling the client'
+
+# Run the actual distributed Bitrise step with its inputs as Bitrise passes
+# them: one environment variable per input.
+bitrise_step() { env -u TUIST_CACHE_VOLUME_URL -u TUIST_CACHE_VOLUME_POD -u TUIST_CACHE_VOLUME_UID \
+  TUIST_RUNNER_JOB_ENV="${BITRISE_JOB_ENV:-$fixture/no-job-env}" "$@" bash "$source_dir/bitrise/step.sh"; }
+rm -f "$CALL_LOG"
+bitrise_step key='gradle;$(touch should-not-exist)' paths=$'  $HOME/.gradle/caches \n\n\tcache $(literal)\r\n  '
+jq -se 'length == 1 and .[0] == ["--key","gradle;$(touch should-not-exist)","--path","$HOME/.gradle/caches","--path","cache $(literal)"]' "$CALL_LOG" >/dev/null
+[[ ! -e should-not-exist ]]
+echo 'ok: Bitrise passes the key and each nonblank trimmed line as literal arguments'
+
+rm "$CALL_LOG"
+for inputs in 'key= paths=p' 'key=x paths=' $'key=x paths=\n \t\n' 'key=tuist-gradle paths=p' 'key=TUIST-mine paths=p' \
+  'key=x paths=p size=0gb' 'key=x paths=p size=101gb' 'key=x paths=p size=50' 'key=x paths=p size=50gib' 'key=x paths=p size=2.5gb'; do
+  # shellcheck disable=SC2086
+  if bitrise_step $inputs > "$fixture/error" 2>&1; then
+    echo "FAIL: Bitrise accepted invalid inputs: $inputs" >&2; exit 1
+  fi
+done
+if bitrise_step key=x paths="$(printf 'p%s\n' $(seq 17))" > "$fixture/error" 2>&1; then
+  echo 'FAIL: Bitrise accepted seventeen paths' >&2; exit 1
+fi
+grep -q 'one to sixteen paths' "$fixture/error"
+bitrise_step key=tuist-gradle paths=p > "$fixture/error" 2>&1 && exit 1
+grep -q 'reserved for Tuist' "$fixture/error"
+[[ ! -e "$CALL_LOG" ]]
+echo 'ok: Bitrise validates its inputs before calling the client'
+
+bitrise_step key=deps paths="$(printf 'p%s\n' $(seq 16))" size=' 50GB ' > "$fixture/log" 2>&1
+CLIENT_SUPPORTS_SIZE= bitrise_step key=deps paths=p size=50gb > "$fixture/log" 2>&1
+jq -se 'length == 2 and .[0] == (["--key","deps"] + [range(1; 17) | "--path", "p\(.)"] + ["--size","50GB"]) and .[1] == ["--key","deps","--path","p"]' "$CALL_LOG" >/dev/null
+grep -q 'does not support size' "$fixture/log"
+echo 'ok: Bitrise passes up to sixteen paths and the size only to a client that supports it'
+
+rm "$CALL_LOG"
+cat > "$fixture/job.env" <<'ENV'
+TUIST_RUNNER_REPORT_TOKEN=report-token
+TUIST_CACHE_VOLUME_URL=http://10.0.0.1:8080
+TUIST_CACHE_VOLUME_POD=pod-1
+TUIST_CACHE_VOLUME_UID=$(touch should-not-exist)
+ENV
+ROUTING_LOG="$fixture/routing" BITRISE_JOB_ENV="$fixture/job.env" bitrise_step key=k paths=p
+ROUTING_LOG="$fixture/routing" BITRISE_JOB_ENV="$fixture/job.env" bitrise_step TUIST_CACHE_VOLUME_POD=from-agent key=k paths=p
+[[ "$(sed -n 1p "$fixture/routing")" == 'http://10.0.0.1:8080|pod-1|$(touch should-not-exist)|' ]]
+[[ "$(sed -n 2p "$fixture/routing")" == 'http://10.0.0.1:8080|from-agent|$(touch should-not-exist)|' ]]
+[[ ! -e should-not-exist ]]
+echo "ok: Bitrise reads only the routing from the job env file, as data, and keeps the build's own"
+
+rm "$CALL_LOG"
+status=0
+CLIENT_EXIT=7 bitrise_step key=k paths=p || status=$?
+[[ "$status" == 7 ]]
+echo 'ok: Bitrise propagates a client failure'
+
+bash "$source_dir/bitrise/package.sh" "$fixture/bitrise-package"
+[[ -x "$fixture/bitrise-package/step.sh" && -s "$fixture/bitrise-package/step.yml" ]]
+[[ $(cat "$fixture/bitrise-package/SOURCE_COMMIT") == "$(git -C "$source_dir" rev-parse HEAD)" ]]
+rm "$CALL_LOG"
+env TUIST_RUNNER_JOB_ENV="$fixture/no-job-env" key=k paths=p bash "$fixture/bitrise-package/step.sh"
+[[ -s "$CALL_LOG" ]]
+echo 'ok: Bitrise package runs independently with an executable step'

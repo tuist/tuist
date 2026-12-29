@@ -406,8 +406,10 @@ extract_upload_id() {
 }
 
 jwt_for_namespace() {
+  # An optional second argument, true or false, sets the grants' `clean` flag.
+  # Without it the token looks like one from a server that predates the flag.
   local namespace_id="$1"
-  python3 - "$namespace_id" <<'PYEOF'
+  python3 - "$namespace_id" "${2:-}" <<'PYEOF'
 import base64
 import hashlib
 import hmac
@@ -433,6 +435,8 @@ payload = {
     },
     "exp": 4000000000,
 }
+if sys.argv[2]:
+    payload["cache_grants"]["project"]["clean"] = json.loads(sys.argv[2])
 
 header_b64 = b64url(json.dumps(header, separators=(",", ":")).encode())
 payload_b64 = b64url(json.dumps(payload, separators=(",", ":")).encode())
@@ -629,6 +633,9 @@ DNS.7 = private-ap.kura.internal
 DNS.8 = kura-ap-sibling.kura.internal
 DNS.9 = private-ap-sibling.kura.internal
 EOF
+  if [ -n "${1:-}" ]; then
+    printf 'IP.1 = %s\n' "$1" >>"${KURA_MTLS_CERT_DIR}/openssl.cnf"
+  fi
 
   openssl genrsa -out "${KURA_MTLS_CERT_DIR}/ca.key" 2048 >/dev/null 2>&1
   openssl req -x509 -new -nodes \

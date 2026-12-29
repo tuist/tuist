@@ -1,0 +1,81 @@
+{{- if and .Values.runnersFleetLinux.enabled .Values.runnersFleetLinux.kataVCPUPinning.enabled }}
+{{- /*
+Pins the vCPU threads of each exclusive-CPU Kata runner VM one per physical
+core, so two vCPUs never share a core while another core of the Pod idles.
+VMs on the shared pool, such as sandboxes, are left alone. Stopping it leaves
+running VMs pinned until they exit. Source:
+infra/runners-controller/cmd/kata-vcpu-pin.
+*/}}
+{{- $name := include "tuist.componentName" (dict "root" . "component" "kata-vcpu-pin") }}
+{{- $namespace := .Values.runnersFleetLinux.namespace | default .Values.runnersFleet.namespace | default "tuist-runners" }}
+{{- $imageTag := required "runnersController.image.tag is required for kata-vcpu-pin" .Values.runnersController.image.tag }}
+{{- if include "tuist.rendersRunnerNodeDaemonSets" . }}
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ $name }}
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "tuist.labels" . | nindent 4 }}
+    app.kubernetes.io/component: kata-vcpu-pin
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: kata-vcpu-pin
+  updateStrategy:
+    rollingUpdate:
+      maxUnavailable: 1
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/component: kata-vcpu-pin
+    spec:
+      automountServiceAccountToken: false
+      priorityClassName: system-node-critical
+      # The QEMU threads it pins are host processes.
+      hostPID: true
+      nodeSelector:
+        kubernetes.io/os: linux
+        node.cluster.x-k8s.io/pool: {{ include "tuist.runnersFleetLinuxName" . | quote }}
+      tolerations:
+        - key: tuist.dev/runner-tier
+          operator: Exists
+        - key: tuist.dev/reserved-for
+          operator: Exists
+        - key: tuist.dev/floor-for
+          operator: Exists
+        - key: tuist.dev/disk-guard
+          operator: Exists
+      containers:
+        - name: pin
+          image: "{{ .Values.runnersController.image.repository }}:{{ $imageTag }}"
+          imagePullPolicy: {{ .Values.runnersController.image.pullPolicy }}
+          command: [/usr/local/bin/kata-vcpu-pin]
+          args:
+            - --cpu-manager-state=/host/kubelet/cpu_manager_state
+          securityContext:
+            # Root with CAP_SYS_NICE only, to set the affinity of QEMU's
+            # threads, which run as root.
+            runAsUser: 0
+            runAsNonRoot: false
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+              add: [SYS_NICE]
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 64Mi}
+          volumeMounts:
+            - name: kubelet
+              mountPath: /host/kubelet
+              readOnly: true
+      volumes:
+        # The kubelet replaces cpu_manager_state by rename, so a mount of the
+        # file itself would go stale; mount its directory.
+        - name: kubelet
+          hostPath:
+            path: /var/lib/kubelet
+            type: Directory
+{{- end }}
+{{- end }}

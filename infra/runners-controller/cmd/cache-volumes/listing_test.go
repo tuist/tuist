@@ -97,6 +97,58 @@ func TestListingRestoresTheListedMastersItLacksInOrder(t *testing.T) {
 	}
 }
 
+// A master refused for space is not tried again for an hour; another master,
+// or the same lineage's next generation, still is.
+func TestListingBacksOffAMasterRefusedForSpace(t *testing.T) {
+	token := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(token, []byte("agent-token"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	generation := 4
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprintf(w, `{"masters": [
+			{"kind": "custom", "id": "big", "scope": "%s", "generation": %d, "head_size_bytes": 1000},
+			{"kind": "custom", "id": "small", "scope": "%s", "generation": 2, "head_size_bytes": 10}
+		]}`, strings.Repeat("a", 64), generation, strings.Repeat("b", 64))
+	}))
+	defer server.Close()
+
+	clock := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
+	var tried []string
+	l := &listing{
+		url: server.URL + "/masters", node: "linux-01", tokenPath: token, client: server.Client(),
+		local: func(cachevolumes.Identity) bool { return false },
+		restore: func(_ context.Context, slot cachevolumes.Slot) error {
+			tried = append(tried, fmt.Sprintf("%s@%d", slot.ID, slot.BaseGeneration))
+			return fmt.Errorf("%w: needs 2000 bytes free, has 10", cachevolumes.ErrCapacity)
+		},
+		installed: func(string, int64) {},
+		logger:    slog.New(slog.NewTextHandler(io.Discard, nil)), budget: time.Minute,
+		now: func() time.Time { return clock },
+	}
+	pass := func() string {
+		tried = nil
+		l.once(context.Background())
+		return strings.Join(tried, ",")
+	}
+
+	if got := pass(); got != "big@4,small@2" {
+		t.Fatal("first pass", got)
+	}
+	clock = clock.Add(59 * time.Minute)
+	if got := pass(); got != "" {
+		t.Fatal("within the back-off", got)
+	}
+	generation = 5
+	if got := pass(); got != "big@5" {
+		t.Fatal("next generation", got)
+	}
+	clock = clock.Add(time.Minute)
+	if got := pass(); got != "small@2" {
+		t.Fatal("after the back-off", got)
+	}
+}
+
 func TestListingRestoresNothingWhenTheServerRefuses(t *testing.T) {
 	token := filepath.Join(t.TempDir(), "token")
 	if err := os.WriteFile(token, []byte("agent-token"), 0600); err != nil {

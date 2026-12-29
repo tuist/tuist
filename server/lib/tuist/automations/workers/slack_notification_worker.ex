@@ -3,6 +3,7 @@ defmodule Tuist.Automations.Workers.SlackNotificationWorker do
   use Oban.Worker, queue: :automation_notifications, max_attempts: 10
 
   alias Tuist.Automations
+  alias Tuist.Automations.AccountRules
   alias Tuist.Automations.Alerts.Alert
   alias Tuist.Projects
   alias Tuist.Repo
@@ -17,6 +18,13 @@ defmodule Tuist.Automations.Workers.SlackNotificationWorker do
   def timeout(_job), do: to_timeout(minute: 1)
 
   @impl Oban.Worker
+  def perform(%Oban.Job{args: %{"account_rule_id" => id, "account_id" => account_id} = args}) do
+    case Repo.get_by(AccountRules, id: id, account_id: account_id, monitor_type: "spend", enabled: true) do
+      nil -> :ok
+      rule -> deliver_current(rule, rule.trigger_actions, args["action"], args["blocks"])
+    end
+  end
+
   def perform(%Oban.Job{args: %{"alert_id" => id, "action" => action, "blocks" => blocks}}) do
     case Automations.get_alert(id) do
       {:ok, %Alert{enabled: true} = alert} ->
@@ -29,13 +37,17 @@ defmodule Tuist.Automations.Workers.SlackNotificationWorker do
         actions =
           if alert.recovery_enabled, do: alert.trigger_actions ++ alert.recovery_actions, else: alert.trigger_actions
 
-        case Enum.find(actions, &same_action?(&1, action)) do
-          nil -> :ok
-          current -> deliver(alert, current, blocks)
-        end
+        deliver_current(alert, actions, action, blocks)
 
       _ ->
         :ok
+    end
+  end
+
+  defp deliver_current(owner, actions, action, blocks) do
+    case Enum.find(actions, &same_action?(&1, action)) do
+      nil -> :ok
+      current -> deliver(owner, current, blocks)
     end
   end
 
@@ -55,10 +67,14 @@ defmodule Tuist.Automations.Workers.SlackNotificationWorker do
     end
   end
 
-  defp deliver(alert, %{"channel" => channel}, blocks) do
-    project = alert.project_id |> Projects.get_project_by_id() |> Repo.preload(account: :slack_installation)
+  defp deliver(owner, %{"channel" => channel}, blocks) do
+    account_id =
+      case owner do
+        %AccountRules{} -> owner.account_id
+        %Alert{} -> Projects.get_project_by_id(owner.project_id).account_id
+      end
 
-    case project.account.slack_installation do
+    case Repo.get_by(Installation, account_id: account_id) do
       %Installation{} = installation ->
         case Slack.installation_access_token(installation) do
           {:ok, token} -> Client.deliver_once({:channel, token, channel}, blocks)

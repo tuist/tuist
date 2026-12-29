@@ -1,6 +1,7 @@
 import Foundation
 import Path
 import TuistConfigLoader
+import TuistEncodable
 import TuistEnvironment
 import TuistLogging
 import TuistServer
@@ -8,6 +9,7 @@ import TuistServer
 protocol OrganizationCreateServicing {
     func run(
         organizationName: String,
+        json: Bool,
         directory: String?
     ) async throws
 }
@@ -29,6 +31,7 @@ struct OrganizationCreateService: OrganizationCreateServicing {
 
     func run(
         organizationName: String,
+        json: Bool = false,
         directory: String?
     ) async throws {
         let directoryPath = try await Environment.current.pathRelativeToWorkingDirectory(directory)
@@ -39,6 +42,12 @@ struct OrganizationCreateService: OrganizationCreateServicing {
             name: organizationName,
             serverURL: serverURL
         )
+
+        if json {
+            let encoded = try organization.toJSON()
+            Logger.current.info(.init(stringLiteral: encoded.toString(prettyPrint: true)), metadata: .json)
+            return
+        }
 
         Logger.current.info("Tuist organization \(organization.name) was successfully created 🎉")
     }

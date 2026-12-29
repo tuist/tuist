@@ -15,7 +15,6 @@ public struct ProjectCreateCommand: AsyncParsableCommand {
 
     @Argument(
         help: "The project to create. The full handle must be in the format of account-handle/project-handle.",
-        completion: .directory,
         envKey: .projectCreateFullHandle
     )
     var fullHandle: String
@@ -30,16 +29,22 @@ public struct ProjectCreateCommand: AsyncParsableCommand {
 
     @Option(
         name: .long,
-        help: "The build system used by the project.",
+        help: "The build system used by the project (\(ServerProjectBuildSystem.allCases.filter { $0 != .once }.map(\.rawValue).joined(separator: ", "))). Required in non-interactive environments.",
         envKey: .projectCreateBuildSystem
     )
     var buildSystem: ServerProjectBuildSystem?
+
+    @Flag(
+        help: "The output in JSON format."
+    )
+    var json: Bool = false
 
     public func run() async throws {
         try await ProjectCreateService().run(
             fullHandle: fullHandle,
             directory: path,
-            buildSystem: buildSystem
+            buildSystem: buildSystem,
+            json: json
         )
     }
 }

@@ -218,6 +218,28 @@ func TestRackNodeConfigGivesEveryRackNodeAStaticPodPath(t *testing.T) {
 	}
 }
 
+// The doubled softirq budget reaches an edge only at a site that asks for it.
+// Any change to an edge's configuration restarts networkd on it, so an edge at
+// a site that does not ask must keep the configuration it has.
+func TestRackNodeConfigDoublesTheSoftirqBudgetOnlyWhereAsked(t *testing.T) {
+	off := rackNodeConfig(edgeConvergeOptions())
+	on := edgeConvergeOptions()
+	on.NetdevBudget = true
+	cfg := rackNodeConfig(on)
+
+	want := "net.ipv4.conf.all.ignore_routes_with_linkdown = 1\nnet.ipv6.conf.all.accept_ra = 0\nnet.ipv6.conf.default.accept_ra = 0\n" +
+		"net.core.netdev_budget = 600\nnet.core.netdev_budget_usecs = 4000\n"
+	if got := configFile(t, cfg, "/etc/sysctl.d/99-tuist-edge.conf").Content; got != want {
+		t.Fatalf("sysctl %q", got)
+	}
+	if strings.Contains(configFile(t, off, "/etc/sysctl.d/99-tuist-edge.conf").Content, "netdev_budget") {
+		t.Fatal("an edge at a site that does not ask runs the doubled budget")
+	}
+	if cfg.Hash == off.Hash {
+		t.Fatal("the budget does not change the configuration's hash, so no edge would apply it")
+	}
+}
+
 // An edge's uplinks carry no address of its own: the rack-edge pod puts the
 // WAN on wan0 and routes over the uplinks itself, and nothing on them serves
 // DHCP at the colo.
@@ -263,6 +285,32 @@ func TestRackNodeConfigRunsAnEdgesUplinksWithoutAnAddress(t *testing.T) {
 		if strings.Contains(f.Path, "tuist-edge") && !strings.Contains(f.Path, "tuist-edge-uplink-") {
 			t.Errorf("an edge removes %s", f.Path)
 		}
+	}
+}
+
+// Raising a storage node's rings restarts containerd and the kubelet on it and
+// resets its N225P port, so only a storage node at a site that asks gets them,
+// and every other host keeps the configuration and hash it has.
+func TestRackNodeConfigRaisesOnlyAskedStorageNodesRings(t *testing.T) {
+	storage := edgeConvergeOptions()
+	storage.Role = "storage"
+	asked := storage
+	asked.StoreRings = true
+	edge := edgeConvergeOptions()
+	edge.StoreRings = true
+
+	cfg := rackNodeConfig(asked)
+	if !slices.Equal(cfg.Rings, []infrav1.RackNodeRing{{Driver: "bnxt_en", Size: 2047}}) {
+		t.Fatalf("rings %+v", cfg.Rings)
+	}
+	if cfg.Hash == rackNodeConfig(storage).Hash {
+		t.Fatal("the rings do not change the storage node's hash, so it would never apply them")
+	}
+	if rings := rackNodeConfig(storage).Rings; rings != nil {
+		t.Fatalf("a storage node at a site that does not ask runs rings %+v", rings)
+	}
+	if got := rackNodeConfig(edge); got.Rings != nil || got.Hash != rackNodeConfig(edgeConvergeOptions()).Hash {
+		t.Fatalf("an edge at an asking site took rings %+v or a new hash", got.Rings)
 	}
 }
 

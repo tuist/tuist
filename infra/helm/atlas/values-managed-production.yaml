@@ -22,6 +22,12 @@ host: atlas.tuist.dev
 demo:
   enabled: false
 
+# Atlas talks to the internal network only through its own pods; everything
+# else it calls is public HTTPS. Keep this list in sync with new in-cluster
+# dependencies, or they will time out after deploy.
+egressPolicy:
+  enabled: true
+
 # Internal Tuist server API. Atlas authenticates with a projected
 # ServiceAccount token (audience `tokenAudience`) that the Tuist server
 # verifies offline against Atlas' pinned JWKS. Powers the read-only
@@ -218,6 +224,14 @@ externalSecrets:
       remoteRef: "atlas-encryption-keys/password"
     ATLAS_LICENSE_SIGNING_PRIVATE_KEY:
       remoteRef: "atlas-license-signing-key/password"
+    # The ML-DSA-65 co-signing seed and the licenses it applies to. Keep the
+    # scope at `none` to issue Ed25519-only files; widening or reverting it is
+    # a 1Password edit, a forced sync and a restart, with no deploy. See
+    # server/docs/license-signatures.md.
+    ATLAS_LICENSE_MLDSA65_SIGNING_SEED:
+      remoteRef: "atlas-license-mldsa65-signing-key/password"
+    ATLAS_LICENSE_MLDSA65_SCOPE:
+      remoteRef: "atlas-license-mldsa65-scope/password"
     GOOGLE_CLIENT_ID:
       remoteRef: "atlas-google-oauth/username"
     GOOGLE_CLIENT_SECRET:
@@ -237,6 +251,8 @@ externalSecrets:
       remoteRef: "atlas-super-admin/password"
     STRIPE_API_KEY:
       remoteRef: "atlas-stripe-api-key/password"
+    OPENAI_ADS_API_KEY:
+      remoteRef: "atlas-openai-ads-api-key/password"
     # SENTRY_DSN is intentionally not synced: with no DSN configured,
     # Atlas' primary Sentry.LoggerHandler stays detached and the in-process
     # Atlas.Engineering.Errors.SelfMonitor attaches instead, recording
@@ -285,8 +301,18 @@ externalSecrets:
       remoteRef: "atlas-x-oauth/username"
     ATLAS_X_CLIENT_SECRET:
       remoteRef: "atlas-x-oauth/credential"
+    # OAuth client of the "Tuist Atlas" LinkedIn app (Community Management API),
+    # used to read the Tuist Page's posts and their statistics.
+    ATLAS_LINKEDIN_CLIENT_ID:
+      remoteRef: "atlas-linkedin-oauth/username"
+    ATLAS_LINKEDIN_CLIENT_SECRET:
+      remoteRef: "atlas-linkedin-oauth/credential"
     MERCURY_API_TOKEN:
       remoteRef: "atlas-mercury/credential"
+    # Custom token with Send Money with Approval and Update Transactions,
+    # used only by the Mercury payment request and transaction update tools.
+    MERCURY_WRITE_API_TOKEN:
+      remoteRef: "atlas-mercury-write/credential"
     ATLAS_GTM_INGEST_TOKEN:
       remoteRef: "atlas-gtm-ingest-token/password"
     MAILGUN_API_KEY:
@@ -372,13 +398,18 @@ agentSandboxes:
 # cluster-wide (one-time bootstrap; see onboarding.md §4).
 postgres:
   enabled: true
-  # Single instance: continuous WAL archiving + daily base backups to
-  # Hetzner Object Storage (below) are the recovery path, so a hot standby
-  # isn't worth a second node's resources for a non-critical service.
-  instances: 1
+  # Two instances so a worker roll can evict the primary: with one, CNPG's
+  # `<cluster>-primary` PDB allows no disruption and the drain waits
+  # forever, as it did on 2026-12-21. CNPG switches over to the standby
+  # instead. See "Single-instance clusters deadlock node drains" in
+  # infra/cnpg/README.md. The application still writes to one primary
+  # through `-rw`; backups below stay the recovery path.
+  instances: 2
   storageSize: 100Gi
   storageClass: hcloud-volumes
-  imageName: ghcr.io/cloudnative-pg/postgresql:18.0
+  # 18.7 for the 2026-11-12 CVE batch; see values.yaml for the flavor, base
+  # image and collation notes.
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.7-standard-bookworm@sha256:82f2f4eb50df20057f242bf68f8f33f1fc511165bd197411dde3fe979a9cd88a
   database: atlas
   owner: atlas
   resources:

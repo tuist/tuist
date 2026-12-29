@@ -32,6 +32,18 @@ defmodule TuistWeb.GitHubAppManifestControllerTest do
       assert body =~ "#{ghes_url}/settings/apps/new"
       assert body =~ "name=\"manifest\""
       assert body =~ "document.getElementById('manifest-form').submit()"
+
+      [manifest_json] = body |> Floki.parse_document!() |> Floki.attribute("input[name=manifest]", "value")
+      manifest = JSON.decode!(manifest_json)
+
+      # Only what Tuist uses on GHES; issues and contents were never needed.
+      assert manifest["default_permissions"] == %{
+               "pull_requests" => "write",
+               "checks" => "write",
+               "metadata" => "read"
+             }
+
+      assert manifest["default_events"] == ["check_run"]
     end
 
     test "renders an organization-owned manifest registration form when the state carries a GitHub owner", %{conn: conn} do
@@ -149,10 +161,30 @@ defmodule TuistWeb.GitHubAppManifestControllerTest do
       assert installation.app_id == "42"
       assert installation.app_slug == "tuist-on-ghes"
       assert installation.client_id == "Iv1.abc"
-      assert installation.client_secret == "shhh"
+      # Tuist never uses the App's OAuth client secret, so it is not stored.
+      assert is_nil(installation.client_secret)
       assert installation.private_key =~ "BEGIN RSA"
       assert installation.webhook_secret == "wh-secret"
       assert is_nil(installation.installation_id)
+    end
+
+    test "rejects a conversion response without the App's client ID", %{conn: conn} do
+      account = AccountsFixtures.user_fixture(preload: [:account]).account
+      ghes_url = "https://github.example.com"
+      state_token = VCS.generate_github_state_token(account.id, ghes_url)
+
+      stub(SSRFGuard, :pin, fn _url -> {:ok, "https://198.51.100.10/path", "github.example.com"} end)
+      stub(SSRFGuard, :connect_options, fn _ -> [] end)
+
+      stub(Req, :post, fn _opts ->
+        {:ok, %Req.Response{status: 201, body: %{"id" => 1, "slug" => "t", "pem" => "x", "webhook_secret" => "s"}}}
+      end)
+
+      assert_raise BadRequestError, ~r/did not include all of the new app's credentials/, fn ->
+        get(conn, ~p"/integrations/github/manifest/callback", %{"code" => "tmpcode", "state" => state_token})
+      end
+
+      assert {:error, :not_found} = VCS.get_github_app_installation_for_account(account.id)
     end
 
     test "rejects an invalid state token", %{conn: conn} do

@@ -1,13 +1,13 @@
 ---
 {
   "title": "Android",
-  "titleTemplate": ":title · Bundle Insights · 機能 · ガイド · Tuist",
-  "description": "Tuist Bundle Insights で Android アプリバンドル（.aab）とインストール可能ファイル（.apk）を分析します。"
+  "titleTemplate": ":title · バンドルインサイト · 機能 · ガイド · Tuist",
+  "description": "Tuist Bundle InsightsでAndroidアプリバンドル(.aab)とインストール可能ファイル(.apk)を分析します。"
 }
 ---
 # Android {#bundle-insights-android}
 
-アプリバンドルまたはインストール可能ファイルに対して `tuist inspect bundle` を実行し、Android バンドルを解析します。
+Androidバンドルを分析するには、 `tuist inspect bundle` アプリバンドルまたはインストール可能ファイルを指定します:
 
 ::: code-group
 ```bash [Analyze an .aab (recommended)]
@@ -20,8 +20,9 @@ tuist inspect bundle App.apk
 :::
 
 > [!NOTE]
-> **`.apk` の解析には `aapt2` が必要**です。これは Android SDK のビルドツールに含まれています。`ANDROID_HOME` または `ANDROID_SDK_ROOT` を設定して Tuist が検出できるようにするか、`aapt2` を `PATH` に追加してください。`.aab` の解析には外部ツールは不要です。
+> **を分析するには `.apk` に必要な `aapt2`**, が必要です。Android SDKビルドツールに付属しています。" を設定するか、 `ANDROID_HOME` または `ANDROID_SDK_ROOT` がTuistに検出されるようにするか、 `aapt2` に `PATH`。を分析するには `.aab` には外部ツールは必要ありません。
 
 <!-- @snippet: ./_upload-result -->
 
 <!-- @snippet: ./_shared -->
+

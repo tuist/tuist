@@ -8,7 +8,6 @@ use serde_json::{Value, json};
 use tuist_app_core::mcp_servers;
 use tuist_session::Session;
 
-use super::lounges::Scope;
 use super::threads::Http;
 use crate::components::{Button, Variant};
 use crate::input::{Submitted, TextInput};
@@ -17,13 +16,12 @@ use crate::theme::Theme;
 /// The list (`None` inside for the person's own) a started sign-in belongs to.
 type Pending = Option<Option<String>>;
 
-/// Profile's MCP servers, whose tools threads use: the person's own and,
-/// when an organization is selected, the organization's, which only its
-/// admins change. Signing in opens the browser; the server hands the answer
+/// MCP servers for the account or organization being viewed in settings.
+/// Only organization admins change shared servers. Signing in opens the browser; the server hands the answer
 /// to `luft://mcp-callback`, which the root passes to [`Self::complete`].
 pub struct McpServersPanel {
     session: Arc<Session>,
-    /// The organization shown, as the scope last selected it.
+    /// Independent of the global workspace selection; None is personal settings.
     organization: Option<String>,
     personal: Option<Vec<Value>>,
     shared: Option<Vec<Value>>,
@@ -35,23 +33,17 @@ pub struct McpServersPanel {
     busy: bool,
     load: Vec<Task<()>>,
     change: Option<Task<()>>,
-    _scope: Subscription,
     _submitted: Subscription,
 }
 
 impl McpServersPanel {
-    pub fn new(session: Arc<Session>, scope: Entity<Scope>, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        session: Arc<Session>,
+        organization: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let input = cx.new(|cx| TextInput::new("https://example.com/mcp", cx));
         let submitted = cx.subscribe(&input, |this, _, _: &Submitted, cx| this.add(cx));
-        let observer = cx.observe(&scope, |this: &mut Self, scope, cx| {
-            let organization = scope.read(cx).organization();
-            if organization != this.organization {
-                this.organization = organization;
-                this.shared = None;
-                this.reload(cx);
-            }
-        });
-        let organization = scope.read(cx).organization();
         Self {
             session,
             organization,
@@ -64,9 +56,27 @@ impl McpServersPanel {
             busy: false,
             load: Vec::new(),
             change: None,
-            _scope: observer,
             _submitted: submitted,
         }
+    }
+
+    pub fn set_organization(&mut self, organization: Option<String>, cx: &mut Context<Self>) {
+        if self.organization == organization {
+            return;
+        }
+        self.organization = organization;
+        self.load.clear();
+        self.change = None;
+        self.personal = None;
+        self.shared = None;
+        self.pending = None;
+        self.adding = None;
+        self.error = None;
+        self.busy = false;
+        self.input
+            .update(cx, |input, cx| input.set_value(String::new(), cx));
+        self.reload(cx);
+        cx.notify();
     }
 
     /// Runs one core operation off the UI thread, carrying the sign-in state through it.
@@ -99,12 +109,10 @@ impl McpServersPanel {
     }
 
     pub fn reload(&mut self, cx: &mut Context<Self>) {
-        let lists = [None, self.organization.clone()];
+        let lists = [self.organization.clone()];
         self.load = lists
             .into_iter()
-            .enumerate()
-            .filter(|(index, list)| *index == 0 || list.is_some())
-            .map(|(_, list)| {
+            .map(|list| {
                 let work = self.run("mcp_servers", Self::args(&list), None, cx);
                 cx.spawn(async move |this, cx| {
                     let (result, _) = work.await;
@@ -370,19 +378,19 @@ impl Render for McpServersPanel {
         if self.personal.is_none() && self.load.is_empty() {
             self.reload(cx);
         }
-        let personal = self.group(None, self.personal.clone(), window, cx);
-        let shared = self
-            .organization
-            .clone()
-            .map(|handle| self.group(Some(handle), self.shared.clone(), window, cx));
+        let servers = if self.organization.is_some() {
+            self.shared.clone()
+        } else {
+            self.personal.clone()
+        };
+        let group = self.group(self.organization.clone(), servers, window, cx);
         div()
             .id("mcp-servers")
             .role(gpui::Role::Group)
             .aria_label("MCP servers")
             .flex()
             .flex_col()
-            .child(personal)
-            .children(shared)
+            .child(group)
             .children(self.error.clone().map(|error| {
                 div()
                     .py_2()

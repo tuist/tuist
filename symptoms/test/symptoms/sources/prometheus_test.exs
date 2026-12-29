@@ -4,6 +4,26 @@ defmodule Symptoms.Sources.PrometheusTest do
 
   alias Symptoms.Sources.Prometheus
 
+  test "verifies Pulse against its CA only when one is configured" do
+    %{cert: ca} = :public_key.pkix_test_root_cert(~c"pulse-ca", [])
+    test = self()
+
+    stub(Req, :request, fn request ->
+      send(test, {:connect_options, request.url.scheme, request.options.connect_options})
+
+      {:ok,
+       %Req.Response{status: 200, body: %{"status" => "success", "data" => %{"resultType" => "vector", "result" => []}}}}
+    end)
+
+    assert {:ok, []} = Prometheus.query("up", 120, prometheus: [base_url: "http://pulse.test/v1/prometheus"])
+    assert_received {:connect_options, "http", [timeout: 10_000]}
+
+    assert {:ok, []} =
+             Prometheus.query("up", 120, prometheus: [base_url: "https://pulse.test/v1/prometheus", cacerts: [ca]])
+
+    assert_received {:connect_options, "https", [timeout: 10_000, transport_opts: [verify: :verify_peer, cacerts: [^ca]]]}
+  end
+
   test "instant and historical reads select Pulse's public database using its read-only identity" do
     stub(Req, :request, fn request ->
       assert request.url.host == "pulse.test"

@@ -116,16 +116,20 @@ defmodule Tuist.Runners do
   alias Tuist.Runners.Bitrise
   alias Tuist.Runners.Buildkite
   alias Tuist.Runners.CacheGrant
+  alias Tuist.Runners.CacheVolumes.Identity
   alias Tuist.Runners.Catalog
   alias Tuist.Runners.Claims
   alias Tuist.Runners.Concurrency
+  alias Tuist.Runners.ConcurrencySizing
   alias Tuist.Runners.Dispatch
   alias Tuist.Runners.GitLab
+  alias Tuist.Runners.ImageRollouts
   alias Tuist.Runners.Jobs
   alias Tuist.Runners.LearnedWarmFloors
   alias Tuist.Runners.MacosSandboxWarmPools
   alias Tuist.Runners.Profile
   alias Tuist.Runners.Profiles
+  alias Tuist.Runners.QuietHosts
   alias Tuist.Runners.RunnerSessions
   alias Tuist.Runners.Sites
   alias Tuist.Runners.Telemetry
@@ -136,6 +140,7 @@ defmodule Tuist.Runners do
   alias Tuist.Runners.Workers.PruneVolumeMasterOrphanWorker
   alias Tuist.Runners.Workers.PruneVolumeMasterWorker
   alias Tuist.Runners.WorkflowJobs
+  alias Tuist.Runners.WorkflowRuns
   alias Tuist.Storage
   alias Tuist.VCS
 
@@ -166,10 +171,15 @@ defmodule Tuist.Runners do
   # the open-loop time stagger this replaced drained on a fixed 30s
   # cadence that was far shorter than a multi-minute image pull.
   @operator_drain_label "tuist.dev/runner-operator-drain"
+  @switched_image_annotation "tuist.dev/switched-image"
+  @agent_image_annotation "tuist.dev/agent-image"
   @drain_eligible_label "tuist.dev/drain-eligible"
   @max_claim_attempts_per_dispatch 16
   @mint_hold_ttl to_timeout(minute: 1)
   @dispatch_hold_ttl to_timeout(minute: 30)
+  # GitHub cancels a job that stays queued for a day, so no refused job
+  # outlives this.
+  @allowance_refusal_ttl to_timeout(day: 1)
 
   # Dispatch-time volume affinity. `pick_queued` fetches the K
   # oldest queued jobs; the server hands the polling runner the oldest one
@@ -719,6 +729,11 @@ defmodule Tuist.Runners do
       i-th Node for the i-th Pod it creates, so a job lands where its
       volumes already are without stacking jobs on a host that cannot
       hold their volumes together.
+    * `recent_preferred_nodes` — only when a macOS fleet has no queued
+      candidates, the same cache-room-aware preference for up to five distinct
+      job identities among its newest 100 served jobs in the last 24 hours.
+      History is cached for one minute per replica. This places warm spares
+      before the next job arrives, without competing with queued preferences.
 
   The controller composes these into a desired-replica value
   using its CRD-bound knobs (`minWarmPoolFloor`, `maxReplicas`)
@@ -729,23 +744,158 @@ defmodule Tuist.Runners do
     claimed = Map.get(Claims.counts_per_fleet(), fleet_name, 0)
     occupied = max(Map.get(RunnerSessions.occupied_counts_per_fleet(), fleet_name, 0), claimed)
     {queued, withheld} = dispatchable_queued_count(fleet_name)
+    {preferred, recent_preferred} = preferred_nodes(fleet_name)
 
-    Map.merge(
-      %{
-        fleet: fleet_name,
-        claimed: claimed,
-        occupied: occupied,
-        queued: queued,
+    %{
+      fleet: fleet_name,
+      claimed: claimed,
+      occupied: occupied,
+      queued: queued,
+      withheld: withheld,
+      p95_concurrent_last_hour: RunnerSessions.p95_concurrent_last_hour(fleet_name),
+      learned_warm_floor: claimable_learned_warm_floor(fleet_name),
+      hours_with_jobs: LearnedWarmFloors.hours_with_jobs(fleet_name),
+      cold_jobs: LearnedWarmFloors.cold_jobs(fleet_name),
+      remote_execution_floor_slots: LearnedFloor.slots(),
+      preferred_nodes: preferred,
+      recent_preferred_nodes: recent_preferred
+    }
+    |> Map.merge(macos_sandbox_warm_signals(fleet_name))
+    |> Map.merge(image_pool_signals(fleet_name, queued))
+    |> linux_candidate_signals()
+  end
+
+  # A Linux runner image rollout's candidate (`<pool>-candidate`) must never
+  # take a host seat a customer job is waiting for: Linux hosts have none
+  # spare at weekday peak. It asks only for its pinned jobs (the line probe,
+  # which names the candidate's own label and which only it can run), and
+  # none while a customer job waits on the line, its own or routed here (the
+  # peak guard). The routed customer jobs are the line pool's demand: its
+  # runners claim them (`Catalog.claimable_fleet_names/1`), and it counts them
+  # (`dispatchable_queued_count/1`), so its scale-up, preemption and host
+  # reservations serve them. Counted here instead, as they were until
+  # 2026-12-14, they reached neither pool whenever the line had Pods still
+  # waiting for a host: two of Fitify's 8×32 jobs waited 132 and 180 s with
+  # both pools reporting nothing queued. Nothing keeps the candidate warm. The
+  # controller sets no Pod priority, so a Pod it already asked for can still
+  # take a seat before the guard turns.
+  #
+  # A probe its account has no headroom for (the `tuist` account's own CI at
+  # its Linux limit) is reported withheld, not dropped: the allocator funds
+  # one withheld contender, so the candidate keeps the runner that will take
+  # the probe once headroom returns. Reported as nothing, the runner was
+  # surplus and preemption retired it (2026-12-16 14:20, after which the
+  # probe never found a host again).
+  defp linux_candidate_signals(%{fleet: fleet} = signals) do
+    with true <- String.ends_with?(fleet, "-candidate"),
+         :linux <- Catalog.fleet_platform(fleet) do
+      line_pool = String.replace_suffix(fleet, "-candidate", "")
+
+      {demand, withheld} =
+        if signals.queued + signals.withheld == 0 or line_queued?(line_pool) or routed_queued?(fleet) do
+          {0, 0}
+        else
+          pinned = Jobs.queued_pinned_count(fleet)
+          demand = min(pinned, signals.queued)
+          {demand, min(pinned - demand, signals.withheld)}
+        end
+
+      Map.merge(signals, %{
+        queued: demand,
         withheld: withheld,
-        p95_concurrent_last_hour: RunnerSessions.p95_concurrent_last_hour(fleet_name),
-        learned_warm_floor: claimable_learned_warm_floor(fleet_name),
-        hours_with_jobs: LearnedWarmFloors.hours_with_jobs(fleet_name),
-        cold_jobs: LearnedWarmFloors.cold_jobs(fleet_name),
-        remote_execution_floor_slots: LearnedFloor.slots(),
-        preferred_nodes: preferred_nodes(fleet_name)
-      },
-      macos_sandbox_warm_signals(fleet_name)
-    )
+        p95_concurrent_last_hour: 0,
+        learned_warm_floor: 0,
+        cold_jobs: 0,
+        hours_with_jobs: 0,
+        remote_execution_floor_slots: 0
+      })
+    else
+      _ -> signals
+    end
+  end
+
+  defp line_queued?(line_pool) do
+    line_pool |> Jobs.queued_count_by_fleet_and_account() |> Map.values() |> Enum.any?(&(&1 > 0))
+  end
+
+  defp routed_queued?(candidate_pool) do
+    candidate_pool |> Jobs.queued_routed_count_by_account() |> Map.values() |> Enum.any?(&(&1 > 0))
+  end
+
+  # The jobs routed to a Linux line pool's open candidate, by account: the
+  # line's runners take them, so they are the line's demand
+  # (`linux_candidate_signals/1`). Empty for every other pool.
+  defp routed_to_candidate(fleet_name) do
+    with false <- String.ends_with?(fleet_name, "-candidate"),
+         :linux <- Catalog.fleet_platform(fleet_name),
+         candidate when is_binary(candidate) <- Catalog.candidate_pool_name(fleet_name) do
+      Jobs.queued_routed_count_by_account(candidate)
+    else
+      _ -> %{}
+    end
+  end
+
+  # The account-image jobs the shape pool's own runners take by switching
+  # image, by account. They are that pool's demand, as a candidate's routed
+  # jobs are its line's, and their image pool then reports none.
+  defp switch_image_jobs(fleet_name) do
+    case Catalog.switch_image_pool(fleet_name) do
+      nil -> %{}
+      image_pool -> Jobs.queued_routed_count_by_account(image_pool)
+    end
+  end
+
+  defp switched_away?(fleet_name), do: Catalog.image_pool?(fleet_name) and Tuist.Environment.runner_linux_image_switch?()
+
+  # An image pool's runner Pods each run one job's image, so the controller
+  # creates them per image: the dispatchable queued jobs counted by image,
+  # oldest first, each account up to its headroom and all of them up to the
+  # pool's dispatchable count.
+  @image_demand_limit 500
+
+  defp image_pool_signals(fleet_name, dispatchable) do
+    if Catalog.image_pool?(fleet_name) do
+      rows = Jobs.queued_images(fleet_name, @image_demand_limit)
+
+      headrooms =
+        case Catalog.resources_for_fleet(fleet_name) do
+          {:ok, resources} ->
+            rows |> Enum.map(&elem(&1, 0)) |> Enum.uniq() |> Concurrency.headroom_jobs_by_account(resources)
+
+          {:error, _reason} ->
+            nil
+        end
+
+      counts = count_images(rows, headrooms, dispatchable)
+
+      images =
+        for image <- rows |> Enum.map(&elem(&1, 1)) |> Enum.uniq(), Map.has_key?(counts, image) do
+          %{image: image, queued: Map.fetch!(counts, image)}
+        end
+
+      %{images: images}
+    else
+      %{}
+    end
+  end
+
+  # Queued jobs per image, taking each account's jobs up to its headroom
+  # (nil when the pool's resources are unknown) and all of them up to
+  # `dispatchable`.
+  defp count_images(rows, headrooms, dispatchable) do
+    {counts, _headrooms, _left} =
+      Enum.reduce(rows, {%{}, headrooms, dispatchable}, fn {account_id, image}, {counts, headrooms, left} ->
+        headroom = if headrooms, do: Map.get(headrooms, account_id, 0), else: left
+
+        if left > 0 and headroom > 0 do
+          headrooms = headrooms && Map.put(headrooms, account_id, headroom - 1)
+          {Map.update(counts, image, 1, &(&1 + 1)), headrooms, left - 1}
+        else
+          {counts, headrooms, left}
+        end
+      end)
+
+    counts
   end
 
   # Warm runners beyond what the pool's accounts can claim go unused while
@@ -755,7 +905,7 @@ defmodule Tuist.Runners do
   # account-wide, so an account using several pools counts in each of them.
   defp claimable_learned_warm_floor(fleet_name) do
     with floor when floor > 0 <- LearnedWarmFloors.for_fleet(fleet_name),
-         {:ok, resources} <- Catalog.resources_for_fleet(fleet_name) do
+         {:ok, resources} <- Catalog.demand_resources_for_fleet(fleet_name) do
       claimable =
         fleet_name
         |> LearnedWarmFloors.account_ids()
@@ -770,23 +920,41 @@ defmodule Tuist.Runners do
     end
   end
 
-  # A warm macOS sandbox pool runs no job; its usage is the sandbox creates
-  # of its shape.
+  # A warm macOS sandbox pool runs no job; its usage is the sandbox boots
+  # of its image and shape.
   defp macos_sandbox_warm_signals(fleet_name) do
-    case MacosSandboxWarmPools.shape(fleet_name) do
+    case MacosSandboxWarmPools.pool(fleet_name) do
       nil -> %{}
-      shape -> MacosSandboxWarmPools.signals(shape)
+      pool -> MacosSandboxWarmPools.signals(pool)
     end
   end
 
-  # macOS Pods are placed before a job is assigned, so the queued jobs are the
-  # only hint of which volumes the next Pod will need.
+  # Keep speculative demand separate: it must never displace queued placement
+  # or spend cache room independently while queued placements spend it too.
   defp preferred_nodes(fleet_name) do
-    with true <- macos_fleet?(fleet_name),
-         {:ok, candidates} <- Jobs.pick_queued_top_k(fleet_name, [], [], @preferred_node_candidates) do
-      VolumeAffinities.preferred_nodes(fleet_name, candidates, @preferred_node_candidates)
+    if macos_fleet?(fleet_name) do
+      case Jobs.pick_queued_top_k(fleet_name, [], [], @preferred_node_candidates) do
+        {:ok, candidates} ->
+          {VolumeAffinities.preferred_nodes(fleet_name, candidates, @preferred_node_candidates), []}
+
+        {:error, :empty} ->
+          recent =
+            KeyValueStore.get_or_update(
+              [:runner_recent_volume_candidates, fleet_name],
+              [ttl: to_timeout(minute: 1)],
+              fn ->
+                since = DateTime.add(DateTime.utc_now(), -24, :hour)
+                WorkflowJobs.recent_volume_candidates(fleet_name, since, @preferred_node_candidates)
+              end
+            )
+
+          case recent do
+            [] -> {[], []}
+            _ -> {[], VolumeAffinities.preferred_nodes(fleet_name, recent, @preferred_node_candidates)}
+          end
+      end
     else
-      _ -> []
+      {[], []}
     end
   end
 
@@ -816,11 +984,24 @@ defmodule Tuist.Runners do
   # silently report zero demand and scale itself to nothing. Nothing was
   # capped in that case, so nothing is withheld.
   defp dispatchable_queued_count(fleet_name) do
-    queued_by_account = Jobs.queued_count_by_fleet_and_account(fleet_name)
+    queued_by_account =
+      if switched_away?(fleet_name) do
+        %{}
+      else
+        Enum.reduce(
+          [
+            Jobs.queued_count_by_fleet_and_account(fleet_name),
+            routed_to_candidate(fleet_name),
+            switch_image_jobs(fleet_name)
+          ],
+          &Map.merge(&1, &2, fn _account_id, own, routed -> own + routed end)
+        )
+      end
+
     raw = queued_by_account |> Map.values() |> Enum.sum()
 
     {dispatchable, withheld} =
-      case Catalog.resources_for_fleet(fleet_name) do
+      case Catalog.demand_resources_for_fleet(fleet_name) do
         {:ok, resources} ->
           headrooms = Concurrency.headroom_jobs_by_account(Map.keys(queued_by_account), resources)
           air_ids = AirShare.air_account_ids(Map.keys(queued_by_account))
@@ -865,6 +1046,8 @@ defmodule Tuist.Runners do
   `guest` carries what the polling VM reports about itself. `:os_version`
   (the guest's `sw_vers -productVersion`) goes into the name of the runner
   a macOS job runs on; a VM that reports nothing gets a name without it.
+  `:attempt` (the guest's poll count since boot) gets a runner's first
+  polls and its claiming poll logged.
 
   Returns `{:ok, %{credential, account, runner_name}}` on success, where
   `credential` carries a `:kind` of `:github` or `:buildkite`.
@@ -885,13 +1068,36 @@ defmodule Tuist.Runners do
       pool reconciler replaces the Pod with one on the current
       image. In-flight customer jobs are unaffected because
       the check runs only on idle polls (before claim attempt).
+    * `{:error, :pod_retiring}` — the polling Pod is being deleted or is
+      gone, so its guest is halting. HTTP 410, like `:drain`. A claim
+      already won when the Pod turns out to be gone is released.
   """
   def dispatch_for_sa(namespace, sa_name, guest \\ %{}) when is_binary(namespace) and is_binary(sa_name) do
     :telemetry.span(Telemetry.event_name_dispatch_request(), %{}, fn ->
+      started = System.monotonic_time()
       {result, fleet_name} = do_dispatch_for_sa(namespace, sa_name, guest)
-      {to_caller_result(result), %{outcome: dispatch_outcome(result), fleet: fleet_name || "unknown"}}
+      outcome = dispatch_outcome(result)
+      log_early_poll(guest, sa_name, fleet_name, outcome, started)
+      {to_caller_result(result), %{outcome: outcome, fleet: fleet_name || "unknown"}}
     end)
   end
+
+  # Cold macOS runners measured 6 to 9 s between their first poll and their
+  # claim. Logging a runner's first polls and the one that claims, next to the
+  # guest's own timings for them (dispatch-poll.sh), says whether that time is
+  # spent reaching the server or in polls answered with no work.
+  defp log_early_poll(%{attempt: attempt}, sa_name, fleet_name, outcome, started)
+       when attempt <= 5 or outcome == "served" do
+    Logger.info("runners: dispatch poll",
+      sa: sa_name,
+      fleet: fleet_name,
+      attempt: attempt,
+      outcome: outcome,
+      duration_ms: System.convert_time_unit(System.monotonic_time() - started, :native, :millisecond)
+    )
+  end
+
+  defp log_early_poll(_guest, _sa_name, _fleet_name, _outcome, _started), do: :ok
 
   # Returns `{result, fleet_name}`. `result` carries the *granular*
   # reason (`:empty`, `:lost_race`, `:pod_in_use`, …) so the dispatch
@@ -906,8 +1112,8 @@ defmodule Tuist.Runners do
     with {:ok, sa} <- K8sClient.get_service_account(namespace, sa_name),
          {:ok, fleet_name} <- pool_label(sa) do
       case check_not_stale(namespace, sa_name, fleet_name) do
-        {:ok, node_name} ->
-          pod = %{node_name: node_name, guest: guest, site: Sites.claim_site(fleet_name, node_name)}
+        {:ok, %{node_name: node_name} = seen} ->
+          pod = Map.merge(seen, %{guest: guest, site: Sites.claim_site(fleet_name, node_name)})
           {claim_and_serve(namespace, sa_name, fleet_name, pod), fleet_name}
 
         {:error, reason} ->
@@ -971,16 +1177,19 @@ defmodule Tuist.Runners do
            excluded_repositories,
            excluded_workflow_job_ids
          ) do
-      {:ok, candidate, affinity_outcome} ->
+      {:ok, candidate, affinity_outcome, quiet_host_outcome} ->
         claim_candidate(%{
           namespace: namespace,
           sa_name: sa_name,
           fleet_name: fleet_name,
           node_name: pod.node_name,
+          image: Map.get(pod, :image),
           guest: pod.guest,
           site: pod.site,
+          pod: pod,
           candidate: candidate,
           affinity_outcome: affinity_outcome,
+          quiet_host_outcome: quiet_host_outcome,
           retry_context: %{
             excluded_account_ids: excluded_account_ids,
             excluded_repositories: excluded_repositories,
@@ -1013,6 +1222,10 @@ defmodule Tuist.Runners do
   # `Allowance.minutes_used/1` is cached for 30 seconds, which bounds the
   # overshoot to what the account starts in that time. An account that no
   # longer loads is left to the claim, which refuses it.
+  #
+  # A drained connection pool or an unreachable ClickHouse makes the check
+  # raise. Raising failed the whole poll with a 500 after the runner had
+  # waited on it; the poll now ends empty and the runner asks again.
   defp check_allowance(%{account_id: account_id} = candidate) do
     with {:ok, account} <- Accounts.get_account_by_id(account_id),
          true <- Allowance.exhausted?(account) do
@@ -1021,11 +1234,45 @@ defmodule Tuist.Runners do
         workflow_job_id: candidate.workflow_job_id
       )
 
-      Dispatch.report_refused(provider(candidate), :allowance_exhausted)
+      report_allowance_refusal(candidate)
       {:error, :allowance_exhausted}
     else
       _ -> :ok
     end
+  rescue
+    error in DBConnection.ConnectionError ->
+      Logger.warning("runners: could not check the free runner allowance; not claiming this poll",
+        account_id: account_id,
+        workflow_job_id: candidate.workflow_job_id,
+        reason: inspect(error.reason)
+      )
+
+      {:error, :allowance_unavailable}
+  end
+
+  # Every idle runner's poll reaches the same queued job until it times
+  # out on GitHub, so the refusal is counted once per job rather than once
+  # per poll. Redis makes that once across server instances; without it,
+  # once per instance.
+  defp report_allowance_refusal(candidate) do
+    key = [__MODULE__, :allowance_refused, candidate.workflow_job_id]
+    token = :crypto.strong_rand_bytes(8)
+
+    first? =
+      case KeyValueStore.put_new(key, token, persist_across_deployments: true, ttl: @allowance_refusal_ttl) do
+        {:ok, stored} ->
+          stored == token
+
+        {:error, _reason} ->
+          if KeyValueStore.get(key) do
+            false
+          else
+            KeyValueStore.put(key, true, ttl: @allowance_refusal_ttl)
+            true
+          end
+      end
+
+    if first?, do: Dispatch.report_refused(provider(candidate), :allowance_exhausted)
   end
 
   # A mint that failed for the account or repository (the GitHub App lacks a
@@ -1070,6 +1317,25 @@ defmodule Tuist.Runners do
     end
   end
 
+  defp refuse_unmintable_job(candidate) do
+    case Jobs.complete(candidate.workflow_job_id, "refused", account_id: candidate.account_id) do
+      {:ok, _job} ->
+        Logger.warning("runners: refused a job whose repository is not owned by a GitHub organization",
+          account_id: candidate.account_id,
+          repo: Map.get(candidate, :repository),
+          workflow_job_id: candidate.workflow_job_id
+        )
+
+        Dispatch.report_refused(provider(candidate), :repository_not_org_owned)
+
+      {:error, reason} ->
+        Logger.warning("runners: could not refuse a job whose repository is not owned by a GitHub organization",
+          reason: inspect(reason),
+          workflow_job_id: candidate.workflow_job_id
+        )
+    end
+  end
+
   defp mint_hold_key(candidate, :account), do: [__MODULE__, :mint_hold, candidate.account_id]
 
   defp mint_hold_key(candidate, :repository),
@@ -1095,7 +1361,7 @@ defmodule Tuist.Runners do
         |> handle_serve_claim(context)
 
       {:error, :completed} ->
-        _ = Claims.release(candidate.workflow_job_id, claim.claimed_at)
+        _ = Claims.release(candidate.workflow_job_id, claim.claimed_at, "claim_raced_completion")
         retry_claim_and_serve(context, :workflow_job)
     end
   end
@@ -1134,6 +1400,7 @@ defmodule Tuist.Runners do
       reason: inspect({:concurrency_limit_reached, details})
     )
 
+    ConcurrencySizing.request(candidate.account_id, details.platform)
     retry_claim_and_serve(context, :account)
   end
 
@@ -1181,6 +1448,18 @@ defmodule Tuist.Runners do
     {:error, reason}
   end
 
+  # The job's repository is owned by a personal GitHub account, which GitHub
+  # never lets the Tuist App register a runner for. Parking it would only
+  # retry every 30 minutes until GitHub cancels the job a day later, each try
+  # claiming a runner, so the job is finished as `refused` right away. The
+  # account's other repositories are personal too, so its other queued jobs
+  # are skipped for this poll and held like an account-scoped failure.
+  defp handle_serve_claim({:error, {:github_mint_failed, :repository_not_org_owned}}, context) do
+    hold_mint(context.candidate, :account)
+    refuse_unmintable_job(context.candidate)
+    retry_claim_and_serve(context, :account)
+  end
+
   defp handle_serve_claim({:error, {mint_failure, exclusion_scope}}, context)
        when mint_failure in [
               :github_mint_failed,
@@ -1204,9 +1483,7 @@ defmodule Tuist.Runners do
            namespace: namespace,
            sa_name: sa_name,
            fleet_name: fleet_name,
-           node_name: node_name,
-           guest: guest,
-           site: site,
+           pod: pod,
            retry_context: retry_context,
            candidate: candidate
          },
@@ -1216,7 +1493,8 @@ defmodule Tuist.Runners do
       namespace,
       sa_name,
       fleet_name,
-      %{node_name: node_name, guest: guest, site: site},
+      # Whole, so the retry keeps to the jobs this Pod may run (`claim_scope/1`).
+      pod,
       retry_context,
       candidate,
       exclusion_scope
@@ -1318,19 +1596,35 @@ defmodule Tuist.Runners do
   # "oldest queued job".
   defp pick_affine_candidate(
          fleet_name,
-         %{node_name: node_name},
+         %{node_name: node_name} = pod,
          excluded_account_ids,
          excluded_repositories,
          excluded_workflow_job_ids
        ) do
+    picked =
+      case claim_scope(pod) do
+        [] ->
+          Jobs.pick_queued_top_k(
+            fleet_name,
+            excluded_account_ids,
+            excluded_repositories,
+            excluded_workflow_job_ids,
+            volume_affinity_top_k()
+          )
+
+        scope ->
+          Jobs.pick_queued_top_k(
+            fleet_name,
+            excluded_account_ids,
+            excluded_repositories,
+            excluded_workflow_job_ids,
+            volume_affinity_top_k(),
+            scope
+          )
+      end
+
     result =
-      case Jobs.pick_queued_top_k(
-             fleet_name,
-             excluded_account_ids,
-             excluded_repositories,
-             excluded_workflow_job_ids,
-             volume_affinity_top_k()
-           ) do
+      case picked do
         {:ok, candidates} ->
           if volume_affinity_enabled?(fleet_name) do
             select_affine_candidate(candidates, fleet_name, node_name)
@@ -1345,8 +1639,45 @@ defmodule Tuist.Runners do
           {:error, :empty}
       end
 
+    result =
+      case {result, picked} do
+        {{:ok, candidate, affinity_outcome}, {:ok, candidates}} ->
+          apply_quiet_host(fleet_name, node_name, candidates, candidate, affinity_outcome)
+
+        _ ->
+          result
+      end
+
     note_poll(fleet_name, node_name, result)
     result
+  end
+
+  # An image pool's Pod takes only jobs of the image it runs; a Pod that can
+  # switch image also takes its shape's account-image jobs.
+  defp claim_scope(%{image_switch: true}), do: [image_switch: true]
+
+  defp claim_scope(pod) do
+    case Map.get(pod, :runner_image, :any) do
+      :any -> []
+      runner_image -> [runner_image: runner_image]
+    end
+  end
+
+  # Leaves a young job to an idle runner on a Mac with no running job, on the
+  # pools `Tuist.Runners.QuietHosts` enforces; elsewhere it only reports.
+  defp apply_quiet_host(fleet_name, node_name, candidates, candidate, affinity_outcome) do
+    if macos_fleet?(fleet_name) do
+      case QuietHosts.decide(fleet_name, node_name, candidates, candidate, affinity_outcome) do
+        {:ok, candidate, quiet_host_outcome} ->
+          {:ok, candidate, affinity_outcome, quiet_host_outcome}
+
+        :defer ->
+          record_quiet_host_outcome(fleet_name, :deferred)
+          {:error, :empty}
+      end
+    else
+      {:ok, candidate, affinity_outcome, nil}
+    end
   end
 
   # Whether this Node's runner is waiting for work is what lets other Nodes leave
@@ -1354,7 +1685,7 @@ defmodule Tuist.Runners do
   defp note_poll(fleet_name, node_name, result) do
     if volume_affinity_enabled?(fleet_name) do
       case result do
-        {:ok, %{}, _outcome} -> VolumeAffinities.note_busy(fleet_name, node_name)
+        {:ok, %{}, _affinity_outcome, _quiet_host_outcome} -> VolumeAffinities.note_busy(fleet_name, node_name)
         _ -> VolumeAffinities.note_idle(fleet_name, node_name)
       end
     end
@@ -1387,6 +1718,22 @@ defmodule Tuist.Runners do
     )
   end
 
+  # A macOS Mac whose runner was just handed a job counts as busy before its
+  # runner session exists (`Tuist.Runners.QuietHosts`).
+  defp note_quiet_host_dispatch(_node_name, nil), do: :ok
+  defp note_quiet_host_dispatch(node_name, _outcome), do: QuietHosts.note_dispatched(node_name)
+
+  # Emitted, like the affinity outcome, once per committed dispatch.
+  defp record_quiet_host_outcome(_fleet_name, nil), do: :ok
+
+  defp record_quiet_host_outcome(fleet_name, outcome) do
+    :telemetry.execute(
+      Telemetry.event_name_dispatch_quiet_host(),
+      %{count: 1},
+      %{fleet: fleet_name, outcome: Atom.to_string(outcome)}
+    )
+  end
+
   # The dispatch poll loop only needs "nothing for you this tick", so
   # the empty-queue / claim-contention family collapses to the single
   # `:no_work_yet` the web layer and the polling Pod already handle.
@@ -1395,7 +1742,8 @@ defmodule Tuist.Runners do
   # claim loop: the failed job is requeued and this poll tries the next
   # eligible job, repository, or account, so one broken installation cannot
   # monopolize every idle runner.
-  defp to_caller_result({:error, reason}) when reason in [:empty, :lost_race, :pod_in_use], do: {:error, :no_work_yet}
+  defp to_caller_result({:error, reason}) when reason in [:empty, :lost_race, :pod_in_use, :allowance_unavailable],
+    do: {:error, :no_work_yet}
 
   defp to_caller_result(result), do: result
 
@@ -1431,22 +1779,30 @@ defmodule Tuist.Runners do
              :ok <- stamp_owner_label(namespace, pod_name, account),
              {:ok, credential, runner_name} <-
                mint_credential(account, candidate, name_prefix, dispatch_label, runner_labels),
+             # Before the credential reaches the Pod: kubelet restarts a runner
+             # container that already started when its image changes, and the
+             # restarted one could not reuse the one-time credential.
+             {:ok, switched_image} <- switch_image(namespace, pod_name, fleet_name, candidate),
              :ok <- Claims.mark_running(candidate.workflow_job_id, runner_name, claim.claimed_at),
              :ok <- record_running_safe(candidate.workflow_job_id, runner_name),
              # Last, so only a Pod that receives its credential is recorded: an
              # earlier failure leaves it free to poll again. Durable, unlike the
              # account label below: Claims.attempt/6 refuses the Pod for good.
-             :ok <- Claims.record_dispatch(pod_name, candidate.account_id, candidate.workflow_job_id) do
+             :ok <- Claims.record_dispatch(pod_name, candidate.account_id, candidate.workflow_job_id),
+             # Stamped only now that dispatch has fully committed. Fails only
+             # when the Pod is going, which the owner label misses if its own
+             # patch failed.
+             :ok <- stamp_account_label(namespace, pod_name, account) do
           # Fork-exclusion: only a trusted (same-repo, non-fork) job gets the
           # account's cache-signing grant. Trust is determined fail-closed.
-          trusted = job_trusted?(candidate, account)
+          # A runner that asks for its executed job's grant gets none here, so
+          # the claimed job's trust isn't checked.
+          trusted = not execution_grant?(candidate, fleet_name, context) and job_trusted?(candidate, account)
           assigned_job? = provider(candidate) in ["api", "buildkite", "gitlab"]
 
-          # Stamped only now that dispatch has fully committed. See
-          # stamp_account_label/3.
-          stamp_account_label(namespace, pod_name, account)
-
           record_affinity_outcome(fleet_name, affinity_outcome)
+          record_quiet_host_outcome(fleet_name, Map.get(context, :quiet_host_outcome))
+          note_quiet_host_dispatch(context.node_name, Map.get(context, :quiet_host_outcome))
 
           # Open the per-Pod billing session only after dispatch
           # commits — JIT minted, PG marked running, CH state
@@ -1465,6 +1821,7 @@ defmodule Tuist.Runners do
             memory_gb: resources.memory_gb,
             pod_name: pod_name,
             node_name: node_name,
+            image: switched_image || Map.get(context, :image),
             runner_name: runner_name,
             executed_workflow_job_id: if(assigned_job?, do: candidate.workflow_job_id),
             repository: Map.get(candidate, :repository, ""),
@@ -1508,6 +1865,9 @@ defmodule Tuist.Runners do
              # untrusted (fork) job or when minting is unconfigured; the runner
              # then falls back to the MAC default (machine-local), so an
              # untrusted job's cache is never account-portable.
+             # GitHub may run another job on this runner than the one claimed, so
+             # a poller that says its runner asks for the grant of the job it
+             # actually executes (`CacheVolumes.cache_grant/1`) gets none here.
              cache_signing_grant:
                if(trusted,
                  do:
@@ -1609,8 +1969,13 @@ defmodule Tuist.Runners do
   # fully returns the job to the queue or leaves the claim intact
   # for the stale-claims worker — never a half-released state.
   defp release_safely(candidate, claim, reason) do
-    case Claims.release(candidate.workflow_job_id, claim.claimed_at) do
+    case Claims.release(candidate.workflow_job_id, claim.claimed_at, "dispatch_failed") do
       :ok ->
+        Logger.info("runners: dispatch failed after the claim; job handed back",
+          workflow_job_id: candidate.workflow_job_id,
+          original_reason: inspect(reason)
+        )
+
         :ok
 
       {:error, :stale_claim} ->
@@ -1630,6 +1995,42 @@ defmodule Tuist.Runners do
   defp stamp_owner_label(namespace, pod_name, account) do
     patch = %{"metadata" => %{"labels" => %{@owner_label => account.name}}}
     patch_pod_labels(namespace, pod_name, patch, @owner_label_stamp_attempts)
+  end
+
+  # A warm shape runner takes an account-image job by running the job's image:
+  # its runner container does not exist until the poller exits, so patching the
+  # image is enough. The annotation, set in the same patch, keeps the Pod from
+  # taking another job should this dispatch still fail (`switched?/1`), and the
+  # controller from reading its image as stale. Unlike the label stamps this
+  # must succeed: on the wrong image the job would run in the wrong environment.
+  defp switch_image(namespace, pod_name, fleet_name, candidate) do
+    image = Map.get(candidate, :runner_image)
+
+    if is_binary(image) and not Catalog.image_pool?(fleet_name) do
+      patch = %{
+        "metadata" => %{"annotations" => %{@switched_image_annotation => image}},
+        "spec" => %{"containers" => [%{"name" => "runner", "image" => image}]}
+      }
+
+      case K8sClient.patch_pod(namespace, pod_name, patch) do
+        {:ok, _pod} ->
+          {:ok, image}
+
+        {:error, :not_found} ->
+          {:error, :pod_retiring}
+
+        {:error, reason} ->
+          Logger.warning("runners: could not switch the runner image; handing the job back",
+            pod: pod_name,
+            workflow_job_id: candidate.workflow_job_id,
+            reason: inspect(reason)
+          )
+
+          {:error, :image_switch_failed}
+      end
+    else
+      {:ok, nil}
+    end
   end
 
   # A dispatch that fails after the stamp returns the job to the queue but the
@@ -1658,11 +2059,18 @@ defmodule Tuist.Runners do
 
   # A job is trusted only when its workflow run's head repository is the base
   # repository — a same-repo push or PR, whose author has write access — not a
-  # fork. Fail-closed: a missing run id, an API error, an unexpected response
-  # shape, or any exception is treated as UNTRUSTED, so the cache volume is
-  # withheld and the job runs cold rather than risk a fork poisoning the shared
-  # master. Runs in the committed-dispatch path, so an error here only costs
-  # warmth, never correctness.
+  # fork. A merge queue's run names the base repository even for a fork's pull
+  # request, so its queued pull requests are checked too
+  # (`Identity.verify_merge_queue/1`). Fail-closed: a missing run id, an API
+  # error, an unexpected response shape, or any exception is treated as
+  # UNTRUSTED, so the cache volume is withheld and the job runs cold rather than
+  # risk a fork poisoning the shared master. Runs in the committed-dispatch path,
+  # so an error here only costs warmth, never correctness.
+  #
+  # GitHub's answer comes from the run its `workflow_run` webhook reported
+  # (`WorkflowRuns`), and from its API only when that run is not stored or does
+  # not name both repositories: one API call per job would spend a busy
+  # installation's hourly limit.
   defp job_trusted?(candidate, account) do
     case provider(candidate) do
       "api" -> false
@@ -1674,9 +2082,46 @@ defmodule Tuist.Runners do
   end
 
   defp github_job_trusted?(candidate, account) do
+    case github_job_trust(candidate, account) do
+      :ok ->
+        true
+
+      {:error, reason} ->
+        CacheGrant.log_refusal(candidate, reason)
+        false
+    end
+  end
+
+  defp github_job_trust(candidate, account) do
     with run_id when is_integer(run_id) <- Map.get(candidate, :workflow_run_id),
          repository when is_binary(repository) and repository != "" <- Map.get(candidate, :repository),
-         {:ok, installation} <- VCS.get_github_app_installation_for_account(account.id),
+         :unknown <- stored_same_repository(candidate, account, run_id, repository),
+         :unknown <- api_same_repository(account, run_id, repository) do
+      {:error, :run_unavailable}
+    else
+      {:ok, true} -> Identity.verify_merge_queue(Map.put(candidate, :provider, "github"))
+      {:ok, false} -> {:error, :not_same_repository}
+      _ -> {:error, :run_unavailable}
+    end
+  rescue
+    _ -> {:error, :check_failed}
+  end
+
+  defp stored_same_repository(%{run_attempt: attempt}, account, run_id, repository) when is_integer(attempt) do
+    with %{"head_repository" => %{"id" => head_id}, "repository" => %{"id" => base_id, "full_name" => full_name}}
+         when is_integer(head_id) and is_integer(base_id) and is_binary(full_name) <-
+           WorkflowRuns.get(account.id, run_id, attempt),
+         true <- String.downcase(full_name) == String.downcase(repository) do
+      {:ok, head_id == base_id}
+    else
+      _ -> :unknown
+    end
+  end
+
+  defp stored_same_repository(_candidate, _account, _run_id, _repository), do: :unknown
+
+  defp api_same_repository(account, run_id, repository) do
+    with {:ok, installation} <- VCS.get_github_app_installation_for_account(account.id),
          {:ok, run} <-
            GitHubClient.get_workflow_run(%{
              repository_full_handle: repository,
@@ -1685,18 +2130,24 @@ defmodule Tuist.Runners do
            }),
          head when is_binary(head) <- get_in(run, ["head_repository", "full_name"]),
          base when is_binary(base) <- get_in(run, ["repository", "full_name"]) do
-      String.downcase(head) == String.downcase(base)
+      {:ok, String.downcase(head) == String.downcase(base)}
     else
-      _ -> false
+      _ -> :unknown
     end
-  rescue
-    _ -> false
   end
 
   defp patch_pod_labels(namespace, pod_name, patch, attempts_left) do
     case K8sClient.patch_pod(namespace, pod_name, patch) do
-      {:ok, _} ->
-        :ok
+      # A Pod deleted gracefully still takes the patch while its guest halts.
+      # The controller deletes an idle Pod only if nothing changed on it, so
+      # either this label came first and kept the Pod, or this sees it going.
+      {:ok, pod} ->
+        if retiring?(pod), do: {:error, :pod_retiring}, else: :ok
+
+      # Deleted since `check_not_stale/3` read it: the guest is halting and
+      # will not run a job, so the caller hands the job back to the queue.
+      {:error, :not_found} ->
+        {:error, :pod_retiring}
 
       {:error, reason} when attempts_left > 1 ->
         Logger.warning("runners: pod label stamp failed; retrying",
@@ -1742,6 +2193,14 @@ defmodule Tuist.Runners do
   defp github_org_login(_candidate, account), do: account.name
 
   defp provider(candidate), do: Map.get(candidate, :provider) || "github"
+
+  # The runner gets its grant from the node's cache agent, which only Linux
+  # cache volumes deploy.
+  defp execution_grant?(candidate, fleet_name, context) do
+    provider(candidate) == "github" and Catalog.fleet_platform(fleet_name) == :linux and
+      Map.get(Map.get(context, :guest, %{}), :execution_grant) == true and
+      Tuist.Environment.runner_cache_volumes_enabled?(:linux)
+  end
 
   # The one place the two CI providers genuinely diverge. Both hand the Pod
   # a short-lived credential that lets it take exactly one unit of work;
@@ -1875,7 +2334,11 @@ defmodule Tuist.Runners do
     # `["self-hosted", "Linux", "X64"]` for the Hetzner Cloud
     # fleet); `dispatch_label` is appended so the customer's
     # `runs-on` matches and GitHub binds the workflow_job to this
-    # specific pool's runner.
+    # specific pool's runner. `tuist-env-<environment>` names the
+    # deployment that minted it: staging and production dispatch the
+    # same pool labels for the same organization, so a job that must run
+    # on one environment's image (runner-image-line-probes.yml) adds it
+    # to `runs-on`.
     # Match GitHub-hosted's workspace path so on-disk artifacts
     # that bake absolute paths (SwiftPM `.build/checkouts/`,
     # DerivedData, `actions/cache` payloads) work interchangeably
@@ -1898,7 +2361,7 @@ defmodule Tuist.Runners do
          {:ok, %{encoded_jit_config: jit, runner_name: runner_name}} <-
            GitHubClient.generate_jit_config(installation, github_org, %{
              name: runner_name,
-             labels: runner_labels ++ [dispatch_label],
+             labels: runner_labels ++ [dispatch_label, "tuist-env-#{Tuist.Environment.deploy_env_name()}"],
              work_folder: work_folder,
              repository_full_handle: Map.get(candidate, :repository)
            }) do
@@ -1921,6 +2384,8 @@ defmodule Tuist.Runners do
         # 404s, i.e. for a personal account. It needs `administration: write`,
         # which the Tuist App does not request, so there is nothing for the
         # customer to accept: runners need an organization-owned repository.
+        # No retry can succeed, so dispatch refuses the job
+        # (`refuse_unmintable_job/1`) instead of parking it.
         Logger.error(
           "runners: GitHub refused a repository runner (403); the repository is not owned by a " <>
             "GitHub organization, which Tuist runners require",
@@ -1930,7 +2395,7 @@ defmodule Tuist.Runners do
           workflow_job_id: candidate.workflow_job_id
         )
 
-        {:error, {:github_mint_failed, :account}}
+        {:error, {:github_mint_failed, :repository_not_org_owned}}
 
       {:error, {:repository_jit_config_not_found, status, _body}} ->
         Logger.error("runners: GitHub repository runner endpoint returned not found",
@@ -2046,18 +2511,31 @@ defmodule Tuist.Runners do
   # would stall the whole pool. The drain check is opportunistic
   # cleanup, not a correctness gate; the reconciler's
   # Pending-stale path catches the unhappy long-tail.
-  # Returns {:ok, node_name} — the Node the polling Pod is running on, read
-  # from the same Pod object the staleness check already fetches (no extra
-  # API call) — so the caller can score volume affinity for this node.
-  # node_name is nil when the Pod/pool lookup fails or spec.nodeName isn't
-  # set yet; affinity then degrades to "no preference". {:error, :drain}
+  # Returns {:ok, %{node_name, runner_image, image}}, read from the same Pod
+  # object the staleness check already fetches (no extra API call):
+  # `node_name` so the caller can score volume affinity for this node (nil
+  # when the lookup fails or spec.nodeName isn't set yet; affinity then
+  # degrades to "no preference"), `runner_image` the image an image pool's
+  # Pod takes jobs for (`:any` elsewhere), and `image` the runner
+  # container's image, recorded on the billing session so runner image
+  # rollouts attribute the job to the image that ran it. {:error, :drain}
   # still short-circuits a stale Pod.
   defp check_not_stale(namespace, sa_name, fleet_name) do
     pod_name = pod_name_from_sa(sa_name)
 
     case K8sClient.get_pod(namespace, pod_name) do
+      {:error, :not_found} ->
+        {:error, :pod_retiring}
+
       {:ok, pod} ->
         cond do
+          # The controller reports a Pod stopped and then deletes it, and the
+          # guest keeps polling until it halts. A job claimed in that window
+          # stays on a runner that never starts until PodReconciliationWorker
+          # releases it, 15 minutes later.
+          retiring?(pod) ->
+            {:error, :pod_retiring}
+
           operator_drain?(pod) ->
             Logger.info("runners: honoring operator drain",
               pod: pod_name,
@@ -2081,6 +2559,14 @@ defmodule Tuist.Runners do
 
             {:error, :pod_committed}
 
+          Catalog.image_pool?(fleet_name) ->
+            # Each Pod of an image pool runs the image of the job it was
+            # created for, never the pool's, so it is never stale; it takes
+            # only jobs of its own image. The image is the runner container's,
+            # read from the Pod the controller created, not from the guest.
+            image = runner_image_of(pod)
+            {:ok, %{node_name: node_name_of(pod), runner_image: image, image: image}}
+
           true ->
             check_image_staleness(namespace, fleet_name, pod)
         end
@@ -2089,29 +2575,64 @@ defmodule Tuist.Runners do
         # Pod unreadable (transient apiserver blip / not in cluster). We can't
         # check commitment or staleness; degrade to "no preference" and let the
         # claim path proceed, same as a pool-lookup miss.
-        {:ok, nil}
+        unreadable_pod(fleet_name)
     end
   end
+
+  # A Pod that may run an account's image takes no job while it is unreadable.
+  defp unreadable_pod(fleet_name) do
+    may_run_account_image? = Catalog.image_pool?(fleet_name) or Catalog.switch_image_pool(fleet_name) != nil
+    runner_image = if may_run_account_image?, do: nil, else: :any
+    {:ok, %{node_name: nil, runner_image: runner_image, image: nil}}
+  end
+
+  defp runner_image_of(pod) do
+    case pod_image(pod) do
+      {:ok, image} -> image
+      :error -> nil
+    end
+  end
+
+  defp retiring?(pod), do: get_in(pod, ["metadata", "deletionTimestamp"]) != nil
 
   # A Pod carries the account label once its dispatch has committed.
   defp committed?(pod), do: is_binary(get_in(pod, ["metadata", "labels", @account_label]))
 
+  defp switched?(pod), do: is_binary(get_in(pod, ["metadata", "annotations", @switched_image_annotation]))
+
+  # The controller annotates a Pod with the agent bundle it injected. Without
+  # the bundle a job's image has no runner to start.
+  defp image_switch?(pod), do: get_in(pod, ["metadata", "annotations", @agent_image_annotation]) not in [nil, ""]
+
   defp operator_drain?(pod), do: get_in(pod, ["metadata", "labels", @operator_drain_label]) == "true"
 
   defp check_image_staleness(namespace, fleet_name, pod) do
-    with {:ok, pool} <- K8sClient.get_runner_pool(namespace, fleet_name),
+    seen = %{
+      node_name: node_name_of(pod),
+      runner_image: :any,
+      image: runner_image_of(pod),
+      image_switch: image_switch?(pod)
+    }
+
+    # A Pod switched to a job's image whose dispatch then failed no longer runs
+    # the pool's image, so it must not take another job.
+    with false <- switched?(pod),
+         {:ok, pool} <- K8sClient.get_runner_pool(namespace, fleet_name),
          {:ok, pool_image} <- pool_image(pool),
          {:ok, pod_image} <- pod_image(pod) do
       cond do
         pod_image == pool_image ->
-          {:ok, node_name_of(pod)}
+          {:ok, seen}
 
-        not drain_eligible?(pod) ->
+        # The post-promotion check found this image regressed its line
+        # (`ImageRollouts.withdrawn_image?/1`), so a stale Pod still on it
+        # stops at once instead of waiting for the controller's roll pace.
+        not drain_eligible?(pod) and not ImageRollouts.withdrawn_image?(pod_image) ->
           # Stale, but the controller hasn't marked this Pod
           # drain-eligible yet — it paces the rollout by labeling only a
           # capped number of stale Pods at a time. Keep polling; we'll
           # 410 once the controller labels it.
-          {:ok, node_name_of(pod)}
+          {:ok, seen}
 
         true ->
           Logger.info("runners: draining stale pod",
@@ -2124,9 +2645,13 @@ defmodule Tuist.Runners do
           {:error, :drain}
       end
     else
+      true ->
+        {:error, :drain}
+
       # Pool lookup / image parse failed but we have the Pod; degrade to "not
       # stale" with the Pod's node for affinity.
-      _ -> {:ok, node_name_of(pod)}
+      _ ->
+        {:ok, seen}
     end
   end
 

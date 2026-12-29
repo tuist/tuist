@@ -16,7 +16,7 @@ defmodule TuistWeb.OpsKuraRolloutLiveTest do
   setup %{conn: conn} do
     user = AccountsFixtures.user_fixture(preload: [:account])
 
-    conn = log_in_user(conn, user)
+    conn = log_in_operator(conn, user)
 
     Mimic.stub(Accounts, :tuist_operator?, fn _ -> true end)
     Mimic.stub(Tuist.Kura.Rollouts.Notifier, :notify, fn _event, _rollout, _metadata -> :ok end)

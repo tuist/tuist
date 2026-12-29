@@ -14,15 +14,19 @@ set -euo pipefail
 # a first rollout) replaces the Pod, which pauses its sandboxes as before.
 # A Pod on the current revision whose daemon loaded an older ConfigMap
 # (`sandboxd_config_info`) restarts the same way: the kubelet refreshes the
-# mounted file, but the daemon reads it only at startup. Its patch toggles
-# the image between `<tag>` and `<tag>@<digest it runs>`, the same image, so
-# the kubelet restarts the container for a spec change. A daemon that exited
+# mounted file, but the daemon reads it only at startup. Its patch names the
+# same image another way (`<tag>@<digest>` and `<tag>` or, when the DaemonSet
+# pins a digest, `<repository>@<digest>`), so the kubelet restarts the
+# container for a spec change. A daemon that exited
 # instead (a SIGTERM) would be restarted under the kubelet's crash back-off,
 # which holds the second restart within ten minutes for 10 s or more.
 #
 # Pods are replaced, like they are upgraded in place, only once no restore
 # still streams its disks or memory from the archive: such a sandbox cannot
-# pause, and a daemon stopped under it leaves it in error.
+# pause, and a daemon stopped under it leaves it in error. A Pod with such a
+# restore rolls after the others instead of holding them up.
+#
+# Pods roll SANDBOXD_UPGRADE_PARALLEL (3) at a time, one per node.
 #
 # Remote execution workers (SANDBOXD_UPGRADE_REPLACE_IDLE_SECONDS) also wait
 # before a replacement until the worker holds no VM, which happens about a
@@ -46,6 +50,11 @@ idle_wait_seconds=${SANDBOXD_UPGRADE_REPLACE_IDLE_SECONDS:-0}
 ready_wait_seconds=${SANDBOXD_UPGRADE_REPLACE_READY_SECONDS:-600}
 kubectl=${KUBECTL:-kubectl}
 sleep_step=${SANDBOXD_UPGRADE_SLEEP:-5}
+# How many Pods roll at once. Each restart pauses only its own node's
+# sandboxes (an in-place upgrade keeps its VMs; a replacement fails the
+# actions a remote execution worker runs, which Bazel retries), so three of
+# fifteen nodes at a time keep most capacity serving.
+parallel=${SANDBOXD_UPGRADE_PARALLEL:-3}
 
 k() { "$kubectl" -n "$namespace" "$@"; }
 
@@ -66,8 +75,25 @@ want_config=$(k get configmap "$config_map" -o json | jq -j '.data."config.env"'
 
 # A template without the sandboxd container's image and the DaemonSet's
 # bookkeeping: equal for two revisions an in-place upgrade can move between.
+# Init containers, and volumes only they mount, are left out too: they ran
+# when the Pod started, so a change to them (encrypting a node's
+# /data/sandboxes) waits for that Pod's next start instead of replacing it.
+# NoSchedule tolerations are left out the same way: they only decide where a
+# new Pod may start, so a running Pod needs no restart to gain one, and
+# replacing every Pod for one would pause every sandbox in the fleet.
+# So is the digest after another container's tag (vmm): naming the digest a
+# Pod already runs is no change. same_template checks what it runs.
 normalize='del(."$patch") | del(.metadata.labels."controller-revision-hash")
-  | .spec.containers |= map(if .name == $c then del(.image) else . end)'
+  | .spec.containers |= map(if .name == $c then del(.image)
+      else .image |= sub("(?<tag>:[^:/@]+)@sha256:[0-9a-f]{64}$"; .tag) end)
+  | [.spec.containers[].volumeMounts[]?.name] as $mounted
+  | del(.spec.initContainers)
+  | .spec.tolerations = [.spec.tolerations[]? | select(.effect != "NoSchedule")]
+  | if .spec.tolerations == [] then del(.spec.tolerations) else . end
+  | if .spec.volumes then .spec.volumes |= map(select(.name as $n | any($mounted[]; . == $n))) else . end'
+# The digests the DaemonSet pins for the other containers, by name.
+want_pins=$(jq -c --arg c "$container" '[.spec.template.spec.containers[]
+  | select(.name != $c and (.image | test("@sha256:"))) | {key: .name, value: (.image | split("@")[1])}] | from_entries' <<< "$ds")
 want_spec=$(jq -cS --arg c "$container" ".spec.template | $normalize" <<< "$ds")
 
 metrics() {
@@ -86,10 +112,36 @@ bare_image() {
   if [ "$ref" != "$1" ] && [[ ${ref##*/} == *:* ]]; then echo "$ref"; else echo "$1"; fi
 }
 
+# <repository>@<digest> of an image pinned by digest.
+digest_image() {
+  local ref=${1%@sha256:*}
+  if [[ ${ref##*/} == *:* ]]; then ref=${ref%:*}; fi
+  echo "$ref@${1##*@}"
+}
+
+# runs_wanted <Pod's image> <image ID it runs>: whether the Pod runs the
+# DaemonSet's image, however either names it. Against a pinned digest, a Pod
+# that names only the tag counts by the digest it runs, so the first deploy
+# that pins one restarts no daemon.
+runs_wanted() {
+  local image=$1 image_id=$2
+  if [[ $want_image != *@sha256:* ]]; then
+    [ "$(bare_image "$image")" = "$want_image" ]
+  elif [[ $image == *@sha256:* ]]; then
+    [ "$(digest_image "$image")" = "$(digest_image "$want_image")" ]
+  else
+    [ "$image" = "$(bare_image "$want_image")" ] && [ "${image_id##*@}" = "${want_image##*@}" ]
+  fi
+}
+
+lazy_count() {
+  metrics "$1" | awk '/^sandboxd_handover_blocked\{reason="(lazy_disks|memory_loading)"\}/ {n += $2} END {print n + 0}'
+}
+
 wait_lazy() {
   local pod=$1 lazy
   for _ in $(seq 1 $((lazy_wait_seconds / sleep_step))); do
-    lazy=$(metrics "$pod" | awk '/^sandboxd_handover_blocked\{reason="(lazy_disks|memory_loading)"\}/ {n += $2} END {print n + 0}')
+    lazy=$(lazy_count "$pod")
     [ "${lazy:-0}" = 0 ] && return 0
     echo "$pod: $lazy sandboxes still receive their disks or memory; waiting"
     sleep "$sleep_step"
@@ -251,42 +303,123 @@ upgrade_in_place() {
   fi
 }
 
+# have_spec <revision hash>: that revision's template, normalized.
+have_spec() {
+  jq -cS --arg c "$container" --arg h "$1" \
+    ".items[] | select(.metadata.labels.\"controller-revision-hash\" == \$h) | .data.spec.template | $normalize" <<< "$revisions" | head -n1
+}
+
+# same_template <revision hash> <containers to replace the Pod for>: whether a
+# Pod of that revision differs from the DaemonSet's only in what an in-place
+# upgrade can change.
+same_template() {
+  # The newest revision can still be the previous template's, right after Helm.
+  [ "$(have_spec "$1")" = "$want_spec" ] || return 1
+  [ "$1" = "$current_hash" ] || [ -z "$2" ]
+}
+
+# Up to $parallel Pods roll at once, each on its own node. The first failure
+# stops new ones from starting; those already rolling finish.
+declare -A running=()
+failed=0
+reap() {
+  local pid status=0
+  wait -n -p pid "${!running[@]}" || status=$?
+  unset "running[$pid]"
+  [ "$status" = 0 ] || failed=1
+}
+start() {
+  "$@" < /dev/null &
+  running[$!]=1
+}
+
 pods=$(k get pods -l "$selector" -o json)
+# The containers' images in each revision's template, by revision and name.
+revision_images=$(jq -c '[.items[] | {key: (.metadata.labels."controller-revision-hash" // ""),
+  value: ([.data.spec.template.spec.containers[]? | {key: .name, value: .image}] | from_entries)}] | from_entries' <<< "$revisions")
+# The last field names the other containers that run another digest than the
+# one the DaemonSet pins, or that never started because an image of the Pod
+# (init containers too) cannot be pulled, so hold no VMs. A replacement pauses the node's sandboxes, so it needs
+# proof of a change: one without a reported digest is not named, nor one whose
+# revision already pinned this digest, since the kubelet can report another
+# digest of the same image.
+mapfile -t lines < <(jq -r --arg c "$container" --argjson pins "$want_pins" --argjson had "$revision_images" '.items[]
+  | ($had[.metadata.labels."controller-revision-hash" // ""] // {}) as $revision
+  | any(.status | (.initContainerStatuses[]?, .containerStatuses[]?);
+      (.containerID // "") == "" and ((.state.waiting.reason // "") | test("Image"))) as $unpulled
+  | [.metadata.name, .spec.nodeName, .metadata.labels."controller-revision-hash",
+     ([.status.containerStatuses[]? | select(.name == $c) | .containerID][0] // ""),
+     ([.spec.containers[] | select(.name == $c) | .image][0]),
+     ([.status.containerStatuses[]? | select(.name == $c) | .imageID][0] // ""),
+     ([.status.containerStatuses[]? | select(.name != $c and (((.containerID // "") == "" and $unpulled)
+        or ($pins[.name] != null and (($revision[.name] // "") | split("@")[1]) != $pins[.name] and ((.imageID // "") | test("@sha256:"))
+          and (.imageID | split("@")[1]) != $pins[.name]))) | .name] | join(","))]
+  | join("|")' <<< "$pods")
+deferred=()
 rolled=0
-while IFS='|' read -r -u 3 pod node hash old_id image image_id; do
-  [ -n "$pod" ] || continue
-  if [ "$hash" = "$current_hash" ] && [ "$(bare_image "$image")" = "$want_image" ]; then
-    loaded=$(loaded_config "$pod")
-    if [ -z "$loaded" ]; then
-      echo "::warning::$pod does not report the configuration it loaded; leaving it"
-    elif [ "$loaded" != "$want_config" ] && [ -n "$old_id" ]; then
-      rolled=$((rolled + 1))
-      echo "Restarting $pod's daemon on $node in place for its new configuration"
+for pass in first deferred; do
+  if [ "$pass" = first ]; then queue=("${lines[@]}"); else queue=("${deferred[@]}"); fi
+  for i in "${!queue[@]}"; do
+    [ "$failed" = 0 ] || break 2
+    IFS='|' read -r pod node hash old_id image image_id replace_for <<< "${queue[$i]}"
+    [ -n "$pod" ] || continue
+    # Same daemon image and a template that differs only in init containers,
+    # NoSchedule tolerations or how it names the vmm image: nothing to
+    # restart, so the Pod only moves to the current revision.
+    if [ "$hash" != "$current_hash" ] && runs_wanted "$image" "$image_id" && same_template "$hash" "$replace_for"; then
+      echo "Adopting $pod on $node into revision $current_hash: nothing its running containers use differs"
+      k patch pod "$pod" --type=merge -p "$(jq -cn --arg h "$current_hash" '{metadata: {labels: {"controller-revision-hash": $h}}}')" >/dev/null
+      hash=$current_hash
+    fi
+    if [ "$hash" = "$current_hash" ] && runs_wanted "$image" "$image_id"; then
+      loaded=$(loaded_config "$pod")
+      if [ -z "$loaded" ]; then
+        echo "::warning::$pod does not report the configuration it loaded; leaving it"
+        continue
+      fi
+      [ "$loaded" != "$want_config" ] && [ -n "$old_id" ] || continue
+      message="Restarting $pod's daemon on $node in place for its new configuration"
       digest=${image_id##*@}
       if [ "$image" != "$want_image" ]; then
         restart_image=$want_image
-      elif [[ $want_image != *@* && $digest == sha256:* ]]; then
+      elif [[ $want_image == *@sha256:* ]]; then
+        restart_image=$(digest_image "$want_image")
+      elif [[ $digest == sha256:* ]]; then
         restart_image=$want_image@$digest
       else
         restart_image=""
       fi
-      upgrade_in_place "$pod" "$node" "$old_id" "$restart_image"
+      action=(upgrade_in_place "$pod" "$node" "$old_id" "$restart_image")
+    else
+      if same_template "$hash" "$replace_for" && [ -n "$old_id" ]; then
+        message="Upgrading $pod on $node in place to $want_image"
+        action=(upgrade_in_place "$pod" "$node" "$old_id" "$want_image")
+      else
+        message=""
+        action=(replace "$pod" "$node")
+      fi
     fi
-    continue
-  fi
-  have_spec=$(jq -cS --arg c "$container" --arg h "$hash" \
-    ".items[] | select(.metadata.labels.\"controller-revision-hash\" == \$h) | .data.spec.template | $normalize" <<< "$revisions" | head -n1)
-  rolled=$((rolled + 1))
-  if [ -n "$have_spec" ] && [ "$have_spec" = "$want_spec" ] && [ -n "$old_id" ]; then
-    echo "Upgrading $pod on $node in place to $want_image"
-    upgrade_in_place "$pod" "$node" "$old_id" "$want_image"
-  else
-    replace "$pod" "$node"
-  fi
-done 3< <(jq -r --arg c "$container" '.items[]
-  | [.metadata.name, .spec.nodeName, .metadata.labels."controller-revision-hash",
-     ([.status.containerStatuses[]? | select(.name == $c) | .containerID][0] // ""),
-     ([.spec.containers[] | select(.name == $c) | .image][0]),
-     ([.status.containerStatuses[]? | select(.name == $c) | .imageID][0] // "")]
-  | join("|")' <<< "$pods")
+    while [ "${#running[@]}" -ge "$parallel" ]; do reap; done
+    [ "$failed" = 0 ] || break 2
+    # A Pod with restores still streaming would hold its slot until they end
+    # (minutes): roll it after the others, when they likely have. The last
+    # Pod has nothing to go after.
+    if [ "$pass" = first ] && [ "$i" -lt $((${#queue[@]} - 1)) ]; then
+      lazy=$(lazy_count "$pod")
+      if [ "${lazy:-0}" != 0 ]; then
+        echo "$pod: $lazy sandboxes still receive their disks or memory; rolling it after the others"
+        deferred+=("$pod|$node|$hash|$old_id|$image|$image_id|$replace_for")
+        continue
+      fi
+    fi
+    rolled=$((rolled + 1))
+    [ -z "$message" ] || echo "$message"
+    start "${action[@]}"
+  done
+done
+while [ "${#running[@]}" -gt 0 ]; do reap; done
+if [ "$failed" != 0 ]; then
+  echo "::error::A sandboxd Pod failed to roll; stopped before the remaining Pods"
+  exit 1
+fi
 echo "Rolled $rolled sandboxd Pods to revision $current_hash"

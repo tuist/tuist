@@ -3,6 +3,9 @@ import Foundation
 import Mockable
 import Path
 import TuistLogging
+#if os(Windows)
+    import TuistWindowsArchive
+#endif
 
 /// An interface to archive files in a zip file.
 @Mockable
@@ -10,6 +13,12 @@ public protocol FileArchiving {
     /// Zips files and outputs them in a zip file with the given name.
     /// - Parameter name: Name of the output zip file.
     func zip(name: String) async throws -> AbsolutePath
+
+    /// Zips files into a zip file with the given name.
+    /// - Parameters:
+    ///   - name: Name of the output zip file.
+    ///   - compressed: Whether to deflate the entries. `zip(name:)` stores them as they are.
+    func zip(name: String, compressed: Bool) async throws -> AbsolutePath
 
     /// Call this method to delete the temporary directory where the .zip file has been generated.
     func delete() async throws
@@ -33,6 +42,10 @@ public class FileArchiver: FileArchiving {
     }
 
     public func zip(name: String) async throws -> AbsolutePath {
+        try await zip(name: name, compressed: false)
+    }
+
+    public func zip(name: String, compressed: Bool) async throws -> AbsolutePath {
         let destinationZipPath = temporaryDirectory.appending(component: "\(name).zip")
         // ZIPFoundation does not support zipping array of items, we instead copy them all to a single directory.
         let pathsDirectoryPath = temporaryDirectory.appending(component: "\(name)-paths")
@@ -50,7 +63,15 @@ public class FileArchiver: FileArchiving {
         Logger.current.debug("Staging copy for \(name).zip finished in \(String(format: "%.2fs", copyElapsed))")
 
         let zipStart = Date()
-        try await fileSystem.zipFileOrDirectoryContent(at: pathsDirectoryPath, to: destinationZipPath)
+        #if os(Windows)
+            try WindowsArchive.create(contentsOf: pathsDirectoryPath.url, at: destinationZipPath.url, compressed: compressed)
+        #else
+            try await fileSystem.zipFileOrDirectoryContent(
+                at: pathsDirectoryPath,
+                to: destinationZipPath,
+                compressionMethod: compressed ? .deflate : .none
+            )
+        #endif
         let zipElapsed = Date().timeIntervalSince(zipStart)
         let zipBytes = (try? await fileSystem.fileMetadata(at: destinationZipPath)?.size) ?? 0
         Logger.current.debug(

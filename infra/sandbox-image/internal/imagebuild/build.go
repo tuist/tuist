@@ -8,6 +8,8 @@ package imagebuild
 import (
 	"archive/tar"
 	"bufio"
+	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,8 +24,9 @@ import (
 
 // Limits bound what an image may make the builder hold or write.
 type Limits struct {
-	ContentBytes int64 // regular file bytes in the flattened image
-	Entries      int   // paths in the flattened image
+	ContentBytes  int64 // regular file bytes in the flattened image
+	Entries       int   // paths in the flattened image
+	ExpandedBytes int64 // total layer bytes per pass, including discarded content
 }
 
 // GuestFile is a Tuist-owned file added to every template, such as sbx-init.
@@ -34,20 +37,21 @@ type GuestFile struct {
 }
 
 type Options struct {
-	Layout           string // OCI image layout directory
-	OutDir           string // receives rootfs.ext4 and metadata.json
-	TemplateName     string
-	Kernel           string // recorded in metadata.json, e.g. 6.1.155
+	Layout       string // OCI image layout directory
+	OutDir       string // receives rootfs.ext4 and metadata.json
+	TemplateName string
+	Kernel       string // recorded in metadata.json, e.g. 6.1.155
 	// RootfsSource names what the rootfs is built from apart from the
 	// guest binaries the tools drive shadows (the publisher passes the last
 	// commit that changed it). Recorded in metadata.json when set.
-	RootfsSource string
+	RootfsSource     string
 	GuestFiles       []GuestFile
 	EmbeddedExecutor bool
 	Mkfs             string // mkfs.ext4 built with libarchive (e2fsprogs 1.47.1+)
 	Limits           Limits
 	Now              time.Time
 	Log              io.Writer
+	Context          context.Context
 }
 
 type Metadata struct {
@@ -65,11 +69,11 @@ type Metadata struct {
 var templateName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
 
 func Build(opts Options) (*Metadata, error) {
+	if opts.Context == nil {
+		opts.Context = context.Background()
+	}
 	if !templateName.MatchString(opts.TemplateName) {
 		return nil, fmt.Errorf("invalid template name %q", opts.TemplateName)
-	}
-	if opts.Now.IsZero() {
-		opts.Now = time.Now().UTC()
 	}
 	if opts.Log == nil {
 		opts.Log = io.Discard
@@ -102,17 +106,23 @@ func Build(opts Options) (*Metadata, error) {
 	if err != nil {
 		return nil, err
 	}
-	mkfs := exec.Command(opts.Mkfs, "-q", "-F", "-L", "rootfs", "-d", tarPath,
-		"-E", "lazy_itable_init=0,lazy_journal_init=0", rootfs)
+	// The same image and template convert to the same bytes, so a rebuild
+	// that pushes an unchanged image keeps its sandbox template (named after
+	// the artifact's SHA-256) and the disks nodes already installed. mke2fs
+	// otherwise picks a random UUID and hash seed and stamps the current time.
+	mkfs := exec.CommandContext(opts.Context, opts.Mkfs, "-q", "-F", "-L", "rootfs", "-d", tarPath,
+		"-U", derivedUUID("uuid", img.digest, opts.TemplateName),
+		"-E", "lazy_itable_init=0,lazy_journal_init=0,hash_seed="+derivedUUID("hash_seed", img.digest, opts.TemplateName),
+		rootfs)
 	// libarchive converts every name and link target to the current locale;
 	// in the C locale a non-ASCII one (the default template has some) fails.
-	mkfs.Env = append(os.Environ(), "LC_ALL=C.UTF-8")
+	mkfs.Env = append(os.Environ(), "LC_ALL=C.UTF-8", fmt.Sprintf("SOURCE_DATE_EPOCH=%d", img.now.Unix()))
 	if out, err := mkfs.CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("mkfs.ext4: %w: %s", err, out)
 	}
 
 	meta := &Metadata{
-		Name: opts.TemplateName, Kernel: opts.Kernel, BuiltAt: opts.Now.Format(time.RFC3339),
+		Name: opts.TemplateName, Kernel: opts.Kernel, BuiltAt: img.now.Format(time.RFC3339),
 		RunnerUID: agentUID, RunnerGID: agentUID, ImageDigest: img.digest, RootfsSource: opts.RootfsSource,
 	}
 	raw, _ := json.Marshal(meta)
@@ -132,6 +142,13 @@ func prepare(opts Options) (*image, *tree, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	img.now = opts.Now
+	if img.now.IsZero() {
+		img.now = sourceTime(img.config.Created)
+	}
+	img.ctx = opts.Context
+	img.maxExpanded = opts.Limits.ExpandedBytes
+	img.remainingExpanded = img.maxExpanded
 	t := &tree{entries: map[string]*entry{}}
 	for i := range img.layers {
 		lr, err := img.openLayer(i)
@@ -160,7 +177,7 @@ func prepare(opts Options) (*image, *tree, error) {
 		if err != nil {
 			return nil, nil, err
 		}
-		if err := t.writeFile(name, content, f.Mode, opts.Now); err != nil {
+		if err := t.writeFile(name, content, f.Mode, img.now); err != nil {
 			return nil, nil, err
 		}
 		// Always root-owned with the given mode, whatever the image had there.
@@ -168,11 +185,11 @@ func prepare(opts Options) (*image, *tree, error) {
 		e.hdr.Mode, e.hdr.Uid, e.hdr.Gid, e.hdr.PAXRecords = f.Mode, 0, 0, nil
 	}
 	if opts.EmbeddedExecutor {
-		if err := t.writeFile("etc/tuist-embedded-executor", nil, 0o644, opts.Now); err != nil {
+		if err := t.writeFile("etc/tuist-embedded-executor", nil, 0o644, img.now); err != nil {
 			return nil, nil, err
 		}
 	}
-	if err := t.applyContract(img.config.Config.Env, opts.Now); err != nil {
+	if err := t.applyContract(img.config.Config.Env, img.now); err != nil {
 		return nil, nil, fmt.Errorf("sandbox guest contract: %w", err)
 	}
 
@@ -180,10 +197,10 @@ func prepare(opts Options) (*image, *tree, error) {
 	if resolv, err := t.resolve("etc/resolv.conf", false); err == nil {
 		t.remove(resolv)
 	}
-	if err := t.writeFile("etc/hostname", []byte("sandbox\n"), 0o644, opts.Now); err != nil {
+	if err := t.writeFile("etc/hostname", []byte("sandbox\n"), 0o644, img.now); err != nil {
 		return nil, nil, err
 	}
-	if err := t.writeFile("etc/hosts", []byte("127.0.0.1\tlocalhost\n127.0.1.1\tsandbox\n::1\tlocalhost ip6-localhost ip6-loopback\n"), 0o644, opts.Now); err != nil {
+	if err := t.writeFile("etc/hosts", []byte("127.0.0.1\tlocalhost\n127.0.1.1\tsandbox\n::1\tlocalhost ip6-localhost ip6-loopback\n"), 0o644, img.now); err != nil {
 		return nil, nil, err
 	}
 
@@ -194,6 +211,7 @@ func prepare(opts Options) (*image, *tree, error) {
 // the builder holds in memory, then layer content streamed in layer order, and
 // last the further paths of hard-linked content, after the path they link to.
 func (t *tree) writeTar(img *image, path string) (err error) {
+	img.remainingExpanded = img.maxExpanded
 	f, err := os.Create(path)
 	if err != nil {
 		return err
@@ -295,4 +313,28 @@ func (t *tree) writeTar(img *image, path string) (err error) {
 		return err
 	}
 	return bw.Flush()
+}
+
+// minSourceTime is the earliest time a build stamps. Images built with
+// SOURCE_DATE_EPOCH=0 (ko, Bazel, Nix) record 1970, and a shadow entry last
+// changed on day 0 must change its password, which breaks the agent's sudo.
+var minSourceTime = time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+
+// sourceTime is when the image was created, so the files, accounts and
+// filesystem the build writes carry the same times on every conversion.
+func sourceTime(created string) time.Time {
+	t, err := time.Parse(time.RFC3339Nano, created)
+	if err != nil || t.Before(minSourceTime) {
+		return minSourceTime
+	}
+	return t.UTC().Truncate(time.Second)
+}
+
+// derivedUUID is a version 4 shaped UUID derived from the image and template,
+// for the mke2fs values it would otherwise pick at random.
+func derivedUUID(purpose, digest, template string) string {
+	sum := sha256.Sum256([]byte(purpose + "\x00" + digest + "\x00" + template))
+	sum[6] = sum[6]&0x0f | 0x40
+	sum[8] = sum[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", sum[0:4], sum[4:6], sum[6:8], sum[8:10], sum[10:16])
 }

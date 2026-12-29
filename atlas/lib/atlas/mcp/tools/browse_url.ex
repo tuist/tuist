@@ -38,14 +38,24 @@ defmodule Atlas.MCP.Tools.BrowseUrl do
     }
 
   alias Atlas.Browser
+  alias Atlas.Moodboard.Resolver
+  alias Atlas.Moodboard.SafeHTTP
   alias Atlas.URL, as: AtlasURL
+
+  @private_host "This URL points to a local or private network host, which Atlas will not fetch."
 
   @impl EMCP.Tool
   def description, do: @moduledoc
 
+  # Chrome reaches the network only through Atlas.Browser.EgressProxy, which
+  # checks the address it actually connects to for every request, so
+  # redirects, subresources, scripts and rebinding DNS answers cannot reach a
+  # private address. These checks only give a clearer error before and after
+  # navigating.
   def execute(_conn, %{"url" => url}) when is_binary(url) do
-    with {:ok, uri} <- AtlasURL.validate_public(url),
-         {:ok, rendered} <- render(uri) do
+    with {:ok, uri} <- public_destination(url),
+         {:ok, rendered} <- render(uri),
+         :ok <- check_final_url(rendered.url) do
       {:ok, rendered}
     else
       {:error, :browser_pool_not_started} ->
@@ -57,6 +67,25 @@ defmodule Atlas.MCP.Tools.BrowseUrl do
   end
 
   def execute(_conn, _args), do: {:error, "url is required."}
+
+  defp public_destination(url) do
+    with {:ok, uri} <- AtlasURL.validate_public(url) do
+      case Resolver.resolve(uri.host) do
+        {:ok, addresses} ->
+          if Enum.all?(addresses, &SafeHTTP.public_address?/1), do: {:ok, uri}, else: {:error, @private_host}
+
+        {:error, :dns_unavailable} ->
+          {:error, "Could not resolve the host of #{url}."}
+      end
+    end
+  end
+
+  defp check_final_url(final_url) do
+    case public_destination(final_url) do
+      {:ok, _uri} -> :ok
+      {:error, _reason} -> {:error, "The page ended at #{final_url}, which is not a public address Atlas will read."}
+    end
+  end
 
   defp render(uri), do: Browser.render(URI.to_string(uri))
 

@@ -1,0 +1,17 @@
+{{- /*
+With several replicas, a node drain or cluster upgrade takes them down one at a
+time. A single replica gets no budget: one would block every drain.
+*/}}
+{{- if gt (int .Values.replicaCount) 1 }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "luft-server.fullname" . }}
+  labels:
+    {{- include "luft-server.labels" . | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      {{- include "luft-server.selectorLabels" . | nindent 6 }}
+{{- end }}

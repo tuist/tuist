@@ -1,13 +1,13 @@
-### Cuántas veces se vuelve a ejecutar cada test {#stress-reruns}
+### Cuántas veces se reejecuta cada test {#stress-reruns}
 
-Depende del tiempo que tardó el caso de test en la primera pasada:
+Depende de cuánto tardó el caso de test en la primera ejecución:
 
-| Primera pasada | Reejecuciones |
+| Primera ejecución | Reejecuciones |
 | --- | --- |
-| Hasta 5 s | 10 |
-| Hasta 10 s | 5 |
-| Hasta 30 s | 3 |
-| Hasta 5 min | 2 |
-| Más de 5 min | No se reejecuta |
+| Hasta 5s | 10 |
+| Hasta 10s | 5 |
+| Hasta 30s | 3 |
+| Hasta 5min | 2 |
+| Más de 5min | No se reejecuta |
 
-La pasada se detiene al alcanzar los 200 casos de test o los 10 minutos, lo que ocurra primero, e indica qué límite se alcanzó.
+La ejecución se detiene al llegar a 200 casos de test o 10 minutos, lo que ocurra primero, e indica qué límite alcanzó.

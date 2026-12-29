@@ -38,11 +38,45 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 emits a `<cluster>-app` Secret whose `uri` key is a ready
 postgresql:// URL for the bootstrap database/owner. */ -}}
 {{- define "mdm.storageDSNEnv" -}}
+{{- if .root.Values.postgresql.clientTLS -}}
+- name: MDM_PG_URI
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "mdm.pgClusterName" .root }}-app
+      key: uri
+{{- /* lib/pq treats a DSN without sslmode as `require`: encrypted, but
+any certificate is accepted. verify-full checks the server against CNPG's
+CA and the URI's host (<cluster>-rw.<namespace>, which CNPG's server
+certificate lists). The URI carries no query of its own. */}}
+- name: {{ .name }}
+  value: "$(MDM_PG_URI)?sslmode=verify-full&sslrootcert=/var/run/secrets/postgresql-ca/ca.crt"
+{{- else -}}
 - name: {{ .name }}
   valueFrom:
     secretKeyRef:
       name: {{ include "mdm.pgClusterName" .root }}-app
       key: uri
+{{- end }}
+{{- end -}}
+
+{{- define "mdm.pgCAVolumeMount" -}}
+{{- if .Values.postgresql.clientTLS -}}
+- name: postgresql-ca
+  mountPath: /var/run/secrets/postgresql-ca
+  readOnly: true
+{{- end }}
+{{- end -}}
+
+{{- define "mdm.pgCAVolume" -}}
+{{- if .Values.postgresql.clientTLS -}}
+# Only ca.crt from CNPG's `<cluster>-ca` Secret, never ca.key.
+- name: postgresql-ca
+  secret:
+    secretName: {{ include "mdm.pgClusterName" . }}-ca
+    items:
+      - key: ca.crt
+        path: ca.crt
+{{- end }}
 {{- end -}}
 
 {{- define "mdm.podScheduling" -}}

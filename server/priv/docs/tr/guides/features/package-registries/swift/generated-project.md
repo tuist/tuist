@@ -1,13 +1,13 @@
 ---
 {
-  "title": "Xcode paket entegrasyonuyla oluşturulan proje",
-  "titleTemplate": ":title · Swift · Paket Kayıt Defterleri · Özellikler · Kılavuzlar · Tuist",
-  "description": "Xcode paket entegrasyonuna sahip oluşturulmuş bir Xcode projesinde Tuist Registry'nin nasıl kullanılacağını öğrenin."
+  "title": "Xcode paket tümleştirmesiyle oluşturulan proje",
+  "titleTemplate": ":title · Swift · Package Registries · Özellikler · Kılavuzlar · Tuist",
+  "description": "Xcode paket tümleştirmesiyle oluşturulan bir Xcode projesinde Tuist Registry'nin nasıl kullanılacağını öğrenin."
 }
 ---
-# Xcode paket entegrasyonu ile oluşturulan proje {#generated-project-with-xcode-based-integration}
+# Xcode paket tümleştirmesiyle oluşturulan proje {#generated-project-with-xcode-based-integration}
 
-Tuist Projelerinde paketler için <.localized_link href="/guides/features/projects/dependencies#xcodes-default-integration">Xcode'un varsayılan entegrasyonunu</.localized_link> kullanıyorsanız, bir paket eklerken URL yerine kayıt tanımlayıcısını kullanmanız gerekir:
+Şunu kullanıyorsanız: <.localized_link href="/guides/features/projects/dependencies#xcodes-default-integration">Xcode'ın paketler için varsayılan tümleştirmesini</.localized_link> Tuist Projeleriyle birlikte kullanıyorsanız, paket eklerken URL yerine registry tanımlayıcısını kullanmanız gerekir:
 ```swift
 import ProjectDescription
 
@@ -33,5 +33,5 @@ let project = Project(
 )
 ```
 
-> [!TIP]
-> Her paketi kayıt tanımlayıcısıyla eklemek zorunda değilsiniz. Proje oluşturulduktan sonra `tuist registry setup` komutunu çalıştırmak, Xcode'u kaynak kontrol URL'siyle bildirilen paketleri kayıttan çözümleyecek şekilde de yapılandırır; bu işlemi `registryEnabled` tek başına yapmaz. Bkz. <.localized_link href="/guides/features/package-registries/swift/xcode-project#resolving-source-control-packages">Kaynak kontrol paketlerini çözümleme</.localized_link>.
+> [İPUCU]
+> Her paketi Registry tanımlayıcısı ile eklemeniz gerekmez. Proje oluşturulduktan sonra `tuist registry setup` komutunu çalıştırmak, Xcode'u Registry üzerinden kaynak denetimi URL'si ile tanımlanan paketleri çözümleyecek şekilde de yapılandırır; `registryEnabled` bunu tek başına yapmaz. <.localized_link href="/guides/features/package-registries/swift/xcode-project#resolving-source-control-packages">Kaynak denetimi paketlerini çözümleme</.localized_link> bölümüne bakın..

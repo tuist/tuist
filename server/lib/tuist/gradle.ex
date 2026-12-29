@@ -7,6 +7,7 @@ defmodule Tuist.Gradle do
 
   import Ecto.Query
 
+  alias Tuist.Automations.ProjectSignals
   alias Tuist.BuildEntities
   alias Tuist.Builds.Build, as: BuildRun
   alias Tuist.Builds.BuildMachineMetric
@@ -19,7 +20,6 @@ defmodule Tuist.Gradle do
   alias Tuist.Gradle.Task
   alias Tuist.Ingestion.DedupToken
   alias Tuist.IngestRepo
-  alias Tuist.MCP.Events.Publisher
   alias Tuist.Repo
   alias Tuist.Tests.Sanitizer
 
@@ -99,17 +99,15 @@ defmodule Tuist.Gradle do
   """
   def publish_build_failed(attrs, build_id) do
     if attrs.status == "failure" and Map.get(attrs, :submission_auth) != "network_trusted" do
-      Publisher.publish(
-        "build.failed",
-        %{
-          "project_id" => attrs.project_id,
-          "build_system" => "gradle",
-          "build_id" => build_id,
-          "is_ci" => Map.get(attrs, :is_ci, false),
-          "git_branch" => Map.get(attrs, :git_branch) || ""
-        },
-        "gradle:#{build_id}"
-      )
+      data = %{
+        "project_id" => attrs.project_id,
+        "build_system" => "gradle",
+        "build_id" => build_id,
+        "is_ci" => Map.get(attrs, :is_ci, false),
+        "git_branch" => Map.get(attrs, :git_branch) || ""
+      }
+
+      ProjectSignals.dispatch("build.failed", attrs.project_id, data)
     end
 
     :ok

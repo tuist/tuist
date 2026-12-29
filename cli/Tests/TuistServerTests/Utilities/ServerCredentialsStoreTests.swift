@@ -7,6 +7,7 @@ import TuistEnvironment
 import TuistSupport
 import XCTest
 
+import TestCoverageAttribution
 @testable import TuistServer
 @testable import TuistTesting
 
@@ -47,6 +48,7 @@ final class ServerCredentialsStoreTests: TuistUnitTestCase {
     }
 }
 
+@Suite(.coverageAttribution)
 struct ServerCredentialSerializationTests {
     @Test(.inTemporaryDirectory, arguments: ["tuist.example.json", "Tuist.Example..json"])
     func hostname_aliases_preserve_rejected_and_corrupt_files(filename: String) async throws {
@@ -111,6 +113,47 @@ struct ServerCredentialSerializationTests {
         _ = try await subject.read(serverURL: try #require(URL(string: "https://legacy.example")))
         #expect(try permissions(credentialsDirectory) == 0o700)
         #expect(try permissions(legacyPath) == 0o600)
+    }
+
+    @Test(.inTemporaryDirectory) func credentials_are_not_shared_with_another_scheme_or_port_of_the_host() async throws {
+        let directory = try #require(FileSystem.temporaryTestDirectory)
+        let subject = ServerCredentialsStore(backend: .fileSystem, fileSystem: FileSystem(), configDirectory: directory)
+        let credentials = ServerCredentials(accessToken: "https-access-token", refreshToken: "https-refresh-token")
+        try await subject.store(credentials: credentials, serverURL: try #require(URL(string: "https://tuist.example")))
+
+        for url in ["https://tuist.example:443", "https://TUIST.EXAMPLE."] {
+            #expect(try await subject.read(serverURL: try #require(URL(string: url))) == credentials)
+        }
+        for url in [
+            "http://tuist.example",
+            "https://tuist.example:8443",
+            "http://tuist.example:443",
+            "http://tuist.example:8080",
+        ] {
+            #expect(try await subject.read(serverURL: try #require(URL(string: url))) == nil, "\(url)")
+        }
+
+        try await subject.delete(serverURL: try #require(URL(string: "http://tuist.example")))
+        #expect(try await subject.read(serverURL: try #require(URL(string: "https://tuist.example"))) == credentials)
+
+        let legacy = ServerCredentials(accessToken: "legacy-access-token")
+        try JSONEncoder().encode(legacy).write(to: URL(fileURLWithPath: directory.appending(
+            components: "credentials",
+            "tuist.example.json"
+        ).pathString))
+        for url in ["https://tuist.example", "https://tuist.example:8443"] {
+            #expect(try await subject.read(serverURL: try #require(URL(string: url))) == legacy, "\(url)")
+        }
+        #expect(try await subject.read(serverURL: try #require(URL(string: "http://tuist.example:8080"))) == nil)
+        try await subject.delete(serverURL: try #require(URL(string: "http://tuist.example:8080")))
+        #expect(try await subject.read(serverURL: try #require(URL(string: "https://tuist.example"))) == nil)
+
+        let localhost = ServerCredentials(accessToken: "localhost-access-token")
+        try JSONEncoder().encode(localhost).write(to: URL(fileURLWithPath: directory.appending(
+            components: "credentials",
+            "localhost.json"
+        ).pathString))
+        #expect(try await subject.read(serverURL: try #require(URL(string: "http://localhost:8080"))) == localhost)
     }
 
     @Test(.inTemporaryDirectory, arguments: ["https://x%2F..%2F..%2F..%2Fescaped", "https://.."])

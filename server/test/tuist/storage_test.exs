@@ -28,6 +28,20 @@ defmodule Tuist.StorageTest do
     :ok
   end
 
+  describe "valid_key_segment?/1" do
+    test "accepts single segments, including dots, spaces and non-ASCII characters" do
+      for value <- ["AppTests", "App..Core Tests-1.0", "...", ".hidden", "PrüfungTests", "0~vZ3-_kq8Yw=="] do
+        assert Storage.valid_key_segment?(value), inspect(value)
+      end
+    end
+
+    test "refuses separators, dot segments, control characters, invalid UTF-8 and non-strings" do
+      for value <- ["", ".", "..", "a/b", "../a", "a\\b", "a\n", "a\0", "a\x7F", <<255>>, nil, 1] do
+        refute Storage.valid_key_segment?(value), inspect(value)
+      end
+    end
+  end
+
   describe "multipart_generate_url/4" do
     test "generates the URL using the ExAws.S3 module and reports the telemetry event" do
       # Given
@@ -394,13 +408,19 @@ defmodule Tuist.StorageTest do
       expect(Environment, :s3_bucket_name, fn -> bucket_name end)
       expect(ExAws.Config, :new, fn :s3 -> config end)
 
-      expect(ExAws.S3, :download_file, fn ^bucket_name, ^object_key, :memory ->
+      test_pid = self()
+
+      expect(ExAws.S3, :download_file, fn ^bucket_name, ^object_key, :memory, opts ->
+        send(test_pid, {:download_opts, opts})
         {:ok, url}
       end)
 
       stream = %Stream{}
 
-      expect(ExAws, :stream!, fn _, ^config -> stream end)
+      expect(ExAws, :stream!, fn _, %{test: :config, http_opts: http_opts} ->
+        send(test_pid, {:http_opts, http_opts})
+        stream
+      end)
 
       # When
       got = Storage.stream_object(object_key, :test)
@@ -408,6 +428,11 @@ defmodule Tuist.StorageTest do
       # Then
       assert got == stream
       assert_received {^event_name, ^event_ref, %{}, %{object_key: ^object_key}}
+
+      # A chunk that stalls has to time out and be retried within its task.
+      assert_received {:download_opts, download_opts}
+      assert_received {:http_opts, http_opts}
+      assert Keyword.fetch!(download_opts, :timeout) >= 2 * Keyword.fetch!(http_opts, :receive_timeout)
     end
   end
 
@@ -607,6 +632,24 @@ defmodule Tuist.StorageTest do
       assert_received {^event_name, ^event_ref, %{duration: duration}, %{object_key: ^object_key}}
 
       assert is_number(duration)
+    end
+  end
+
+  describe "object_missing?/2" do
+    test "is true only when the store answers 404, never when it fails or cannot be reached" do
+      stub(Environment, :s3_bucket_name, fn -> "bucket" end)
+      stub(ExAws.Config, :new, fn :s3 -> %{} end)
+      stub(ExAws.S3, :head_object, fn "bucket", "key" -> %S3{} end)
+
+      for {answer, missing} <- [
+            {{:error, {:http_error, 404, %{}}}, true},
+            {{:ok, %{}}, false},
+            {{:error, {:http_error, 503, %{}}}, false},
+            {{:error, :timeout}, false}
+          ] do
+        expect(ExAws, :request, fn _operation, _opts -> answer end)
+        assert Storage.object_missing?("key", :test) == missing
+      end
     end
   end
 
@@ -850,7 +893,7 @@ defmodule Tuist.StorageTest do
       account = %Account{name: "acme"}
 
       stub(Environment, :object_storage_provider, fn -> :azure_blob end)
-      stub(AzureBlob, :delete_all_objects, fn ^project_slug -> :ok end)
+      stub(AzureBlob, :list_objects, fn _, _ -> {:ok, %{body: %{contents: [], is_truncated: false}}} end)
 
       # When
       log =
@@ -891,7 +934,7 @@ defmodule Tuist.StorageTest do
       account = %Account{name: "acme"}
 
       stub(Environment, :object_storage_provider, fn -> :azure_blob end)
-      stub(AzureBlob, :delete_all_objects, fn ^project_slug -> {:error, :list_failed} end)
+      stub(AzureBlob, :list_objects, fn _, _ -> {:error, :list_failed} end)
 
       # When
       log =
@@ -904,7 +947,57 @@ defmodule Tuist.StorageTest do
     end
   end
 
-  describe "delete_all_objects/1" do
+  describe "delete_all_objects/2" do
+    test "prefix deletion stops at the first failed page, including after an empty page" do
+      stub(Environment, :object_storage_provider, fn -> :azure_blob end)
+
+      for first <- [:empty, :ok, :failed], second <- [:ok, :failed] do
+        stub(AzureBlob, :list_objects, fn _, opts ->
+          case opts[:continuation_token] do
+            nil ->
+              contents = if first == :empty, do: [], else: [%{key: "plan/a"}]
+              {:ok, %{body: %{contents: contents, is_truncated: true, next_continuation_token: "b"}}}
+
+            "b" ->
+              refute first == :failed
+              {:ok, %{body: %{contents: [%{key: "plan/b"}], is_truncated: false}}}
+          end
+        end)
+
+        stub(AzureBlob, :delete_objects, fn [key], _ ->
+          send(self(), {:delete, key})
+          result = if key == "plan/a", do: first, else: second
+          if result == :failed, do: {:error, key}, else: :ok
+        end)
+
+        expected =
+          cond do
+            first == :failed -> {:error, "plan/a"}
+            second == :failed -> {:error, "plan/b"}
+            true -> :ok
+          end
+
+        assert Storage.delete_all_objects("plan/", :test) == expected
+        if first != :empty, do: assert_received({:delete, "plan/a"})
+        if first != :failed, do: assert_received({:delete, "plan/b"})
+        refute_received {:delete, _}
+      end
+    end
+
+    test "a partial S3 delete cannot complete a prefix" do
+      stub(Environment, :s3_bucket_name, fn -> "bucket" end)
+      page = %{contents: [%{key: "plan/a"}], is_truncated: false}
+      error = %{key: "plan/a", code: "AccessDenied"}
+      response = %{status_code: 200, body: %{errors: [error]}}
+
+      stub(ExAws, :request, fn
+        %S3{http_method: :get}, _ -> {:ok, %{body: page}}
+        %S3{http_method: :post}, _ -> {:ok, response}
+      end)
+
+      assert {:error, {:delete_objects_failed, [^error]}} = Storage.delete_all_objects("plan/", :test)
+    end
+
     test "returns Azure Blob deletion errors instead of hiding them" do
       # Given
       event_name =
@@ -917,7 +1010,8 @@ defmodule Tuist.StorageTest do
 
       expect(Environment, :object_storage_provider, fn -> :azure_blob end)
 
-      expect(AzureBlob, :delete_all_objects, fn ^project_slug ->
+      expect(AzureBlob, :list_objects, fn _, opts ->
+        assert opts[:prefix] == project_slug
         {:error, :list_failed}
       end)
 
@@ -952,21 +1046,17 @@ defmodule Tuist.StorageTest do
         list_operation
       end)
 
-      stub(ExAws, :request!, fn ^list_operation, ^config ->
-        %S3{body: %{contents: [%{}]}}
-      end)
-
-      stub(ExAws, :stream!, fn ^list_operation, ^config ->
-        [%{key: object_key}] |> Stream.cycle() |> Stream.take(1)
+      expect(ExAws, :request, fn ^list_operation, %{test: :config} ->
+        {:ok, %{body: %{contents: [%{key: object_key}], is_truncated: "false"}}}
       end)
 
       delete_operation = %S3{body: UUIDv7.generate()}
 
-      expect(ExAws.S3, :delete_all_objects, fn ^bucket_name, _ ->
+      expect(ExAws.S3, :delete_multiple_objects, fn ^bucket_name, [^object_key] ->
         delete_operation
       end)
 
-      expect(ExAws, :request, fn ^delete_operation, ^config -> {:ok, %{}} end)
+      expect(ExAws, :request, fn ^delete_operation, %{test: :config} -> {:ok, %{status_code: 200}} end)
 
       # When
       assert Storage.delete_all_objects(project_slug, :test) == :ok
@@ -998,8 +1088,8 @@ defmodule Tuist.StorageTest do
         list_operation
       end)
 
-      stub(ExAws, :request!, fn ^list_operation, ^config ->
-        %S3{body: %{contents: []}}
+      expect(ExAws, :request, fn ^list_operation, %{test: :config} ->
+        {:ok, %{body: %{contents: [], is_truncated: false}}}
       end)
 
       # When
@@ -1701,25 +1791,20 @@ defmodule Tuist.StorageTest do
         list_operation
       end)
 
-      stub(ExAws, :request!, fn ^list_operation, config ->
+      expect(ExAws, :request, fn ^list_operation, config ->
         assert config.access_key_id == "CUSTOM_ACCESS_KEY"
-        %S3{body: %{contents: [%{}]}}
-      end)
-
-      stub(ExAws, :stream!, fn ^list_operation, config ->
-        assert config.access_key_id == "CUSTOM_ACCESS_KEY"
-        [%{key: object_key}] |> Stream.cycle() |> Stream.take(1)
+        {:ok, %{body: %{contents: [%{key: object_key}], is_truncated: false}}}
       end)
 
       delete_operation = %S3{body: UUIDv7.generate()}
 
-      expect(ExAws.S3, :delete_all_objects, fn "custom-bucket", _ ->
+      expect(ExAws.S3, :delete_multiple_objects, fn "custom-bucket", [^object_key] ->
         delete_operation
       end)
 
       expect(ExAws, :request, fn ^delete_operation, config ->
         assert config.access_key_id == "CUSTOM_ACCESS_KEY"
-        {:ok, %{}}
+        {:ok, %{status_code: 200}}
       end)
 
       # When
@@ -1821,6 +1906,55 @@ defmodule Tuist.StorageTest do
       # Then
       assert_received {:http_request, :get, http_opts}
       assert http_opts == [receive_timeout: 30_000, pool_timeout: 5_000]
+    end
+
+    test "streamed uploads reach the HTTP client through the transfer pool" do
+      # Given
+      stub_s3_config(%{})
+      test_pid = self()
+
+      :persistent_term.put(__MODULE__.FakeHttpClient, fn method, url, _body, _headers, http_opts ->
+        send(test_pid, {:http_request, method, http_opts})
+
+        cond do
+          method == :put ->
+            {:ok, %{status_code: 200, headers: [{"etag", ~s("part")}], body: ""}}
+
+          String.contains?(url, "uploadId=") ->
+            {:ok,
+             %{
+               status_code: 200,
+               headers: [],
+               body: "<CompleteMultipartUploadResult><ETag>e</ETag></CompleteMultipartUploadResult>"
+             }}
+
+          true ->
+            {:ok,
+             %{
+               status_code: 200,
+               headers: [],
+               body: "<InitiateMultipartUploadResult><UploadId>u</UploadId></InitiateMultipartUploadResult>"
+             }}
+        end
+      end)
+
+      expect(ExAws.S3, :upload, fn source, bucket, key, opts ->
+        send(test_pid, {:upload_opts, opts})
+        Mimic.call_original(ExAws.S3, :upload, [source, bucket, key, opts])
+      end)
+
+      # When
+      Storage.upload([String.duplicate("a", 5 * 1024 * 1024)], "key", :test)
+
+      # Then
+      for expected_method <- [:post, :put, :post] do
+        assert_received {:http_request, ^expected_method, http_opts}
+        assert Keyword.fetch!(http_opts, :finch) == Tuist.TransferFinch
+      end
+
+      # A part that stalls for the whole receive timeout is retried within its task.
+      assert_received {:upload_opts, upload_opts}
+      assert Keyword.fetch!(upload_opts, :timeout) >= 2 * Environment.s3_receive_timeout(%{})
     end
 
     test "keeps HTTP options already present in the ExAws config" do

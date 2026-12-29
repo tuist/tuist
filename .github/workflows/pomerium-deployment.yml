@@ -65,10 +65,28 @@ jobs:
             echo 'envs=["staging","canary","production"]' >> "$GITHUB_OUTPUT"
           fi
 
+  guard:
+    name: Guard production source
+    needs: matrix
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - name: Require main and an image built from main
+        if: contains(fromJSON(needs.matrix.outputs.envs), 'production')
+        env:
+          REF: ${{ github.ref }}
+          IMAGE_TAG: ${{ inputs.image_tag }}
+        run: bash .github/scripts/production-source-guard.sh "$REF" "$DEPLOY_SHA" "image_tag=$IMAGE_TAG"
+
   build-impersonator:
     name: Build + push kube-impersonator image
+    needs: guard
     if: github.repository == 'tuist/tuist' && inputs.image_tag == ''
-    runs-on: tuist-linux
+    runs-on: tuist-linux-publish
     timeout-minutes: 15
     outputs:
       image_tag: ${{ steps.tag.outputs.image_tag }}
@@ -97,25 +115,28 @@ jobs:
           tags: |
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.tag.outputs.image_tag }}
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest
-          cache-from: type=gha,scope=kube-impersonator
-          cache-to: type=gha,mode=max,scope=kube-impersonator,ignore-error=true
+          cache-from: type=registry,ref=ghcr.io/tuist/kube-impersonator:buildcache-v2
+          cache-to: ${{ github.ref == 'refs/heads/main' && env.DEPLOY_SHA == github.sha && 'type=registry,ref=ghcr.io/tuist/kube-impersonator:buildcache-v2,mode=max,ignore-error=true' || '' }}
 
   deploy:
     name: Pomerium (${{ matrix.environment }})
-    needs: [matrix, build-impersonator]
+    needs: [matrix, guard, build-impersonator]
     # `always()` lets a workflow_dispatch with a pre-built
     # `image_tag` skip the build job and still deploy.
-    if: always() && github.repository == 'tuist/tuist' && (needs.build-impersonator.result == 'success' || needs.build-impersonator.result == 'skipped')
+    if: always() && github.repository == 'tuist/tuist' && needs.guard.result == 'success' && (needs.build-impersonator.result == 'success' || needs.build-impersonator.result == 'skipped')
     strategy:
       fail-fast: false
       matrix:
         environment: ${{ fromJSON(needs.matrix.outputs.envs) }}
     runs-on: tuist-linux
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
     environment:
       # server-k8s-<env> environments already exist (used by
-      # server-deployment.yml, hccm-deployment.yml) and have
-      # OP_SERVICE_ACCOUNT_TOKEN scoped to the matching
-      # tuist-k8s-<env> 1P vault.
+      # server-deployment.yml, hccm-deployment.yml), and each cluster
+      # trusts OIDC tokens from its own.
       name: server-k8s-${{ matrix.environment }}
     concurrency:
       # Queue Pomerium runs against the same env so a push +
@@ -137,15 +158,19 @@ jobs:
         with:
           install_args: "--locked helm kubectl"
           cache: "false"
-      - uses: 1password/install-cli-action@9a0c9dd934086b7ab1d90115d455bda1c53c2bdb # v2.0.2
-      - name: Load kubeconfig from 1Password
-        env:
-          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
-        run: |
-          mkdir -p "$(dirname "$KUBECONFIG")"
-          op document get "kubeconfig: tuist-${{ matrix.environment }}" \
-            --vault "tuist-k8s-${{ matrix.environment }}" --output "$KUBECONFIG"
-          chmod 600 "$KUBECONFIG"
+      # The deployed ref can predate the action, so check it out from the
+      # workflow's own commit.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .kube-oidc
+          sparse-checkout: .github/actions/kube-oidc
+          persist-credentials: false
+      - name: Authenticate to the cluster with GitHub OIDC
+        # No stored credential: see infra/k8s/ci-deployers.md.
+        uses: ./.kube-oidc/.github/actions/kube-oidc
+        with:
+          cluster: tuist-${{ matrix.environment }}
       - name: Verify cluster reachability
         run: |
           set -euo pipefail
@@ -176,6 +201,13 @@ jobs:
             -f infra/helm/pomerium/values-${{ matrix.environment }}.yaml \
             --set kubeImpersonator.image.tag="$KUBE_IMPERSONATOR_TAG" \
             --atomic --timeout 10m --wait
+      # The view tier cannot read admission policies, so this log is where a
+      # person or an agent sees which mode the write-tier fence runs in.
+      - name: Show the live write-tier fence
+        run: |
+          kubectl --request-timeout=30s get validatingadmissionpolicies,validatingadmissionpolicybindings \
+            -l app.kubernetes.io/instance=pomerium-kube \
+            -o custom-columns='KIND:.kind,NAME:.metadata.name,ACTIONS:.spec.validationActions,CHECKED:.status.observedGeneration,WARNINGS:.status.typeChecking.expressionWarnings' || true
       - name: Diagnostics on failure
         if: failure()
         run: |

@@ -62,38 +62,47 @@ func CompressImage(src, dst string) (string, string, error) {
 // WriteImage streams an image as a sparse archive, the format CompressImage
 // stores and RestoreImage and ReceiveImage read.
 func WriteImage(w io.Writer, in *os.File) error {
-	info, err := in.Stat()
-	if err != nil {
-		return err
-	}
 	zw, err := zstd.NewWriter(w, zstd.WithEncoderLevel(zstd.SpeedDefault))
 	if err != nil {
 		return err
 	}
 	defer zw.Close()
-	header := make([]byte, 16)
-	copy(header, sparseArchiveMagic)
-	binary.BigEndian.PutUint64(header[8:], uint64(info.Size()))
-	if _, err = zw.Write(header); err != nil {
-		return err
-	}
-	buf := make([]byte, archiveBuffer)
-	err = sparse.Extents(in, info.Size(), func(offset, length int64) error {
-		return writeExtents(zw, in, offset, length, buf)
-	})
-	if err != nil {
-		return err
-	}
-	if _, err = zw.Write(make([]byte, 16)); err != nil {
+	if err = WriteUncompressedImage(zw, in); err != nil {
 		return err
 	}
 	return zw.Close()
 }
 
-// ReceiveImage writes a sparse archive streamed by WriteImage to dst, which
-// must not exist, and keeps it sparse. There is no published digest to check:
-// the terminator, the zstd frame checksums and the absence of trailing bytes
-// show the stream is complete. A failure removes dst.
+// WriteUncompressedImage streams the sparse archive without the zstd frame, for
+// a reader on the same host, where compressing costs more than the bytes it
+// saves. Only ReceiveImage reads it; published archives stay compressed.
+func WriteUncompressedImage(w io.Writer, in *os.File) error {
+	info, err := in.Stat()
+	if err != nil {
+		return err
+	}
+	header := make([]byte, 16)
+	copy(header, sparseArchiveMagic)
+	binary.BigEndian.PutUint64(header[8:], uint64(info.Size()))
+	if _, err = w.Write(header); err != nil {
+		return err
+	}
+	buf := make([]byte, archiveBuffer)
+	err = sparse.Extents(in, info.Size(), func(offset, length int64) error {
+		return writeExtents(w, in, offset, length, buf)
+	})
+	if err != nil {
+		return err
+	}
+	_, err = w.Write(make([]byte, 16))
+	return err
+}
+
+// ReceiveImage writes a sparse archive streamed by WriteImage or
+// WriteUncompressedImage to dst, which must not exist, and keeps it sparse.
+// There is no published digest to check: the terminator and the absence of
+// trailing bytes show the stream is complete. Only the zstd frame carries
+// checksums of the bytes themselves. A failure removes dst.
 func ReceiveImage(ctx context.Context, src io.Reader, dst string, maxBytes int64) (err error) {
 	bounded := &io.LimitedReader{R: src, N: maxBytes + maxBytes/100 + (1 << 20) + 1}
 	out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
@@ -108,11 +117,20 @@ func ReceiveImage(ctx context.Context, src io.Reader, dst string, maxBytes int64
 			os.Remove(dst)
 		}
 	}()
-	total, err := restoreSparse(ctx, bounded, out, maxBytes)
+	in := bufio.NewReaderSize(bounded, 64*1024)
+	magic, err := in.Peek(len(sparseArchiveMagic))
 	if err != nil {
 		return err
 	}
-	if n, err := io.Copy(io.Discard, bounded); err != nil || n > 0 || bounded.N <= 0 {
+	restore := restoreSparse
+	if string(magic) == sparseArchiveMagic {
+		restore = restoreExtents
+	}
+	total, err := restore(ctx, in, out, maxBytes)
+	if err != nil {
+		return err
+	}
+	if n, err := io.Copy(io.Discard, in); err != nil || n > 0 || bounded.N <= 0 {
 		return errors.Join(errArchive, err)
 	}
 	if err = out.Truncate(total); err != nil {
@@ -207,14 +225,18 @@ func RestoreImage(ctx context.Context, src io.Reader, dst, digest string, maxByt
 }
 
 func restoreSparse(ctx context.Context, src io.Reader, out *os.File, maxBytes int64) (int64, error) {
-	writer := newWritebackWriter(out)
 	zr, err := zstd.NewReader(src, zstd.WithDecoderMaxWindow(archiveMaxWindow))
 	if err != nil {
 		return 0, err
 	}
 	defer zr.Close()
+	return restoreExtents(ctx, zr, out, maxBytes)
+}
+
+func restoreExtents(ctx context.Context, src io.Reader, out *os.File, maxBytes int64) (int64, error) {
+	writer := newWritebackWriter(out)
 	header := make([]byte, 16)
-	if _, err = io.ReadFull(zr, header); err != nil {
+	if _, err := io.ReadFull(src, header); err != nil {
 		return 0, err
 	}
 	if string(header[:8]) != sparseArchiveMagic {
@@ -230,7 +252,7 @@ func restoreSparse(ctx context.Context, src io.Reader, out *os.File, maxBytes in
 		if err := ctx.Err(); err != nil {
 			return 0, err
 		}
-		if _, err = io.ReadFull(zr, header); err != nil {
+		if _, err := io.ReadFull(src, header); err != nil {
 			return 0, err
 		}
 		offset, length := binary.BigEndian.Uint64(header), binary.BigEndian.Uint64(header[8:])
@@ -241,7 +263,7 @@ func restoreSparse(ctx context.Context, src io.Reader, out *os.File, maxBytes in
 			return 0, errArchive
 		}
 		next = offset + length
-		if _, err = out.Seek(int64(offset), io.SeekStart); err != nil {
+		if _, err := out.Seek(int64(offset), io.SeekStart); err != nil {
 			return 0, err
 		}
 		for length > 0 {
@@ -249,16 +271,16 @@ func restoreSparse(ctx context.Context, src io.Reader, out *os.File, maxBytes in
 				return 0, err
 			}
 			n := min(uint64(len(buf)), length)
-			if _, err = io.ReadFull(zr, buf[:n]); err != nil {
+			if _, err := io.ReadFull(src, buf[:n]); err != nil {
 				return 0, err
 			}
-			if _, err = writer.Write(buf[:n]); err != nil {
+			if _, err := writer.Write(buf[:n]); err != nil {
 				return 0, err
 			}
 			length -= n
 		}
 	}
-	if n, err := zr.Read(buf[:1]); n > 0 || (err != nil && !errors.Is(err, io.EOF)) {
+	if n, err := src.Read(buf[:1]); n > 0 || (err != nil && !errors.Is(err, io.EOF)) {
 		return 0, errors.Join(errArchive, err)
 	}
 	return int64(size), nil

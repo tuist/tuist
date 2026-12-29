@@ -1,0 +1,249 @@
+name: VM Image Registry Deployment
+
+# Installs the Tigris-backed VM image registry (infra/helm/vm-image-registry)
+# on staging (on a push to main) or the env a dispatch or caller names and,
+# when `copy_images` or `runner_image_release` is set, copies those images into
+# it with a Job in the cluster. runner-image-release.yml calls it with each
+# runner-image release, server-production-deployment.yml with each xcresult
+# processor release.
+#
+# Signs in with GitHub OIDC as
+# github-actions:workflow:vm-registry-deployment.yml, which
+# infra/k8s/mgmt/ci-deployers-<env>.yaml binds to tuist-ci-namespace-deployer
+# in `vm-image-registry` and nothing else.
+on:
+  push:
+    branches: [main]
+    paths:
+      - infra/helm/vm-image-registry/**
+      - .github/workflows/vm-registry-deployment.yml
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Cluster to deploy to
+        required: true
+        default: staging
+        type: choice
+        options:
+          - staging
+          - production
+      copy_images:
+        description: >-
+          Space-separated image references to copy into the registry, such as
+          ghcr.io/tuist/tuist-runner@sha256:... The repository path is kept, so
+          Tart's mirror lookup finds the image under the same name.
+        required: false
+        default: ""
+      runner_image_release:
+        description: >-
+          A runner-image release (such as 0.92.3) whose `-stacked` tags, one
+          per profile in infra/runner-image/profiles.json, to copy into the
+          registry.
+        required: false
+        default: ""
+  # runner-image-release.yml calls this after each release, so the rack pulls
+  # every image a pool can move to from the registry rather than ghcr.io, and
+  # server-production-deployment.yml after each xcresult processor release, so
+  # Scaleway's Macs pull the processor from it.
+  workflow_call:
+    inputs:
+      environment:
+        required: true
+        type: string
+      copy_images:
+        required: false
+        type: string
+        default: ""
+      runner_image_release:
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vm-image-registry-deploy-${{ inputs.environment || 'staging' }}
+  cancel-in-progress: false
+
+env:
+  MISE_GITHUB_TOKEN: ${{ github.token }}
+  HELM_CHART_PATH: infra/helm/vm-image-registry
+  HELM_RELEASE_NAME: vm-image-registry
+  # The deployer cannot read Secrets, so Helm keeps its state in ConfigMaps.
+  HELM_DRIVER: configmap
+  NAMESPACE: vm-image-registry
+  # crane's debug image (it has a shell for the copy loop), 2026-12-16.
+  CRANE_IMAGE: gcr.io/go-containerregistry/crane@sha256:e78770b31258a3846f878036d9c1f63fbe4c871f9f56990bf77fd95c013e3c1b
+
+jobs:
+  deploy:
+    name: Deploy to ${{ inputs.environment || 'staging' }}
+    if: github.repository == 'tuist/tuist'
+    # GitHub-hosted on purpose: our runner fleet also runs customer jobs,
+    # whose host could ask for this job's OIDC token.
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    environment: server-k8s-${{ inputs.environment || 'staging' }}
+    # packages: read lets the copy Job pull private ghcr.io packages with
+    # this job's GITHUB_TOKEN, which expires when the job ends.
+    permissions:
+      contents: read
+      id-token: write
+      packages: read
+    env:
+      KUBECONFIG: ${{ github.workspace }}/.kube/config
+      ENVIRONMENT: ${{ inputs.environment || 'staging' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/mise
+        with:
+          install_args: "--locked helm kubectl"
+          cache: "false"
+          github_token: ${{ env.MISE_GITHUB_TOKEN }}
+      - name: Validate chart without cluster credentials
+        run: |
+          set -euo pipefail
+          helm lint "$HELM_CHART_PATH" -f "$HELM_CHART_PATH/values-$ENVIRONMENT.yaml"
+          python3 -m venv "$RUNNER_TEMP/chart-tests"
+          "$RUNNER_TEMP/chart-tests/bin/pip" install --quiet PyYAML==6.0.3
+          "$RUNNER_TEMP/chart-tests/bin/python" "$HELM_CHART_PATH/test-chart.py"
+      - uses: ./.github/actions/kube-oidc
+        with:
+          cluster: tuist-${{ inputs.environment || 'staging' }}
+      - name: helm upgrade --install
+        run: |
+          set -euo pipefail
+          # The namespace comes from ci-deployers-<env>.yaml; the deployer
+          # cannot create it.
+          helm upgrade --install "$HELM_RELEASE_NAME" "$HELM_CHART_PATH" \
+            --namespace "$NAMESPACE" \
+            -f "$HELM_CHART_PATH/values-$ENVIRONMENT.yaml" \
+            --atomic --wait --timeout 10m
+          kubectl -n "$NAMESPACE" wait --for=condition=Ready \
+            externalsecret/vm-image-registry-s3 --timeout=2m
+      - name: Copy images
+        if: inputs.copy_images != '' || inputs.runner_image_release != ''
+        env:
+          COPY_IMAGES: ${{ inputs.copy_images }}
+          RUNNER_IMAGE_RELEASE: ${{ inputs.runner_image_release }}
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          # A rerun gets its own Job: the last attempt's stays for a day.
+          job="copy-$RUN_ID-$RUN_ATTEMPT"
+          IMAGES="$COPY_IMAGES"
+          if [ -n "$RUNNER_IMAGE_RELEASE" ]; then
+            [[ "$RUNNER_IMAGE_RELEASE" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+              echo "::error::Not a runner-image release: $RUNNER_IMAGE_RELEASE"; exit 1; }
+            # Only the stacked images: every rack host runs them
+            # (rackFleet.runners.stackedImages in each managed env).
+            for profile in $(jq -r '.[]' infra/runner-image/profiles.json); do
+              IMAGES="$IMAGES ghcr.io/tuist/tuist-runner:macos-${profile//./-}-${RUNNER_IMAGE_RELEASE}-stacked"
+            done
+            # Then each profile's base, which the rack's zot prewarm also asks
+            # for. Its layers are nearly all in its image, so listed after the
+            # images each lands in the same lane after its image and copies
+            # little.
+            for profile in $(jq -r '.[]' infra/runner-image/profiles.json); do
+              IMAGES="$IMAGES ghcr.io/tuist/tuist-runner:base-${profile//./-}"
+            done
+          fi
+          for ref in $IMAGES; do
+            case "$ref" in
+              ghcr.io/tuist/*) ;;
+              *) echo "::error::Only ghcr.io/tuist images can be copied: $ref"; exit 1 ;;
+            esac
+          done
+          # Two lanes, so a release's images take about half the time while
+          # the write pod buffers at most four 64 MiB parts. Each image gets
+          # three tries: ghcr.io resets a stream now and then (PROTOCOL_ERROR,
+          # 2026-12-17), and a retry skips the blobs already copied.
+          script="$(cat <<'EOF'
+          copy() {
+            dst="vm-image-registry-write:5000/${1#ghcr.io/}"
+            for try in 1 2 3; do
+              echo "copying $1 (try $try)"
+              if crane copy --insecure --jobs 2 "$1" "$dst"; then
+                echo "copied $1 $(crane digest --insecure "$dst")"
+                return 0
+              fi
+              sleep 60
+            done
+            echo "failed $1"
+            return 1
+          }
+          lane() { for ref in "$@"; do copy "$ref" || return 1; done; }
+          a=""; b=""; i=0
+          for ref in $IMAGES; do
+            if [ $((i % 2)) -eq 0 ]; then a="$a $ref"; else b="$b $ref"; fi
+            i=$((i + 1))
+          done
+          lane $a & pa=$!
+          lane $b & pb=$!
+          ok=0
+          wait $pa || ok=1
+          wait $pb || ok=1
+          exit $ok
+          EOF
+          )"
+          jq -n --arg job "$job" --arg image "$CRANE_IMAGE" --arg images "$IMAGES" --arg script "$script" '{
+            apiVersion: "batch/v1", kind: "Job",
+            metadata: {name: $job},
+            spec: {
+              backoffLimit: 0, ttlSecondsAfterFinished: 86400, activeDeadlineSeconds: 18000,
+              template: {
+                metadata: {labels: {"tuist.dev/vm-image-registry-writer": "true"}},
+                spec: {
+                  restartPolicy: "Never",
+                  automountServiceAccountToken: false,
+                  nodeSelector: {"node.cluster.x-k8s.io/pool": "general"},
+                  securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532,
+                    seccompProfile: {type: "RuntimeDefault"}},
+                  containers: [{
+                    name: "copy", image: $image,
+                    command: ["/busybox/sh", "-c", $script],
+                    env: [{name: "IMAGES", value: $images}, {name: "DOCKER_CONFIG", value: "/docker"}],
+                    securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true,
+                      capabilities: {drop: ["ALL"]}},
+                    resources: {requests: {cpu: "500m", memory: "512Mi"}, limits: {cpu: "2", memory: "2Gi"}},
+                    volumeMounts: [{name: "source", mountPath: "/docker", readOnly: true},
+                                   {name: "tmp", mountPath: "/tmp"}]
+                  }],
+                  volumes: [{name: "source", secret: {secretName: ($job + "-source")}},
+                            {name: "tmp", emptyDir: {sizeLimit: "1Gi"}}]
+                }
+              }
+            }
+          }' | kubectl -n "$NAMESPACE" apply -f -
+          # The Job pulls with this job's GITHUB_TOKEN, which expires when this
+          # job ends. The deployer may create Secrets but not delete them, so
+          # the Job owns the Secret and Kubernetes deletes it with the Job.
+          # Its pod waits for the Secret to appear before it starts.
+          uid="$(kubectl -n "$NAMESPACE" get "job/$job" -o jsonpath='{.metadata.uid}')"
+          auth="$(printf '%s:%s' "$ACTOR" "$GH_TOKEN" | base64 -w0)"
+          jq -n --arg a "$auth" '{auths: {"ghcr.io": {auth: $a}}}' \
+            | kubectl -n "$NAMESPACE" create secret generic "$job-source" \
+                --from-file=config.json=/dev/stdin --dry-run=client -o json \
+            | jq --arg job "$job" --arg uid "$uid" '.metadata.ownerReferences =
+                [{apiVersion: "batch/v1", kind: "Job", name: $job, uid: $uid}]' \
+            | kubectl -n "$NAMESPACE" create -f - >/dev/null
+          # Xcode images are tens of GB; Tigris to Tigris through the write
+          # pod. The Job's deadline bounds this loop.
+          until [ -n "$(kubectl -n "$NAMESPACE" get "job/$job" \
+              -o jsonpath='{.status.succeeded}{.status.failed}')" ]; do
+            sleep 30
+          done
+          kubectl -n "$NAMESPACE" logs "job/$job" --tail=200 || true
+          [ "$(kubectl -n "$NAMESPACE" get "job/$job" -o jsonpath='{.status.succeeded}')" = "1" ]
+      - name: Nonsecret diagnostics on failure
+        if: failure()
+        run: |
+          set +e
+          kubectl -n "$NAMESPACE" get deploy,svc,externalsecret,jobs,pods -o wide
+          kubectl -n "$NAMESPACE" get events --sort-by=.lastTimestamp | tail -50

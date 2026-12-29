@@ -6,13 +6,16 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -38,6 +41,9 @@ type objectStore struct {
 	// slowRanges, when set, delays every ranged download that does not
 	// reach the object's end: the memory and disk chunks, not the tail.
 	slowRanges time.Duration
+	// failBefore, when set, fails every ranged download that starts before
+	// it: with an archive's TailOffset, its memory chunks.
+	failBefore int64
 	// getGate, when set, holds every download until it is closed.
 	getGate chan struct{}
 }
@@ -63,8 +69,13 @@ func newObjectStore(t *testing.T) (*objectStore, *httptest.Server) {
 		case http.MethodGet:
 			store.mu.Lock()
 			store.gets = append(store.gets, r.Header.Get("Range"))
-			slow, getGate := store.slowRanges, store.getGate
+			slow, getGate, failBefore := store.slowRanges, store.getGate, store.failBefore
 			store.mu.Unlock()
+			var from int64
+			if _, err := fmt.Sscanf(r.Header.Get("Range"), "bytes=%d-", &from); err == nil && from < failBefore {
+				http.Error(w, "unavailable", http.StatusServiceUnavailable)
+				return
+			}
 			if getGate != nil {
 				select {
 				case <-getGate:
@@ -519,6 +530,20 @@ func TestArchiveWithMemoryResumesWarmOnACompatibleNode(t *testing.T) {
 	}
 	mem.Close()
 	want, _ := os.ReadFile(memPath)
+	// The chunks the guest touched on its last resume, which the archive
+	// carries so the restore fetches them first; the restored memory must
+	// not depend on it.
+	if err := saveWorkingSet(vm.RootDir(h.jailBase, "src"), workingSetFile, []int{528, 2047, 80, 1024}); err != nil {
+		t.Fatal(err)
+	}
+
+	sb, err := h.m.get("src")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sb.mu.Lock()
+	sb.meta.EgressResolved = map[netip.Addr]string{netip.MustParseAddr("203.0.113.7"): "api.example.com"}
+	sb.mu.Unlock()
 
 	archiveArgs := archiveArgs(server, "src")
 	if res, err := h.m.Archive(ctx, archiveArgs); err != nil || res.TailOffset != 0 {
@@ -544,12 +569,17 @@ func TestArchiveWithMemoryResumesWarmOnACompatibleNode(t *testing.T) {
 	other.m.cfg.DiffSnapshots = true
 	restore := args
 	restore.SandboxID, restore.FromArchive = "dst", source
+	restore.Egress = &protocol.Egress{Domains: []string{"api.example.com"}}
 	created, err := other.m.Create(ctx, restore)
 	if err != nil {
 		t.Fatalf("restore: %v", err)
 	}
 	if !created.MemoryPending {
 		t.Fatal("a warm restore must report its memory as pending")
+	}
+	// The guest still holds the addresses it resolved on the other node.
+	if calls := strings.Join(other.net.Snapshot(), "\n"); !strings.Contains(calls, "domains=[api.example.com] resolved=map[203.0.113.7:api.example.com]") {
+		t.Fatalf("the restore forgot what the guest had resolved:\n%s", calls)
 	}
 	store.mu.Lock()
 	firstGet := store.gets[0]
@@ -575,6 +605,17 @@ func TestArchiveWithMemoryResumesWarmOnACompatibleNode(t *testing.T) {
 	}
 	if !bytes.Equal(inst.Memory(), want) {
 		t.Fatal("the restored guest memory differs from the archived image")
+	}
+	// The restore leaves its own list for the next archive: what it
+	// faulted on plus what the prefetch served, so the stored chunks the
+	// archive named ([16 63 2]) stay listed; local resumes' list is not
+	// touched.
+	dstRoot := vm.RootDir(other.jailBase, "dst")
+	if got := loadWorkingSet(dstRoot, archiveWorkingSetFile, 64); !slices.Contains(got, 16) || !slices.Contains(got, 63) || !slices.Contains(got, 2) || slices.Contains(got, 32) {
+		t.Fatalf("the restore's working set %v does not keep the stored chunks its archive named", got)
+	}
+	if _, err := os.Lstat(filepath.Join(dstRoot, workingSetFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a restore from archive wrote the local resumes' working set (%v)", err)
 	}
 	// Loaded, the memory is released: the VM no longer depends on this
 	// daemon, so an in-place upgrade keeps it running.
@@ -628,6 +669,35 @@ func TestArchiveWithMemoryResumesWarmOnACompatibleNode(t *testing.T) {
 	}
 	if launched := slow.launcher.Instances(); len(launched) != 1 {
 		t.Fatalf("want only the warm restore, launched %d instances", len(launched))
+	}
+
+	// A guest whose memory cannot be fetched never answers, so its synced
+	// disks cold boot once the memory server stops, well inside the wait a
+	// slow load gets.
+	unfetchable := node("zen5")
+	unfetchable.m.cfg.BootTimeout = 10 * time.Second
+	unfetchable.launcher.HungRestores = true
+	store.mu.Lock()
+	store.failBefore = source.TailOffset
+	store.mu.Unlock()
+	restore.SandboxID = "nomem"
+	// A deadline gives the wait a bound, as the server's restore timeout
+	// does: without one a slow load waits on.
+	restoreCtx, cancelRestore := context.WithTimeout(ctx, 40*time.Second)
+	defer cancelRestore()
+	started := time.Now()
+	created, err = unfetchable.m.Create(restoreCtx, restore)
+	store.mu.Lock()
+	store.failBefore = 0
+	store.mu.Unlock()
+	if err != nil {
+		t.Fatalf("restore whose memory cannot be fetched: %v", err)
+	}
+	if created.MemoryPending || len(unfetchable.launcher.Instances()) != 2 {
+		t.Fatalf("want the warm restore, then a cold boot; memory pending %v, launched %d instances", created.MemoryPending, len(unfetchable.launcher.Instances()))
+	}
+	if took := time.Since(started); took > unfetchable.m.cfg.BootTimeout {
+		t.Fatalf("the cold boot started after %s, want it once the memory server stopped", took)
 	}
 
 	// A node that cannot load the VM state cold boots the disks.
@@ -787,6 +857,107 @@ func TestArchiveWithLazyDisksRestoresTheirDisks(t *testing.T) {
 // in the clear, and opens only with its own key and ID.
 func TestSealedArchiveWithLazyDisksRestoresTheirDisks(t *testing.T) {
 	testArchiveWithLazyDisks(t, &protocol.ArchiveSeal{Key: bytes.Repeat([]byte{7}, 32), ID: "2/9f1c"})
+}
+
+// A disk snapshot archived with lazy disks holds only their indexes in its
+// disk stream, and a create or a copy from it gets the snapshot's disks,
+// with no memory image ahead of them.
+func TestArchiveDisksWithLazyDisksRestoresAndCopies(t *testing.T) {
+	h := newHarness(t)
+	h.m.cloneFile = sparseCopy
+	ctx := context.Background()
+	_, server := newObjectStore(t)
+	if err := os.MkdirAll(h.m.cfg.SnapshotDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	h.create(t, "source", 1)
+	root := vm.RootDir(h.jailBase, "source")
+	workspace, err := os.OpenFile(filepath.Join(root, "workspace.ext4"), os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// One write straddles two 2 MiB chunks.
+	for _, at := range []int64{0, 300<<20 + 7, 4<<20 - 3} {
+		if _, err := workspace.WriteAt(bytes.Repeat([]byte(fmt.Sprintf("disk@%d ", at)), 100), at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	workspace.Close()
+	if _, err := h.m.PauseWith(ctx, protocol.PauseArgs{SandboxID: "source", SyncDisks: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.m.SaveDisks(ctx, protocol.SaveDisksArgs{SandboxID: "source", SnapshotID: "snap1"}); err != nil {
+		t.Fatal(err)
+	}
+	wantWorkspace, _ := os.ReadFile(filepath.Join(root, "workspace.ext4"))
+	wantRootfs, _ := os.ReadFile(filepath.Join(root, "rootfs.ext4"))
+
+	args := archiveArgs(server, "")
+	res, err := h.m.ArchiveDisks(ctx, protocol.ArchiveDisksArgs{SnapshotID: "snap1", PartSize: args.PartSize, PartURLs: args.PartURLs, LazyDisks: true})
+	if err != nil {
+		t.Fatalf("archive disks: %v", err)
+	}
+	if !res.LazyDisks || res.TailOffset <= 0 || res.TailSHA256 == "" || res.Compat != "" || res.MemoryBytes != 0 {
+		t.Fatalf("archive result %+v does not describe lazy disks without memory", res)
+	}
+	if tail := res.Bytes - res.TailOffset; tail > 64<<10 {
+		t.Fatalf("the disk stream is %d bytes; it must not hold the disks", tail)
+	}
+	source := &protocol.ArchiveSource{URL: server.URL + "/archive", Bytes: res.Bytes, SHA256: res.SHA256, TailOffset: res.TailOffset, TailSHA256: res.TailSHA256, LazyDisks: true}
+	sameDisks := func(t *testing.T, what, dir string) {
+		t.Helper()
+		gotWorkspace, _ := os.ReadFile(filepath.Join(dir, "workspace.ext4"))
+		gotRootfs, _ := os.ReadFile(filepath.Join(dir, "rootfs.ext4"))
+		if !bytes.Equal(gotWorkspace, wantWorkspace) || !bytes.Equal(gotRootfs, wantRootfs) {
+			t.Fatalf("%s: the disks differ from the snapshot's", what)
+		}
+		for _, name := range []string{"workspace.ext4.fill", "rootfs.ext4.fill", "workspace.ext4.index", "rootfs.ext4.index"} {
+			if vm.Exists(filepath.Join(dir, name)) {
+				t.Fatalf("%s: %s left behind", what, name)
+			}
+		}
+	}
+
+	other := newHarness(t)
+	other.m.cloneFile = sparseCopy
+	if err := os.RemoveAll(other.tmplDir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := other.m.Create(ctx, protocol.CreateArgs{SandboxID: "fresh", Template: "default", VCPUs: 2, MemoryMB: 4096, WorkspaceGB: 1, FromArchive: source}); err != nil {
+		t.Fatalf("create from the lazy disk snapshot archive: %v", err)
+	}
+	sameDisks(t, "create", vm.RootDir(other.jailBase, "fresh"))
+
+	// It cold boots, so it takes a granted cache. An archive with memory does
+	// not, and is refused before the node copies one for it.
+	other.m.cfg.CacheImageDir, other.m.cfg.CacheImagesBytes = filepath.Join(other.dataDir, "cache-images"), 1<<30
+	if err := os.MkdirAll(other.m.cfg.CacheImageDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	agent := &copyingAgent{masters: map[string]string{"a": "cache a"}, copies: map[string]int{}}
+	other.m.cacheImages.source = agent
+	withMemory := *source
+	withMemory.LazyDisks = false
+	cached := protocol.CreateArgs{SandboxID: "cached", Template: "default", VCPUs: 2, MemoryMB: 4096, WorkspaceGB: 1, FromArchive: &withMemory, CacheGrant: grantFor("a")}
+	if _, err := other.m.Create(ctx, cached); !errors.Is(err, ErrCacheImage) || agent.copies["a"] != 0 {
+		t.Fatalf("an archive with memory answered %v after %d copies", err, agent.copies["a"])
+	}
+	cached.FromArchive = source
+	if created, err := other.m.Create(ctx, cached); err != nil || created.CacheGeneration != 2 {
+		t.Fatalf("create from the lazy archive with a cache grant: generation %d, %v", created.CacheGeneration, err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(vm.RootDir(other.jailBase, "cached"), "cache.ext4")); string(data) != "cache a" {
+		t.Fatalf("the sandbox got cache %q", data)
+	}
+
+	if _, err := other.m.CopyDisks(ctx, protocol.CopyDisksArgs{SnapshotID: "snap1", Template: "default", WorkspaceGB: 1, FromArchive: source}); err != nil {
+		t.Fatalf("copy disks: %v", err)
+	}
+	_, dir, err := other.m.loadDiskSnapshot("snap1")
+	if err != nil {
+		t.Fatalf("the copy must be a disk snapshot: %v", err)
+	}
+	sameDisks(t, "copy", dir)
 }
 
 func testArchiveWithLazyDisks(t *testing.T, seal *protocol.ArchiveSeal) {
@@ -1135,5 +1306,240 @@ func TestToolsDriveTravelsWithTheSandbox(t *testing.T) {
 		if call.Path == "/drives/tools" {
 			t.Error("a sandbox without the drive must not attach one")
 		}
+	}
+}
+
+// newc writes an uncompressed newc cpio archive of regular files, the format
+// of the template's initramfs.
+func newc(files ...[2]string) []byte {
+	var b strings.Builder
+	pad := func(n int) { b.WriteString("\x00\x00\x00"[:(4-n%4)%4]) }
+	for i, f := range append(files, [2]string{"TRAILER!!!", ""}) {
+		h := fmt.Sprintf("070701%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X",
+			i+1, 0o100644, 0, 0, 1, 0, len(f[1]), 0, 0, 0, 0, len(f[0])+1, 0)
+		b.WriteString(h + f[0] + "\x00")
+		pad(len(h) + len(f[0]) + 1)
+		b.WriteString(f[1])
+		pad(len(f[1]))
+	}
+	return []byte(b.String())
+}
+
+// With TOOLS_PMEM the tools drive is a read-only virtio-pmem device instead of
+// a block drive, in the template build and in cold boots, but only for an
+// initramfs whose sbx-boot looks for one: an older one would boot without
+// its binaries. The marker counts only as a file name, not inside a file.
+func TestToolsDriveAsPmem(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		name   string
+		initrd []byte
+		pmem   bool
+	}{
+		{"marked", newc([2]string{"init", "sbx-boot"}, [2]string{template.PmemMarker, ""}), true},
+		{"older", newc([2]string{"init", "sbx-boot " + template.PmemMarker + "\x00"}), false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.m.builder.ToolsDrive = true
+			h.m.builder.ToolsPmem = true
+			if err := os.WriteFile(filepath.Join(h.tmplDir, template.InitrdFile), c.initrd, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(h.tmplDir, template.ToolsFile), []byte("guest binaries"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(h.m.cfg.SnapshotDir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			checkBoot := func(inst *fakevm.Instance, what string) {
+				t.Helper()
+				var pmem, drive bool
+				for _, call := range inst.Calls() {
+					switch {
+					case call.Method == http.MethodPut && call.Path == "/pmem/tools":
+						pmem = true
+						if call.Body["read_only"] != true || call.Body["path_on_host"] == nil || call.Body["root_device"] == true {
+							t.Errorf("%s: pmem %v", what, call.Body)
+						}
+					case call.Method == http.MethodPut && call.Path == "/drives/tools":
+						drive = true
+					}
+				}
+				if pmem != c.pmem || drive == c.pmem {
+					t.Errorf("%s: pmem %v, block drive %v", what, pmem, drive)
+				}
+			}
+			h.create(t, "source", 1)
+			checkBoot(h.launcher.Instances()[0], "template build")
+			meta, err := os.ReadFile(filepath.Join(h.tmplDir, "shapes", "2x4096", template.MetadataFile))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var shape template.Metadata
+			if err := json.Unmarshal(meta, &shape); err != nil || shape.ToolsPmem != c.pmem || !shape.ToolsDrive {
+				t.Errorf("shape metadata %s", meta)
+			}
+			if _, err := h.m.PauseWith(ctx, protocol.PauseArgs{SandboxID: "source", SyncDisks: true}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := h.m.SaveDisks(ctx, protocol.SaveDisksArgs{SandboxID: "source", SnapshotID: "snap1"}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := h.m.Create(ctx, protocol.CreateArgs{SandboxID: "clone", Template: "default", VCPUs: 2, MemoryMB: 4096, WorkspaceGB: 1, FromDiskSnapshot: "snap1"}); err != nil {
+				t.Fatal(err)
+			}
+			checkBoot(h.launcher.Last(), "clone's cold boot")
+		})
+	}
+}
+
+func TestArchiveCarriesTheWorkingSetAsStoredMemoryChunks(t *testing.T) {
+	root := t.TempDir()
+	// 64 KiB resume chunks: 528 and 530 share 2 MiB chunk 16, 1024 is chunk
+	// 32 (zeros in the image below), and 9999 lies past a 128 MiB image.
+	if err := saveWorkingSet(root, workingSetFile, []int{528, 2047, 530, 80, 1024, 9999}); err != nil {
+		t.Fatal(err)
+	}
+	set := archiveWorkingSet(root, 128<<20)
+	if got := fmt.Sprint(set); got != "[16 63 2 32]" {
+		t.Fatalf("archived working set %s, expected [16 63 2 32] in touch order", got)
+	}
+	index := archive.MemoryIndex{ChunkSize: archive.MemoryChunkSize, Size: 128 << 20, Chunks: make([]archive.MemoryChunk, 64)}
+	for _, i := range []int{2, 16, 63} {
+		index.Chunks[i].Length = 100
+	}
+	// A header from another writer may name chunks past the image.
+	if got := fmt.Sprint(storedWorkingSet(index, append(set, 64, -1))); got != "[16 63 2]" {
+		t.Fatalf("restore prefetch %s, expected only the stored chunks [16 63 2]", got)
+	}
+	// After a restore from archive the jail holds its archive-chunk list;
+	// the newer of the two files wins.
+	if err := saveWorkingSet(root, archiveWorkingSetFile, []int{40, 7, 64, 41}); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-time.Minute)
+	if err := os.Chtimes(filepath.Join(root, workingSetFile), old, old); err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(archiveWorkingSet(root, 128<<20)); got != "[40 7 41]" {
+		t.Fatalf("with the restore's list newer, archived working set %s, expected [40 7 41]", got)
+	}
+	if err := os.Chtimes(filepath.Join(root, archiveWorkingSetFile), old.Add(-time.Minute), old.Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(archiveWorkingSet(root, 128<<20)); got != "[16 63 2 32]" {
+		t.Fatalf("with a local resume's list newer, archived working set %s, expected [16 63 2 32]", got)
+	}
+	if set := archiveWorkingSet(t.TempDir(), 128<<20); set != nil {
+		t.Fatalf("a jail without a working set archived %v", set)
+	}
+}
+
+func TestARestoreListKeepsRoomForWhatItsConfigureFaultedOn(t *testing.T) {
+	// The guest faulted on 600 chunks before configure, 200 during it
+	// (one of them, 5, also before), and the archive had named 1000 and
+	// 1001, of which it touched 1000.
+	var touched, configured []int
+	for i := range 600 {
+		touched = append(touched, i)
+	}
+	configured = append(configured, 5)
+	for i := 2000; i < 2199; i++ {
+		configured = append(configured, i)
+	}
+	wasTouched := func(i int) bool { return i != 1001 }
+	set := restoreWorkingSet(touched[:maxArchiveWorkingSet], configured, []int{1000, 1001}, wasTouched)
+	if len(set) != maxArchiveWorkingSet {
+		t.Fatalf("list of %d chunks", len(set))
+	}
+	pre := maxArchiveWorkingSet - maxConfigureWorkingSet
+	// Chunk 5 moves to configure's part, so the first 384 run to 384.
+	if !slices.Equal(set[:6], []int{0, 1, 2, 3, 4, 6}) || set[pre-1] != pre {
+		t.Fatalf("the list starts %v and its pre-configure part ends with %d", set[:6], set[pre-1])
+	}
+	if !slices.Equal(set[pre:], configured[:maxConfigureWorkingSet]) {
+		t.Fatalf("configure's part %v", set[pre:pre+3])
+	}
+	// A short list keeps everything, configure's chunks after the rest,
+	// then the named chunk the guest never touched.
+	if got := fmt.Sprint(restoreWorkingSet([]int{9, 5, 7}, []int{7, 4}, []int{1000, 1001}, wasTouched)); got != "[9 5 7 4 1001]" {
+		t.Fatalf("short list %s", got)
+	}
+}
+
+func TestArchiveDisksWithMemoryRestoresWarmOnAnotherNode(t *testing.T) {
+	if !fakevm.UserfaultfdSupported() {
+		t.Skip("this kernel has no unprivileged userfaultfd")
+	}
+	ctx := context.Background()
+	node := func(compat string) *harness {
+		h := newHarness(t)
+		h.m.cfg.SnapshotCompat = compat
+		h.launcher.SizedMemory = true
+		return h
+	}
+	h := node("zen5")
+	_, server := newObjectStore(t)
+	args := protocol.CreateArgs{SandboxID: "src", Template: "default", VCPUs: 2, MemoryMB: 128, WorkspaceGB: 1}
+	if _, err := h.m.Create(ctx, args); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.m.PauseWith(ctx, protocol.PauseArgs{SandboxID: "src", SyncDisks: true}); err != nil {
+		t.Fatal(err)
+	}
+	memPath := filepath.Join(vm.RootDir(h.jailBase, "src"), "mem")
+	mem, err := os.OpenFile(memPath, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mem.WriteAt(bytes.Repeat([]byte("dev server "), 300), 40<<20); err != nil {
+		t.Fatal(err)
+	}
+	mem.Close()
+	want, _ := os.ReadFile(memPath)
+	if _, err := h.m.SaveDisks(ctx, protocol.SaveDisksArgs{SandboxID: "src", SnapshotID: "warm", Memory: true}); err != nil {
+		t.Fatal(err)
+	}
+	parts := archiveArgs(server, "")
+	res, err := h.m.ArchiveDisks(ctx, protocol.ArchiveDisksArgs{SnapshotID: "warm", PartSize: parts.PartSize, PartURLs: parts.PartURLs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.TailOffset <= 0 || res.Compat != "zen5" || res.MemoryBytes <= 0 {
+		t.Fatalf("a memory snapshot's archive must carry its memory: %+v", res)
+	}
+	source := &protocol.ArchiveSource{URL: server.URL + "/archive", Bytes: res.Bytes, SHA256: res.SHA256, TailOffset: res.TailOffset, TailSHA256: res.TailSHA256}
+
+	// A node of the same kind resumes the snapshot's guest from the store.
+	other := node("zen5")
+	restore := args
+	restore.SandboxID, restore.FromArchive = "fork", source
+	created, err := other.m.Create(ctx, restore)
+	if err != nil || !created.MemoryRestored {
+		t.Fatalf("create from a memory snapshot's archive %+v %v", created, err)
+	}
+	other.events.wait(t, protocol.EventMemoryLoaded, 10*time.Second)
+	if !bytes.Equal(other.launcher.Last().Memory(), want) {
+		t.Fatal("the fork's memory differs from the snapshot's image")
+	}
+
+	// Another kind of node cold boots the synced disks instead.
+	cold := node("zen4")
+	restore.SandboxID = "cold"
+	created, err = cold.m.Create(ctx, restore)
+	if err != nil || created.MemoryRestored {
+		t.Fatalf("create on another kind of node %+v %v", created, err)
+	}
+
+	// A copy onto another node's disk takes the disks only.
+	if _, err := cold.m.CopyDisks(ctx, protocol.CopyDisksArgs{SnapshotID: "warm", Template: "default", WorkspaceGB: 1, MemoryMB: 128, FromArchive: source}); err != nil {
+		t.Fatalf("copy of a memory snapshot's archive: %v", err)
+	}
+	if listed := cold.m.DiskSnapshots(); len(listed) != 1 || listed[0].MemoryMB != 0 {
+		t.Fatalf("a copy must hold no memory: %+v", listed)
+	}
+	if vm.Exists(filepath.Join(cold.m.cfg.SnapshotDir, "warm", "mem")) {
+		t.Fatal("a copy must not write the memory image to the node's disk")
 	}
 }

@@ -32,6 +32,9 @@ on:
       runner_version:
         description: "Override the actions/runner version baked into the image. Leave empty to use `runner_version`'s default in runner.pkr.hcl, which is the Renovate-tracked pin."
         required: false
+      runner_sha256:
+        description: "SHA-256 of `actions-runner-osx-arm64-<version>.tar.gz` for `runner_version`, from its release notes. The image build verifies the archive against it, so an overridden version needs it."
+        required: false
       stacked:
         description: "Build the runner layer as a stacked image on the macOS 27 builder (`macos-27` label) and push it as `:macos-<dashes>-<git-sha>-stacked`. Only macOS 27 hosts with Tart 2.36 or newer can run it."
         type: boolean
@@ -50,7 +53,7 @@ jobs:
     runs-on: ${{ inputs.stacked && fromJSON('["self-hosted", "macos", "bare-metal", "macos-27"]') || fromJSON('["self-hosted", "macos", "bare-metal", "vm-image-builder"]') }}
     timeout-minutes: 150
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       # Log in BEFORE Packer build so Tart's clone of the
       # macos-tahoe-xcode base authenticates. The registry is
@@ -79,6 +82,7 @@ jobs:
         env:
           XCODE: ${{ inputs.xcode_version }}
           RUNNER_VERSION_OVERRIDE: ${{ inputs.runner_version }}
+          RUNNER_SHA256_OVERRIDE: ${{ inputs.runner_sha256 }}
           STACKED: ${{ inputs.stacked }}
         run: |
           set -euo pipefail
@@ -92,7 +96,7 @@ jobs:
           fi
           # Xcode bundles need the bigger job disk, as in runner-image-release.yml.
           DISK_SIZE_GB=200
-          case "$XCODE" in bundle-*-macos-27) DISK_SIZE_GB=264 ;; bundle-*) DISK_SIZE_GB=240 ;; esac
+          case "$XCODE" in bundle-26) DISK_SIZE_GB=350 ;; bundle-pre) ;; bundle-*-macos-27) DISK_SIZE_GB=294 ;; bundle-27) DISK_SIZE_GB=280 ;; bundle-*) DISK_SIZE_GB=240 ;; esac
           # `runner_version` is passed only when the dispatch input is
           # non-empty; otherwise packer falls back to the Renovate-tracked
           # default in runner.pkr.hcl. Duplicating that default here is how
@@ -100,12 +104,22 @@ jobs:
           env -u GITHUB_TOKEN -u MISE_GITHUB_TOKEN packer build \
             -var "base_image=${BASE_IMAGE}" \
             -var "output_image=tuist-runner" \
+            -var "profile=${XCODE}" \
             -var "stacked=${STACKED}" \
             -var "disk_size_gb=${DISK_SIZE_GB}" \
             ${RUNNER_VERSION_OVERRIDE:+-var runner_version=$RUNNER_VERSION_OVERRIDE} \
+            ${RUNNER_SHA256_OVERRIDE:+-var runner_sha256_darwin_arm64=$RUNNER_SHA256_OVERRIDE} \
             runner.pkr.hcl
           echo "profile=${PROFILE}" >> "$GITHUB_OUTPUT"
           echo "base=${BASE_IMAGE}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload post-reboot desktop
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: runner-desktop-after-reboot
+          path: infra/runner-image/build/desktop-after-reboot.png
+          if-no-files-found: ignore
 
       - name: Restore nvram.bin if missing
         env:
@@ -140,6 +154,13 @@ jobs:
           suffix=""
           if [ "$STACKED" = "true" ]; then suffix="-stacked"; fi
           echo "value=${GITHUB_SHA::8}${suffix}" >> "$GITHUB_OUTPUT"
+
+      - name: Mount the base's layers into tuist-runner
+        env:
+          BASE_IMAGE: ${{ steps.build.outputs.base }}
+          GHCR_USERNAME: tuist-bot
+          GHCR_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: .github/scripts/ghcr-mount-base.sh "$BASE_IMAGE" tuist/tuist-runner
 
       - name: Push image to GHCR
         timeout-minutes: 90

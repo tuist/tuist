@@ -16,8 +16,6 @@ defmodule AtlasWeb.AccountLiveTest do
   alias Atlas.Accounts.POCs
   alias Atlas.Accounts.ServiceLevel
   alias Atlas.Accounts.ServiceLevelExtractionCheck
-  alias Atlas.Authorization.Roles
-  alias Atlas.Authorization.UserRole
   alias Atlas.Documents.Document
   alias Atlas.Letters
   alias Atlas.Nudges.Proposal
@@ -49,7 +47,7 @@ defmodule AtlasWeb.AccountLiveTest do
   end
 
   test "shows an empty evaluation state for accounts without one", %{conn: conn} do
-    {conn, _user} = log_in_user(conn)
+    {conn, _user} = log_in_user(conn, %{role: :member})
     account = insert_account!(%{})
 
     {:ok, view, _html} = live(conn, ~p"/commercial/sales/accounts/#{account.id}")
@@ -72,7 +70,7 @@ defmodule AtlasWeb.AccountLiveTest do
 
   test "does not expose postal letter controls to employees", %{conn: conn} do
     suffix = System.unique_integer([:positive])
-    employee = insert_user!("letter-employee-#{suffix}@tuist.dev")
+    employee = insert_user!("letter-employee-#{suffix}@tuist.dev", %{role: :employee})
     account = insert_tax_certificate_account!(suffix)
     conn = init_test_session(conn, %{"user_id" => employee.id})
 
@@ -1320,14 +1318,7 @@ defmodule AtlasWeb.AccountLiveTest do
       |> User.changeset(Map.merge(%{email: email, name: "Atlas User"}, attrs))
       |> Repo.insert!()
 
-    if role == :executive do
-      executive_role = Roles.ensure_executive_role!()
-
-      %UserRole{}
-      |> UserRole.changeset(%{user_id: user.id, role_id: executive_role.id})
-      |> Repo.insert!()
-    end
-
+    assign_role_or_scopes(user, role || :member, nil)
     user
   end
 

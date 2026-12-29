@@ -140,7 +140,8 @@ spec:
     {{- end }}
     {{- end }}
   {{- end }}
-  {{- with $machine }}
+  {{- /* A host's own `machine` overrides the fleet's, field by field. */}}
+  {{- with mergeOverwrite (deepCopy $machine) ($host.machine | default dict) }}
   machine:
     {{- toYaml . | nindent 4 }}
   {{- end }}

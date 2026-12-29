@@ -82,7 +82,7 @@ jobs:
           echo "computed and verified on rack hardware"
 
   # The rack's own cache: dispatch hands a rack job the ber1-runners endpoint,
-  # the gateway on ber1-store-a on the machines segment. The job resolves it
+  # the gateway on alder-store-a on the machines segment. The job resolves it
   # to the storage node, reads /up over TLS, and round-trips a blob with a
   # token minted from its GitHub OIDC identity.
   cache:
@@ -95,7 +95,7 @@ jobs:
       id-token: write
     env:
       TUIST_URL: ${{ needs.server.outputs.url }}
-      RACK_CACHE_ADDRESS: 10.10.0.11
+      RACK_CACHE_ADDRESS: 10.10.0.12
     steps:
       - name: The dispatched endpoint is the rack's cache
         run: |

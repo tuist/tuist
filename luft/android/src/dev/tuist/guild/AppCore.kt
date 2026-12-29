@@ -11,6 +11,7 @@ object AppCore {
     private external fun tabIdByte(index: Int, offset: Int): Int
     private external fun request(input: String, host: AppHost): String
     private external fun theme(): String
+    external fun compose(input: String): String
 
     // The Rust core's themes: Noora, the tokens the server's components use, then
     // Omarchy's palettes mapped to the same tokens.

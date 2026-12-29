@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/tuist/tuist/infra/sandboxd/pkg/protocol"
+	"github.com/tuist/tuist/infra/tart-kubelet/internal/nodeagent"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -179,6 +180,10 @@ func TestRecoveryRecreatesChargeWhileAdmissionRevoked(t *testing.T) {
 	}
 	if len(pod.Finalizers) != 1 || pod.Finalizers[0] != ReservationFinalizer {
 		t.Fatal("missing fence")
+	}
+	// The scheduler must see the sandbox's VM slot, or it binds a runner into it.
+	if q := pod.Spec.Containers[0].Resources.Requests[nodeagent.MacosVMResource]; q.Value() != 1 {
+		t.Fatalf("reservation requests %s VM slots, want 1", q.String())
 	}
 	r.NodeUID = "other-node"
 	if k.Release(ctx, r) == nil {

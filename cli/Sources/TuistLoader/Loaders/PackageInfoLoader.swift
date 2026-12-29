@@ -3,6 +3,7 @@ import Foundation
 import Mockable
 import Path
 import TSCUtility
+import TuistEnvironment
 import TuistProcess
 import TuistSupport
 import XcodeGraph
@@ -69,7 +70,12 @@ public struct PackageInfoLoader: PackageInfoLoading {
         }
         let command = buildSwiftPackageCommand(packagePath: path, extraArguments: extraArguments)
 
-        let json = try await commandRunner.capture(arguments: command)
+        // A dependency's manifest must not read credentials, and evaluating one needs none.
+        let credentials = PackageManifestEnvironment.swiftPMCredentialVariables
+        let json = try await commandRunner.capture(
+            arguments: command,
+            environment: Environment.current.variables.filter { !credentials.contains($0.key) }
+        )
 
         let data = Data(json.utf8)
         let decoder = JSONDecoder()

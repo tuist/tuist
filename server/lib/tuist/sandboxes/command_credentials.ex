@@ -15,8 +15,9 @@ defmodule Tuist.Sandboxes.CommandCredentials do
   enters `sandbox_commands`, logs or responses.
 
   Its grant never exceeds the cache access of whoever started the command:
-  the CI preset when they may write the account's cache (for an account
-  token, only the preset scopes it holds itself, and only its projects), read
+  the CI preset when they may write the account's cache (only the preset
+  scopes their role covers, and for an account token, only those it holds
+  itself and only its projects), read
   access when they may only read it, and no token otherwise. It never carries
   `account:sandboxes:write`.
 
@@ -27,22 +28,30 @@ defmodule Tuist.Sandboxes.CommandCredentials do
   as a signed-in session's and Xcode reuses what the build compiled, and the
   compilation cache's publications reach the remote cache before the build
   saves its disks: a Mac booted from the snapshot can only fetch an object
-  its store lacks from there. The build removes the session the CLI stored
-  before its disks are saved.
+  its store lacks from there. An Orb prebuild's build (Linux) gets the same
+  grant. Both builds remove the session the CLI stored before their disks
+  are saved. The account token itself names the build's command, and
+  `Tuist.Guardian` refuses it once that command has ended, so a copy left on
+  the disks is worth nothing to who boots them.
 
   A Mac created for a repository (`Sandbox.repository`) starts the command
   that signs its compilation cache proxy in (`Devices.boot_in_background/2`)
   as `{:repository_mac, created_by}`. Whoever may create a sandbox can also
-  run commands in it and read that credential, so through the API it gets
-  what its creator's own command would: the CI preset only when they may
-  write the account's cache, and only on their projects. Otherwise an
-  account token limited to sandboxes could take the whole account's cache,
-  previews and reports. A Mac the `create_sandbox` MCP tool creates for a
-  user (`{:mcp_user, subject}`, an `mcp` credential they granted or claimed,
-  which holds no cache access itself) gets the CI preset its snapshot was
-  built with, so every session's first build reaches the cache. Each
-  issuance is logged with the creator, the only record of whose access the
-  Mac's proxy holds. Only the server starts commands as it.
+  run commands in it and read that credential, so it gets what its creator's
+  own command would: the CI preset only when they may write the account's
+  cache, and only on their projects. Otherwise an account token limited to
+  sandboxes could take the whole account's cache, previews and reports. A Mac
+  the `create_sandbox` MCP tool creates for a user (`{:mcp_user, user}`) gets
+  what that user's own command would, since their `mcp` credential holds no
+  cache access itself. Each issuance is logged with the creator, the only
+  record of whose access the Mac's proxy holds. Only the server starts
+  commands as it.
+
+  Every command in a plain sandbox shares one guest user and home, so the
+  sandbox's `guest_grant` (`creator_grant/2`) caps every command's
+  credential, and only callers covering it reach inside (`guest_access?/2`):
+  otherwise a token limited to sandboxes would read the session another
+  member's command stored, or plant code their next command runs.
   """
 
   import Ecto.Query
@@ -50,8 +59,11 @@ defmodule Tuist.Sandboxes.CommandCredentials do
   alias Tuist.Accounts.Account
   alias Tuist.Accounts.AccountToken
   alias Tuist.Accounts.AuthenticatedAccount
+  alias Tuist.Accounts.User
   alias Tuist.Authorization
+  alias Tuist.Authorization.TokenGrants
   alias Tuist.Environment
+  alias Tuist.Guardian.SecretFetcher
   alias Tuist.Repo
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.DiskSnapshot
@@ -61,6 +73,7 @@ defmodule Tuist.Sandboxes.CommandCredentials do
   @prefix "tuist-sandbox-"
   @salt "sandbox command identity"
   @read_scopes ["account:cache:read", "project:cache:read"]
+  @no_grant %{"scopes" => []}
   # Commands run for at most six hours; the token's own expiry is the command's deadline.
   @max_age_seconds 7 * 3600
 
@@ -74,7 +87,9 @@ defmodule Tuist.Sandboxes.CommandCredentials do
       %Sandbox{account: account} = sandbox = Repo.preload(sandbox, :account)
       env = Sandboxes.tuist_env(account, sandbox)
 
-      grant = grant(subject, account)
+      # A snapshot builder serves no members, so nothing caps its grant.
+      guest = if Sandboxes.member_sandbox?(sandbox), do: guest_grant(sandbox)
+      grant = subject |> grant(account) |> within(guest)
       log_repository_mac_grant(subject, sandbox, grant)
 
       case grant do
@@ -85,6 +100,106 @@ defmodule Tuist.Sandboxes.CommandCredentials do
       %{}
     end
   end
+
+  @doc """
+  The grant a member sandbox's guest may ever hold, which `Query.run(:create)`
+  stores as `guest_grant` when `created_by` creates it: what its creator's own
+  command would get (`{:repository_mac, created_by}` for a repository's Mac).
+  Commands share one guest user, a home directory and `bash -l`, so a
+  credential one caller's command stores, or code one caller plants, reaches
+  every later caller. Every command's credential is therefore capped at it,
+  and only callers whose own access covers it reach inside (`guest_access?/3`).
+  """
+  def creator_grant(created_by, %Account{} = account),
+    do: Map.put_new(grant(created_by, account) || @no_grant, "all_projects", false)
+
+  @doc """
+  Whether `subject` may run code in, or read or hand files to, the guest of
+  member sandbox `sandbox`: account administrators always, as for
+  integration sandboxes; anyone else only when their own cache access covers
+  the sandbox's `guest_grant`, so they can take nothing from it they don't
+  hold. That covers the device tools as well: a simulator opens any file of
+  its Mac's by URL. A user through MCP (`{:mcp_user, user}`) is judged by the
+  user's own access, as on the API. A sandbox without a stored grant, created before grants
+  were stored, counts as holding the CI preset on every project.
+
+  A cloud simulator's Mac or an emulator's host lets every member in: the
+  account shares it, it runs only the simulator tools' fixed scripts, and no
+  command there gets a credential, so its guest holds nothing to cover. A
+  grant fixed by its first caller would otherwise lock narrower credentials
+  out of their own simulators.
+  """
+  def guest_access?({:mcp_user, user}, sandbox), do: guest_access?(user, sandbox)
+  def guest_access?(_subject, %Sandbox{simulator_host: true}), do: true
+
+  def guest_access?(subject, %Sandbox{} = sandbox) do
+    %Sandbox{account: account} = sandbox = Repo.preload(sandbox, :account)
+
+    Authorization.authorize(:account_sandbox_guests_access, subject, account) == :ok or
+      covers?(creator_grant(subject, account), guest_grant(sandbox))
+  end
+
+  # A sandbox created before `guest_grant` was stored ran its commands
+  # uncapped, so its guest may hold the broadest credential one ever got: a
+  # repository Mac's boot stored its creator's CI session on every project.
+  # Its first caller must not decide what it holds.
+  defp guest_grant(%Sandbox{guest_grant: %{} = grant}), do: grant
+  defp guest_grant(%Sandbox{guest_grant: nil}), do: grant(:snapshot_build, nil)
+
+  # Whether a holder of `held` can do everything `wanted` allows. A write
+  # scope also allows its read.
+  defp covers?(held, wanted) do
+    held_scopes = scopes(held)
+
+    Enum.all?(scopes(wanted), &(&1 in held_scopes)) and
+      (scopes(wanted) == [] or projects_cover?(held, wanted))
+  end
+
+  defp projects_cover?(%{"all_projects" => true}, _wanted), do: true
+  defp projects_cover?(_held, %{"all_projects" => true}), do: false
+
+  defp projects_cover?(held, wanted),
+    do: Enum.all?(Map.get(wanted, "project_ids", []), &(&1 in Map.get(held, "project_ids", [])))
+
+  defp scopes(grant) do
+    expanded = grant |> Map.get("scopes", []) |> AccountToken.expand_scopes()
+
+    Enum.uniq(
+      expanded ++
+        for(scope <- expanded, String.ends_with?(scope, ":write"), do: String.replace_suffix(scope, ":write", ":read"))
+    )
+  end
+
+  # A command's grant, capped at its sandbox's guest grant.
+  defp within(nil, _guest), do: nil
+  defp within(grant, nil), do: grant
+
+  defp within(grant, guest) do
+    cond do
+      covers?(guest, grant) ->
+        grant
+
+      covers?(grant, guest) ->
+        if scopes(guest) == [], do: nil, else: Map.take(guest, ["all_projects", "project_ids", "scopes"])
+
+      true ->
+        shared_grant(grant, guest)
+    end
+  end
+
+  defp shared_grant(grant, guest) do
+    guest_scopes = scopes(guest)
+    shared = grant |> Map.get("scopes") |> AccountToken.expand_scopes() |> Enum.filter(&(&1 in guest_scopes))
+
+    if shared == [], do: nil, else: Map.put(shared_projects(grant, guest), "scopes", shared)
+  end
+
+  defp shared_projects(%{"all_projects" => true}, %{"all_projects" => true}), do: %{"all_projects" => true}
+  defp shared_projects(%{"all_projects" => true}, guest), do: %{"project_ids" => Map.get(guest, "project_ids", [])}
+  defp shared_projects(grant, %{"all_projects" => true}), do: %{"project_ids" => Map.get(grant, "project_ids", [])}
+
+  defp shared_projects(grant, guest),
+    do: %{"project_ids" => Enum.filter(grant["project_ids"] || [], &(&1 in (guest["project_ids"] || [])))}
 
   defp credentialed?(:snapshot_build, sandbox), do: snapshot_builder?(sandbox)
 
@@ -103,7 +218,7 @@ defmodule Tuist.Sandboxes.CommandCredentials do
 
     {via, subject} =
       case created_by do
-        {:mcp_user, subject} -> {" through MCP", subject}
+        {:mcp_user, user} -> {" through MCP", user}
         subject -> {"", subject}
       end
 
@@ -127,13 +242,14 @@ defmodule Tuist.Sandboxes.CommandCredentials do
 
   defp grant(:snapshot_build, _account), do: %{"all_projects" => true, "scopes" => [AccountToken.ci_scope()]}
 
-  defp grant({:repository_mac, {:mcp_user, _subject}}, account), do: grant(:snapshot_build, account)
+  # An `mcp` credential holds no cache access itself; the user behind it does.
+  defp grant({:repository_mac, {:mcp_user, user}}, account), do: grant(user, account)
   defp grant({:repository_mac, created_by}, account), do: grant(created_by, account)
 
   defp grant(subject, %Account{} = account) do
     cond do
       Authorization.authorize(:account_cache_create, subject, account) == :ok ->
-        Map.put(projects(subject), "scopes", write_scopes(subject))
+        Map.put(projects(subject), "scopes", write_scopes(subject, account))
 
       Authorization.authorize(:account_cache_read, subject, account) == :ok ->
         Map.put(projects(subject), "scopes", @read_scopes)
@@ -143,12 +259,28 @@ defmodule Tuist.Sandboxes.CommandCredentials do
     end
   end
 
-  defp write_scopes(%AuthenticatedAccount{scopes: scopes}) do
+  # The account token this becomes has no user behind it, so nothing checks a
+  # role when it is used: it gets only the scopes the user's role covers now.
+  defp write_scopes(%AuthenticatedAccount{scopes: scopes, issued_by: issuer}, account) do
     held = AccountToken.expand_scopes(scopes)
-    Enum.filter(AccountToken.expand_scopes([AccountToken.ci_scope()]), &(&1 in held))
+    scopes = Enum.filter(AccountToken.expand_scopes([AccountToken.ci_scope()]), &(&1 in held))
+
+    case issuer do
+      %User{} -> TokenGrants.grantable_scopes(issuer, account, scopes)
+      nil -> scopes
+    end
   end
 
-  defp write_scopes(_user), do: [AccountToken.ci_scope()]
+  defp write_scopes(%User{} = user, account) do
+    ci = [AccountToken.ci_scope()]
+
+    case TokenGrants.grantable_scopes(user, account, ci) do
+      [] -> TokenGrants.grantable_scopes(user, account, AccountToken.expand_scopes(ci))
+      ^ci -> ci
+    end
+  end
+
+  defp write_scopes(_subject, _account), do: []
 
   defp projects(%AuthenticatedAccount{all_projects: false, project_ids: project_ids}),
     do: %{"project_ids" => project_ids || []}
@@ -176,7 +308,7 @@ defmodule Tuist.Sandboxes.CommandCredentials do
   claims for `account_grant/1` and its expiry as `expires_at`.
   """
   def claims(@prefix <> token) when byte_size(token) <= 16_384 do
-    case Plug.Crypto.verify(Environment.secret_key_tokens(), @salt, token, max_age: @max_age_seconds) do
+    case verify(token) do
       {:ok, %{"exp" => exp} = claims} ->
         if exp > System.system_time(:second),
           do: {:ok, %{sandbox_command: claims, expires_at: exp}},
@@ -192,6 +324,19 @@ defmodule Tuist.Sandboxes.CommandCredentials do
 
   def claims(_token), do: {:error, :invalid_token}
 
+  # Commands that were running when the key changed keep their credential.
+  defp verify(token) do
+    with {:error, :invalid} = error <- verify(token, Environment.secret_key_tokens()) do
+      previous = Environment.secret_key_tokens_previous()
+
+      if previous && SecretFetcher.previous_key_signs_access?(Tuist.Guardian),
+        do: verify(token, previous),
+        else: error
+    end
+  end
+
+  defp verify(token, key), do: Plug.Crypto.verify(key, @salt, token, max_age: @max_age_seconds)
+
   @doc """
   The account and grant a verified token's command exchanges for, while the
   command still runs in a member sandbox of an account with sandboxes.
@@ -206,18 +351,30 @@ defmodule Tuist.Sandboxes.CommandCredentials do
       from s in Sandbox,
         join: c in SandboxCommand,
         on: c.sandbox_id == s.id,
+        join: a in assoc(s, :account),
         where:
           s.id == ^sandbox_id and s.account_id == ^account_id and c.id == ^command_id and c.account_id == ^account_id and
             c.status == :running,
+        # Revoking the account's credentials ends those of commands already running.
+        where: is_nil(a.credentials_revoked_at) or c.inserted_at > a.credentials_revoked_at,
         preload: [:account]
 
     with %Sandbox{account: account} = sandbox <- Repo.one(query),
-         true <-
-           (Sandboxes.member_sandbox?(sandbox) or snapshot_builder?(sandbox)) and
-             Tuist.FeatureFlags.sandboxes_enabled?(account) do
-      {:ok, account, grant}
+         true <- Tuist.FeatureFlags.sandboxes_enabled?(account) do
+      cond do
+        Sandboxes.member_sandbox?(sandbox) -> {:ok, account, grant}
+        snapshot_builder?(sandbox) -> {:ok, account, Map.put(grant, "snapshot_build_command_id", command_id)}
+        true -> {:error, :sandbox_command_not_running}
+      end
     else
       _ -> {:error, :sandbox_command_not_running}
     end
   end
+
+  @doc """
+  Whether the snapshot build an account token was issued to still runs its
+  command, by the token's `snapshot_build_command_id` claim.
+  """
+  def snapshot_build_running?(command_id),
+    do: Repo.exists?(from(c in SandboxCommand, where: c.id == ^command_id and c.status == :running))
 end

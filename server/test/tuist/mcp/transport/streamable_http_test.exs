@@ -35,6 +35,23 @@ defmodule Tuist.MCP.Transport.StreamableHTTPTest do
       do: %{"messages" => [%{"role" => "user", "content" => %{"type" => "text", "text" => JSON.encode!(args)}}]}
   end
 
+  defmodule ViewResource do
+    @moduledoc false
+    @behaviour EMCP.Resource
+
+    def uri, do: "ui://test/view.html"
+    def name, do: "View"
+    def description, do: "A view"
+    def mime_type, do: "text/html;profile=mcp-app"
+    def read(_conn), do: "<html></html>"
+    def meta, do: %{"ui" => %{"csp" => %{"resourceDomains" => ["https://tuist.example"]}}}
+  end
+
+  defmodule ResourceServer do
+    @moduledoc false
+    def server, do: EMCP.Server.new(name: "resources", version: "1", resources: [ViewResource])
+  end
+
   defmodule ArgumentServer do
     @moduledoc false
     def server, do: EMCP.Server.new(name: "arguments", version: "1", tools: [EmptyTool], prompts: [EmptyPrompt])
@@ -68,6 +85,29 @@ defmodule Tuist.MCP.Transport.StreamableHTTPTest do
         ] do
       assert request(method, params, [{"origin", "https://self-hosted.example"} | headers], server: Server).status == 200
       assert request(method, params, [{"origin", "https://attacker.example"} | headers], server: Server).status == 403
+    end
+  end
+
+  test "both protocol paths attach a resource's MCP Apps metadata to its contents" do
+    legacy = %{"uri" => ViewResource.uri()}
+
+    modern =
+      Map.put(legacy, "_meta", %{
+        "io.modelcontextprotocol/protocolVersion" => "2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities" => %{}
+      })
+
+    for {params, headers} <- [
+          {legacy, []},
+          {modern,
+           [{"mcp-protocol-version", "2026-07-28"}, {"mcp-method", "resources/read"}, {"mcp-name", ViewResource.uri()}]}
+        ] do
+      response = request("resources/read", params, headers, server: ResourceServer)
+      assert response.status == 200
+      body = response.resp_body |> String.split("data: ", parts: 2) |> List.last() |> String.trim()
+
+      assert [%{"text" => "<html></html>", "_meta" => meta}] = JSON.decode!(body)["result"]["contents"]
+      assert meta == ViewResource.meta()
     end
   end
 

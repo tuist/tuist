@@ -99,6 +99,11 @@ defmodule Atlas.Accounts.EventRouting do
   Skips internal addresses. `params` keys: `"email"`, `"full_name"`,
   `"title"` (optional), `"notes"` (optional). Returns `{:ok, contact}`,
   `{:ok, :skipped}`, or `{:error, changeset}`.
+
+  An existing contact keeps its name and title, and gets one only where it has
+  none: an old email or meeting can name a former role. `"notes"` is text to add
+  after its current notes, which stay word for word. So the agents that call this
+  can never replace what is there. Edits go through `Accounts.update_contact/2`.
   """
   def upsert_contact(account_id, params) do
     email = normalize_email(params["email"])
@@ -120,11 +125,49 @@ defmodule Atlas.Accounts.EventRouting do
         else
           case Repo.get_by(Contact, account_id: account_id, email: email) do
             nil -> Accounts.create_contact(account, Map.put(attrs, "email", email))
-            contact -> Accounts.update_contact(contact, attrs)
+            contact -> update_contact(contact, attrs)
           end
         end
     end
   end
+
+  @doc """
+  Turns the result of `upsert_contact/2` into an agent's tool result.
+  """
+  def contact_tool_result({:ok, :skipped}), do: {:ok, %{skipped: true}}
+  def contact_tool_result({:ok, contact}), do: {:ok, %{contact_id: contact.id, notes: contact.notes}}
+  def contact_tool_result({:error, reason}), do: {:error, inspect(reason)}
+
+  defp update_contact(contact, attrs) do
+    # The lock keeps another job from adding notes between the read and the update.
+    Repo.transaction(fn ->
+      contact = Repo.one!(from c in Contact, where: c.id == ^contact.id, lock: "FOR UPDATE")
+
+      attrs = attrs |> drop_filled("full_name", contact.full_name) |> drop_filled("title", contact.title)
+
+      case Accounts.update_contact(contact, append_notes(attrs, contact.notes)) do
+        {:ok, contact} -> contact
+        {:error, changeset} -> Repo.rollback(changeset)
+      end
+    end)
+  end
+
+  defp drop_filled(attrs, key, current) do
+    if String.trim(current || "") == "", do: attrs, else: Map.delete(attrs, key)
+  end
+
+  defp append_notes(%{"notes" => notes} = attrs, current) when is_binary(notes) do
+    # Models sometimes hand the existing notes back with their addition.
+    case paragraphs(notes) -- paragraphs(current || "") do
+      [] -> Map.delete(attrs, "notes")
+      added -> Map.put(attrs, "notes", Enum.join(List.wrap(current) ++ added, "\n\n"))
+    end
+  end
+
+  defp append_notes(attrs, _current), do: Map.delete(attrs, "notes")
+
+  defp paragraphs(notes),
+    do: notes |> String.split(~r/\R\s*\R/u) |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == ""))
 
   def internal_email?(email) do
     domain = email_domain(email)
@@ -368,20 +411,27 @@ defmodule Atlas.Accounts.EventRouting do
   end
 
   defp find_by_primary_domain_subdomain(domains, kind) do
-    dynamic =
-      Enum.reduce(domains, dynamic(false), fn domain, dynamic ->
-        dynamic(
-          [account: account],
-          ^dynamic or fragment("? LIKE ('%.' || lower(?))", ^domain, account.primary_domain)
-        )
-      end)
+    # The eight shortest parents cover every real account domain. Without a cap,
+    # mail with thousands of deep domains expands to hundreds of megabytes.
+    parents = domains |> Enum.flat_map(&(&1 |> parent_domains() |> Enum.take(-8))) |> Enum.uniq()
 
     kind
     |> account_query()
-    |> where(^dynamic)
+    |> where([account: account], fragment("lower(?)", account.primary_domain) in ^parents)
     |> order_by([account], asc: account.inserted_at)
     |> limit(1)
     |> Repo.one()
+  end
+
+  # `a.eu.acme.com` is under `eu.acme.com`, `acme.com` and `com`. A real domain
+  # has at most 253 characters; longer ones are only sent to cost us work.
+  defp parent_domains(domain) when byte_size(domain) > 253, do: []
+
+  defp parent_domains(domain) do
+    case String.split(domain, ".", parts: 2) do
+      [_label, parent] when parent != "" -> [parent | parent_domains(parent)]
+      _ -> []
+    end
   end
 
   defp account_query(kind) do

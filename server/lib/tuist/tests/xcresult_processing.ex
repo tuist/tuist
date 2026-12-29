@@ -9,9 +9,26 @@ defmodule Tuist.Tests.XcresultProcessing do
 
   require Logger
 
+  # The job's `args` hold only what identifies the run and its unique keys; the
+  # rest of the run's attributes travel in `meta` (`ProcessXcresultWorker`).
+  # `oban_jobs` has a GIN index on `args` that records every key and value of
+  # every row, and a processed run carries some 55 of them.
+  @args_keys [
+    :test_run_id,
+    :source_test_run_id,
+    :project_id,
+    :account_id,
+    :storage_key,
+    :shard_index,
+    :shard_attempt,
+    :shard_report_revision
+  ]
+
   def enqueue(args) do
-    args
-    |> ProcessXcresultWorker.new()
+    {job_args, attrs} = Map.split(args, @args_keys)
+
+    job_args
+    |> ProcessXcresultWorker.new(meta: %{"attrs" => attrs})
     |> Oban.insert()
   end
 

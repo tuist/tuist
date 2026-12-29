@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -17,14 +18,13 @@ import (
 
 func testConfig() config {
 	return config{
-		publicURL:       "https://mdm-staging.tuist.dev",
-		nanomdmAPIKey:   "test-key",
-		pushTopic:       "com.apple.mgmt.External.test",
-		scepChallenge:   "challenge",
-		svcShortName:    "tuist",
-		svcFullName:     "Tuist Runner Operator",
-		svcPasswordHash: []byte("fake-shadow-hash-data"),
-		orgName:         "Tuist",
+		publicURL:     "https://mdm-staging.tuist.dev",
+		nanomdmAPIKey: "test-key",
+		pushTopic:     "com.apple.mgmt.External.test",
+		scepChallenge: "challenge",
+		svcShortName:  "tuist",
+		svcFullName:   "Tuist Runner Operator",
+		orgName:       "Tuist",
 	}
 }
 
@@ -92,8 +92,15 @@ func TestEnrollProfile(t *testing.T) {
 	}
 }
 
-func TestAccountConfigurationCommand(t *testing.T) {
-	raw, err := accountConfigurationCommand(testConfig())
+// sentPasswordHash returns the passwordHash an AccountConfiguration built
+// from cfg carries.
+func sentPasswordHash(t *testing.T, cfg config) []byte {
+	t.Helper()
+	hash, err := throwawayPasswordHash()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := accountConfigurationCommand(cfg, hash)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,13 +112,54 @@ func TestAccountConfigurationCommand(t *testing.T) {
 	if cmd["SkipPrimarySetupAccountCreation"] != true {
 		t.Error("SkipPrimarySetupAccountCreation not set")
 	}
-	accounts := cmd["AutoSetupAdminAccounts"].([]any)
-	account := accounts[0].(map[string]any)
+	account := cmd["AutoSetupAdminAccounts"].([]any)[0].(map[string]any)
 	if account["shortName"] != "tuist" {
 		t.Errorf("shortName = %v", account["shortName"])
 	}
-	if string(account["passwordHash"].([]byte)) != "fake-shadow-hash-data" {
-		t.Error("passwordHash did not round-trip as plist data")
+	return account["passwordHash"].([]byte)
+}
+
+func TestAccountConfigurationCommand(t *testing.T) {
+	// Each enrollment gets a different hash: a repeated one would be a
+	// shared secret again.
+	cfg := testConfig()
+	first, second := sentPasswordHash(t, cfg), sentPasswordHash(t, cfg)
+	if string(first) == string(second) {
+		t.Fatalf("two enrollments got the same hash: %x", first)
+	}
+	var shadow map[string]map[string]any
+	if _, err := plist.Unmarshal(first, &shadow); err != nil {
+		t.Fatalf("throwaway hash is not a ShadowHashData plist: %v", err)
+	}
+	pbkdf := shadow["SALTED-SHA512-PBKDF2"]
+	if len(pbkdf["entropy"].([]byte)) != 128 || len(pbkdf["salt"].([]byte)) != 32 {
+		t.Errorf("entropy/salt lengths: %d/%d", len(pbkdf["entropy"].([]byte)), len(pbkdf["salt"].([]byte)))
+	}
+}
+
+// The expected entropy is Python's hashlib.pbkdf2_hmac("sha512",
+// b"correct horse", bytes(range(32)), 1000, dklen=128), the function the
+// README's generator and macOS use.
+func TestShadowHashDataMatchesPBKDF2SHA512(t *testing.T) {
+	salt := make([]byte, 32)
+	for i := range salt {
+		salt[i] = byte(i)
+	}
+	raw, err := shadowHashData([]byte("correct horse"), salt, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var shadow map[string]map[string]any
+	if _, err := plist.Unmarshal(raw, &shadow); err != nil {
+		t.Fatal(err)
+	}
+	pbkdf := shadow["SALTED-SHA512-PBKDF2"]
+	want := "7b34d72b3aedbb7b91554546e40b31f86213a18bd9b3a03ca7d553f77879ad34b783837461d823d5e1e1a127c26a425b67ef3206dad971458f257476ee35b10e225eb342bd492b1716ab5b625efe1f61e3caa1387fe38e4ff5a7eb75ee21107ad0159b07eb60d7e72958fd16e242ecbd1fc1ef4993c6e4d106ea948b42c92eeb"
+	if got := hex.EncodeToString(pbkdf["entropy"].([]byte)); got != want {
+		t.Errorf("entropy = %s", got)
+	}
+	if pbkdf["iterations"].(uint64) != 1000 {
+		t.Errorf("iterations = %v", pbkdf["iterations"])
 	}
 }
 

@@ -159,6 +159,23 @@ defmodule TuistWeb.API.AccountTokensControllerTest do
       assert response["message"] =~ "not authorized"
     end
 
+    test "refuses scopes the creator's own role doesn't hold", %{conn: conn} do
+      user = AccountsFixtures.user_fixture(preload: [:account])
+      organization = AccountsFixtures.organization_fixture(preload: [:account])
+      Accounts.add_user_to_organization(user, organization, role: :user)
+      role = organization |> Accounts.organization_roles() |> Enum.find(&(&1.preset == :user))
+      permissions = ["account:tokens:write" | role.permissions] -- ["project:cache:write"]
+      {:ok, _} = Accounts.update_organization_role(role, %{permissions: permissions, agent_permissions: []})
+      path = "/api/accounts/#{organization.account.name}/tokens"
+      conn = conn |> TuistWeb.Authentication.put_current_user(user) |> put_req_header("content-type", "application/json")
+
+      refused = post(conn, path, %{scopes: ["project:builds:write", "project:cache:write", "ci"], name: "too-much"})
+      assert json_response(refused, :forbidden)["message"] =~ "these scopes: project:cache:write, ci"
+
+      allowed = post(conn, path, %{scopes: ["project:builds:write"], name: "builds"})
+      assert {:ok, %{scopes: ["project:builds:write"]}} = Accounts.account_token(json_response(allowed, :ok)["token"])
+    end
+
     test "returns forbidden when an organization member tries to create an account token", %{conn: conn} do
       owner = AccountsFixtures.user_fixture()
       member = AccountsFixtures.user_fixture()

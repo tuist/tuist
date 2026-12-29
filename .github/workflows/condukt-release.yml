@@ -42,6 +42,7 @@ jobs:
         if: inputs.egress_version == ''
         with:
           install_args: "--locked git-cliff jq"
+          cache: "false"
       - id: plan
         if: inputs.egress_version == ''
         run: mise run --skip-tools release:check condukt
@@ -146,6 +147,7 @@ jobs:
         with:
           working_directory: condukt
           install_args: "erlang elixir git-cliff"
+          cache: "false"
       - run: |
           mix local.hex --force
           mix local.rebar --force
@@ -177,19 +179,13 @@ jobs:
           # Build, but do not commit generated version/checksum/changelog files.
           # The tag always identifies the tested, immutable event SHA.
           mix hex.build
-      - uses: ./.github/actions/mise
-        with:
-          install_args: "--locked 1password-cli"
-          cache: "false"
-          # Only for the App token below; keep this job's toolchain env.
-          env: "false"
       # The tag points at the event SHA, which main may have moved past by
       # now; tagging a commit whose workflow files differ from main's needs the
       # workflows permission, which GITHUB_TOKEN never has.
       - id: release-token
         uses: ./.github/actions/github-app-token
         with:
-          op_service_account_token: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+          private-key: ${{ secrets.TUIST_AUTOMATION_APP_PRIVATE_KEY }}
           permission-contents: write
           permission-workflows: write
       - name: Publish native downloads before Hex
@@ -226,6 +222,8 @@ jobs:
           ref: ${{ needs.plan.outputs.source-sha }}
           persist-credentials: false
       - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
+        with:
+          cache-image: false
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
@@ -246,5 +244,5 @@ jobs:
             org.opencontainers.image.revision=${{ needs.plan.outputs.source-sha }}
             org.opencontainers.image.version=${{ needs.plan.outputs.version }}
             org.opencontainers.image.licenses=MIT
-          cache-from: type=gha,scope=condukt-egress
-          cache-to: type=gha,scope=condukt-egress,mode=max
+          cache-from: type=registry,ref=ghcr.io/tuist/condukt-egress:buildcache
+          cache-to: ${{ github.ref == 'refs/heads/main' && needs.plan.outputs.source-sha == github.sha && 'type=registry,ref=ghcr.io/tuist/condukt-egress:buildcache,mode=max,ignore-error=true' || '' }}

@@ -117,6 +117,9 @@ case "$CHANNEL" in
 
   rc)
     target="$(line_from_branch "$BRANCH").0"
+    # From the remote, like promote: the workflow checks out main, never the branch.
+    SHA=$(git ls-remote --exit-code --heads origin "refs/heads/${BRANCH}" | cut -f1) ||
+      die "Release branch ${BRANCH} does not exist."
     tag_exists "$target" && die "${TAG_PREFIX}${target} is already stable; the RC line is closed."
     n=$(highest_prerelease_n "$target" rc)
     [[ -z "$n" ]] && die "No existing RC for ${target}. Cut the line first via the 'rc-new' channel."
@@ -139,11 +142,13 @@ case "$CHANNEL" in
     tag_exists "$target" && die "${TAG_PREFIX}${target} has already been promoted to stable."
     n=$(highest_prerelease_n "$target" rc)
     [[ -z "$n" ]] && die "No RC has been published for ${target}; promote only after at least one RC has soaked."
-    rc_commit=$(git rev-list -n1 "${TAG_PREFIX}${target}-rc.${n}")
+    rc_tag="${TAG_PREFIX}${target}-rc.${n}"
+    rc_commit=$(git rev-parse --verify "refs/tags/${rc_tag}^{commit}")
     [[ "$rc_commit" == "$SHA" ]] ||
       die "Branch HEAD (${SHA}) is ahead of the latest RC ${TAG_PREFIX}${target}-rc.${n} (${rc_commit}). Cut a new RC with the 'rc' channel and let it soak before promoting."
     emit version "$target"
     emit branch "$BRANCH"
+    emit rc_tag "$rc_tag"
     emit should_publish true
     ;;
 

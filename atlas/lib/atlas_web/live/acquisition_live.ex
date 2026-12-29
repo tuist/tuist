@@ -11,6 +11,7 @@ defmodule AtlasWeb.AcquisitionLive do
   import AtlasWeb.CoreComponents, only: []
   import AtlasWeb.Widget
 
+  alias Atlas.GTM.AcquisitionPerformance
   alias Atlas.TuistAcquisition
   alias Atlas.TuistOverview
   alias AtlasWeb.AcquisitionLive.Tables
@@ -19,7 +20,12 @@ defmodule AtlasWeb.AcquisitionLive do
   alias Phoenix.LiveView.JS
   alias Phoenix.LiveView.Socket
 
-  @widgets ~w(landings signups attributed_signups customers)
+  @widget_groups [
+    ~w(landings),
+    ~w(signups attributed_signups),
+    ~w(runner_activations simulator_activations),
+    ~w(customers)
+  ]
   @max_days 366
   @default_widget "landings"
 
@@ -38,7 +44,10 @@ defmodule AtlasWeb.AcquisitionLive do
 
     socket =
       socket
-      |> assign(:page_title, if(campaign, do: campaign, else: gettext("Acquisition")))
+      |> assign(
+        :page_title,
+        campaign || if(socket.assigns.live_action == :channels, do: gettext("Channels"), else: gettext("Acquisition"))
+      )
       |> assign(:campaign, campaign)
       |> assign(:query_params, uri |> URI.parse() |> Map.get(:query) |> Kernel.||("") |> URI.decode_query())
       |> assign(:selected_preset, preset)
@@ -54,7 +63,12 @@ defmodule AtlasWeb.AcquisitionLive do
         socket
         |> assign(:funnel, AsyncResult.loading())
         |> start_async(:funnel, fn ->
-          TuistAcquisition.funnel({start_date, end_date}, source: source, campaign: campaign)
+          range = {start_date, end_date}
+          opts = [source: source, campaign: campaign]
+
+          with {:ok, funnel} <- TuistAcquisition.funnel(range, opts) do
+            {:ok, Map.put(funnel, :performance, AcquisitionPerformance.report(range, funnel, opts))}
+          end
         end)
       else
         socket
@@ -133,8 +147,30 @@ defmodule AtlasWeb.AcquisitionLive do
   end
 
   def render(assigns) do
+    assigns = assign(assigns, :widget_groups, @widget_groups)
+
     ~H"""
     <div id="acquisition" data-campaign={@campaign}>
+      <.tab_menu_horizontal
+        :if={!@campaign}
+        id="acquisition-tabs"
+        aria-label={gettext("Acquisition pages")}
+      >
+        <.tab_menu_horizontal_item
+          id="acquisition-overview-tab"
+          patch={page_path(assigns, %{}, action: :index)}
+          label={gettext("Overview")}
+          selected={@live_action == :index}
+          replace={false}
+        />
+        <.tab_menu_horizontal_item
+          id="acquisition-channels-tab"
+          patch={page_path(assigns, %{}, action: :channels)}
+          label={gettext("Channels")}
+          selected={@live_action == :channels}
+          replace={false}
+        />
+      </.tab_menu_horizontal>
       <div :if={@campaign} data-part="header">
         <div data-part="text">
           <.breadcrumbs data-part="breadcrumbs">
@@ -158,6 +194,7 @@ defmodule AtlasWeb.AcquisitionLive do
         {render_filters(assigns)}
       </div>
       <.card
+        :if={@live_action != :channels}
         id="acquisition-funnel"
         title={gettext("Funnel")}
         icon="chart_arcs"
@@ -166,21 +203,22 @@ defmodule AtlasWeb.AcquisitionLive do
         <div data-part="analytics-content">
           <div data-part="widgets">
             <.widget
-              :for={widget <- widgets()}
+              :for={[widget | _] <- @widget_groups}
               id={"acquisition-widget-#{String.replace(widget, "_", "-")}"}
               variant="analytics"
               title={widget_title(widget)}
               tooltip_description={widget_description(widget)}
               legend_color={legend_color(widget)}
-              value={
-                if ready?(@funnel),
-                  do:
-                    format_count(Map.fetch!(funnel(@funnel).totals, String.to_existing_atom(widget)))
-              }
+              value={if ready?(@funnel), do: widget_value(funnel(@funnel), widget)}
               loading={loading?(@funnel)}
               empty={!loading?(@funnel) && !ready?(@funnel)}
               empty_label={unavailable_label(@funnel)}
-              trend_value={if ready?(@funnel), do: trend(funnel(@funnel), widget)}
+              trend_value={
+                if ready?(@funnel) and
+                     (widget not in ~w(runner_activations simulator_activations) or
+                        Date.diff(Date.utc_today(), @end_date) > 14),
+                   do: trend(funnel(@funnel), widget)
+              }
               trend_label={@trend_label}
               phx_click="select_widget"
               phx_value_widget={widget}
@@ -190,6 +228,13 @@ defmodule AtlasWeb.AcquisitionLive do
           {render_chart(assigns)}
         </div>
       </.card>
+
+      <%= if @campaign do %>
+        {render_advertising(assigns)}
+      <% end %>
+      <%= if @live_action != :channels do %>
+        {render_payments(assigns)}
+      <% end %>
 
       <.card
         :if={@campaign}
@@ -203,13 +248,19 @@ defmodule AtlasWeb.AcquisitionLive do
         </.card_section>
       </.card>
 
-      <.card :if={!@campaign} title={gettext("Campaigns")} icon="stack_2" data-part="campaigns-card">
+      <.card
+        :if={@live_action == :index}
+        title={gettext("Campaigns")}
+        icon="stack_2"
+        data-part="campaigns-card"
+      >
         <.card_section data-part="table-section">
           {render_campaigns(assigns)}
         </.card_section>
       </.card>
 
       <.card
+        :if={@live_action != :index}
         title={if @campaign, do: gettext("Sources and ads"), else: gettext("Channels")}
         icon="world"
         data-part="channels-card"
@@ -219,7 +270,12 @@ defmodule AtlasWeb.AcquisitionLive do
         </.card_section>
       </.card>
 
-      <.card title={gettext("Subscriptions")} icon="credit_card" data-part="subscriptions-card">
+      <.card
+        :if={@campaign}
+        title={gettext("Subscriptions")}
+        icon="credit_card"
+        data-part="subscriptions-card"
+      >
         <.card_section data-part="table-section">
           {render_subscriptions(assigns)}
         </.card_section>
@@ -275,6 +331,10 @@ defmodule AtlasWeb.AcquisitionLive do
   end
 
   defp render_chart(assigns) do
+    metrics = Enum.find(@widget_groups, &(hd(&1) == assigns.selected_widget))
+    series = if ready?(assigns.funnel), do: chart_series(funnel(assigns.funnel), metrics), else: []
+    assigns = assign(assigns, :simulator_unavailable?, simulator_unavailable?(assigns.funnel, assigns.selected_widget))
+
     cond do
       loading?(assigns.funnel) ->
         ~H"""
@@ -283,15 +343,14 @@ defmodule AtlasWeb.AcquisitionLive do
         </.card_section>
         """
 
-      ready?(assigns.funnel) and
-          Enum.any?(selected_points(assigns), fn {_date, value} -> value > 0 end) ->
-        points = selected_points(assigns)
+      Enum.any?(series, fn %{data: values} -> Enum.any?(values, &(is_integer(&1) and &1 > 0)) end) ->
+        points = Map.fetch!(funnel(assigns.funnel).series, String.to_existing_atom(assigns.selected_widget))
         dates = Enum.map(points, fn {date, _value} -> Date.to_iso8601(date) end)
 
         assigns =
           assigns
           |> assign(:dates, dates)
-          |> assign(:values, Enum.map(points, &elem(&1, 1)))
+          |> assign(:series, series)
           |> assign(
             :chart_dom_id,
             Enum.join([assigns.selected_widget, assigns.source || "all", List.first(dates), List.last(dates)], "-")
@@ -305,29 +364,37 @@ defmodule AtlasWeb.AcquisitionLive do
               data-part="funnel-chart"
               type="line"
               labels={@dates}
-              series={[
-                %{
-                  name: widget_title(@selected_widget),
-                  data: @values,
-                  color: "var:noora-chart-#{legend_color(@selected_widget)}",
-                  type: "line",
-                  smooth: 0.1,
-                  symbol: "none"
-                }
-              ]}
-              extra_options={chart_options(@dates, funnel(@funnel).granularity)}
+              series={@series}
+              extra_options={chart_options(@dates, funnel(@funnel).granularity, length(@series) > 1)}
               y_axis_min={0}
-              show_legend={false}
+              show_legend={length(@series) > 1}
+              legend_position="bottom"
             />
+            <p :if={@simulator_unavailable?} data-part="chart-note">
+              {gettext("Simulator activation data is unavailable.")}
+            </p>
           </div>
         </.card_section>
         """
 
       true ->
-        assigns = assign(assigns, :empty_title, empty_chart_title(assigns.funnel))
+        assigns =
+          assign(
+            assigns,
+            :empty_title,
+            if assigns.simulator_unavailable? do
+              gettext("Simulator activation data is unavailable.")
+            else
+              empty_chart_title(assigns.funnel)
+            end
+          )
 
         ~H"""
-        <.empty_card_section id="acquisition-chart-empty" title={@empty_title} data-chart-frame="compact">
+        <.empty_card_section
+          id="acquisition-chart-empty"
+          title={@empty_title}
+          data-chart-frame="compact"
+        >
           <:image>
             <img
               src="/images/empty_line_chart_light.png"
@@ -368,7 +435,8 @@ defmodule AtlasWeb.AcquisitionLive do
           assigns
           |> assign(:state, state)
           |> assign(:path, path)
-          |> assign(:rows, funnel(assigns.funnel).channels |> Tables.apply(state) |> Enum.with_index())
+          |> assign(:page, funnel(assigns.funnel).channels |> Tables.apply(state) |> Tables.paginate(state.page, 10))
+          |> then(&assign(&1, :rows, Enum.with_index(&1.page.rows)))
           |> assign(:row_navigate, fn {channel, _index} -> channel_path(assigns, channel) end)
 
         ~H"""
@@ -407,9 +475,15 @@ defmodule AtlasWeb.AcquisitionLive do
               sublabel={rate(channel.signups, channel.landings)}
             />
           </:col>
+          <:col :let={{channel, _index}} label={gettext("Runner activations")}>
+            <.text_cell label={format_count(channel.runner_activations)} />
+          </:col>
+          <:col :let={{channel, _index}} label={gettext("Simulator activations")}>
+            <.text_cell label={format_count(channel.simulator_activations)} />
+          </:col>
           <:col
             :let={{channel, _index}}
-            label={gettext("Customers")}
+            label={gettext("Paid-plan accounts")}
             patch={@state |> Tables.column_sort("customers", @path) |> elem(0)}
             sort_order={@state |> Tables.column_sort("customers", @path) |> elem(1)}
           >
@@ -430,6 +504,13 @@ defmodule AtlasWeb.AcquisitionLive do
             />
           </:empty_state>
         </.table>
+        <.pagination_group
+          :if={@page.total_pages > 1}
+          id="acquisition-channels-pagination"
+          current_page={@page.number}
+          number_of_pages={@page.total_pages}
+          page_patch={fn page -> @path.(%{"channels_page" => to_string(page)}) end}
+        />
         """
 
       true ->
@@ -440,7 +521,7 @@ defmodule AtlasWeb.AcquisitionLive do
           <:col label={gettext("Ad")}></:col>
           <:col label={gettext("Landings")}></:col>
           <:col label={gettext("Signups")}></:col>
-          <:col label={gettext("Customers")}></:col>
+          <:col label={gettext("Paid-plan accounts")}></:col>
           <:empty_state>
             <.table_empty_state
               icon="world"
@@ -470,7 +551,8 @@ defmodule AtlasWeb.AcquisitionLive do
           assigns
           |> assign(:state, state)
           |> assign(:path, fn changes -> page_path(assigns, changes) end)
-          |> assign(:rows, funnel(assigns.funnel).campaigns |> Tables.apply(state) |> Enum.with_index())
+          |> assign(:page, funnel(assigns.funnel).campaigns |> Tables.apply(state) |> Tables.paginate(state.page, 10))
+          |> then(&assign(&1, :rows, Enum.with_index(&1.page.rows)))
 
         ~H"""
         <Tables.toolbar state={@state} path={@path} />
@@ -508,9 +590,15 @@ defmodule AtlasWeb.AcquisitionLive do
               sublabel={rate(campaign.signups, campaign.landings)}
             />
           </:col>
+          <:col :let={{campaign, _index}} label={gettext("Runner activations")}>
+            <.text_cell label={format_count(campaign.runner_activations)} />
+          </:col>
+          <:col :let={{campaign, _index}} label={gettext("Simulator activations")}>
+            <.text_cell label={format_count(campaign.simulator_activations)} />
+          </:col>
           <:col
             :let={{campaign, _index}}
-            label={gettext("Customers")}
+            label={gettext("Paid-plan accounts")}
             patch={@state |> Tables.column_sort("customers", @path) |> elem(0)}
             sort_order={@state |> Tables.column_sort("customers", @path) |> elem(1)}
           >
@@ -527,6 +615,13 @@ defmodule AtlasWeb.AcquisitionLive do
             />
           </:empty_state>
         </.table>
+        <.pagination_group
+          :if={@page.total_pages > 1}
+          id="acquisition-campaigns-pagination"
+          current_page={@page.number}
+          number_of_pages={@page.total_pages}
+          page_patch={fn page -> @path.(%{"campaigns_page" => to_string(page)}) end}
+        />
         """
 
       true ->
@@ -535,7 +630,7 @@ defmodule AtlasWeb.AcquisitionLive do
           <:col label={gettext("Campaign")}></:col>
           <:col label={gettext("Landings")}></:col>
           <:col label={gettext("Signups")}></:col>
-          <:col label={gettext("Customers")}></:col>
+          <:col label={gettext("Paid-plan accounts")}></:col>
           <:empty_state>
             <.table_empty_state
               icon="stack_2"
@@ -573,11 +668,252 @@ defmodule AtlasWeb.AcquisitionLive do
     end
   end
 
+  defp render_advertising(assigns) do
+    assigns = assign(assigns, :performance, if(ready?(assigns.funnel), do: funnel(assigns.funnel).performance))
+
+    ~H"""
+    <.card
+      id="acquisition-performance"
+      title={gettext("Advertising delivery")}
+      icon="chart_bar_popular"
+    >
+      <:actions :if={@performance}>
+        <.badge label={gettext("Provisional · UTC")} color="neutral" style="light-fill" />
+      </:actions>
+      <.card_section data-part="table-section">
+        <.table
+          id="acquisition-delivery-table"
+          rows={if @performance, do: Enum.with_index(@performance.ads), else: []}
+          row_key={fn {_ad, index} -> "ad-#{index}" end}
+          row_expandable={fn _row -> true end}
+          expand_label={gettext("Show reporting details and attribution limits")}
+        >
+          <:col :let={{ad, _index}} label={gettext("Campaign / ad")}>
+            <.text_and_description_cell
+              label={ad.campaign || gettext("Unmapped campaign")}
+              description={ad.content || "–"}
+            />
+          </:col>
+          <:col :let={{ad, _index}} label={gettext("Gross spend")}>
+            <.text_cell label={money(ad, ad.spend)} />
+          </:col>
+          <:col :let={{ad, _index}} label={gettext("Impressions")}>
+            <.text_cell label={format_count(ad.impressions)} />
+          </:col>
+          <:col :let={{ad, _index}} label={gettext("Platform clicks")}>
+            <.text_cell label={format_count(ad.clicks)} />
+          </:col>
+          <:col :let={{ad, _index}} label={gettext("CTR")}>
+            <.text_cell label={percent(ad.ctr)} />
+          </:col>
+          <:col :let={{ad, _index}} label={gettext("CPC")}>
+            <.text_cell label={money(ad, ad.cpc)} />
+          </:col>
+          <:expanded_content :let={{ad, _index}}>
+            <div data-part="reporting-details">
+              <dl data-part="details">
+                <div :for={{label, value} <- reporting_details(ad)} data-part="detail">
+                  <dt>{label}</dt>
+                  <dd>{value}</dd>
+                </div>
+              </dl>
+              <ul>
+                <li :for={limitation <- @performance.limitations}>{limitation}</li>
+              </ul>
+            </div>
+          </:expanded_content>
+          <:empty_state>
+            <.table_empty_state
+              icon="chart_bar_popular"
+              title={gettext("No platform report")}
+              subtitle={
+                gettext(
+                  "Spend and clicks are unavailable, not zero. Reports are collected through the read-only Ads API."
+                )
+              }
+            />
+          </:empty_state>
+        </.table>
+      </.card_section>
+    </.card>
+    <.card id="acquisition-costs" title={gettext("Acquisition costs")} icon="chart_dots">
+      <.card_section data-part="table-section">
+        <.alert
+          status="information"
+          type="secondary"
+          title={
+            gettext(
+              "Clicks are not landing events. Costs need complete reported days and an unambiguous URL mapping; – means unavailable."
+            )
+          }
+        />
+        <.table
+          id="acquisition-costs-table"
+          rows={if @performance, do: @performance.ads, else: []}
+          row_key={fn ad -> "#{ad.account_id}-#{Enum.join(ad.ad_ids, "-")}-#{ad.currency}" end}
+        >
+          <:col :let={ad} label={gettext("Campaign / ad")}>
+            <.text_and_description_cell
+              label={ad.campaign || gettext("Unmapped campaign")}
+              description={ad.content || "–"}
+            />
+          </:col>
+          <:col :let={ad} label={gettext("Landings")}>
+            <.text_cell label={number(ad.landings)} />
+          </:col>
+          <:col :let={ad} label={gettext("Signups")}><.text_cell label={number(ad.signups)} /></:col>
+          <:col :let={ad} label={gettext("Cost / signup")}>
+            <.text_cell label={money(ad, ad.cost_per_signup)} />
+          </:col>
+          <:col :let={ad} label={gettext("First paid")}>
+            <.text_cell
+              label={number(ad.paid_upgrades)}
+              sublabel={percent(ad.paid_upgrade_conversion)}
+            />
+          </:col>
+          <:col :let={ad} label={gettext("Acquisition cost")}>
+            <.text_cell label={money(ad, ad.acquisition_cost)} />
+          </:col>
+          <:empty_state>
+            <.table_empty_state
+              icon="chart_dots"
+              title={gettext("No acquisition costs available")}
+              subtitle={
+                gettext(
+                  "A mapped platform report and attributed signups are needed to calculate costs."
+                )
+              }
+            />
+          </:empty_state>
+        </.table>
+      </.card_section>
+    </.card>
+    """
+  end
+
+  defp render_payments(assigns) do
+    assigns = assign(assigns, :performance, if(ready?(assigns.funnel), do: funnel(assigns.funnel).performance))
+
+    ~H"""
+    <.card id="acquisition-payments" title={gettext("Paid upgrades")} icon="credit_card">
+      <:actions :if={@performance}>
+        <.badge
+          id="acquisition-payment-coverage"
+          label={coverage_label(@performance.paid.status)}
+          color={if @performance.paid.status == "complete", do: "success", else: "warning"}
+          style="light-fill"
+        />
+      </:actions>
+      <div data-part="payment-widgets">
+        <.widget
+          :for={{id, title, key, description} <- paid_widgets()}
+          id={id}
+          title={title}
+          variant="analytics"
+          value={if @performance, do: number(Map.get(@performance.paid, key)), else: "–"}
+          loading={loading?(@funnel)}
+          description={description}
+        />
+      </div>
+      <.card_section data-part="table-section">
+        <.alert
+          status="information"
+          type="secondary"
+          title={
+            gettext(
+              "First paid means a positive settled invoice, not subscription creation. Counts are lower bounds with partial payment coverage."
+            )
+          }
+        />
+        <.table
+          :if={@campaign}
+          id="acquisition-paid-accounts"
+          rows={if @performance, do: @performance.paid.accounts, else: []}
+          row_key={fn account -> to_string(account.account_id) end}
+        >
+          <:col :let={account} label={gettext("Account")}>
+            <.text_cell label={account.account} />
+          </:col>
+          <:col :let={account} label={gettext("Payment evidence")}>
+            <.badge_cell
+              label={payment_label(account.state)}
+              color={payment_color(account.state)}
+              style="light-fill"
+            />
+          </:col>
+          <:col :let={account} label={gettext("Signed up")}>
+            <.text_cell label={format_date(account.signed_up_on)} />
+          </:col>
+          <:col :let={account} label={gettext("First settlement")}>
+            <.text_cell label={format_date(account.upgraded_on)} />
+          </:col>
+          <:col :let={account} label={gettext("Current subscriptions")}>
+            <.text_cell label={account.subscription_status || "–"} />
+          </:col>
+          <:empty_state>
+            <.table_empty_state
+              icon="credit_card"
+              title={gettext("No payment evidence for this selection")}
+              subtitle={
+                gettext("Missing, stale, Enterprise and offline histories are unknown, not unpaid.")
+              }
+            />
+          </:empty_state>
+        </.table>
+      </.card_section>
+    </.card>
+    """
+  end
+
+  defp reporting_details(ad) do
+    [
+      {gettext("Platform / account"), "#{ad.platform} / #{ad.account_id || "–"}"},
+      {gettext("URL mapping"),
+       if(ad.mapping == "explicit",
+         do: "#{ad.source} / #{ad.medium} / #{ad.campaign} / #{ad.content}",
+         else: gettext("Unmapped")
+       )},
+      {gettext("Platform campaign IDs"), Enum.join(ad.campaign_ids, ", ")},
+      {gettext("Platform ad IDs"), Enum.join(ad.ad_ids, ", ")},
+      {gettext("UTC period · end exclusive"), "#{ad.period_start || "–"} – #{ad.period_end || "–"}"},
+      {gettext("Last refreshed · UTC"), to_string(ad.refreshed_at)},
+      {gettext("Reporting coverage"),
+       if(ad.coverage == "reported_days_present",
+         do: gettext("Selected days reported"),
+         else: gettext("Partial days · costs unavailable")
+       )}
+    ]
+  end
+
+  defp paid_widgets do
+    [
+      {"acquisition-paid-cohort", gettext("First-paid accounts"), :cohort_upgrades, gettext("By signup cohort")},
+      {"acquisition-paid-period", gettext("Paid in period"), :upgrades_in_period, gettext("By first settlement date")},
+      {"acquisition-paid-unknown", gettext("Unknown history"), :unknown_accounts,
+       gettext("Payment evidence unavailable")},
+      {"acquisition-paid-existing", gettext("Existing customers"), :existing_customer_accounts,
+       gettext("Excluded from acquisition")}
+    ]
+  end
+
+  defp money(_ad, nil), do: "–"
+  defp money(ad, value), do: "#{ad.currency} #{value}"
+  defp coverage_label("complete"), do: gettext("Payment coverage complete")
+  defp coverage_label("partial"), do: gettext("Partial payment coverage")
+  defp coverage_label(_status), do: gettext("Payment coverage unavailable")
+  defp payment_label("first_paid"), do: gettext("First paid")
+  defp payment_label("existing_customer"), do: gettext("Existing customer")
+  defp payment_label("not_paid"), do: gettext("Not paid")
+  defp payment_label(_state), do: gettext("Unknown")
+  defp payment_color("first_paid"), do: "success"
+  defp payment_color("unknown"), do: "warning"
+  defp payment_color(_state), do: "neutral"
+
   defp effectiveness_items(e) do
     [
       {"signup-rate", gettext("Signup rate"), percent(e.signup_rate)},
-      {"customer-rate", gettext("Customer rate"), percent(e.customer_rate)},
-      {"landings-per-customer", gettext("Landings per customer"), number(e.landings_per_customer)},
+      {"customer-rate", gettext("Current paid-plan account rate"), percent(e.customer_rate)},
+      {"landings-per-customer", gettext("Landings per paid-plan account"), number(e.landings_per_customer)},
       {"days-to-subscribe", gettext("Median days to subscribe"), number(e.median_days_to_subscribe)},
       {"top-source", gettext("Top source"), e.top_source || "–"},
       {"top-ad", gettext("Top ad"), e.top_ad || "–"},
@@ -616,7 +952,7 @@ defmodule AtlasWeb.AcquisitionLive do
   defp campaign_back_path(assigns), do: ~p"/commercial/gtm/acquisition" <> range_query(assigns)
 
   defp range_query(assigns) do
-    case Map.take(assigns.query_params, ~w(range start end)) do
+    case Map.take(assigns.query_params, ~w(range start end source)) do
       query when query == %{} -> ""
       query -> "?" <> URI.encode_query(query)
     end
@@ -740,15 +1076,44 @@ defmodule AtlasWeb.AcquisitionLive do
   defp format_date(%Date{} = date), do: Calendar.strftime(date, "%b %-d, %Y")
   defp format_date(_date), do: "–"
 
-  defp widgets, do: @widgets
+  defp widget_value(funnel, widget) do
+    case Map.fetch!(funnel.totals, String.to_existing_atom(widget)) do
+      nil -> gettext("Unavailable")
+      count -> format_count(count)
+    end
+  end
 
   defp loading?(%AsyncResult{loading: loading}), do: not is_nil(loading)
   defp ready?(%AsyncResult{ok?: true, result: {:ok, _funnel}} = result), do: not loading?(result)
   defp ready?(_funnel), do: false
   defp funnel(%AsyncResult{result: {:ok, funnel}}), do: funnel
 
-  defp selected_points(assigns),
-    do: Map.fetch!(funnel(assigns.funnel).series, String.to_existing_atom(assigns.selected_widget))
+  defp chart_series(funnel, metrics) do
+    for metric <- metrics,
+        key = String.to_existing_atom(metric),
+        count = Map.fetch!(funnel.totals, key),
+        not is_nil(count) do
+      %{
+        name:
+          if(length(metrics) > 1,
+            do: gettext("%{metric} (%{count})", metric: widget_title(metric), count: format_count(count)),
+            else: widget_title(metric)
+          ),
+        data: Enum.map(Map.fetch!(funnel.series, key), &elem(&1, 1)),
+        color: "var:noora-chart-#{legend_color(metric)}",
+        type: "line",
+        smooth: 0.1,
+        symbol: "none"
+      }
+    end
+  end
+
+  defp simulator_unavailable?(
+         %AsyncResult{result: {:ok, %{totals: %{simulator_activations: nil}}}},
+         "runner_activations"
+       ), do: true
+
+  defp simulator_unavailable?(_funnel, _widget), do: false
 
   # The filtered source stays listed even when the window has no rows for it.
   defp source_choices(funnel, selected) do
@@ -759,9 +1124,9 @@ defmodule AtlasWeb.AcquisitionLive do
   defp trend(%{totals: totals, previous: previous}, widget) do
     key = String.to_existing_atom(widget)
 
-    case Map.fetch!(previous, key) do
-      0 -> nil
-      before -> (Map.fetch!(totals, key) - before) / before * 100
+    case {Map.fetch!(totals, key), Map.fetch!(previous, key)} do
+      {now, before} when is_integer(now) and is_integer(before) and before > 0 -> (now - before) / before * 100
+      _ -> nil
     end
   end
 
@@ -783,7 +1148,9 @@ defmodule AtlasWeb.AcquisitionLive do
   defp widget_title("landings"), do: gettext("Campaign landings")
   defp widget_title("signups"), do: gettext("Signups")
   defp widget_title("attributed_signups"), do: gettext("Attributed signups")
-  defp widget_title("customers"), do: gettext("Customers")
+  defp widget_title("runner_activations"), do: gettext("Runner activations")
+  defp widget_title("simulator_activations"), do: gettext("Simulator activations")
+  defp widget_title("customers"), do: gettext("Paid-plan accounts")
 
   defp widget_description("landings"),
     do: gettext("Visits that arrived from a link tagged with utm_source (or ref) on another site.")
@@ -794,21 +1161,23 @@ defmodule AtlasWeb.AcquisitionLive do
         "People who signed up on their own in the selected range, attributed or not. Teammates joining an existing organization don't count."
       )
 
-  defp widget_description("attributed_signups"),
+  defp widget_description("runner_activations"),
     do:
       gettext(
-        "Signups whose visit to the sign-up page carried a campaign, or came from another site. The first touch counts."
+        "Accounts whose first successful Tuist Runners job finished within 14 days of signup. Recent signup cohorts are still incomplete."
       )
 
   defp widget_description("customers"),
     do:
       gettext(
-        "Signups from the selected range whose account, or an organization they administer, now pays for Pro or Enterprise."
+        "Accounts of the selected range's signups, or organizations they administer, now on active/past-due Pro or Enterprise. This is subscription eligibility, not payment evidence."
       )
 
   defp legend_color("landings"), do: "primary"
   defp legend_color("signups"), do: "secondary"
   defp legend_color("attributed_signups"), do: "quaternary"
+  defp legend_color("runner_activations"), do: "primary"
+  defp legend_color("simulator_activations"), do: "secondary"
   defp legend_color("customers"), do: "tertiary"
 
   defp source_label(""), do: gettext("Direct or unknown")
@@ -820,12 +1189,11 @@ defmodule AtlasWeb.AcquisitionLive do
   defp rate(_count, 0), do: nil
   defp rate(count, total), do: "#{Float.round(count / total * 100, 1)}%"
 
-  defp chart_options(dates, granularity) do
+  defp chart_options(dates, granularity, paired?) do
     format = "{value}"
 
     %{
-      grid: %{width: "93%", left: "0.4%", right: "7%", height: "88%", top: "5%"},
-      legend: %{show: false},
+      grid: %{width: "93%", left: "0.4%", right: "7%", height: if(paired?, do: "70%", else: "88%"), top: "5%"},
       xAxis: %{
         boundaryGap: false,
         type: "category",
@@ -887,8 +1255,9 @@ defmodule AtlasWeb.AcquisitionLive do
   defp parse_date(value) when is_binary(value), do: value |> String.slice(0, 10) |> Date.from_iso8601()
   defp parse_date(_value), do: :error
 
-  defp normalize_widget(value) when value in @widgets, do: value
-  defp normalize_widget(_value), do: @default_widget
+  defp normalize_widget(value) do
+    Enum.find_value(@widget_groups, @default_widget, fn group -> if value in group, do: hd(group) end)
+  end
 
   defp normalize_source(source) when is_binary(source) and source != "", do: source
   defp normalize_source(_source), do: nil
@@ -913,7 +1282,8 @@ defmodule AtlasWeb.AcquisitionLive do
       |> Enum.reject(fn {_key, value} -> value in [nil, ""] end)
       |> Map.new()
 
-    base_path(assigns.campaign) <> if(query == %{}, do: "", else: "?" <> URI.encode_query(query))
+    base_path(opts[:action] || assigns.live_action, assigns.campaign) <>
+      if(query == %{}, do: "", else: "?" <> URI.encode_query(query))
   end
 
   # A table goes back to its first page when its rows change: its search, sort
@@ -934,8 +1304,9 @@ defmodule AtlasWeb.AcquisitionLive do
     end)
   end
 
-  defp base_path(nil), do: ~p"/commercial/gtm/acquisition"
-  defp base_path(campaign), do: ~p"/commercial/gtm/acquisition/campaigns/#{campaign}"
+  defp base_path(:channels, _campaign), do: ~p"/commercial/gtm/acquisition/channels"
+  defp base_path(_action, nil), do: ~p"/commercial/gtm/acquisition"
+  defp base_path(_action, campaign), do: ~p"/commercial/gtm/acquisition/campaigns/#{campaign}"
 
   defp date_start_of(%Date{} = date), do: DateTime.new!(date, ~T[00:00:00], "Etc/UTC")
   defp date_end_of(%Date{} = date), do: DateTime.new!(date, ~T[23:59:59], "Etc/UTC")
@@ -947,4 +1318,6 @@ defmodule AtlasWeb.AcquisitionLive do
     |> String.replace(~r/.{3}(?=.)/, "\\0,")
     |> String.reverse()
   end
+
+  defp format_count(nil), do: "–"
 end

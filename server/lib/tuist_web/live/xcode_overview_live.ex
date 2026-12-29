@@ -8,6 +8,7 @@ defmodule TuistWeb.XcodeOverviewLive do
 
   alias Phoenix.LiveView.AsyncResult
   alias Tuist.AppBuilds
+  alias Tuist.Authorization
   alias Tuist.Builds
   alias Tuist.Builds.Analytics, as: BuildsAnalytics
   alias Tuist.Bundles
@@ -40,6 +41,9 @@ defmodule TuistWeb.XcodeOverviewLive do
       DatePicker.date_picker_params(params, "bundle-size")
 
     cached_public_overview = socket.assigns[:cached_public_overview]
+
+    # Always false for the overview the cache shares, which signed-out visitors get.
+    remote_builds = Authorization.authorize(:remote_build_preview_read, socket.assigns[:current_user], project) == :ok
 
     bundle_size_apps_result =
       PublicOverviewCache.load(socket, :bundle_size_app_options, fn ->
@@ -91,7 +95,10 @@ defmodule TuistWeb.XcodeOverviewLive do
       fetch_test_runs_data(project)
     end)
     |> PublicOverviewCache.assign_async(:latest_app_previews, fn ->
-      {:ok, %{latest_app_previews: AppBuilds.latest_previews_with_distinct_bundle_ids(project)}}
+      {:ok,
+       %{
+         latest_app_previews: AppBuilds.latest_previews_with_distinct_bundle_ids(project, remote_builds: remote_builds)
+       }}
     end)
     |> PublicOverviewCache.assign_async([:recent_build_runs, :passed_build_runs_count, :failed_build_runs_count], fn ->
       fetch_recent_build_runs_data(project)

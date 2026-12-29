@@ -486,6 +486,7 @@ defmodule TuistWeb.Noora.Components do
 
   attr :page, :atom, required: true
   attr :example, :map, required: true
+  attr :example_assigns, :map, default: nil
 
   def docs_example(assigns) do
     ~H"""
@@ -497,6 +498,20 @@ defmodule TuistWeb.Noora.Components do
         <.rich_text text={@example.description} />
       </p>
       <div data-part="frame">
+        <%!-- An example with assigns reacts to its events; Reset puts it
+        back as it started (NooraLive). --%>
+        <.ghost_button
+          :if={@example_assigns}
+          type="button"
+          variant="secondary"
+          size="small"
+          label="Reset"
+          data-part="reset"
+          phx-click="noora_docs_reset_example"
+          phx-value-example={@example.id}
+        >
+          <:icon_left><.reload /></:icon_left>
+        </.ghost_button>
         <div
           :if={!@example.toast && !@example.device}
           id={"#{@example.id}-preview"}
@@ -504,7 +519,7 @@ defmodule TuistWeb.Noora.Components do
           data-layout={@example.layout}
           phx-hook=".NooraDocsPreview"
         >
-          {apply(@page, @example.function, [%{__changed__: nil}])}
+          {apply(@page, @example.function, [Map.put(@example_assigns || %{}, :__changed__, nil)])}
         </div>
         <%!-- A device example renders on its own page (NooraLive's `example`
         param) in a frame the device's width, where the components' media
@@ -523,7 +538,7 @@ defmodule TuistWeb.Noora.Components do
         <div :if={@example.toast} data-part="preview" data-layout="row">
           <.button label="Show toast" variant="secondary" data-part="toast-trigger" />
           <template data-part="toast-template" data-preserve={@example.toast == :preserve}>
-            {apply(@page, @example.function, [%{__changed__: nil}])}
+            {apply(@page, @example.function, [Map.put(@example_assigns || %{}, :__changed__, nil)])}
           </template>
         </div>
         <%!-- The example's source: a code window whose bar holds the

@@ -1,0 +1,4 @@
+<svg class="icon icon-tabler icons-tabler-outline icon-tabler-layout-sidebar-right-collapse" stroke-linejoin="round" stroke-linecap="round" width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+<path fill-rule="evenodd" clip-rule="evenodd" d="M6 3H18C19.657 3 21 4.343 21 6V18C21 19.657 19.657 21 18 21H6C4.343 21 3 19.657 3 18V6C3 4.343 4.343 3 6 3ZM6 5C5.448 5 5 5.448 5 6V18C5 18.552 5.448 19 6 19H14V5H6ZM16 5V19H18C18.552 19 19 18.552 19 18V6C19 5.448 18.552 5 18 5H16Z" fill="currentColor"/>
+<path d="M8.293 9.293C8.683 8.902 9.317 8.902 9.707 9.293L11.707 11.293C12.098 11.683 12.098 12.317 11.707 12.707L9.707 14.707C9.317 15.098 8.683 15.098 8.293 14.707C7.902 14.317 7.902 13.683 8.293 13.293L9.586 12L8.293 10.707C7.902 10.317 7.902 9.683 8.293 9.293Z" fill="currentColor"/>
+</svg>

@@ -21,7 +21,7 @@ defmodule TuistWeb.OriginAppSetupController do
          user when not is_nil(user) <- user,
          {account_id, ""} <- Integer.parse(account_id),
          {:ok, account} <- Accounts.get_account_by_id(account_id),
-         :ok <- Authorization.authorize(:account_update, user, account) do
+         :ok <- Authorization.authorize(:account_integrations_update, user, account) do
       state = Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false)
       callback = Environment.app_url() <> "/integrations/origin/setup"
 
@@ -79,7 +79,7 @@ defmodule TuistWeb.OriginAppSetupController do
          true <- (System.system_time(:second) - issued_at) in -60..600,
          %{id: ^user_id} <- user,
          {:ok, account} <- Accounts.get_account_by_id(account_id),
-         :ok <- Authorization.authorize(:account_update, user, account),
+         :ok <- Authorization.authorize(:account_integrations_update, user, account),
          {:ok, claims} <- Signatures.verify_receipt(receipt, state),
          {:ok, _installation} <- Origin.attach_installation(account, claims) do
       conn

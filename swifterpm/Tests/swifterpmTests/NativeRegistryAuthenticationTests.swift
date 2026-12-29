@@ -3,7 +3,11 @@ import FileSystemTesting
 import Foundation
 import Testing
 @testable import SwifterPMCore
+#if canImport(TestCoverageAttribution)
+    import TestCoverageAttribution
+#endif
 
+@Suite(.coverageAttribution)
 struct NativeRegistryAuthenticationTests {
     @Test(.inTemporaryDirectory)
     func compatibilityChecksUseTheNativeResolutionEnvironment() async throws {
@@ -302,14 +306,14 @@ struct NativeRegistryAuthenticationTests {
         let originalUmask = try await SystemProcess.output("/bin/sh", ["-c", "umask"])
             .trimmingCharacters(in: .whitespacesAndNewlines)
         #if os(macOS)
-            let permissions = "/usr/bin/stat -f '%Lp' \"$3\""
+            let permissions = "/usr/bin/stat -f '%Lp' \"$2\""
         #else
-            let permissions = "/usr/bin/stat -c '%a' \"$3\""
+            let permissions = "/usr/bin/stat -c '%a' \"$2\""
         #endif
         try await fileSystem.atomicWrite(
             """
-            test "$1" = --netrc && test "$2" = --netrc-file || exit 1
-            printf '%s\\n' "$3" >&2
+            test "$1" = --netrc-file || exit 1
+            printf '%s\\n' "$2" >&2
             \(permissions)
             umask
             exit \(status)
@@ -338,7 +342,7 @@ struct NativeRegistryAuthenticationTests {
         let root = try #require(FileSystem.temporaryTestDirectory).fileURL
         let executable = root.appendingPathComponent("native.sh")
         let recording = root.appendingPathComponent("netrc-path")
-        try await fileSystem.atomicWrite("printf '%s\\n' \"$3\" > \"$4\"\nexec /bin/sleep 30\n", to: executable)
+        try await fileSystem.atomicWrite("printf '%s\\n' \"$2\" > \"$3\"\nexec /bin/sleep 30\n", to: executable)
         let arguments = ownerArguments(executable: executable) + [recording.path]
         let task = Task {
             try await SystemProcess.run(
@@ -369,7 +373,7 @@ struct NativeRegistryAuthenticationTests {
         let recording = root.appendingPathComponent("netrc-path")
         let ownerPID = root.appendingPathComponent("owner-pid")
         try await fileSystem.atomicWrite(
-            "printf '%s\\n' \"$3\" > \"$4\"\nprintf '%s\\n' \"$PPID\" > \"$5\"\nexec /bin/sleep 30\n", to: executable
+            "printf '%s\\n' \"$2\" > \"$3\"\nprintf '%s\\n' \"$PPID\" > \"$4\"\nexec /bin/sleep 30\n", to: executable
         )
         let arguments = ownerArguments(executable: executable) + [recording.path, ownerPID.path]
         let task = Task {

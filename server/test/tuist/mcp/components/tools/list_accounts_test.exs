@@ -6,7 +6,7 @@ defmodule Tuist.MCP.Components.Tools.ListAccountsTest do
 
   describe "list_accounts" do
     test "returns personal and organization handles available to the user" do
-      user = AccountsFixtures.user_fixture()
+      user = AccountsFixtures.personal_user_fixture()
       organization = AccountsFixtures.organization_fixture(creator: user)
       conn = %Plug.Conn{assigns: %{current_user: user}}
 
@@ -33,6 +33,14 @@ defmodule Tuist.MCP.Components.Tools.ListAccountsTest do
 
       assert organization_account_id == organization.account.id
       assert organization_account_handle == organization.account.name
+    end
+
+    test "lists an account that is both the user's and an organization once" do
+      user = AccountsFixtures.user_fixture()
+      result = ListAccounts.call(%Plug.Conn{assigns: %{current_user: user}}, %{})
+
+      assert [%{"id" => id, "type" => "organization"}] = result["structuredContent"]["accounts"]
+      assert id == user.account.id
     end
 
     test "lists only the scoped account" do

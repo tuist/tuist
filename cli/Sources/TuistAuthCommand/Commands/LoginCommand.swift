@@ -8,7 +8,13 @@ public struct LoginCommand: AsyncParsableCommand {
         CommandConfiguration(
             commandName: "login",
             _superCommandName: "auth",
-            abstract: "Log in a user"
+            abstract: "Authenticate with the Tuist server and store credentials locally.",
+            discussion: """
+            Opens a browser to complete interactive device-code login. In CI, Amp orbs, or when \
+            TUIST_OIDC_TOKEN is set, authenticates non-interactively via OIDC. Pass both --email \
+            and --password for email/password authentication, or set TUIST_TOKEN to authenticate \
+            without storing a session.
+            """
         )
     }
 

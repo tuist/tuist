@@ -41,7 +41,9 @@ on:
 env:
   MISE_GITHUB_TOKEN: ${{ github.token }}
   GITHUB_TOKEN: ${{ github.token }}
-  TUIST_ENABLE_CACHING: "true"
+  # Off, because any CI job can save to that cache: releases compile everything
+  # themselves (.github/AGENTS.md, "Deploy sources, credentials and action pins").
+  TUIST_ENABLE_CACHING: "false"
   MISE_GITHUB_ATTESTATIONS: 0
 
 jobs:
@@ -72,13 +74,14 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           token: ${{ steps.ee-token.outputs.token }}
-      - uses: tuist/xcode-cache@v1
-      - uses: tuist/module-cache@v1
       - uses: ./.github/actions/mise
         with:
-          install_args: "--locked tuist 1password-cli jq"
+          install_args: "--locked tuist jq"
           cache: "false"
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
+      - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
+        with:
+          version: 2.43.0
       # Install the Rust toolchain the cas-plugin bundle needs, resolving its
       # version from cas-plugin/mise.toml rather than pinning it here (single
       # source of truth, matching how kura pins its toolchain). Older release
@@ -131,15 +134,21 @@ jobs:
   # alone is about 7 minutes of single-threaded compilation per architecture,
   # so one job building both would roughly double the wall-clock time while
   # sharing only the host macros and package resolution.
+  # The aarch64 cross-compile of TuistServer's generated OpenAPI code needs
+  # more than 16 GB (x86_64 peaks near 10 GB), so that leg runs on 32 GB.
   release-cli-linux:
     name: Release CLI (Linux ${{ matrix.arch }})
-    runs-on: tuist-linux-large
+    runs-on: ${{ matrix.runner }}
     container:
       image: swift:6.4.1-noble
     timeout-minutes: 40
     strategy:
       matrix:
-        arch: [x86_64, aarch64]
+        include:
+          - arch: x86_64
+            runner: tuist-linux-publish-large
+          - arch: aarch64
+            runner: tuist-linux-xlarge
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -163,30 +172,19 @@ jobs:
           sed -i "s/^let releaseVersion = \".*\"$/let releaseVersion = \"${{ inputs.version }}\"/" cli/Sources/tuist/ReleaseVersion.swift
           grep -qxF "let releaseVersion = \"${{ inputs.version }}\"" cli/Sources/tuist/ReleaseVersion.swift
 
-      # .build is only valid for the compiler that produced it.
-      - name: Read the Swift version
-        id: swift
-        run: |
-          version="$(swift --version 2>&1 | sed -n 's/.*Swift version \([0-9.]*\).*/\1/p' | head -1)"
-          test -n "$version"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-      # The checkout gives every source file a new mtime, so SwiftPM still
-      # compiles every first-party module from the release commit. The volume
-      # keeps the pinned third-party graph (BoringSSL, NIO, gRPC, swift-syntax)
-      # and the registry downloads.
-      - uses: tuist/cache-volume@v1
-        with:
-          key: cli-linux-release-build-${{ matrix.arch }}-swift-${{ steps.swift.outputs.version }}
-          path: .build
-      - uses: tuist/cache-volume@v1
-        with:
-          key: cli-linux-release-swiftpm
-          path: ~/.cache/org.swift.swiftpm
-
+      # When a registry identity lookup times out, SwiftPM still exits 0 but
+      # fetches that package from source control next to its registry copy, and
+      # the build then fails on duplicate targets. Treat those warnings as a
+      # failed attempt so the retry below handles them.
       - name: Resolve dependencies
         run: |
+          log="$RUNNER_TEMP/swiftpm-resolve.log"
+          # The job container does not own the checkout, so git refuses to run
+          # in it; keep a copy of the committed pins to restore on retry.
+          cp Package.resolved "$RUNNER_TEMP/Package.resolved"
           for attempt in 1 2 3; do
-            if swift package resolve --replace-scm-with-registry; then
+            { status=0; swift package resolve --replace-scm-with-registry 2>&1 || status=$?; echo "$status" > "$log.status"; } | tee "$log"
+            if [ "$(cat "$log.status")" -eq 0 ] && ! grep -q "failed querying registry identity" "$log"; then
               exit 0
             fi
 
@@ -196,9 +194,11 @@ jobs:
             fi
 
             echo "::warning::Linux CLI dependency resolution attempt ${attempt} failed; clearing SwiftPM state before retrying."
+            # The failed attempt rewrote the timed-out pins to source control.
+            # Without the committed pins, the next attempt reuses them, never
+            # queries the registry, and passes the check above.
+            cp "$RUNNER_TEMP/Package.resolved" Package.resolved
             ACCOUNT_HOME="$(getent passwd "$(id -u)" | cut -d: -f6)"
-            # .build and the SwiftPM cache are volume mount points, so they
-            # are emptied in place rather than removed.
             for dir in \
               "${BUILD_PATH:-.build}" \
               "$HOME/.cache/org.swift.swiftpm" \
@@ -212,9 +212,35 @@ jobs:
             sleep $((attempt * 10))
           done
       - name: Bundle CLI
+        id: bundle
         run: MISE_PROJECT_ROOT="$GITHUB_WORKSPACE" ./.linux-bundler/mise/tasks/cli/bundle-linux.sh
         env:
           TUIST_LINUX_ARCH: ${{ matrix.arch }}
+      # Swift Build does not report a compiler the kernel killed for memory: it
+      # links the objects .build already holds, so the job fails with undefined
+      # TuistServer symbols, or could package stale code. Fail on any kill, and
+      # warn while the build still fits but is close to the limit.
+      - name: Check compiler memory
+        if: ${{ !cancelled() && steps.bundle.outcome != 'skipped' }}
+        run: |
+          cgroup="/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup)"
+          peak="$(cat "$cgroup/memory.peak" 2>/dev/null || true)"
+          limit="$(cat "$cgroup/memory.max" 2>/dev/null || true)"
+          kills="$(awk '$1 == "oom_kill" { print $2 }' "$cgroup/memory.events" 2>/dev/null || true)"
+          if [ -z "$limit" ] || [ "$limit" = max ]; then
+            limit=$(( $(awk '$1 == "MemTotal:" { print $2 }' /proc/meminfo) * 1024 ))
+          fi
+          gb() { echo "$(( $1 / 1000000000 )).$(( $1 % 1000000000 / 100000000 ))"; }
+          if [ -z "$peak" ] || [ -z "$kills" ]; then
+            echo "::notice::Could not read the job container's memory usage from $cgroup."
+          elif [ "$kills" -gt 0 ]; then
+            echo "::error title=Compiler out of memory::The kernel killed ${kills} process(es) for memory (peak $(gb "$peak") of $(gb "$limit") GB). Swift Build links the stale objects in .build instead of reporting it, so undefined symbol errors above are a symptom. Run this leg on a runner with more memory."
+            exit 1
+          elif [ $(( peak * 4 )) -gt $(( limit * 3 )) ]; then
+            echo "::warning title=Compiler close to memory limit::The build peaked at $(gb "$peak") of $(gb "$limit") GB. Move this leg to a runner with more memory before it runs out."
+          else
+            echo "Peak memory: $(gb "$peak") of $(gb "$limit") GB."
+          fi
 
       - name: Upload CLI Linux artifacts
         id: upload
@@ -227,9 +253,17 @@ jobs:
             build/SHASUMS512.txt
           retention-days: 1
 
+  release-cli-windows:
+    uses: ./.github/workflows/cli-windows.yml
+    permissions:
+      contents: read
+    with:
+      ref: ${{ inputs.ref }}
+      version: ${{ inputs.version }}
+
   sign-cli:
     name: Sign CLI release manifest
-    needs: [release-cli, release-cli-linux]
+    needs: [release-cli, release-cli-linux, release-cli-windows]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -256,7 +290,15 @@ jobs:
         with:
           name: cli-linux-aarch64-artifacts
           path: artifacts/linux-aarch64
+      - name: Download Windows CLI
+        if: needs.release-cli-windows.outputs.archive != ''
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: cli-windows-artifacts
+          path: artifacts/windows
       - name: Describe CLI release platforms
+        env:
+          WINDOWS_ARCHIVE: ${{ needs.release-cli-windows.outputs.archive }}
         run: |
           cat > release.toml <<'EOF'
           [[artifact]]
@@ -273,6 +315,16 @@ jobs:
           os = "linux"
           arch = "aarch64"
           EOF
+          if [[ -n "$WINDOWS_ARCHIVE" ]]; then
+            cat >> release.toml <<'EOF'
+
+          [[artifact]]
+          path = "artifacts/windows/tuist-windows-x86_64.zip"
+          os = "windows"
+          arch = "x86_64"
+          bin = ["tuist.exe"]
+          EOF
+          fi
       - name: Create and verify signed CLI manifest
         id: packslip
         uses: jdx/packslip@0e9bde4ea49070555a79cac1f040f1dafe60acd6 # v1.8.0
@@ -281,6 +333,7 @@ jobs:
             artifacts/build/tuist.zip
             artifacts/linux-x86_64/tuist-linux-x86_64.tar.gz
             artifacts/linux-aarch64/tuist-linux-aarch64.tar.gz
+            ${{ needs.release-cli-windows.outputs.archive && 'artifacts/windows/tuist-windows-x86_64.zip' || '' }}
           manifest: release.toml
           bin: tuist
           project: github.com/tuist/tuist
@@ -301,8 +354,10 @@ jobs:
 
   publish-cli:
     name: Publish CLI release
-    needs: [release-cli, release-cli-linux, sign-cli]
+    needs: [release-cli, release-cli-linux, release-cli-windows, sign-cli]
     runs-on: tuist-linux
+    # Main-only environment: the only place the Tuist Automation App key exists.
+    environment: github-automation
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -311,7 +366,7 @@ jobs:
           fetch-depth: 0
       - uses: ./.github/actions/mise
         with:
-          install_args: "--locked git-cliff 1password-cli"
+          install_args: "--locked git-cliff"
           cache: "false"
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
       # From this workflow's revision: the checked-out source can be a release
@@ -328,7 +383,7 @@ jobs:
       - id: release-token
         uses: ./.github-app-token/.github/actions/github-app-token
         with:
-          op_service_account_token: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+          private-key: ${{ secrets.TUIST_AUTOMATION_APP_PRIVATE_KEY }}
           permission-contents: write
           permission-workflows: write
       - name: Get release notes
@@ -347,6 +402,7 @@ jobs:
             --include-path "mise/tasks/cli/**/*"
             --include-path ".github/workflows/cli-release.yml"
             --include-path ".github/workflows/cli-build-publish.yml"
+            --include-path ".github/workflows/cli-windows.yml"
             --include-path ".github/workflows/cli-rc.yml"
             --include-path ".github/workflows/cli-promote.yml"
             --include-path ".xcode-version-releases"
@@ -371,6 +427,18 @@ jobs:
         with:
           name: cli-linux-aarch64-artifacts
           path: build-linux-aarch64
+      - name: Download Windows CLI
+        if: needs.release-cli-windows.outputs.archive != ''
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: cli-windows-artifacts
+          path: build
+      - name: Append Windows checksums
+        if: needs.release-cli-windows.outputs.archive != ''
+        working-directory: build
+        run: |
+          sha256sum tuist-windows-x86_64.zip >> SHASUMS256.txt
+          sha512sum tuist-windows-x86_64.zip >> SHASUMS512.txt
       - name: Download signed CLI manifest
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -417,6 +485,7 @@ jobs:
             build/tuist.zip
             build/tuist-linux-x86_64.tar.gz
             build/tuist-linux-aarch64.tar.gz
+            ${{ needs.release-cli-windows.outputs.archive && 'build/tuist-windows-x86_64.zip' || '' }}
             build/SHASUMS256.txt
             build/SHASUMS512.txt
             build/ProjectDescription.xcframework.zip
@@ -431,7 +500,7 @@ jobs:
         uses: ./.github-app-token/.github/actions/github-app-token
         id: homebrew-token
         with:
-          op_service_account_token: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+          private-key: ${{ secrets.TUIST_AUTOMATION_APP_PRIVATE_KEY }}
           repositories: homebrew-tuist
           permission-actions: write
       - name: Dispatch the Homebrew formula workflow

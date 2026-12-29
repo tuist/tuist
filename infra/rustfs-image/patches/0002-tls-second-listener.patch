@@ -1,0 +1,141 @@
+diff --git a/rustfs/src/startup_optional_runtime_sidecars.rs b/rustfs/src/startup_optional_runtime_sidecars.rs
+index f2f45b3..e38c100 100644
+--- a/rustfs/src/startup_optional_runtime_sidecars.rs
++++ b/rustfs/src/startup_optional_runtime_sidecars.rs
+@@ -80,6 +80,9 @@ pub(crate) fn prepare_optional_runtime_shutdowns(optional_runtimes: OptionalRunt
+     let ProtocolShutdownSenders { ftp, ftps, webdav, sftp } = optional_runtimes.protocols;
+ 
+     let mut protocol_shutdowns = Vec::new();
++    if let Some(handle) = crate::startup_server::take_tls_listener_shutdown() {
++        protocol_shutdowns.push(handle);
++    }
+     if let Some(handle) = ftp {
+         log_protocol_stopping(OptionalRuntimeShutdownStep::Ftp);
+         protocol_shutdowns.push(handle);
+diff --git a/rustfs/src/startup_server.rs b/rustfs/src/startup_server.rs
+index cd73960..8a3aad8 100644
+--- a/rustfs/src/startup_server.rs
++++ b/rustfs/src/startup_server.rs
+@@ -262,9 +262,26 @@ pub(crate) async fn init_startup_http_servers(
+     let state_manager = Arc::new(ServiceStateManager::new());
+     state_manager.update(ServiceState::Starting);
+ 
++    let tls_listener_config = tls_listener_http_server_config(
++        config,
++        std::env::var(ENV_TLS_LISTENER_ADDRESS).ok().as_deref(),
++        std::env::var(ENV_TLS_LISTENER_PATH).ok().as_deref(),
++    )?;
+     let s3_config = s3_http_server_config(config);
+     let (s3_shutdown_tx, _) = start_http_server(&s3_config, readiness.clone(), server_ctx.clone()).await?;
+ 
++    if let Some(tls_config) = tls_listener_config {
++        let (handle, bound_addr) = start_http_server(&tls_config, readiness.clone(), server_ctx.clone()).await?;
++        info!(
++            target: "rustfs::main::run",
++            component = LOG_COMPONENT_MAIN,
++            subsystem = LOG_SUBSYSTEM_STARTUP,
++            address = %bound_addr,
++            "Started the TLS S3 listener beside the plaintext one"
++        );
++        *TLS_LISTENER.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(handle);
++    }
++
+     let console_shutdown_tx = match console_http_server_config(config) {
+         // The console shares the S3 server's context slot: it is the same
+         // logical server on a second listener.
+@@ -333,6 +350,52 @@ fn s3_http_server_config(config: &Config) -> Config {
+     s3_config
+ }
+ 
++// Tuist patch: an optional second S3 listener that serves TLS on its own port
++// while the main listener keeps serving plaintext, so clients can move to TLS
++// one at a time. Set both variables to enable it; the directory holds
++// rustfs_cert.pem and rustfs_key.pem, as for RUSTFS_TLS_PATH.
++const ENV_TLS_LISTENER_ADDRESS: &str = "RUSTFS_TLS_LISTENER_ADDRESS";
++const ENV_TLS_LISTENER_PATH: &str = "RUSTFS_TLS_LISTENER_PATH";
++
++static TLS_LISTENER: std::sync::Mutex<Option<ShutdownHandle>> = std::sync::Mutex::new(None);
++
++/// Hands the TLS listener's shutdown handle to the shutdown sequence, which
++/// signals and joins it with the other optional fronts.
++pub(crate) fn take_tls_listener_shutdown() -> Option<ShutdownHandle> {
++    TLS_LISTENER.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take()
++}
++
++fn tls_listener_http_server_config(config: &Config, address: Option<&str>, tls_path: Option<&str>) -> Result<Option<Config>> {
++    let address = address.map(str::trim).filter(|value| !value.is_empty());
++    let tls_path = tls_path.map(str::trim).filter(|value| !value.is_empty());
++    let (address, tls_path) = match (address, tls_path) {
++        (None, None) => return Ok(None),
++        (Some(address), Some(tls_path)) => (address, tls_path),
++        _ => {
++            return Err(Error::new(
++                ErrorKind::InvalidInput,
++                format!("set both {ENV_TLS_LISTENER_ADDRESS} and {ENV_TLS_LISTENER_PATH}, or neither"),
++            ));
++        }
++    };
++    let tls_addr = parse_and_resolve_address(address)
++        .map_err(|err| Error::other(format!("{ENV_TLS_LISTENER_ADDRESS} '{address}': {err}")))?;
++    let s3_addr = parse_and_resolve_address(config.address.as_str()).map_err(Error::other)?;
++    let console_overlaps = console_listener_address(config)
++        .and_then(|console| parse_and_resolve_address(console).ok())
++        .is_some_and(|console_addr| listener_addresses_overlap(console_addr, tls_addr));
++    if listener_addresses_overlap(s3_addr, tls_addr) || console_overlaps {
++        return Err(Error::new(
++            ErrorKind::AddrInUse,
++            format!("{ENV_TLS_LISTENER_ADDRESS} '{address}' resolves to {tls_addr} and conflicts with the S3 or console address"),
++        ));
++    }
++    let mut tls_config = s3_http_server_config(config);
++    tls_config.address = address.to_string();
++    tls_config.tls_path = Some(tls_path.to_string());
++    Ok(Some(tls_config))
++}
++
+ fn console_http_server_config(config: &Config) -> Option<Config> {
+     if let Some(console_address) = console_listener_address(config) {
+         let mut console_config = config.clone();
+@@ -380,13 +443,41 @@ mod tests {
+     use super::{
+         DEFAULT_CREDENTIALS_WARNING_MESSAGE, console_http_server_config, find_embedded_available_port,
+         init_startup_listen_context, listener_addresses_overlap, prepare_embedded_startup_config, s3_http_server_config,
+-        validate_console_listener_address,
++        tls_listener_http_server_config, validate_console_listener_address,
+     };
+     use crate::config::Config;
+     use crate::storage_api::startup::runtime_sources::InstanceContext;
+     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+     use std::sync::Arc;
+ 
++    #[test]
++    fn tls_listener_serves_tls_on_its_own_port_and_leaves_the_main_listener_plaintext() {
++        let mut config = Config::new("0.0.0.0:9000", vec!["/tmp/rustfs-data".to_string()]);
++        config.console_enable = true;
++        config.console_address = ":9001".to_string();
++
++        assert!(tls_listener_http_server_config(&config, None, None).expect("disabled").is_none());
++        assert!(tls_listener_http_server_config(&config, Some(" "), Some("")).expect("disabled").is_none());
++
++        let tls = tls_listener_http_server_config(&config, Some(":9443"), Some("/tls"))
++            .expect("valid")
++            .expect("enabled");
++        assert_eq!(tls.address, ":9443");
++        assert_eq!(tls.tls_path.as_deref(), Some("/tls"));
++        assert!(!tls.console_enable);
++        assert_eq!(config.tls_path, None);
++        assert_eq!(config.address, "0.0.0.0:9000");
++
++        for (address, tls_path) in [(Some(":9443"), None), (None, Some("/tls"))] {
++            let err = tls_listener_http_server_config(&config, address, tls_path).expect_err("needs both");
++            assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
++        }
++        for address in ["127.0.0.1:9000", ":9001"] {
++            let err = tls_listener_http_server_config(&config, Some(address), Some("/tls")).expect_err("overlap");
++            assert_eq!(err.kind(), std::io::ErrorKind::AddrInUse);
++        }
++    }
++
+     #[test]
+     fn s3_http_server_config_disables_console_without_changing_address() {
+         let mut config = Config::new("127.0.0.1:9000", vec!["/tmp/rustfs-data".to_string()]);

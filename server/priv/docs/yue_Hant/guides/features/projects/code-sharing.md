@@ -1,32 +1,32 @@
 ---
 {
   "title": "程式碼共用",
-  "titleTemplate": ":title · 專案 · 功能 · 指南 · Tuist",
-  "description": "了解如何在清單檔案之間共用程式碼，以減少重複並確保一致性"
+  "titleTemplate": ":title · Projects · Features · Guides · Tuist",
+  "description": "了解如何跨 manifest 檔案共用程式碼，以減少重複並確保一致性"
 }
 ---
 # 程式碼共用 {#code-sharing}
 
-當我們將 Xcode 用於大型專案時，其中一個不便之處是它不允許重複使用除透過 `.xcconfig` 檔案以外的建置設定之外的專案元素。能夠重複使用專案定義有以下好處：
+當我哋將 Xcode 用於大型專案時，其中一個不便之處係佢唔允許重用專案元素，除咗透過 `.xcconfig` 檔案重用建置設定之外。能夠重用專案定義有以下好處：
 
-- 簡化**維護**，因為變更只需在一處套用，所有專案便會自動取得這些變更。
-- 可以定義新專案可遵循的**規範**。
-- 專案更加**一致**，因此因不一致而導致建置失敗的可能性大幅降低。
-- 新增專案變得簡單，因為我們可以重複使用現有的邏輯。
+- 佢令 **維護** 更加輕鬆，因為只需喺一個地方套用變更，所有專案就會自動接收變更。
+- 佢令定義 **慣例** 成為可能，新專案可以遵循呢啲慣例。
+- 專案會更加 **一致** ，因此因為不一致而導致建置失敗嘅機會大幅降低。
+- 新增專案變得簡單，因為我哋可以重用現有邏輯。
 
-得益於**專案描述輔助工具**的概念，Tuist 可以在清單檔案之間重複使用程式碼。
+喺 Tuist 中，多得 **專案描述輔助工具**.
 
 > [!TIP]
-> **Tuist 的獨特優勢**
+> **Tuist 嘅獨特優勢**
 >
-> 許多組織喜歡 Tuist，因為他們將專案描述輔助工具視為平台團隊將自身規範編碼並建立專屬專案描述語言的平台。例如，基於 YAML 的專案產生器必須自行開發專有的 YAML 範本解決方案，或迫使組織在其基礎上建構工具。
+> 許多機構喜歡 Tuist，因為佢哋認為專案描述輔助工具係一個平台，俾平台團隊將佢哋自己嘅慣例編寫成程式碼，並創造自己嘅語言嚟描述專案。例如，基於 YAML 嘅專案產生器必須想出自己專屬嘅 YAML 範本解決方案，或者迫使機構基於佢哋嚟建構工具。
 
 
 ## 專案描述輔助工具 {#project-description-helpers}
 
-專案描述輔助工具是會被編譯成模組 `ProjectDescriptionHelpers` 的 Swift 檔案，清單檔案可以匯入該模組。此模組會收集 `Tuist/ProjectDescriptionHelpers` 目錄中的所有檔案進行編譯。
+專案描述輔助工具係 Swift 檔案，會編譯成一個名為 `ProjectDescriptionHelpers` 嘅模組，manifest 檔案可以匯入呢個模組。呢個模組係透過收集 `Tuist/ProjectDescriptionHelpers` 目錄中嘅所有檔案嚟編譯嘅。
 
-你可以在檔案頂部加入 import 陳述式，將它們匯入你的清單檔案：
+你可以喺檔案頂部加入 import 語句，將佢哋匯入你嘅 manifest 檔案：
 
 ```swift
 // Project.swift
@@ -34,14 +34,14 @@ import ProjectDescription
 import ProjectDescriptionHelpers
 ```
 
-`ProjectDescriptionHelpers` 可在以下清單中使用：
+`ProjectDescriptionHelpers` 可用於以下 manifest：
 - `Project.swift`
-- `Package.swift`（僅在 `#TUIST` 編譯器旗標後可用）
+- `Package.swift`（僅喺 `#TUIST` 編譯器旗標下可用）
 - `Workspace.swift`
 
 ## 範例 {#example}
 
-以下程式碼片段展示我們如何擴充 `Project` 模型以加入靜態建構函式，以及如何在 `Project.swift` 檔案中使用它們：
+以下片段包含一個範例，說明我哋點樣擴展 `Project` 模型以加入靜態建構函式，以及點樣從 `Project.swift` 檔案使用佢哋：
 
 ::: code-group
 ```swift [Tuist/Project+Templates.swift]
@@ -88,6 +88,7 @@ let project = Project.featureFramework(name: "MyFeature")
 :::
 
 > [!TIP]
-> **建立規範的工具**
+> **建立慣例嘅工具**
 >
-> 請注意，我們如何透過函式定義有關目標名稱、Bundle Identifier 及資料夾結構的規範。
+> 請注意，我哋點樣透過呢個函式定義 target 名稱、bundle identifier 同資料夾結構嘅慣例。
+

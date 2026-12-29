@@ -6,12 +6,12 @@ defmodule Atlas.MCP.Tools.TuistPostgresToolsTest do
   alias Atlas.MCP.Tools.ListTuistPostgresTables
   alias Atlas.MCP.Tools.QueryTuistPostgres
 
-  # Access is governed by the "observability" tool group at the tools/list /
-  # dispatch layer (see Atlas.MCP.Server) — the same gate as the Grafana /
-  # ClickHouse tools — not by an executive check inside these tools.
+  # Access (the engineering:read scope and, for restricted sessions, the
+  # "observability" tool group) is enforced at the tools/list / dispatch layer
+  # in Atlas.MCP.Server, not inside these tools.
 
   describe "when the Tuist server is unreachable" do
-    test "returns a clear error (no token file in test env), regardless of user role" do
+    test "returns a clear error when no token file is configured (test env)" do
       conn = %{role: :employee} |> insert_user!() |> mcp_conn()
       message = "The Tuist server database is not reachable from this environment."
 

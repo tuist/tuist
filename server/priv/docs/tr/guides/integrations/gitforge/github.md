@@ -2,126 +2,158 @@
 {
   "title": "GitHub",
   "titleTemplate": ":title | Git forjları | Entegrasyonlar | Kılavuzlar | Tuist",
-  "description": "Tuist'i GitHub ile entegre ederek iş akışlarınızı nasıl geliştireceğinizi öğrenin."
+  "description": "Gelişmiş iş akışları için Tuist'i GitHub ile nasıl entegre edeceğinizi öğrenin."
 }
 ---
 # GitHub entegrasyonu {#github}
 
-Git depoları, mevcut yazılım projelerinin büyük çoğunluğunun merkezinde yer alır. GitHub ile entegre olarak Tuist içgörülerini doğrudan pull request'lerinizde sunar ve varsayılan dalınızı senkronize etmek gibi bazı yapılandırma adımlarını sizin için kolaylaştırır.
+Git depoları, günümüzdeki yazılım projelerinin büyük çoğunluğunun merkezinde yer alır. Tuist içgörülerini doğrudan pull request'lerinizde sunmak ve varsayılan dalınızı senkronize etmek gibi bazı yapılandırmalardan tasarruf etmenizi sağlamak için GitHub ile entegre oluyoruz.
 
 ## Kurulum {#setup}
 
-Tuist GitHub uygulamasını kuruluşunuzun `Integrations` sekmesinden yüklemeniz gerekir: ![Entegrasyonlar sekmesini gösteren bir görsel](/images/guides/integrations/gitforge/github/integrations.png)
+Tuist GitHub uygulamasını kuruluşunuzun `Integrations` sekmesine yüklemeniz gerekir:
+![Entegrasyonlar sekmesini gösteren bir görsel](/images/guides/integrations/gitforge/github/integrations.png)
 
-Uygulamayı doğrudan GitHub üzerinden de yükleyebilirsiniz. Gerekirse Tuist'e giriş yapın, Tuist'in kurulum erişiminizi doğrulayabilmesi için GitHub Uygulamasına yetki verin ve bağlanılacak Tuist kuruluşunu seçin. Uygulamanın yüklendiği GitHub kuruluşuna (veya kişisel GitHub hesabına) sahip olmanız gerekir. Yalnızca yönettiğiniz Tuist kuruluşları ve kişisel Tuist hesabınız kullanılabilir. Tuist, uygulama yalnızca kişisel GitHub hesabınıza yüklendiğinde ve kişisel Tuist hesabınız tek seçenek olduğunda seçim ekranını atlar. Bir GitHub kuruluşu söz konusu olduğunda, kişisel hesabınız tek seçenek olsa bile Tuist her zaman sorar. Ekibinizin Tuist kuruluşu listede yoksa **Bir kuruluş oluştur** seçeneğini belirleyin veya yöneticilerinden birinden sizi yönetici yapmasını isteyin. Liste sayfa açıkken güncellenir; Tuist'e döndükten sonraki on dakika içinde kuruluşu seçtiğiniz sürece yeniden başlamadan liste görünür. Tuist üzerinden başladığınızda kuruluş zaten seçili olur ve bu adım atlanır.
+Uygulamayı doğrudan GitHub üzerinden de kurabilirsiniz. Gerekirse Tuist'e giriş yapın, Tuist'in kurulum erişiminizi doğrulayabilmesi için GitHub Uygulamasını yetkilendirin ve bağlanacak Tuist kuruluşunu seçin. Uygulamanın kurulu olduğu GitHub kuruluşunun (veya kişisel GitHub hesabının) sahibi olmalısınız. Yalnızca yöneticisi olduğunuz Tuist kuruluşları ve kişisel Tuist hesabınız kullanılabilir. Tuist, seçici yalnızca uygulama kişisel GitHub hesabınıza kurulduğunda ve kişisel Tuist hesabınız tek seçenek olduğunda atlar. Bir GitHub kuruluşu için, kişisel hesabınız tek seçenek olsa bile Tuist her zaman sorar. Ekibinizin Tuist kuruluşu listelenmemişse, seçin **Kuruluş oluştur**, veya yöneticilerinden birinden sizi yönetici yapmasını isteyin. Sayfa açıkken liste güncellenir; Tuist'e döndükten sonraki on dakika içinde seçtiğiniz sürece kuruluş baştan başlamanıza gerek kalmadan görünür. Tuist'ten başladığınızda kuruluş zaten seçilmiştir ve bu adım atlanır.
 
-Ardından, GitHub deponuz ile Tuist projeniz arasında bir proje bağlantısı ekleyebilirsiniz:
+Bundan sonra, GitHub deponuz ile Tuist projeniz arasında bir proje bağlantısı ekleyebilirsiniz:
 
 ![Proje bağlantısının eklenmesini gösteren bir görsel](/images/guides/integrations/gitforge/github/add-project-connection.png)
 
-Uygulama yüklendikten sonra projeyi panosuz olarak da bağlayabilirsiniz:
+Uygulama kurulduktan sonra, bir projeyi panel olmadan da bağlayabilirsiniz:
 
 - **CLI:** `tuist project repository connect owner/name` ve bağlantıyı kaldırmak için `tuist project repository disconnect`.
-- **REST API:** `PUT` ve `DELETE` üzerinde `/api/projects/{account_handle}/{project_handle}/vcs-connection`.
+- **REST API:** `/api/projects/{account_handle}/{project_handle}/vcs-connection` üzerinde `PUT` ve `DELETE`.
 - **Model Context Protocol:** `connect_project_repository` ve `disconnect_project_repository` araçları.
 
-Depo, GitHub Uygulaması kurulumunun erişebileceği bir depo olmalı ve proje, deponun varsayılan dalını benimser. Hesap jetonlarının `project:admin:write` kapsamına ihtiyacı vardır.
+Depo, GitHub Uygulaması kurulumunun erişebildiği bir depo olmalıdır ve proje deponun varsayılan dalını benimser. Hesap belirteçlerinin `project:admin:write` kapsamına ihtiyacı vardır.
 
-> [!TIP]
-> **IP beyaz listeye alma**
+> [!İPUCU]
+> **IP izin listesi**
 >
-> GitHub kuruluşunuz [IP izin listeleri](https://docs.github.com/en/organizations/keeping-your-organization-secure/managing-security-settings-for-your-organization/managing-allowed-ip-addresses-for-your-organization) kullanıyorsa veya GitHub örneğiniz bir güvenlik duvarının arkasındaysa, entegrasyonun deponuzla iletişim kurabilmesi için Tuist'in <.localized_link href="/guides/server/network#outbound-ip-addresses">giden IP adreslerini</.localized_link> beyaz listeye aldığınızdan emin olun.
+> GitHub kuruluşunuz [IP izin listeleri](https://docs.github.com/en/organizations/keeping-your-organization-secure/managing-security-settings-for-your-organization/managing-allowed-ip-addresses-for-your-organization) kullanıyorsa veya GitHub örneğiniz bir güvenlik duvarının arkasındaysa, entegrasyonun deponuzla iletişim kurabilmesi için Tuist'in <.localized_link href="/guides/server/network#outbound-ip-addresses">giden IP adreslerini</.localized_link> izin listesine eklediğinizden emin olun.
 
 ### GitHub Enterprise Server {#github-enterprise-server}
 
-Tuist ayrıca kendi barındırdığınız GitHub Enterprise Server (GHES) örnekleriyle de entegre olur. GitHub entegrasyon kartında **Enterprise server** sekmesine geçin, GHES temel URL'nizi girin (örneğin `https://github.example.com`) ve yükle'ye tıklayın.
+Tuist ayrıca barındırılan GitHub Enterprise Server (GHES) örnekleriyle de entegre olur. GitHub entegrasyon kartında **Kurumsal sunucu** sekmesine geçin, GHES temel URL'nizi girin (örneğin `https://github.example.com`) ve kurula tıklayın.
 
-GitHub Uygulamaları tek bir GitHub örneğiyle sınırlı olduğundan, Tuist github.com Uygulamasını GHES üzerinde yeniden kullanamaz; bunun yerine yükle düğmesi sizi GitHub'ın [Uygulama bildirim akışı](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest) üzerinden geçirir: GHES, yöneticinizi örnek üzerinde yeni bir Tuist Uygulaması kaydetmeye yönlendirir ve ardından yeni Uygulamanın kimlik bilgilerini Tuist'e iletir. Tuist bu kimlik bilgilerini kurulum başına şifreli olarak saklar ve bundan sonra her API çağrısında, webhook imzasında ve depolarınıza yönelik bağlantılarda kullanır.
+GitHub Uygulamaları tek bir GitHub örneğiyle sınırlı olduğundan, Tuist github.com Uygulamasını GHES örneğinizde yeniden kullanamaz; bunun yerine kur düğmesi sizi GitHub'ın [Uygulama manifest akışı](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest): GHES, yöneticinize örnek üzerinde yeni bir Tuist Uygulaması kaydetme sürecinde rehberlik eder, ardından yeni Uygulamanın kimlik bilgilerini Tuist'e geri iletir. Tuist bu kimlik bilgilerini kurulum başına şifrelenmiş olarak saklar ve bundan sonra her API çağrısı, webhook imzası ve depolarınıza yönelik bağlantı için kullanır.
 
-Ekstra bir Tuist sunucu yapılandırmasına gerek yoktur; bildirim akışı her şeyi otomatik olarak oluşturur ve sağlar.
+Ek Tuist sunucu yapılandırmasına gerek yoktur; manifest akışı her şeyi otomatik olarak oluşturur ve sağlar.
 
 #### Uygulama izinleri ve webhook olayları {#github-app-permissions}
 
-Tuist, PR yorumları ve paket boyutu kontrolleri için aşağıdaki **depo izinlerini** gerektirir:
+Tuist, aşağıdaki **depo izinlerini** PR yorumları ve paket boyutu kontrolleri için gerektirir:
 
 | İzin | Erişim | Kullanım amacı |
 |---|---|---|
-| Meta veri (`metadata`) | Salt okunur | Temel depo meta verileri; GitHub tarafından her Uygulama için zorunludur |
-| Pull request'ler (`pull_requests`) | Okuma ve yazma | Pull request'leri, head commit SHA dahil olmak üzere okuma ve PR yorumlarını listeleme, yayınlama ve güncelleme |
-| Kontroller (`checks`) | Okuma ve yazma | Paket boyutu geçiş/kalma kontrolleri dahil olmak üzere kontrol çalıştırmaları oluşturma ve güncelleme |
+| Meta veriler (`metadata`) | Salt okunur | Temel depo meta verileri; GitHub tarafından her Uygulama için gereklidir |
+| Çekme istekleri (`pull_requests`) | Okuma ve yazma | Çekme isteklerini, head commit SHA'ları dahil olmak üzere okuma ve PR yorumlarını listeleme, gönderme ve güncelleme |
+| Kontroller (`checks`) | Okuma ve yazma | Paket boyutu geçme/kalma kontrolleri dahil olmak üzere kontrol çalıştırmalarını oluşturma ve güncelleme |
 
-Tuist, paket boyutu kontrol eylemlerini işlemek için `check_run` webhook olayını kullanır. Bildirim akışı bu aboneliği otomatik olarak yapılandırır.
+Tuist, paket boyutu kontrol eylemlerini işlemek için `check_run` webhook olayını kullanır. Manifest akışı bu aboneliği otomatik olarak yapılandırır.
 
-github.com üzerinde manuel Uygulama kurulumu ve kendi barındırdığınız Tuist sunucusu için bkz. <.localized_link href="/guides/server/self-host/server#platform-github-registering-the-app">kendi kendine barındırma kılavuzu</.localized_link>.
+Kasım 2026'dan önce kaydedilen Uygulamalar ayrıca şunları da talep etti **İçindekiler** (okuma), **Issues** (okuma ve yazma) ve `Pull request` ile `Issue comment` olayları. Tuist bunları kullanmaz. Bunları GitHub Enterprise Server örneğinizdeki Uygulama ayarlarından kaldırabilirsiniz; izinlerin kaldırılması Uygulamayı yeniden kurmanıza gerek kalmadan etkili olur.
+
+#### Kimlik bilgilerini döndürme {#rotating-credentials}
+
+Tuist, örneğiniz için Uygulamanın özel anahtarını ve webhook gizli anahtarını saklar. Bir kuruluş yöneticisi, Uygulamayı yeniden kurmaya gerek kalmadan kuruluşun entegrasyonlar sayfasındaki GitHub kartından her ikisini de değiştirebilir:
+
+- **Özel anahtar:** GitHub örneğinizdeki Uygulama ayarlarında yeni bir özel anahtar oluşturun. Tıklayın **Özel anahtarı değiştir…**, indirdiğiniz PEM dosyasını iletişim kutusuna yapıştırın ve onaylayın. Tuist, anahtarı depolamadan önce GitHub'ın Uygulama için bu anahtarı kabul ettiğini kontrol eder. Ardından Uygulama ayarlarından eski anahtarı silin. GitHub Uygulamaları birden fazla etkin anahtara sahip olabilir, bu nedenle iki adım arasında hiçbir şey çalışmayı durdurmaz.
+- **Webhook gizli anahtarı:** Tıklayın **Webhook gizli anahtarını döndür…** ve iletişim kutusunda onaylayın. Tuist yeni bir gizli anahtar oluşturur ve GitHub API'niz üzerinden Uygulamaya ayarlar. Varsayılan olarak, Tuist önceki gizli anahtarla imzalanmış teslimatları bir saat daha kabul eder. GitHub güncellemeyi onaylayamazsa, sayfa şunu gösterir: **Gizli anahtar güncellemesi onaylanamadı**. Tıklayın **Güncellemeyi yeniden dene** API bağlantısını kontrol ettikten sonra. Tuist, sayfa yeniden yüklendikten sonra da dahil olmak üzere kaydedilen yeni değeri yeniden gönderir; belirsiz bir yanıt durumunda eski yapılandırmayı geri yüklemez.
+- **Şüpheli webhook gizli anahtarı ihlali:** Seçin **Eski gizli anahtarı hemen iptal et** seçeneğini onaylamadan önce döndürme iletişim kutusunda işaretleyin. Tuist, GitHub yenisini onaylayamasa bile eski gizli anahtarı kabul etmeyi örtüşme olmadan durdurur. Bu, siz yeniden deneyene kadar teslimatları kesintiye uğratabilir. Yeni bir gizli anahtar oluşturmadan mevcut bir örtüşmeyi sonlandırmak için şuraya tıklayın: **İptal et…** içindeki **Önceki gizli anahtar** satırında ve onaylayın. GitHub başarısız webhook'ları otomatik olarak yeniden teslim etmez; kurtarma işleminden sonra etkilenen teslimatları Uygulamanın Gelişmiş ayarlarından yeniden teslim edin.
+
+Tuist, Uygulamanın OAuth istemci gizli anahtarını saklamaz. İstemci gizli anahtarlarını Uygulama ayarlarından silebilirsiniz.
+
+Kendi barındırdığınız bir Tuist sunucusuyla github.com üzerinde manuel Uygulama kurulumu için <.localized_link href="/guides/server/self-host/server#platform-github-registering-the-app">kendi barındırma kılavuzuna</.localized_link> bakın.
 
 #### Ayrı tarayıcı ve API URL'leri {#separate-browser-and-api-urls}
 
-Mühendisler GitHub Enterprise'a dahili bir ana makine adı üzerinden erişirken üçüncü taraf hizmetler harici bir proxy kullanıyorsa, yükle'ye tıklamadan önce her iki adresi de yapılandırın:
+Mühendisler GitHub Enterprise'a dahili bir ana makine adı üzerinden erişirken üçüncü taraf hizmetler harici bir proxy kullanıyorsa, yüklemeye tıklamadan önce her iki adresi de yapılandırın:
 
 | Alan | Örnek | Kullanan |
 |---|---|---|
-| **Sunucu URL'si** | `https://github.internal.company.com` | Uygulama kaydı ve kurulumu için tarayıcınız ve Tuist'ten GitHub'a bağlantılar |
-| **API URL'si** | `https://github-proxy.company.com/api/v3` | Tuist sunucuları; bildirim kodu değişimi, erişim belirteçleri, depo erişimi, PR yorumları ve kontroller için |
+| **Sunucu URL'si** | `https://github.internal.company.com` | Uygulama kaydı ve kurulumu için tarayıcınız ve Tuist'ten GitHub'a giden bağlantılar |
+| **API URL'si** | `https://github-proxy.company.com/api/v3` | Manifest-kod değişimi, erişim belirteçleri, depo erişimi, PR yorumları ve kontroller için Tuist'in sunucuları |
 
-API URL'si, `/api/v3` veya proxy'niz tarafından sunulan eşdeğer yol dahil olmak üzere tam REST API temel URL'sidir. Tuist, açık bir API URL'sine `/api/v3` eklemez. Tek bir ana makine adı hem tarayıcınız hem de Tuist için çalışıyorsa boş bırakın; mevcut bağlantılar `<Server URL>/api/v3` kullanmaya devam eder.
+API URL'si, proxy'niz tarafından sunulan `/api/v3` veya eşdeğer yol dahil olmak üzere tam REST API temel URL'sidir. Tuist, açık bir API URL'sine `/api/v3` eklemez. Tarayıcınız ve Tuist için tek bir ana makine adı çalışıyorsa boş bırakın; mevcut bağlantılar `<Server URL>/api/v3` kullanmaya devam eder.
 
-Her iki adres de **aynı GitHub Enterprise örneğine** yönlendirilmelidir. Tarayıcınızın yalnızca Sunucu URL'sine ulaşması gerekir, API proxy'sine değil. Tuist sunucularının yalnızca API URL'sine ulaşması gerekir, dahili tarayıcı ana makine adına değil.
+Her iki adres de **aynı GitHub Enterprise örneğine yönlendirilmelidir**. Tarayıcınızın yalnızca Sunucu URL'sine erişmesi yeterlidir, API proxy'sine değil. Tuist'in sunucularının yalnızca API URL'sine erişmesi yeterlidir, dahili tarayıcı ana makine adına değil.
 
 Harici proxy için:
 
-- Tuist sunucuları tarafından güvenilen bir sertifika ile HTTPS kullanın ve genel DNS, genel IP adreslerine çözümlensin. API URL'si geçersiz kılmaları, Tuist'in özel IP/SSRF korumalarını atlamaz. Geçersiz kılma, `github.com` veya bir `*.github.com` uç noktası yerine Enterprise örneğinizi hedeflemelidir.
-- Her Tuist <.localized_link href="/guides/server/network#outbound-ip-addresses">giden IP adresini</.localized_link> izin listesine ekleyin.
-- Tuist'in kullandığı REST API uç noktalarını, `POST /api/v3/app-manifests/{code}/conversions`, `POST /api/v3/app/installations/{installation_id}/access_tokens` ve yorumlar ile kontroller için depo API uç noktalarını iletin. Bunlar GitHub'ın upstream yollarıdır; proxy'niz farklı bir ön ek sunuyorsa bunları çevirin.
-- İstekleri GitHub'a HTTP yönlendirmeleri veya etkileşimli oturum açma sayfası olmadan iletin. Tuist, Enterprise API yönlendirmelerini otomatik olarak takip etmez, bu nedenle genel IP kontrollerini atlayamazlar. Bildirim dönüştürme uç noktası, Tuist Uygulamanın kimlik bilgilerine sahip olmadan önce kurulum sırasında erişilebilir olmalıdır. GitHub Actions günlük indirmeleri bir istisnadır: Tuist imzalı arşiv yönlendirmelerini yalnızca HTTPS üzerinden takip eder, her hedefi kontrol eder ve bir genel IP'ye sabitler ve kurulum belirtecini iletmez.
+- Tuist'in sunucuları tarafından güvenilen bir sertifika ve genel IP adreslerine çözümlenen genel DNS ile HTTPS kullanın. API URL'si geçersiz kılmaları Tuist'in özel IP/SSRF korumalarını atlamaz. Geçersiz kılma, `github.com` veya bir `*.github.com` uç noktası değil, Enterprise örneğinizi hedef almalıdır.
+- Her Tuist <.localized_link href="/guides/server/network#outbound-ip-addresses">giden IP adresine</.localized_link> izin verin.
+- Tuist'in kullandığı REST API uç noktalarını, `POST /api/v3/app-manifests/{code}/conversions` dahil olmak üzere yönlendirin, `POST /api/v3/app/installations/{installation_id}/access_tokens` ve yorumlar ile kontroller için depo API uç noktaları. Bunlar GitHub'ın yukarı akış yollarıdır; proxy'niz farklı bir önek sunuyorsa bunları yeniden eşleyin.
+- İstekleri HTTP yönlendirmeleri veya etkileşimli bir oturum açma sayfası olmadan GitHub'a yönlendirin. Tuist, Enterprise API yönlendirmelerini otomatik olarak takip etmez, bu nedenle genel IP kontrollerini atlayamazlar. Manifest dönüştürme uç noktası, Tuist Uygulamanın kimlik bilgilerine sahip olmadan önce, kurulum sırasında erişilebilir olmalıdır. GitHub Actions günlük indirmeleri bir istisnadır: Tuist, imzalı arşiv yönlendirmelerini yalnızca HTTPS üzerinden takip eder, her hedefi kontrol eder ve genel bir IP'ye sabitler ve kurulum belirtecini iletmez.
 
-GitHub, dahili ana makine adını kullanarak sayfalama bağlantıları döndürebilir. Tuist, yapılandırılmış GitHub örneğinden gelen bağlantıları API URL'sine yeniden tabanlar ve proxy'nizin yol ön ekini korur; ilgisiz kaynaklara yönelik bağlantılar reddedilir.
+GitHub, dahili ana makine adını kullanarak sayfalama bağlantıları döndürebilir. Tuist, yapılandırılan GitHub örneğinden gelen bağlantıları proxy'nizin yol önekini koruyarak API URL'sine yeniden temellendirir; ilgisiz kökenlere yönelik bağlantılar reddedilir.
 
-Ayrı olarak, GitHub webhoo'kları `https://tuist.dev/webhooks/github` adresine (veya kendi barındırdığınız Tuist sunucusunda `/webhooks/github` adresine) teslim edebilmelidir. Mühendisler tarayıcı geri çağırmalarını tamamlamak için Tuist'e dönebilmelidir. API URL'si bu hedeflerin hiçbirini değiştirmez.
+Ayrıca, GitHub'ın webhook'ları `https://tuist.dev/webhooks/github` adresine (veya kendi barındırdığınız Tuist sunucusunda `/webhooks/github` adresine) teslim edebilmesi gerekir. Mühendislerin tarayıcı geri çağırmalarını tamamlamak için Tuist'e geri dönebilmeleri gerekir. API URL'si bu hedeflerin hiçbirini değiştirmez.
 
-Kuruluş yöneticileri, entegrasyon kartındaki **API URL'sini Kaydet** seçeneğini kullanarak mevcut bir Enterprise entegrasyonundaki API URL'sini değiştirebilir veya temizleyebilir. Uygulamanın yeniden kurulmasına veya projenin yeniden bağlanmasına gerek yoktur. Temizlemek, `<Server URL>/api/v3` değerini geri yükler. Kaydetmek, URL biçimini doğrular, proxy bağlantısını değil. Webhook işleme, kurulum aramaları önbelleğe alındığından değiştirilen bir adresi kullanmak için bir dakikaya kadar sürebilir; zaten devam eden istekler hala önceki adresi kullanabilir.
+Kuruluş yöneticileri, mevcut bir Enterprise entegrasyonundaki API URL'sini şu düğmeyi kullanarak da değiştirebilir veya temizleyebilir: **API URL'sini Kaydet** entegrasyon kartında. Uygulamanın yeniden kurulmasına veya projenin yeniden bağlanmasına gerek yoktur. Temizlemek `<Server URL>/api/v3` değerini geri yükler. Kaydetmek, proxy bağlantısını değil, URL biçimini doğrular. Kurulum aramaları önbelleğe alındığı için webhook işlemenin değiştirilen adresi kullanması bir dakikaya kadar sürebilir; halihazırda devam eden istekler önceki adresi kullanmaya devam edebilir.
 
 > [!NOTE]
-> **Barındırılan Tuist sunucusunda yalnızca Enterprise planı**
+> **Tuist'in barındırılan sunucusunda yalnızca Enterprise planı**
 >
-> Barındırılan Tuist sunucusunda (`https://tuist.dev`), GitHub Enterprise Server entegrasyonu yalnızca **Enterprise** planındaki kuruluşlar için kullanılabilir. Kendi barındırdığınız Tuist dağıtımları bunu herhangi bir planda kullanabilir.
+> Tuist'in barındırılan sunucusunda (`https://tuist.dev`), GitHub Enterprise Server entegrasyonu yalnızca **Enterprise** planındaki kuruluşlar tarafından kullanılabilir. Kendi barındırılan Tuist kurulumları bunu herhangi bir planda kullanabilir.
 
-## Pull/merge request yorumları {#pull-merge-request-comments}
+## Çekme/birleştirme isteği yorumları {#pull-merge-request-comments}
 
-GitHub uygulaması, en son <.localized_link href="/guides/features/previews/xcode#pullmerge-request-comments">önizlemelere</.localized_link> veya <.localized_link href="/guides/features/selective-testing/generated-xcode-project#pullmerge-request-comments">testlere</.localized_link> bağlantılar da dahil olmak üzere PR'nin özetini içeren bir Tuist çalışma raporu yayınlıyor:
+GitHub uygulaması, PR özeti ile en son <.localized_link href="/guides/features/previews/xcode#pullmerge-request-comments">önizlemelere</.localized_link> veya <.localized_link href="/guides/features/selective-testing/generated-xcode-project#pullmerge-request-comments">testlere</.localized_link> yönelik bağlantıları içeren bir Tuist çalıştırma raporu yayınlar.:
 
-Tuist, sonuçlar geldikçe tek bir yorumu günceller. Gradle derlemeleri, her kök proje ve istenen görev kümesi için ayrı ayrı görünür; aynı görevlerin yeniden çalıştırılması, o çağrının önceki sonucunun yerine geçer. Tam derleme geçmişi Tuist'te kullanılmaya devam eder.
+Tuist, sonuçlar geldikçe tek bir yorumu günceller. Gradle derlemeleri her kök proje ve istenen görev kümesi için ayrı ayrı görünür; aynı görevlerin yeniden çalıştırılması, o çağrının önceki sonucunun yerini alır. Derleme geçmişinin tamamı Tuist üzerinde erişilebilir kalır.
 
-Yorumlar varsayılan olarak etkindir ve mevcut entegrasyonlar için raporlamayı korur. Bir proje için bunları kapatmak veya yeniden açmak için **Proje Ayarları → Entegrasyonlar** bölümünü açın ve **GitHub → Çalışma raporu yorumları** seçeneğini değiştirin. Her projenin kendi ayarı vardır; depo bağlantıları kuruluş ayarlarında yönetilmeye devam eder.
+Yorumlar varsayılan olarak etkindir ve mevcut entegrasyonlar için raporlamayı korur. Bir proje için bunları kapatmak veya yeniden açmak için **Proje Ayarları → Entegrasyonlar** ve **GitHub → Çalıştırma raporu yorumları**. Her projenin kendi ayarı bulunur; depo bağlantıları kuruluş ayarlarından yönetilmeye devam eder.
 
-Yorumları devre dışı bırakmak, derleme veya test yüklemelerini, GitHub Actions iş özetlerini, depo bağlantılarını veya diğer GitHub entegrasyon özelliklerini devre dışı bırakmaz. Mevcut yorumlar silinmez.
+Yorumları devre dışı bırakmak; derleme veya test yüklemelerini, GitHub Actions iş özetlerini, depo bağlantılarını veya diğer GitHub entegrasyon özelliklerini devre dışı bırakmaz. Mevcut yorumlar silinmez.
 
-![Pull request yorumunu gösteren bir resim](/images/guides/integrations/gitforge/github/pull-request-comment.png)
+![Pull request yorumunu gösteren bir görsel](/images/guides/integrations/gitforge/github/pull-request-comment.png)
 
 > [!NOTE]
 > **Gereksinimler**
 >
-> Yorum yalnızca CI çalışmalarınız <.localized_link href="/guides/server/authentication#continuous-integration">kimlik doğrulamalı</.localized_link> olduğunda yayınlanır.
+> Yorum yalnızca CI çalıştırmalarınız <.localized_link href="/guides/server/authentication#continuous-integration">kimliği doğrulandığında</.localized_link> yayınlanır..
 
 > [!NOTE]
 > **`GITHUB_REF`**
 >
-> Bir PR commit'inde tetiklenmeyen, ancak örneğin bir GitHub yorumunda tetiklenen özel bir iş akışınız varsa, `GITHUB_REF` değişkeninin `refs/pull/<PR_NUMBER>/merge` veya `refs/pull/<PR_NUMBER>/head` olarak ayarlandığından emin olmanız gerekebilir.
+> Bir PR commit'i üzerinde değil de örneğin bir GitHub yorumu üzerinde tetiklenen özel bir iş akışınız varsa, `GITHUB_REF` değişkeninin `refs/pull/<PR_NUMBER>/merge` veya `refs/pull/<PR_NUMBER>/head` olarak ayarlandığından emin olmanız gerekebilir..
 >
-> İlgili komutu, örneğin `tuist share`, önekli `GITHUB_REF` ortam değişkeniyle çalıştırabilirsiniz: <code v-pre>GITHUB_REF="refs/pull/${{ github.event.issue.number }}/head" tuist share</code>
+> İlgili komutu, örneğin `tuist share`, öne eklenmiş `GITHUB_REF` ortam değişkeniyle çalıştırabilirsiniz: <code v-pre>GITHUB_REF="refs/pull/${{ github.event.issue.number }}/head" tuist share</code>
+
+## Pull request artefaktları {#pull-request-artifacts}
+
+GitHub.com'da Tuist, çalıştırma raporunu bir [pull request artefaktı olarak yayımlar](https://docs.github.com/en/pull-requests/reference/pull-request-artifacts). Pull request'in **Artefaktlar** sekmesinde açılır ve dikkatinizi gerektiren konularla başlar:
+
+- **Test hataları**, hatayla birlikte ve her testin son 30 gündeki diğer CI çalıştırmalarında ne sıklıkla başarılı olduğu bilgisiyle.
+- **Kararsız testler** aynı commit üzerinde hem başarısız olan hem de başarılı olan testler ve en son ne zaman kararsızlık gösterdikleri.
+- **Testi olmayan değiştirilen satırlar**, kodda gösterilir.
+
+Bunları modül ve dosyaya göre önizlemeler, test çalıştırmaları, derlemeler ve kapsama bilgileri takip eder.
+
+![Testlerin, kapsamanın ve derlemelerin bir özetini ve bir kararsız testi içeren, pull request artefaktı olarak Tuist çalıştırma raporu](/images/guides/integrations/gitforge/github/pull-request-artifact.png)
+
+Pull request artefaktları genel önizleme aşamasındadır, bu nedenle raporu görmek isteyen herkes bunları kendi GitHub hesabı için etkinleştirir:
+
+1. GitHub'da profil resminize tıklayın, ardından **Feature preview**.
+2. Seçin **Pull Request Artifacts**, ve ardından **Enable**.
+
+Pull request yorumu diğer herkes ve GitHub Enterprise Server için kullanılabilir olmaya devam eder. Kapatmak **Çalıştırma raporu yorumları** içinde **Proje Ayarları → Entegrasyonlar** her ikisini de kapatır.
 
 ## GitHub Actions iş özeti {#github-actions-job-summary}
 
-Tuist CLI ve Gradle eklentisi, test ve derleme sonuçlarını GitHub Actions'daki [iş özetine](https://github.blog/news-insights/product-news/supercharging-github-actions-with-job-summaries/) yazar. Özet, kararsız testler ve paket boyutu farkları gibi daha zengin içgörülerin bulunduğu Tuist'teki tam rapora bağlantı verir.
+Tuist CLI ve Gradle eklentisi, test ve derleme sonuçlarını [iş özetine](https://github.blog/news-insights/product-news/supercharging-github-actions-with-job-summaries/) GitHub Actions içinde yazar. Özet, Tuist üzerindeki tam rapora bağlantı verir; burada kararsız testler ve paket boyutu farkları gibi daha zengin içgörüler sunulur.
 
-Gradle için, başarıyla yüklenen her derleme veya test raporu kendi özetini ekler ve `gradle/actions/setup-gradle` gibi araçlar tarafından yazılan diğer içeriği korur. Bu, iş özeti desteği içeren bir eklenti sürümü gerektirir; eski Gradle eklenti sürümleri yalnızca GitHub Uygulamasının PR yorumu aracılığıyla rapor verir. İş özetleri için GitHub Uygulamasının bağlı olması gerekmez ve **Çalışma raporu yorumları**nı devre dışı bırakmak bunları etkilemez.
+Gradle için, başarıyla yüklenen her derleme veya test raporu, `gradle/actions/setup-gradle` gibi araçlar tarafından yazılan diğer içerikleri koruyarak kendi özetini ekler. Bu, iş özeti desteğini içeren bir eklenti sürümü gerektirir; eski Gradle eklentisi sürümleri yalnızca GitHub Uygulamasının PR yorumu üzerinden raporlama yapar. İş özetleri için GitHub Uygulamasının bağlı olması gerekmez ve **Çalıştırma raporu yorumları** devre dışı bırakmak bunları etkilemez.
 
-Bir GitHub Actions özet hedefi mevcut olduğunda, Gradle çıkmadan önce yüklemeleri ve özetleri bekler, hatta `uploadInBackground` etkin olsa bile. GitHub, iş akışı adımı tamamlandığında özeti yakalar.
+Bir GitHub Actions özet hedefi mevcut olduğunda, Gradle `uploadInBackground` etkin olsa bile çıkmadan önce yüklemeleri ve özetleri bekler. GitHub, iş akışı adımı tamamlandığında özeti yakalar.
 
-![GitHub Actions iş özetindeki Tuist çalışma raporunu gösteren bir resim](/images/guides/integrations/gitforge/github/github-actions-job-summary.png)
+![GitHub Actions iş özetinde Tuist çalıştırma raporunu gösteren bir görsel](/images/guides/integrations/gitforge/github/github-actions-job-summary.png)
 
-Bu, özellikle [birlştirme kuyrukları](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue) ile kullanıldığında faydalıdır. Bir birleştirme kuyruğu çalışması bir pull request'e bağlı değildir, bu nedenle yorum yayınlanmaz, ancak iş özeti yine de sonuçları gösterir.
+Bu, özellikle [birleştirme kuyrukları](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue)ile kullanışlıdır. Birleştirme kuyruğu çalıştırması bir pull request'e bağlı olmadığından yorum yayınlanmaz, ancak iş özeti sonuçları yine de görüntüler.
 
 > [!NOTE]
 > **Gereksinimler**
 >
-> İş özetleri başarılı bir rapor yüklemesi gerektirir. Barındırılan Tuist sunucusunda, CI çalışmalarınız <.localized_link href="/guides/server/authentication#continuous-integration">kimlik doğrulamalı</.localized_link> olmalıdır. Kendi barındırılan örnekler, ağa güvenilir rapor yayınlama etkinleştirildiğinde kimlik bilgisi gerektirmeyen raporları da kabul edebilir.
+> İş özetleri başarılı bir rapor yüklemesi gerektirir. Barındırılan Tuist sunucusunda, CI çalıştırmalarınızın <.localized_link href="/guides/server/authentication#continuous-integration">kimlik doğrulaması yapması</.localized_link> gerekir. Kendi kendine barındırılan örnekler, ağa güvenilen rapor yayınlama etkinleştirildiğinde kimlik bilgisi gerektirmeyen raporları da kabul edebilir.

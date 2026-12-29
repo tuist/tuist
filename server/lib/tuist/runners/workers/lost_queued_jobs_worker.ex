@@ -17,22 +17,26 @@ defmodule Tuist.Runners.Workers.LostQueuedJobsWorker do
     1. List the GitHub runs that had a job enqueued in the last
        `@lookback_seconds` (`WorkflowJobs.list_recent_github_runs/1`). A run
        whose job was lost almost always has a sibling we did receive.
-    2. List each run's jobs on the account's App installation.
-    3. Keep jobs that are `queued` or `waiting` on GitHub, were created more
+    2. Drop the runs GitHub finished, from one listing of each repository's
+       active runs: a finished run holds no waiting job.
+    3. List each remaining run's jobs on the account's App installation.
+    4. Keep jobs that are `queued` or `waiting` on GitHub, were created more
        than `@grace_seconds` ago (a webhook in flight is not lost), have no
        lifecycle row, and whose labels resolve to a Tuist dispatch target.
        The label check keeps jobs for other runners, such as
        `ubuntu-latest`, from logging an ignore every tick.
-    4. Hand each to `Dispatch.handle_webhook/3` as the `queued` delivery it
+    5. Hand each to `Dispatch.handle_webhook/3` as the `queued` delivery it
        missed, bound to the run's account. The enqueue takes the per-job
        ordering lock and skips a job that has a row or a recorded
        completion, so a late webhook or a cancelled job is not queued twice.
 
   ## Cost
 
-  One `GET /repos/{repo}/actions/runs/{id}/jobs` per recently active run per
-  tick, on that account's installation token. Runs drop out an hour after
-  their last enqueued job.
+  Per tick, on that account's installation token: three requests per
+  repository with recent runs, and one per run still active. The token's
+  hourly limit is shared with minting runners and fetching logs, so the cost
+  must not grow with the runs an account finished in the last hour. An
+  account whose limit is exhausted is left alone until the next tick.
 
   Emits `tuist_runners_recovery_count{kind="queued_reconciled"}` per job
   enqueued.
@@ -75,8 +79,14 @@ defmodule Tuist.Runners.Workers.LostQueuedJobsWorker do
     with {:ok, account} <- Accounts.get_account_by_id(account_id),
          {:ok, installation} <- VCS.get_github_app_installation_for_account(account_id),
          {installation_id, ""} <- Integer.parse(to_string(installation.installation_id)) do
-      Enum.reduce(runs, 0, fn run, acc ->
-        acc + reconcile_run(account, installation, installation_id, run, created_before)
+      runs
+      |> Enum.group_by(& &1.repository)
+      |> Stream.flat_map(fn {repository, runs} -> active_runs(installation, repository, runs) end)
+      |> Enum.reduce_while(0, fn run, acc ->
+        case reconcile_run(account, installation, installation_id, run, created_before) do
+          :rate_limited -> {:halt, acc}
+          count -> {:cont, acc + count}
+        end
       end)
     else
       reason ->
@@ -86,6 +96,21 @@ defmodule Tuist.Runners.Workers.LostQueuedJobsWorker do
         )
 
         0
+    end
+  end
+
+  defp active_runs(installation, repository, runs) do
+    case GitHubClient.list_active_workflow_run_ids(installation, repository) do
+      {:ok, active_ids} ->
+        Enum.filter(runs, &MapSet.member?(active_ids, &1.workflow_run_id))
+
+      {:error, reason} ->
+        Logger.warning("runners: lost-queued listing of active runs failed; will retry next tick",
+          repository: repository,
+          reason: inspect(reason)
+        )
+
+        []
     end
   end
 
@@ -102,7 +127,7 @@ defmodule Tuist.Runners.Workers.LostQueuedJobsWorker do
           reason: inspect(reason)
         )
 
-        0
+        if match?("Rate limit exceeded" <> _, reason), do: :rate_limited, else: 0
     end
   end
 

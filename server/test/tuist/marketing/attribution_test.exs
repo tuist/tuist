@@ -84,4 +84,24 @@ defmodule Tuist.Marketing.AttributionTest do
       assert Attribution.visitor_hash("tuist.dev", "203.0.113.7", @browser) == nil
     end
   end
+
+  test "agent_name/1 keeps only a bot's product name from its user agent" do
+    assert Attribution.agent_name(
+             "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; ChatGPT-User/1.0; +https://openai.com/bot"
+           ) ==
+             "ChatGPT-User"
+
+    assert Attribution.agent_name("Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)") ==
+             "Googlebot"
+
+    assert Attribution.agent_name(
+             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36 (compatible; meta-externalagent/1.1 (+https://developers.facebook.com/docs/sharing/webmasters/crawler))"
+           ) == "meta-externalagent"
+
+    assert Attribution.agent_name(
+             "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/142.0 Safari/537.36"
+           ) == ""
+
+    assert Attribution.agent_name(nil) == ""
+  end
 end

@@ -1,4 +1,4 @@
-レジストリ識別子は常に `{organization}.{repository}` の形式です。たとえば、`swift-composable-architecture` パッケージのレジストリを使用するには、次のようにします。
+レジストリ識別子は常に次の形式になります `{organization}.{repository}`。たとえば、 `swift-composable-architecture` パッケージの場合は、次のようにします。
 
 ```diff
 dependencies: [

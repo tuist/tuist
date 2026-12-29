@@ -22,6 +22,11 @@
   }
 
   & #members-table {
+    & [id^="member-actions-"] > .noora-button[data-part="trigger"] {
+      align-self: flex-end;
+      margin-inline-end: var(--noora-spacing-7);
+    }
+
     & [data-part="manage-role-trigger"] {
       display: none;
     }

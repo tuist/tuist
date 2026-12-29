@@ -266,6 +266,7 @@ defmodule TuistWeb.GenerateRunsLive do
         id: "name",
         field: :command_arguments,
         display_name: dgettext("dashboard_builds", "Command"),
+        placeholder: dgettext("dashboard_builds", "Enter command"),
         type: :text,
         operator: :=~,
         value: ""
@@ -274,6 +275,7 @@ defmodule TuistWeb.GenerateRunsLive do
         id: "status",
         field: :status,
         display_name: dgettext("dashboard_builds", "Status"),
+        searchable: false,
         type: :option,
         options: [0, 1],
         options_display_names: %{
@@ -287,6 +289,7 @@ defmodule TuistWeb.GenerateRunsLive do
         id: "git_branch",
         field: :git_branch,
         display_name: dgettext("dashboard_builds", "Branch"),
+        placeholder: dgettext("dashboard_builds", "Enter branch"),
         type: :text,
         operator: :=~,
         value: ""

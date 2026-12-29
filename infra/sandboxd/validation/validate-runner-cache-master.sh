@@ -33,7 +33,7 @@ evidence="$RUNNER_TEMP/runner-master-evidence"
 mkdir -p "$evidence" "$work/data"
 daemon="runner-master-${GITHUB_RUN_ID:?}-${GITHUB_RUN_ATTEMPT:-1}"
 runner_image=${RUNNER_IMAGE:-ghcr.io/tuist/tuist-linux-runner@sha256:a97039dd946177866b819f256613469fd1f13c45b95d460b6ae6f16b7cd0c22d}
-go_version=1.26.10
+go_version=1.26.12
 go_url="https://go.dev/dl/go${go_version}.linux-amd64.tar.gz"
 # The Actions runner's tool cache under the job work directory (run-job.sh
 # --builds-dir), where setup-go installs; and the job's workspace.

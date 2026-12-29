@@ -77,6 +77,34 @@ defmodule Tuist.Bazel.TestReportIngestorTest do
     assert {:ok, %{id: ^test_run_id}} = TestReportIngestor.ingest(project, invocation, results, summaries)
   end
 
+  test "keeps the invocation's plausible date and replaces any other with the current time" do
+    project = %Project{id: 1, account_id: 1, build_system: :bazel}
+    now = NaiveDateTime.utc_now(:second)
+
+    stub(Tuist.Tests, :create_test, fn attrs -> {:ok, attrs} end)
+
+    ran_at = fn finished_at ->
+      invocation = %{
+        test_run_id: UUIDv7.generate(),
+        invocation_id: "invocation",
+        duration_ms: 1_000,
+        exit_code: 0,
+        target_patterns: ["//..."],
+        git_branch: "main",
+        git_commit_sha: "abcdef123456",
+        finished_at: finished_at,
+        is_ci: true
+      }
+
+      {:ok, attrs} = TestReportIngestor.ingest(project, invocation, [result("//App:Tests", "success", 100, "")], [])
+      attrs.ran_at
+    end
+
+    recent = NaiveDateTime.add(now, -30, :day)
+    assert NaiveDateTime.compare(ran_at.(recent), recent) == :eq
+    assert NaiveDateTime.diff(ran_at.(~N[1990-01-01 00:00:00]), now) in 0..60
+  end
+
   test "preserves attempts as repetitions so flaky cases can be detected" do
     project = %Project{id: 1, account_id: 1, build_system: :bazel}
     test_run_id = UUIDv7.generate()

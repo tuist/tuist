@@ -633,7 +633,14 @@ defmodule Tuist.Kura.Reconciler do
 
   # Always asks the row: this tick's copy may predate a drain or a newer image
   # that closed the deployment, and applying it then would act on a closed one.
-  defp ensure_running(%Deployment{} = deployment), do: Kura.mark_running(deployment)
+  # A deployment deleted with its server since leaves nothing to reconcile, and
+  # `:ok` falls through the callers' `with` like any finished pass.
+  defp ensure_running(%Deployment{} = deployment) do
+    case Kura.mark_running(deployment) do
+      {:error, :not_found} -> :ok
+      result -> result
+    end
+  end
 
   # Every live status, `:replicating` included: its workload is up on the
   # desired image and catching up from its mesh peers behind the backfill
@@ -663,9 +670,14 @@ defmodule Tuist.Kura.Reconciler do
       # updated_at must stay at its promotion time to clock the drain window.
       |> where([s], s.move_phase == :none)
 
+    # Least recently projected first, so the batch rotates through every
+    # server. Ordering by `updated_at` starved the rows past it: a converged
+    # server writes nothing, so the same oldest rows won every tick, and a row
+    # whose claim was just resized, which moves its `updated_at` to the front,
+    # never reached the cluster. A row set back to nil goes first.
     batch =
       present_intent
-      |> order_by([s], asc: s.updated_at, asc: s.id)
+      |> order_by([s], asc_nulls_first: s.reconciled_at, asc: s.updated_at, asc: s.id)
       |> limit(^@reconcile_batch_size)
       |> Repo.all()
 
@@ -688,6 +700,11 @@ defmodule Tuist.Kura.Reconciler do
     servers
     |> Enum.reject(&MapSet.member?(handled_server_ids, &1.id))
     |> Enum.each(&project_server(&1, Map.get(latest, &1.id)))
+
+    # One write for the whole batch, and not through `updated_at`, which other
+    # passes read as the time a row last changed.
+    server_ids = Enum.map(servers, & &1.id)
+    Repo.update_all(where(Server, [s], s.id in ^server_ids), set: [reconciled_at: now()])
 
     :ok
   end

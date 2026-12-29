@@ -1,0 +1,5 @@
+# Every action runs on a remote macOS VM; nothing here builds on the client.
+build --extra_execution_platforms=//:macos
+build --noremote_local_fallback
+# The benchmark workflow appends the .bazelrc.tuist import. Importing it here
+# too would send every Tuist header twice, which the gateway rejects.

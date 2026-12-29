@@ -449,11 +449,11 @@ defmodule Tuist.Kubernetes.ClientTest do
     end
 
     @tag :tmp_dir
-    test "rereads the Pod and patches again when its status moved its version in between", %{tmp_dir: tmp_dir} do
+    test "rereads the Pod and patches again while its status keeps moving its version", %{tmp_dir: tmp_dir} do
       opts = in_cluster_opts(tmp_dir)
-      {:ok, versions} = Agent.start_link(fn -> ["41", "42"] end)
+      {:ok, versions} = Agent.start_link(fn -> ["40", "41", "42"] end)
 
-      expect(Req, :request, 4, fn request_opts ->
+      expect(Req, :request, 6, fn request_opts ->
         case request_opts[:method] do
           :get ->
             version = Agent.get_and_update(versions, fn [version | rest] -> {version, rest} end)
@@ -461,8 +461,11 @@ defmodule Tuist.Kubernetes.ClientTest do
 
           :patch ->
             case JSON.decode!(request_opts[:body]) do
-              %{"metadata" => %{"resourceVersion" => "41"}} -> {:ok, %Req.Response{status: 409, body: %{"code" => 409}}}
-              %{"metadata" => %{"resourceVersion" => "42"}} -> {:ok, %Req.Response{status: 200, body: %{}}}
+              %{"metadata" => %{"resourceVersion" => v}} when v in ["40", "41"] ->
+                {:ok, %Req.Response{status: 409, body: %{"code" => 409}}}
+
+              %{"metadata" => %{"resourceVersion" => "42"}} ->
+                {:ok, %Req.Response{status: 200, body: %{}}}
             end
         end
       end)
@@ -495,6 +498,106 @@ defmodule Tuist.Kubernetes.ClientTest do
       end)
 
       assert {:ok, ^pod} = Client.resize_sandbox_daemon_memory("tuist-sandboxes", "sandboxd-abc", 2_147_483_648, opts)
+    end
+
+    @tag :tmp_dir
+    test "asks for the allocated CPU when the kubelet deferred a CPU raise, even at the size asked for", %{
+      tmp_dir: tmp_dir
+    } do
+      opts = in_cluster_opts(tmp_dir)
+
+      # The growth to 25 GiB is already asked for, deferred behind the raise
+      # from 2250m to 4250m.
+      pod = %{
+        "metadata" => %{"resourceVersion" => "7", "uid" => "pod-uid"},
+        "spec" => %{
+          "containers" => [
+            %{"name" => "sandboxd", "resources" => %{"requests" => %{"cpu" => "100m"}}},
+            %{
+              "name" => "vmm",
+              "resources" => %{
+                "requests" => %{"cpu" => "4250m", "memory" => "26843545600"},
+                "limits" => %{"memory" => "26843545600"}
+              }
+            }
+          ]
+        },
+        "status" => %{"containerStatuses" => [%{"name" => "vmm", "allocatedResources" => %{"cpu" => "2250m"}}]}
+      }
+
+      expect(Req, :request, 2, fn request_opts ->
+        case request_opts[:method] do
+          :get ->
+            {:ok, %Req.Response{status: 200, body: pod}}
+
+          :patch ->
+            assert %{"spec" => %{"containers" => [%{"name" => "vmm", "resources" => resources}]}} =
+                     JSON.decode!(request_opts[:body])
+
+            assert resources == %{
+                     "requests" => %{"memory" => "26843545600", "cpu" => "2250m"},
+                     "limits" => %{"memory" => "26843545600"}
+                   }
+
+            {:ok, %Req.Response{status: 200, body: pod}}
+        end
+      end)
+
+      assert {:ok, _pod} = Client.resize_sandbox_daemon_memory("tuist-sandboxes", "sandboxd-abc", 26_843_545_600, opts)
+    end
+  end
+
+  describe "watch_pod/6" do
+    @tag :tmp_dir
+    test "follows events split across chunks until the callback settles", %{tmp_dir: tmp_dir} do
+      opts = in_cluster_opts(tmp_dir)
+
+      waiting = JSON.encode!(%{"type" => "MODIFIED", "object" => %{"status" => %{"phase" => "waiting"}}})
+      applied = JSON.encode!(%{"type" => "MODIFIED", "object" => %{"status" => %{"phase" => "applied"}}})
+      {head, tail} = String.split_at(applied <> "\n", 20)
+
+      expect(Req, :request, fn request_opts ->
+        assert request_opts[:url] == "https://kubernetes.default.svc:443/api/v1/namespaces/tuist-sandboxes/pods"
+        assert request_opts[:retry] == false
+        assert request_opts[:receive_timeout] == 1_500
+
+        assert request_opts[:params] == %{
+                 "watch" => "1",
+                 "fieldSelector" => "metadata.name=sandboxd-abc",
+                 "resourceVersion" => "41",
+                 "timeoutSeconds" => "2"
+               }
+
+        into = request_opts[:into]
+        response = %Req.Response{status: 200}
+
+        {:cont, {request, response}} = into.({:data, waiting <> "\n" <> head}, {%Req.Request{}, response})
+        {:halt, {_request, response}} = into.({:data, tail}, {request, response})
+        {:ok, response}
+      end)
+
+      settle = fn
+        %{"status" => %{"phase" => "applied"}} -> {:halt, :applied}
+        _pod -> :cont
+      end
+
+      assert Client.watch_pod("tuist-sandboxes", "sandboxd-abc", "41", 1_500, settle, opts) == {:ok, :applied}
+    end
+
+    @tag :tmp_dir
+    test "answers :expired for a version the API server no longer keeps", %{tmp_dir: tmp_dir} do
+      opts = in_cluster_opts(tmp_dir)
+      gone = JSON.encode!(%{"type" => "ERROR", "object" => %{"kind" => "Status", "code" => 410}})
+
+      expect(Req, :request, fn request_opts ->
+        {:halt, {_request, response}} =
+          request_opts[:into].({:data, gone <> "\n"}, {%Req.Request{}, %Req.Response{status: 200}})
+
+        {:ok, response}
+      end)
+
+      assert Client.watch_pod("tuist-sandboxes", "sandboxd-abc", "41", 1_000, fn _pod -> :cont end, opts) ==
+               {:error, :expired}
     end
   end
 
@@ -714,6 +817,32 @@ defmodule Tuist.Kubernetes.ClientTest do
                   uid: "uid-1",
                   extra: %{"authentication.kubernetes.io/node-name" => ["node-a"]}
                 }}
+    end
+
+    @tag :tmp_dir
+    test "reviews a token for the apiserver's own audiences when given none", %{tmp_dir: tmp_dir} do
+      expect(Req, :request, fn request_opts ->
+        assert JSON.decode!(request_opts[:body])["spec"] == %{"token" => "pod-token", "audiences" => []}
+
+        {:ok,
+         %Req.Response{
+           status: 201,
+           body: %{
+             "status" => %{
+               "authenticated" => true,
+               "audiences" => ["https://kubernetes.default.svc"],
+               "user" => %{
+                 "username" => "system:serviceaccount:a:b",
+                 "extra" => %{"authentication.kubernetes.io/node-name" => ["node-a"]}
+               }
+             }
+           }
+         }}
+      end)
+
+      assert {:ok,
+              %{username: "system:serviceaccount:a:b", extra: %{"authentication.kubernetes.io/node-name" => ["node-a"]}}} =
+               Client.create_bound_token_review("pod-token", nil, in_cluster_opts(tmp_dir))
     end
 
     @tag :tmp_dir

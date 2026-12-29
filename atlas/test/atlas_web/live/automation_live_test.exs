@@ -669,7 +669,7 @@ defmodule AtlasWeb.AutomationLiveTest do
     refute has_element?(view, "#open-automation-editor")
     render_hook(view, "save", %{"automation" => %{"name" => "Denied", "source" => "{}"}})
     assert {:ok, {[], _}} = Automations.list_workflows(actor)
-    assert has_element?(view, "#flash-error")
+    assert has_element?(view, "#flash-refused")
   end
 
   test "approval inbox renders the exact payload and records a review", %{conn: conn} do

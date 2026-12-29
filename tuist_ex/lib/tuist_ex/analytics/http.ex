@@ -3,6 +3,7 @@ defmodule TuistEx.Analytics.HTTP do
 
   alias TuistEx.Analytics.Actor
   alias TuistEx.Analytics.Config
+  alias TuistEx.Analytics.DependencyInventory
   alias TuistEx.Analytics.Report
   alias TuistEx.Auth
   alias TuistEx.HTTP
@@ -75,10 +76,12 @@ defmodule TuistEx.Analytics.HTTP do
          {:ok, token} <- if(report?, do: Auth.reporting_token(options), else: Auth.token(options)) do
       body = if report? and is_nil(token), do: report_body(body, suffix), else: body
 
-      url =
+      project_url =
         config.url <>
           "/api/projects/" <>
-          config.project_handle.account <> "/" <> config.project_handle.project <> suffix
+          config.project_handle.account <> "/" <> config.project_handle.project
+
+      url = project_url <> suffix
 
       report_headers =
         if report?,
@@ -96,9 +99,18 @@ defmodule TuistEx.Analytics.HTTP do
         end
 
       case response do
-        {:ok, status, decoded} when status in 200..299 -> {:ok, decoded}
-        {:ok, status, decoded} -> {:error, {:http, status, decoded}}
-        {:error, reason} -> {:error, reason}
+        {:ok, status, decoded} when status in 200..299 ->
+          if method == :post and suffix == "/mix/builds" and is_binary(token) and token != "" do
+            DependencyInventory.publish(project_url, token, body)
+          end
+
+          {:ok, decoded}
+
+        {:ok, status, decoded} ->
+          {:error, {:http, status, decoded}}
+
+        {:error, reason} ->
+          {:error, reason}
       end
     end
   end
@@ -135,7 +147,35 @@ defmodule TuistEx.Analytics.HTTP do
 
   defp report_body(body, _suffix), do: body
 
+  # A busy server holds a large report for up to 10 seconds before it answers
+  # 503 with `Retry-After: 5`. `:httpc` honors that header by itself inside the
+  # request's timeout: once since OTP 28.4, and every time before, so there this
+  # loop may never see the 503. The default 15 seconds end before the second
+  # answer. Callers cut a submission off after a minute, whichever attempt runs.
+  @report_timeout 30_000
+  @report_retry_delays [2_000, 5_000]
+
   defp post_analytics(payload, suffix, options) do
-    with {:ok, _body} <- project_request(:post, suffix, payload, options), do: :ok
+    options = Keyword.put_new(options, :timeout, @report_timeout)
+    request = fn -> project_request(:post, suffix, payload, options) end
+
+    with {:ok, _body} <- retry_unavailable(request, @report_retry_delays, options), do: :ok
+  end
+
+  @doc """
+  Runs `request` again after each of `delays` (milliseconds) while the server
+  answers 503, which asks for the same request again. Other failures are
+  returned as they are: after a timeout or a 500 the server may have stored the
+  request, and sending it again could store it twice.
+  """
+  def retry_unavailable(request, delays, options) do
+    case {request.(), delays} do
+      {{:error, {:http, 503, _body}}, [delay | delays]} ->
+        Keyword.get(options, :sleep, &Process.sleep/1).(delay)
+        retry_unavailable(request, delays, options)
+
+      {result, _delays} ->
+        result
+    end
   end
 end

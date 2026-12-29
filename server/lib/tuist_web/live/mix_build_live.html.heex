@@ -466,6 +466,11 @@
         {dgettext("dashboard_builds", "OTP version"), @run.otp_version}
       ]}
     />
+    <BuildDependencies.overview
+      :if={@dependency_snapshot}
+      snapshot={@dependency_snapshot}
+      query={@uri.query}
+    />
     <.card
       :if={not Enum.empty?(@errors_grouped_by_path) or not Enum.empty?(@warnings_grouped_by_path)}
       title={dgettext("dashboard_builds", "Errors and Warnings")}

@@ -67,7 +67,12 @@ on:
       - 'infra/k8s/mgmt/talos/patches/**'
       - 'infra/k8s/mgmt/talos-patcher.yaml'
       - 'infra/mise/tasks/mgmt/**'
-      - 'infra/helm/k8s-monitoring/**'
+      # The chart's inputs only: alert-rule JSON, its tests and the runbooks
+      # beside it are outside the chart (its .helmignore).
+      - 'infra/helm/k8s-monitoring/Chart.*'
+      - 'infra/helm/k8s-monitoring/values.yaml'
+      - 'infra/helm/k8s-monitoring/values-management.yaml'
+      - 'infra/helm/k8s-monitoring/templates/**'
       - '.github/workflows/mgmt-cluster-apply.yml'
   # Access-path replacements require a qualified manual run.
   workflow_dispatch:
@@ -106,7 +111,9 @@ jobs:
         with:
           install_args: "--locked hcloud jq yq"
           cache: "false"
-      - uses: 1password/install-cli-action@9a0c9dd934086b7ab1d90115d455bda1c53c2bdb # v2.0.2
+      - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
+        with:
+          version: 2.43.0
       - name: Planned changes
         env:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
@@ -144,7 +151,9 @@ jobs:
         with:
           install_args: "--locked kubectl jq yq"
           cache: "false"
-      - uses: 1password/install-cli-action@9a0c9dd934086b7ab1d90115d455bda1c53c2bdb # v2.0.2
+      - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
+        with:
+          version: 2.43.0
       - name: Load mgmt kubeconfig from 1Password
         env:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
@@ -187,7 +196,9 @@ jobs:
         # one's entries and roll every control plane without it. Runs before
         # any credential is loaded or anything is applied.
         run: bash infra/mise/tasks/k8s/lint-clusterclass-patches.sh
-      - uses: 1password/install-cli-action@9a0c9dd934086b7ab1d90115d455bda1c53c2bdb # v2.0.2
+      - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
+        with:
+          version: 2.43.0
       - name: Load mgmt kubeconfig from 1Password
         env:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}

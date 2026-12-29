@@ -47,7 +47,6 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 concurrency:
   group: luft-server-${{ github.event_name == 'pull_request' && github.ref || 'deploy-production' }}
@@ -82,15 +81,15 @@ jobs:
   build:
     name: Build and push Luft server image
     needs: guard
-    if: always() && github.repository == 'tuist/tuist' && inputs.image_tag == '' && (needs.guard.result == 'success' || github.event_name == 'pull_request')
-    runs-on: tuist-linux
+    if: github.repository == 'tuist/tuist' && github.event_name != 'pull_request' && inputs.image_tag == ''
+    runs-on: tuist-linux-publish
     timeout-minutes: 30
     permissions:
       contents: read
       packages: write
     outputs:
       image_tag: ${{ steps.tag.outputs.image_tag }}
-    steps:
+    steps: &build-steps
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ env.DEPLOY_SHA }}
@@ -112,14 +111,26 @@ jobs:
           push: ${{ github.event_name != 'pull_request' }}
           tags: |
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.tag.outputs.image_tag }}
-          cache-from: type=gha,scope=luft-server
-          cache-to: type=gha,mode=max,scope=luft-server
+          cache-from: type=registry,ref=ghcr.io/tuist/luft-server:buildcache-v2
+          cache-to: ${{ github.ref == 'refs/heads/main' && env.DEPLOY_SHA == github.sha && 'type=registry,ref=ghcr.io/tuist/luft-server:buildcache-v2,mode=max,ignore-error=true' || '' }}
+
+  # The same steps on a pull request, without a token that can publish.
+  build-pr:
+    name: Build Luft server image
+    if: github.repository == 'tuist/tuist' && github.event_name == 'pull_request'
+    runs-on: tuist-linux
+    timeout-minutes: 30
+    steps: *build-steps
 
   deploy:
     name: Deploy to production
     needs: [guard, build]
     if: always() && github.repository == 'tuist/tuist' && github.event_name != 'pull_request' && needs.guard.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped')
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
     timeout-minutes: 20
     environment:
       name: server-k8s-production
@@ -134,15 +145,19 @@ jobs:
         with:
           install_args: "--locked helm kubectl"
           cache: "false"
-      - uses: 1password/install-cli-action@9a0c9dd934086b7ab1d90115d455bda1c53c2bdb # v2.0.2
-      - name: Load kubeconfig from 1Password
-        env:
-          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
-        run: |
-          mkdir -p "$(dirname "$KUBECONFIG")"
-          op document get "kubeconfig: tuist-production" \
-            --vault "tuist-k8s-production" --output "$KUBECONFIG"
-          chmod 600 "$KUBECONFIG"
+      # The deployed ref can predate the action, so check it out from the
+      # workflow's own commit.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .kube-oidc
+          sparse-checkout: .github/actions/kube-oidc
+          persist-credentials: false
+      - name: Authenticate to the cluster with GitHub OIDC
+        # No stored credential: see infra/k8s/ci-deployers.md.
+        uses: ./.kube-oidc/.github/actions/kube-oidc
+        with:
+          cluster: tuist-production
       - name: Resolve image tag
         env:
           INPUT_IMAGE_TAG: ${{ inputs.image_tag }}

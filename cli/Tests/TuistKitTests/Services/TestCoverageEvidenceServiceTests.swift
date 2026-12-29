@@ -1,14 +1,18 @@
 import FileSystem
 import FileSystemTesting
 import Foundation
+import TestCoverageAttribution
 import Testing
 import TuistConfig
+import TuistCore
 import TuistEnvironment
 import TuistTesting
 import XcodeGraph
 import XCResultParser
+@testable import TuistCoverageMapping
 @testable import TuistKit
 
+@Suite(.coverageAttribution)
 struct TestCoverageEvidenceServiceTests {
     private func output(_ records: [CoverageObserverOutput.Record]) -> CoverageObserverOutput {
         CoverageObserverOutput(
@@ -71,6 +75,151 @@ struct TestCoverageEvidenceServiceTests {
             ],
             overlappedTests: [.init(module: "AppTests", suite: "SwiftTests", name: "overlaps()")]
         ))
+    }
+
+    @Test func marksTheTestsOfARunThatMeasuredEveryRepositoryTargetAndKeepsThoseThatExecutedNoFile() {
+        let records: [CoverageObserverOutput.Record] = [
+            .init(kind: .xctest, overlapped: false, module: "AppTests", suite: "MathTests", name: "testAdd", counters: [0: [0]]),
+            // Its only counter belongs to no function of the repository: a dependency's code.
+            .init(
+                kind: .xctest,
+                overlapped: false,
+                module: "AppTests",
+                suite: "ImageTests",
+                name: "testLoad",
+                counters: [0: [4]]
+            ),
+            .init(
+                kind: .swiftTesting,
+                overlapped: true,
+                module: "AppTests",
+                suite: "SwiftTests",
+                name: "overlaps()",
+                counters: [0: [4]]
+            ),
+        ]
+        let filesByFunction = ["/products/App": ["add": Set(["/src/Math.swift"])]]
+
+        let marked = TestCoverageEvidenceService.reduce(
+            outputs: [output(records)],
+            filesByFunction: filesByFunction,
+            marksExternal: true
+        )
+        let unmarked = TestCoverageEvidenceService.reduce(outputs: [output(records)], filesByFunction: filesByFunction)
+
+        #expect(marked == TestCoverageEvidence(
+            paths: ["/src/Math.swift"],
+            scopes: [
+                .init(kind: .test, module: "AppTests", suite: "ImageTests", name: "testLoad()", files: [], evidence: .external),
+                .init(kind: .test, module: "AppTests", suite: "MathTests", name: "testAdd()", files: [0], evidence: .external),
+            ],
+            overlappedTests: [.init(module: "AppTests", suite: "SwiftTests", name: "overlaps()")]
+        ))
+        #expect(unmarked.scopes == [
+            .init(kind: .test, module: "AppTests", suite: "MathTests", name: "testAdd()", files: [0]),
+        ])
+    }
+
+    @Test(.inTemporaryDirectory) func marksOnlyARunWhoseExportHasCodeOfEveryRepositoryTargetItBuilt() throws {
+        let directory = try #require(FileSystem.temporaryTestDirectory)
+        let export = directory.appending(component: CoverageExport.fileName)
+        func write(_ lines: [String]) throws {
+            try (lines.joined(separator: "\n") + "\n").write(toFile: export.pathString, atomically: true, encoding: .utf8)
+        }
+        let sources = CoverageBuildSources(rootDirectories: ["/repo"], files: [:], targets: [
+            CoverageBuildTarget(name: "App.app", isTest: false, files: ["App/App.swift"]),
+            CoverageBuildTarget(name: "Core.framework", isTest: false, files: ["Core/Core.swift"]),
+            CoverageBuildTarget(name: "AppTests.xctest", isTest: true, files: ["AppTests/AppTests.swift"]),
+            // A dependency's checkout is not the repository's to measure.
+            CoverageBuildTarget(name: "Nuke.framework", isTest: false, files: ["Tuist/.build/checkouts/Nuke/Nuke.swift"]),
+            // Another platform's target, which the run didn't build.
+            CoverageBuildTarget(name: "Mac.framework", isTest: false, files: ["Mac/Mac.swift"]),
+        ])
+        // A static library built with instrumentation whose code nothing linked, and one built without.
+        let unlinked = directory.appending(component: "libUnlinked.a")
+        try Data("!<arch>\n___llvm_profile_runtime_user".utf8).write(to: URL(fileURLWithPath: unlinked.pathString))
+        let uninstrumented = directory.appending(component: "libPlain.a")
+        try Data("!<arch>\n_$s5Plain3addyyF".utf8).write(to: URL(fileURLWithPath: uninstrumented.pathString))
+        let built = [
+            "App.app": "/products/App.app/App",
+            "Core.framework": "/products/Core.framework/Core",
+            "AppTests.xctest": "/products/AppTests.xctest/AppTests",
+            "Nuke.framework": "/products/Nuke.framework/Nuke",
+        ]
+        let app = #"{"path":"/repo/App/App.swift","targets":["App.app"],"executable_lines":4}"#
+        let core = #"{"path":"/repo/Core/Core.swift","targets":["Core.framework"],"executable_lines":2}"#
+        let uninstrumentedCore = #"{"path":"/repo/Core/Core.swift","targets":["Core.framework"],"executable_lines":0}"#
+        let tests = #"{"path":"/repo/AppTests/AppTests.swift","targets":["AppTests.xctest"],"executable_lines":3}"#
+        func instruments(_ built: [String: String], buildSources: CoverageBuildSources?) -> Bool {
+            TestCoverageEvidenceService.instrumentsEveryRepositoryTarget(
+                export: export,
+                buildSources: buildSources,
+                builtTargets: built
+            )
+        }
+
+        try write([app, core, tests])
+        #expect(instruments(built, buildSources: sources))
+        #expect(!instruments(built, buildSources: nil))
+        try write([app, uninstrumentedCore, tests])
+        #expect(!instruments(built, buildSources: sources))
+        try write([app, tests])
+        #expect(!instruments(built, buildSources: sources))
+        #expect(instruments(built.merging(["Core.framework": unlinked.pathString]) { $1 }, buildSources: sources))
+        #expect(!instruments(built.merging(["Core.framework": uninstrumented.pathString]) { $1 }, buildSources: sources))
+        // A test target built without instrumentation: a change to a test's own code there
+        // would never select it. One whose files hold no code, such as a test case a package
+        // generates its tests for, counts when its product was compiled with instrumentation.
+        try write([app, core])
+        #expect(!instruments(built, buildSources: sources))
+        #expect(instruments(built.merging(["AppTests.xctest": unlinked.pathString]) { $1 }, buildSources: sources))
+        #expect(!instruments(built.merging(["AppTests.xctest": uninstrumented.pathString]) { $1 }, buildSources: sources))
+    }
+
+    /// Decoding the whole file for every test takes minutes at this size.
+    @Test(.timeLimit(.minutes(1))) func readsTheLinesOfManyTestsOfALargeFile() throws {
+        let image = "/products/App", file = "/src/Generated.swift"
+        let testCount = 4000
+        // Per test, twelve lines: a function on lines 1 to 4, one the test runs on lines 4 to 10, and
+        // two closures in it, on lines 6 to 7 and 8 to 9, that the test doesn't run.
+        let spans = [(1, 4), (4, 10), (6, 7), (8, 9)]
+        let functions = (0 ..< testCount * spans.count).map { index in
+            let (start, end) = spans[index % spans.count]
+            let offset = index / spans.count * 12
+            return CoverageMapping.Function(reference: UInt64(index), hash: 0, expressions: [], regions: [(0, .init(
+                kind: .code, counter: .reference(0),
+                lineStart: offset + start, columnStart: 20, lineEnd: offset + end, columnEnd: 10
+            ))])
+        }
+        let names = functions.indices.map { "function\($0)" }
+        let output = CoverageObserverOutput(
+            images: [0: .init(
+                path: image,
+                functionByCounter: names,
+                functions: functions.indices.map { .init(reference: UInt64($0), hash: 0, first: $0, count: 1) }
+            )],
+            records: (0 ..< testCount).map { test in
+                .init(
+                    kind: .swiftTesting, overlapped: false, module: "AppTests", suite: "GeneratedTests", name: "test\(test)()",
+                    counters: [0: [UInt32(test * spans.count + 1)]], deltas: [0: [1]]
+                )
+            }
+        )
+
+        let evidence = TestCoverageEvidenceService.reduce(
+            outputs: [output],
+            filesByFunction: [image: Dictionary(uniqueKeysWithValues: names.map { ($0, [file]) })],
+            mappings: [image: VerifiedCoverageMapping(
+                mapping: CoverageMapping(files: [file], functions: functions), verifiedFiles: [0]
+            )]
+        )
+
+        #expect(evidence.scopes.count == testCount)
+        let lines = Dictionary(uniqueKeysWithValues: evidence.scopes.map { ($0.name, $0.lines) })
+        let expected = Dictionary(uniqueKeysWithValues: (0 ..< testCount).map { test in
+            ("test\(test)()", Optional([[4, 6, 8, 8, 10, 10].map { $0 + test * 12 }]))
+        })
+        #expect(lines == expected)
     }
 
     @Test func addsWhatTheLaunchedAppExecutedToTheTestOrSuiteThatLaunchedIt() {
@@ -241,7 +390,12 @@ struct TestCoverageEvidenceServiceTests {
     @Test func collectsOnlyWhereTheTestProcessesCanWriteToTheMac() {
         #expect(TestCoverageEvidencePlatform(destination: "platform=macOS,arch=arm64") == .macOS)
         #expect(TestCoverageEvidencePlatform(destination: "platform=iOS Simulator,name=iPhone 16") == .iOSSimulator)
-        #expect(TestCoverageEvidencePlatform(destination: "platform=tvOS Simulator,name=Apple TV") == nil)
+        #expect(TestCoverageEvidencePlatform(destination: "platform=tvOS Simulator,name=Apple TV") == .tvOSSimulator)
+        #expect(TestCoverageEvidencePlatform(destination: "platform=watchOS Simulator,id=42") == .watchOSSimulator)
+        #expect(TestCoverageEvidencePlatform(destination: "platform=visionOS Simulator,id=42") == .visionOSSimulator)
+        for device in ["iOS", "tvOS", "watchOS", "visionOS"] {
+            #expect(TestCoverageEvidencePlatform(destination: "platform=\(device),id=42") == nil)
+        }
         #expect(TestCoverageEvidencePlatform(destination: "id=00008110-000A") == nil)
     }
 
@@ -287,8 +441,46 @@ struct TestCoverageEvidenceServiceTests {
         #expect(evidence == TestCoverageEvidence(paths: [], scopes: [], status: .failed))
     }
 
+    @Test(.withMockedEnvironment()) func recordsOnlyWithCoverageScopedToTests() async throws {
+        Environment.mocked?.variables["TUIST_COVERAGE_UPLOAD"] = "1"
+        let scopedToTests = Tuist.test(testInsights: .init(coverage: .init(upload: true, scope: .test)))
+
+        // Scoped to the run (the default), by the configuration or the environment: nothing is recorded.
+        #expect(await TestCoverageEvidenceService().prepare(platform: .macOS, config: .test()) == nil)
+        Environment.mocked?.variables["TUIST_TEST_COVERAGE_SCOPE"] = "run"
+        #expect(await TestCoverageEvidenceService().prepare(platform: .macOS, config: scopedToTests) == nil)
+    }
+
+    @Test(.withMockedEnvironment()) func followsTheScopeTheBranchRulesChoseOnlyWhenTheRunSetNone() async throws {
+        Environment.mocked?.variables["TUIST_COVERAGE_UPLOAD"] = "1"
+        let unset = Tuist.test(testInsights: .init(coverage: .init(upload: true, scope: .test)))
+        let explicit = Tuist.test(testInsights: .init(coverage: .init(upload: true, scope: .test, scopeIsExplicit: true)))
+
+        #expect(!TestCoverageEvidenceService.records(config: TestCoverageEvidenceService.config(unset, answeredScope: "run")))
+        #expect(TestCoverageEvidenceService.records(config: TestCoverageEvidenceService.config(.test(), answeredScope: "test")))
+        // A scope this client doesn't know, or none, leaves the run's own.
+        #expect(TestCoverageEvidenceService.records(config: TestCoverageEvidenceService.config(unset, answeredScope: "line")))
+        #expect(TestCoverageEvidenceService.records(config: TestCoverageEvidenceService.config(unset, answeredScope: nil)))
+        // An explicit scope wins, from `Tuist.swift` or the environment.
+        #expect(TestCoverageEvidenceService.records(config: TestCoverageEvidenceService.config(explicit, answeredScope: "run")))
+        Environment.mocked?.variables["TUIST_TEST_COVERAGE_SCOPE"] = "test"
+        #expect(TestCoverageEvidenceService.records(config: TestCoverageEvidenceService.config(unset, answeredScope: "run")))
+    }
+
+    @Test(.withMockedEnvironment()) func readsTheSharedCoverageVariableUnderTheUploadOne() async throws {
+        let scopedToTests = Tuist.test(testInsights: .init(coverage: .init(upload: false, scope: .test)))
+        Environment.mocked?.variables["TUIST_TEST_COVERAGE"] = "1"
+        let session = try #require(await TestCoverageEvidenceService().prepare(platform: .macOS, config: scopedToTests))
+        try? FileManager.default.removeItem(atPath: session.directory.pathString)
+
+        // TUIST_COVERAGE_UPLOAD wins.
+        Environment.mocked?.variables["TUIST_COVERAGE_UPLOAD"] = "0"
+        #expect(await TestCoverageEvidenceService().prepare(platform: .macOS, config: scopedToTests) == nil)
+    }
+
     @Test(.withMockedEnvironment()) func tellsTheTestProcessesWhereToRecord() async throws {
         Environment.mocked?.variables["TUIST_COVERAGE_UPLOAD"] = "1"
+        Environment.mocked?.variables["TUIST_TEST_COVERAGE_SCOPE"] = "test"
 
         let session = try #require(await TestCoverageEvidenceService().prepare(platform: .iOSSimulator, config: .test()))
         defer { try? FileManager.default.removeItem(atPath: session.directory.pathString) }

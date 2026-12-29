@@ -1,0 +1,200 @@
+{{- if and .Values.runnersFleet.enabled .Values.server.serviceAccount.create }}
+{{- $namespace := .Values.runnersFleet.namespace | default "tuist-runners" }}
+{{- $name := include "tuist.componentName" (dict "root" . "component" "server-runner-pools") }}
+{{- $serverSA := include "tuist.componentServiceAccountName" (dict "root" . "component" "server") }}
+{{- $cacheVolumes := .Values.runnersFleetLinux.cacheVolumes | default dict }}
+{{- $cacheRoot := ternary ($cacheVolumes.hostPath | default "") "" (and $cacheVolumes.enabled true) }}
+{{- $cacheURL := ternary (printf "http://%s.%s.svc.cluster.local:8090" (include "tuist.componentName" (dict "root" . "component" "runner-cache-volumes")) $namespace) "" (and $cacheVolumes.enabled true) }}
+{{- /*
+The server's ServiceAccount may create, patch and delete RunnerPools in the
+runners namespace (`runners-namespace.yaml`), and RBAC cannot narrow those
+verbs to names the server picks at runtime. A RunnerPool decides the runner
+Pods the runners-controller creates: their RuntimeClass, the privileged dind
+sidecar, the cache volumes' hostPath and the image. This policy limits the
+server to the writes its code makes:
+
+- `Tuist.Runners.LineImages` creates and deletes `<pool>-candidate` pools
+  (`tuist.dev/runner-image-candidate`) and moves `spec.image` of the lines'
+  Helm pools;
+- `Tuist.Runners.MacosSandboxWarmPools` creates and deletes
+  `macos-warm-<snapshot>[-<GiB>gb]` pools (`tuist.dev/macos-sandbox-repository-pool`).
+
+Every pool the server creates or applies is labelled
+`tuist.dev/managed-by: server`, runs a `ghcr.io/tuist/...@sha256:` image, and
+carries only the isolation settings the chart itself renders: no RuntimeClass
+on macOS and a `kata-qemu` one on Linux, cache volumes only at the chart's
+own root and agent, no account-image pool, and no Kata hypervisor annotation
+it did not find on the pool. On a Helm pool the server may change nothing but
+`spec.image`, to such an image, and it deletes only its own pools.
+*/}}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "tuist.labels" . | nindent 4 }}
+    app.kubernetes.io/component: runners
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $namespace | quote }}
+    resourceRules:
+      - apiGroups: ["tuist.dev"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["runnerpools"]
+  matchConditions:
+    - name: server-service-account
+      expression: request.userInfo.username == {{ printf "system:serviceaccount:%s:%s" .Release.Namespace $serverSA | quote }}
+  variables:
+    - name: pinnedImage
+      expression: "'^ghcr\\\\.io/tuist/[a-z0-9][a-z0-9._-]*@sha256:[a-f0-9]{64}$'"
+    - name: current
+      expression: "request.operation == 'DELETE' ? oldObject : object"
+    - name: labels
+      expression: "has(variables.current.metadata.labels) ? variables.current.metadata.labels : {}"
+    - name: oldLabels
+      expression: "oldObject != null && has(oldObject.metadata.labels) ? oldObject.metadata.labels : {}"
+    - name: annotations
+      expression: "object != null && has(object.metadata.annotations) ? object.metadata.annotations : {}"
+    - name: oldAnnotations
+      expression: "oldObject != null && has(oldObject.metadata.annotations) ? oldObject.metadata.annotations : {}"
+    - name: candidate
+      expression: >-
+        variables.current.metadata.name.endsWith('-candidate') &&
+        variables.labels[?'tuist.dev/runner-image-candidate'].orValue('') == 'true'
+    - name: warmPool
+      expression: >-
+        variables.current.metadata.name.matches('^macos-warm-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(-[0-9]+gb)?$') &&
+        variables.labels[?'tuist.dev/macos-sandbox-repository-pool'].orValue('') == 'true'
+    - name: serverOwned
+      expression: >-
+        variables.labels[?'tuist.dev/managed-by'].orValue('') == 'server' &&
+        (variables.candidate || variables.warmPool)
+    # A pool that was the server's before this write; a Helm pool otherwise.
+    - name: wasServerOwned
+      expression: >-
+        request.operation == 'CREATE' ||
+        (variables.oldLabels[?'tuist.dev/managed-by'].orValue('') == 'server' &&
+         (variables.oldLabels[?'tuist.dev/runner-image-candidate'].orValue('') == 'true' ||
+          variables.oldLabels[?'tuist.dev/macos-sandbox-repository-pool'].orValue('') == 'true'))
+    - name: linux
+      expression: "request.operation != 'DELETE' && has(object.spec.os) && object.spec.os == 'linux'"
+  validations:
+    - expression: "request.operation != 'DELETE' || variables.serverOwned"
+      message: The server may delete only the candidate and warm sandbox pools it created.
+      reason: Forbidden
+    - expression: "request.operation == 'DELETE' || variables.wasServerOwned == variables.serverOwned"
+      message: The server may not take over a Helm pool or hand one of its own pools back.
+      reason: Forbidden
+    - expression: "request.operation == 'DELETE' || object.spec.image.matches(variables.pinnedImage)"
+      messageExpression: "'spec.image must be a ghcr.io/tuist image pinned by digest, got ' + string(object.spec.image)"
+      reason: Forbidden
+    # A Helm pool: only spec.image moves.
+    {{- $fields := list "cacheVolumeRoot" "cacheVolumeURL" "dockerCache" "labels" "replicas" "agentImage" "imagePool" "fleetSelector" "site" "dispatchLabel" "runnerLabels" "os" "podCPUMilli" "podMemoryMB" "podDiskGB" "idleTimeoutSeconds" "runtimeClass" "largeShapeHosts" "borrowLargeShapeHosts" "pairOnHost" "nestedVirtualization" "exclusiveCPUs" "guestVCPUs" "provisioning" "autoscaling" "rollout" }}
+    - expression: >-
+        request.operation != 'UPDATE' || variables.serverOwned || (
+        variables.labels == variables.oldLabels && variables.annotations == variables.oldAnnotations
+        {{- range $fields }} &&
+        has(object.spec.{{ . }}) == has(oldObject.spec.{{ . }}) && (!has(object.spec.{{ . }}) || object.spec.{{ . }} == oldObject.spec.{{ . }})
+        {{- end }})
+      message: On a Helm pool the server may change only spec.image.
+      reason: Forbidden
+    # The server's own pools carry the isolation the chart renders.
+    - expression: >-
+        request.operation == 'DELETE' || !variables.serverOwned || (
+        variables.linux ?
+          (has(object.spec.runtimeClass) && (object.spec.runtimeClass == 'kata-qemu' || object.spec.runtimeClass.startsWith('kata-qemu-'))) :
+          ((!has(object.spec.os) || object.spec.os == 'darwin') &&
+           (!has(object.spec.runtimeClass) || object.spec.runtimeClass == '') &&
+           (!has(object.spec.dockerCache) || !object.spec.dockerCache) &&
+           (!has(object.spec.nestedVirtualization) || !object.spec.nestedVirtualization) &&
+           (!has(object.spec.exclusiveCPUs) || !object.spec.exclusiveCPUs)))
+      message: A server pool runs Linux under a kata-qemu RuntimeClass or macOS without one.
+      reason: Forbidden
+    - expression: >-
+        request.operation == 'DELETE' || !variables.serverOwned || (
+        (has(object.spec.cacheVolumeRoot) ? object.spec.cacheVolumeRoot : '') == {{ $cacheRoot | quote }} || (has(object.spec.cacheVolumeRoot) ? object.spec.cacheVolumeRoot : '') == '') &&
+        ((has(object.spec.cacheVolumeURL) ? object.spec.cacheVolumeURL : '') == {{ $cacheURL | quote }} || (has(object.spec.cacheVolumeURL) ? object.spec.cacheVolumeURL : '') == '')
+      message: A server pool mounts cache volumes only from the chart's cache root and agent.
+      reason: Forbidden
+    - expression: >-
+        request.operation == 'DELETE' || !variables.serverOwned || (
+        (!has(object.spec.imagePool) || !object.spec.imagePool) &&
+        (!has(object.spec.agentImage) || object.spec.agentImage == '' || object.spec.agentImage.matches(variables.pinnedImage)))
+      message: A server pool is no account-image pool, and its agent image is a ghcr.io/tuist image pinned by digest.
+      reason: Forbidden
+    - expression: >-
+        request.operation == 'DELETE' || !variables.serverOwned ||
+        (variables.candidate ? object.spec.dispatchLabel.endsWith('-candidate') : object.spec.dispatchLabel == object.metadata.name)
+      message: A candidate pool's dispatch label ends in -candidate, and a warm sandbox pool's is its name.
+      reason: Forbidden
+    # The runners-controller copies a pool's Kata hypervisor annotations onto its Pods.
+    - expression: >-
+        request.operation == 'DELETE' ||
+        variables.annotations.all(k, !k.startsWith('io.katacontainers.') ||
+          (k in variables.oldAnnotations && variables.oldAnnotations[k] == variables.annotations[k]))
+      message: The server may not set a pool's Kata annotations.
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "tuist.labels" . | nindent 4 }}
+    app.kubernetes.io/component: runners
+spec:
+  policyName: {{ $name }}
+  validationActions: [Deny]
+---
+{{- /*
+Every deploy renders the lines' pools on the images `tuist-runner-line-images`
+holds (`runner-pool.yaml`), so whoever writes it holds the same keys and
+images the server's `LineImages` writes: a line name and a ghcr.io/tuist
+image pinned by digest.
+*/}}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $name }}-line-images
+  labels:
+    {{- include "tuist.labels" . | nindent 4 }}
+    app.kubernetes.io/component: runners
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $namespace | quote }}
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["configmaps"]
+        resourceNames: ["tuist-runner-line-images"]
+  validations:
+    - expression: >-
+        !has(object.data) || object.data.all(line,
+          (line.matches('^[a-z0-9][a-z0-9.-]*\\.(stacked|standalone)$') || line.matches('^linux\\.[0-9]+vcpu-[0-9]+gb$')) &&
+          object.data[line].matches('^ghcr\\.io/tuist/[a-z0-9][a-z0-9._-]*@sha256:[a-f0-9]{64}$'))
+      message: tuist-runner-line-images maps line names to ghcr.io/tuist images pinned by digest.
+      reason: Invalid
+    - expression: "!has(object.binaryData)"
+      message: tuist-runner-line-images holds no binary data.
+      reason: Invalid
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $name }}-line-images
+  labels:
+    {{- include "tuist.labels" . | nindent 4 }}
+    app.kubernetes.io/component: runners
+spec:
+  policyName: {{ $name }}-line-images
+  validationActions: [Deny]
+{{- end }}

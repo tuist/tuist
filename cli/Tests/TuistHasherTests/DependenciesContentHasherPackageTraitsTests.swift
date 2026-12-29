@@ -3,8 +3,10 @@ import Testing
 import TuistCore
 import XcodeGraph
 
+import TestCoverageAttribution
 @testable import TuistHasher
 
+@Suite(.coverageAttribution)
 struct DependenciesContentHasherPackageTraitsTests {
     @Test func hashChangesWhenPackageTraitsChange() async throws {
         let dependency = TargetDependency.package(product: "foo", type: .runtime)

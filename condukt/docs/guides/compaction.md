@@ -10,10 +10,15 @@ manually. Custom compactors should be safe to apply repeatedly: not every
 invocation needs to change history.
 For expensive compactors, opt into background compaction in native sessions.
 
+If the application retains the original transcript, grant the agent
+[`Condukt.History` tools](tools.md#retrieving-retained-history) to retrieve
+evidence missing from compacted context. Compaction does not create that archive
+or change its retention policy.
+
 ## Configuring a compactor
 
 ```elixir
-# Keep only the last 40 messages
+# Keep at most the last 40 messages
 MyApp.CodingAgent.start_link(
   compactor: {Condukt.Compactor.Sliding, keep: 40}
 )
@@ -176,9 +181,14 @@ Each overflow compaction emits the same telemetry as other compactions.
 
 ### `Condukt.Compactor.Sliding`
 
-Keeps the most recent N messages and drops everything older. Orphaned tool
-result messages (whose paired tool call was dropped) are removed so the
-conversation stays valid.
+Keeps at most the most recent `:keep` messages (20 by default) and drops
+everything older. Once the history passes `:keep`, it cuts `:batch` messages
+deeper (half of `:keep` by default), so the history starts with the same
+message for the next `:batch` requests and a provider's prompt cache keeps
+serving it. Dropping one message per request would change the start of every
+request and miss that cache each time. `batch: 0` trims to exactly `:keep` on
+every request. Orphaned tool result messages (whose paired tool call was
+dropped) are removed so the conversation stays valid.
 
 With `context_overflow: true` it keeps half as many messages as it otherwise
 would: half of `:keep`, or half of a shorter history, and at least one. The
@@ -191,6 +201,12 @@ Replaces oversized historical tool result payloads with a short placeholder.
 The surrounding reasoning, user messages, and recent tool results are left
 intact. This is the right choice when tool output is large but the model
 still benefits from seeing what it asked and what it concluded.
+
+At most `:keep_recent` tool results (5 by default) stay intact. Older ones are
+elided `:batch` at a time (`:keep_recent` by default), so the history already
+sent changes only once per batch and a provider's prompt cache keeps serving
+it in between. `batch: 0` elides each result as soon as it leaves the recent
+window.
 
 With `context_overflow: true` it also elides recent tool results larger than
 `:max_size`, since one of them may be what no longer fits. A rejection caused

@@ -1,13 +1,13 @@
 ---
 {
   "title": "Apple",
-  "titleTemplate": ":title · Bundle Insights · 機能 · ガイド · Tuist",
-  "description": "Tuist Bundle Insights を使用して、iOS、iPadOS、macOS、watchOS、tvOS のバンドル（.ipa、.xcarchive、.app）を分析します。"
+  "titleTemplate": ":title · バンドルインサイト · 機能 · ガイド · Tuist",
+  "description": "Tuist Bundle Insightsを使用して、iOS、iPadOS、macOS、watchOS、およびtvOSのバンドル（.ipa、.xcarchive、.app）を分析します。"
 }
 ---
 # Apple {#bundle-insights-apple}
 
-アーカイブ、インストール可能ファイル、またはビルド済みアプリを `tuist inspect bundle` に指定して、Apple バンドルを解析します:
+Appleバンドルを分析するには、 `tuist inspect bundle` アーカイブ、インストール可能ファイル、またはビルド済みアプリを指定します。
 
 ::: code-group
 ```bash [Analyze an .ipa]
@@ -25,19 +25,20 @@ tuist inspect bundle App --platforms ios --configuration Debug
 <!-- -->
 :::
 
-macOS でパスではなくアプリ名を渡すと、Tuist は Xcode のビルド成果物からビルド済みの `.app` を解決します（`--derived-data-path` が設定されている場合はそれを尊重）。これは `tuist share` と同じ動作です。
+macOSでパスの代わりにアプリ名を指定すると、Tuistはビルド済みアプリを `.app` Xcodeのビルド成果物から解決します（設定されている場合は `--derived-data-path` を考慮します）。これは `tuist share` と同じ動作です。
 
 <!-- @snippet: ./_upload-result -->
 
-## App Store Connect との比較 {#app-store-connect}
+## App Store Connectとの比較 {#app-store-connect}
 
-Tuist は提供されたバンドルをそのまま測定し、[App Thinning](https://developer.apple.com/documentation/xcode/reducing-your-app-s-size) は適用しません。報告されるサイズは **Universal**（未 Thin）バリアントに対応します。これは App Store Connect のアプリファイルサイズレポートで「Universal」とラベル付けされた行であり、デバイス別バリアントではありません。
+Tuistは提供されたバンドルをそのまま測定し、 [App Thinning](https://developer.apple.com/documentation/xcode/reducing-your-app-s-size)を適用しません。報告されるサイズは、 **ユニバーサル** （シニングなし）バリアント、つまりApp Store Connectのアプリファイルサイズレポートの「ユニバーサル」というラベルの行に対応し、デバイスごとのバリアントではありません。
 
-数値は Universal 行と同程度の範囲になると予想されますが、完全に一致するわけではありません:
+数値はユニバーサルの行と同じ範囲になりますが、完全に一致するわけではありません。
 
-- **インストールサイズ** は Universal のインストールサイズに近い値になります。App Store Connect では、ファイルシステムのブロック割り当てや Apple 独自の推定など、生のファイルサイズ測定では捉えられないデバイス上のオーバーヘッドが含まれるため、わずかに高い値が報告されます。
-- **ダウンロードサイズ** は Universal のダウンロードサイズより小さくなります。Apple はアップロード後にアプリバイナリを暗号化するため、暗号化されたデータは圧縮効率が低下し、App Store の圧縮済みダウンロードは Tuist が測定する `.ipa` アーカイブよりも大きくなります。これはアップロード後に Apple 側で発生するため、Tuist の数値には反映されません。
+- **インストールサイズ** はユニバーサルのインストールサイズに近い値です。App Store Connectは、ファイルシステムブロックの割り当てやApple独自の推定など、生のファイルサイズ測定では捕捉できないデバイス上のオーバーヘッドを含むため、わずかに高い値を報告します。
+- **ダウンロードサイズ** はユニバーサルのダウンロードサイズより小さくなります。Appleはアップロード後にアプリバイナリを暗号化し、暗号化されたデータは圧縮効率が低下するため、App Storeの圧縮ダウンロードは、 `.ipa` Tuistが測定するアーカイブよりも大きくなります。これはアップロード後にApple側で発生するため、Tuistの数値には反映されません。
 
-App Store Connect のデバイス別行はさらに小さくなります。これは、App Thinning によって特定のデバイスが必要としない CPU アーキテクチャやアセットバリアントが削除されるためです。Tuist は現在、デバイス別（Thin 済み）サイズを報告していません。
+App Store Connectのデバイスごとの行はさらに小さくなります。これは、App Thinningが特定のデバイスで不要なCPUアーキテクチャやアセットバリアントを削除するためです。Tuistは現在、デバイスごと（シニング済み）のサイズを報告していません。
 
 <!-- @snippet: ./_shared -->
+

@@ -47,6 +47,15 @@ defmodule Tuist.Billing.Workers.PaymentFailedNotificationWorkerTest do
     refute email.text_body =~ ~r{active until|\b\d+ (days?|weeks?)\b|\(UTC\)}i
   end
 
+  test "a lookup outage retries, then checks whether payment succeeded before sending", %{args: args} do
+    expect(Stripe.Invoice, :retrieve, fn "in_open" -> {:error, :timeout} end)
+    expect(Stripe.Invoice, :retrieve, fn "in_open" -> {:ok, %Stripe.Invoice{status: "paid"}} end)
+    reject(UserNotifier, :deliver_payment_failed_notification, 2)
+
+    assert {:error, :invoice_lookup_failed} = perform_job(PaymentFailedNotificationWorker, args)
+    assert :ok = perform_job(PaymentFailedNotificationWorker, args)
+  end
+
   test "sends nothing once the invoice was paid", %{args: args} do
     stub(Stripe.Invoice, :retrieve, fn "in_open" -> {:ok, %Stripe.Invoice{id: "in_open", status: "paid"}} end)
     reject(UserNotifier, :deliver_payment_failed_notification, 2)

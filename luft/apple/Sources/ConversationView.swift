@@ -1,5 +1,8 @@
 import AVFoundation
 import SwiftUI
+#if os(iOS)
+    import AppIntents
+#endif
 
 struct AppMessage: Decodable, Identifiable {
     let id: String
@@ -18,6 +21,7 @@ struct AppMessage: Decodable, Identifiable {
     /// A reply the server doesn't have yet: `offline` until the core sends
     /// it, or `failed` once the server refused it.
     var send_state: String?
+    var request_id: String?
 
     var createdDate: Date? {
         guard let createdAt else { return nil }
@@ -65,6 +69,33 @@ struct AppToolResult: Decodable {
     let preview: String
     let raw: String
     let testCases: [TestCase]?
+    var checkout: CheckoutReceipt? = nil
+}
+
+struct CheckoutReceipt: Decodable {
+    let state: String
+    var repository: String?
+    var branch: String?
+
+    var title: LocalizedStringKey {
+        switch state {
+        case "running": "Preparing checkout…"
+        case "succeeded": "Repository ready"
+        case "attached": "Checkout incomplete"
+        case "unknown": "Checkout outcome not confirmed"
+        default: "Checkout blocked"
+        }
+    }
+
+    var detail: LocalizedStringKey {
+        switch state {
+        case "missing_identity": "The thread owner needs to connect GitHub before retrying."
+        case "access_denied": "The thread owner’s GitHub account needs read access before retrying."
+        case "access_unavailable": "Luft couldn’t verify GitHub access. Try again in a moment."
+        case "attached": "The repository is linked. The next run will retry checkout."
+        default: "See the tool result for more information."
+        }
+    }
 }
 
 struct AppBuild: Decodable {
@@ -203,7 +234,7 @@ struct WorkspaceRecoveryStrip: View {
     private var retryButton: some View {
         Button("Try Again", action: retry)
             .font(.subheadline.weight(.medium))
-            .frame(minHeight: 44)
+            .touchTarget()
             .disabled(retrying || !canRetry)
             .accessibilityIdentifier("retry-workspace")
             .accessibilityHint("Retry your saved request without sending another message")
@@ -234,18 +265,25 @@ struct StartConversationView: View {
     @State private var content = ""
     @State private var attachments: [PromptAttachment] = []
     @State private var starting = false
+    @State private var outgoing: OutgoingMessage?
     @State private var error: String?
     @State private var request: Task<Void, Never>?
     @FocusState private var focused: Bool
     // Observed: the field, Start and the dictation bar follow its phase.
     @StateObject private var voice = VoiceInput()
     @State private var dictationStarted = false
+    @State private var confirmingDiscard = false
     @State private var mentions = Mentions(context: "new_thread")
+    #if os(iOS)
+        /// Siri's tip for the Start Thread shortcut, until the person closes it.
+        @AppStorage("siri-tip-start-thread") private var showingSiriTip = true
+    #endif
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         layout
+            .sensoryFeedback(.error, trigger: outgoing?.failures) { _, failures in (failures ?? 0) > 0 }
             .task { await mentions.load(client) }
             // People without runners see no choice; a failure to list them changes nothing.
             .task {
@@ -277,19 +315,32 @@ struct StartConversationView: View {
     #if os(iOS)
         /// The iPhone's default chat screen: nothing is open yet, and sending starts a conversation.
         private var layout: some View {
-            VStack(spacing: 12) {
-                Image("TuistRoundedIcon").resizable().frame(width: 56, height: 56).accessibilityHidden(true)
-                Text("Big things start here").font(.title2.weight(.semibold)).foregroundStyle(Noora.labelPrimary)
-                Text("Ask a question, explore an idea, or solve a problem with Tuist.")
+            GeometryReader { geometry in
+                // Scrolls when large text or the keyboard leaves less room than the words need.
+                ScrollView {
+                    VStack(spacing: 12) {
+                        if let outgoing, let message = outgoing.decode(AppMessage.self) {
+                            MessageRow(message: message) { _ in }
+                            OutgoingMessageStatus(failed: outgoing.failed) { request = Task { await start(retry: true) } }
+                        } else {
+                            Image("LuftIcon").resizable().frame(width: 56, height: 56).accessibilityHidden(true)
+                            Text("Big Things Start Here").font(.title2.weight(.semibold)).foregroundStyle(Noora.labelPrimary)
+                            Text("Ask a question, explore an idea, or solve a problem with Tuist.")
+                                .foregroundStyle(Noora.labelSecondary)
+                            SiriTipView(intent: StartConversationIntent(), isVisible: $showingSiriTip)
+                                .padding(.top, 8)
+                        }
+                    }
                     .multilineTextAlignment(.center)
-                    .foregroundStyle(Noora.labelSecondary)
+                    .padding(32)
+                    .frame(maxWidth: .infinity, minHeight: geometry.size.height)
+                    .contentShape(Rectangle())
+                    .onTapGesture { focused = false }
+                }
+                .scrollBounceBehavior(.basedOnSize)
             }
-            .padding(32)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Noora.backgroundPrimary)
-            .contentShape(Rectangle())
-            .onTapGesture { focused = false }
-            .safeAreaInset(edge: .bottom) {
+            .bottomGlassBar {
                 VStack(alignment: .leading, spacing: 6) {
                     if let error {
                         Text(verbatim: error).font(.caption).foregroundStyle(Noora.labelDestructive)
@@ -299,14 +350,14 @@ struct StartConversationView: View {
                             .padding(.horizontal, 12)
                     }
                     ReplyComposer(
-                        reply: $content, disabled: false, sending: starting, voice: voice, mentions: mentions,
+                        reply: $content, disabled: outgoing != nil, sending: starting, voice: voice, mentions: mentions,
                         placeholder: "What do you want to talk about?", focus: $focused, attachments: $attachments, promptClient: client
                     ) { request = Task { await start() } }
                 }
                 .padding(.horizontal)
                 .padding(.vertical, 8)
             }
-            .navigationTitle(Text(verbatim: "Luft"))
+            .navigationTitle("New Thread")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if !runners.isEmpty {
@@ -322,33 +373,81 @@ struct StartConversationView: View {
             }
         }
     #else
+        /// A new conversation in the detail column, as in Messages: what to write about above,
+        /// the composer at the bottom like a thread's, and Run on in the toolbar.
         private var layout: some View {
-            Form {
-                Section {
+            Group {
+                if let outgoing, let message = outgoing.decode(AppMessage.self) {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 12) {
+                            MessageRow(message: message) { _ in }
+                            OutgoingMessageStatus(failed: outgoing.failed) { request = Task { await start(retry: true) } }
+                        }
+                        .padding()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                } else {
+                    ContentUnavailableView {
+                        Label("New Thread", systemImage: "square.and.pencil")
+                    } description: {
+                        Text("Ask a question, explore an idea, or solve a problem with Tuist.")
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Noora.backgroundPrimary)
+            .bottomGlassBar {
+                VStack(alignment: .leading, spacing: 6) {
+                    if let error {
+                        Text(verbatim: error).font(.caption).foregroundStyle(Noora.labelDestructive)
+                            .padding(.horizontal, 12)
+                    } else if mentionHint {
+                        Text("Type @ to loop someone in.").font(.caption).foregroundStyle(Noora.labelSecondary)
+                            .padding(.horizontal, 12)
+                    }
                     ReplyComposer(
-                        reply: $content, disabled: false, sending: starting, voice: voice, mentions: mentions,
-                        placeholder: "What do you want to talk about?", focus: $focused, attachments: $attachments, promptClient: client
+                        reply: $content, disabled: outgoing != nil, sending: starting, voice: voice, mentions: mentions,
+                        placeholder: "What do you want to talk about?", focus: $focused, attachments: $attachments,
+                        promptClient: client
                     ) { request = Task { await start() } }
-                } footer: {
-                    if mentionHint { Text("Type @ to loop someone in.") }
                 }
-                if !runners.isEmpty {
-                    Picker("Run on", selection: $runner) { runnerOptions }
-                        .disabled(starting || voice.busy)
-                }
-                if let error {
-                    Text(verbatim: error).foregroundStyle(Noora.labelDestructive)
-                }
+                .padding(.horizontal)
+                .padding(.vertical, 8)
             }
-            .formStyle(.grouped)
-            .frame(width: 480, height: 320)
-            .navigationTitle("New conversation")
+            .navigationTitle("New Thread")
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }.disabled(starting)
+                if !runners.isEmpty {
+                    ToolbarItem(placement: .primaryAction) {
+                        Picker("Run on", selection: $runner) { runnerOptions }
+                            .pickerStyle(.menu)
+                            .disabled(starting || outgoing != nil || voice.busy)
+                            .help("Where the thread runs")
+                    }
                 }
             }
-            .interactiveDismissDisabled(starting)
+            // Escape leaves, asking first when that would lose a typed draft.
+            .onExitCommand(perform: cancel)
+            .confirmationDialog("Discard this draft?", isPresented: $confirmingDiscard) {
+                Button("Discard Draft", role: .destructive) { leave() }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Your message hasn’t been sent.")
+            }
+        }
+
+        /// Words or files the person added that leaving would lose.
+        private var hasDraft: Bool {
+            !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty
+        }
+
+        private func cancel() {
+            guard !starting, outgoing == nil else { return }
+            if hasDraft { confirmingDiscard = true } else { leave() }
+        }
+
+        /// Leaves the core's Start conversation route, which closes this view.
+        private func leave() {
+            Task { await client.perform("navigation_back") }
         }
     #endif
 
@@ -374,16 +473,24 @@ struct StartConversationView: View {
         voice.begin()
     }
 
-    private func start() async {
+    private func start(retry: Bool = false) async {
         guard !starting, !voice.busy,
-              !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty else { return }
+              retry || (outgoing == nil && (!content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty)) else { return }
         starting = true
         defer { starting = false }
         let generation = client.view.generation
         let revision = client.view.navigation.revision
         do {
-            var args: [String: Any] = ["content": content, "attachments": attachments.map(\.payload)]
-            if let runner { args["runner_id"] = runner }
+            if !retry {
+                var args: [String: Any] = ["content": content, "attachments": attachments.map(\.payload)]
+                if let runner { args["runner_id"] = runner }
+                outgoing = try OutgoingMessage(args)
+                content = ""
+                attachments = []
+            }
+            guard let args = outgoing?.args else { return }
+            outgoing?.failed = false
+            error = nil
             let thread = try await client.conversation("start_thread", args)
             guard !Task.isCancelled, generation == client.view.generation,
                   revision == client.view.navigation.revision else { return }
@@ -395,6 +502,7 @@ struct StartConversationView: View {
             dismiss()
         } catch {
             guard !Task.isCancelled else { return }
+            outgoing?.failed = true
             self.error = error.localizedDescription
         }
     }
@@ -416,6 +524,7 @@ struct ConversationView: View {
     @State private var attachments: [PromptAttachment] = []
     @FocusState private var replyFocused: Bool
     @State private var sending = false
+    @State private var outgoing: OutgoingMessage?
     @State private var error: String?
     @State private var showingPrompts = false
     @State private var retryingWorkspace = false
@@ -424,7 +533,7 @@ struct ConversationView: View {
     @State private var snoozeChoices = SnoozeChoices()
     @State private var pickingSnoozeTime = false
     @State private var showingDetails = false
-    @State private var confirmingArchive = false
+    @State private var archiving: AppConversation?
     @State private var updatingArchive = false
     /// The server answered for this thread at least once: a thread never opened here
     /// has no cached state, so whether it works isn't known before.
@@ -440,6 +549,13 @@ struct ConversationView: View {
     @State private var mentions = Mentions(context: "thread")
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    #if os(iOS)
+        @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #endif
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .body) private var scaledPromptsTarget: CGFloat = 44
+    /// The floating Prompts button grows with Dynamic Type, never below a 44-point target.
+    private var promptsTarget: CGFloat { max(44, scaledPromptsTarget) }
 
     /// Shared threads name who wrote each prompt.
     private var shared: Bool { thread?.participants?.isEmpty == false }
@@ -448,22 +564,17 @@ struct ConversationView: View {
     private var messages: [AppMessage] {
         let latest = thread?.messages ?? []
         let ids = Set(latest.map(\.id))
-        return older.filter { !ids.contains($0.id) } + latest
+        var all = older.filter { !ids.contains($0.id) } + latest
+        if let outgoing, let message = outgoing.decode(AppMessage.self),
+           !all.contains(where: { $0.request_id == message.request_id || $0.id == message.id }) {
+            all.append(message)
+        }
+        return all
     }
 
     /// The title pill's second line: the repository and the run's state, like Amp's folder and model.
     private func titleDetail(_ thread: AppConversation) -> String? {
-        let state: String? = switch thread.state {
-        case "queued": String(localized: "Queued")
-        case "running": String(localized: "Running")
-        case "completed": String(localized: "Ready to review")
-        case "failed": String(localized: "Needs attention")
-        case "workspace_unavailable": String(localized: "Workspace unavailable")
-        case "resuming_workspace": String(localized: "Resuming workspace")
-        case "outcome_unknown": String(localized: "Outcome unknown")
-        default: nil
-        }
-        let parts = [thread.repository, thread.model, state].compactMap { $0?.isEmpty == false ? $0 : nil }
+        let parts = [thread.repository, thread.model, AppThread.label(forState: thread.state)].compactMap { $0?.isEmpty == false ? $0 : nil }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
@@ -476,11 +587,12 @@ struct ConversationView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
                     if hasOlder {
-                        Button(loadingOlder ? LocalizedStringKey("Loading earlier messages…") : LocalizedStringKey("Load earlier messages")) {
+                        Button(loadingOlder ? LocalizedStringKey("Loading Earlier Messages…") : LocalizedStringKey("Load Earlier Messages")) {
                             Task { await loadOlder() }
                         }
                         .disabled(loadingOlder)
-                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .touchTarget()
+                        .frame(maxWidth: .infinity)
                     }
                     ForEach(MessageGroup.groups(messages)) { group in
                         switch group {
@@ -496,8 +608,8 @@ struct ConversationView: View {
                                         generation: client.view.generation
                                     )
                                 } label: {
-                                    Label("Open record", systemImage: "doc.text.magnifyingglass")
-                                        .frame(minHeight: 44)
+                                    Label("Open Record", systemImage: "doc.text.magnifyingglass")
+                                        .touchTarget()
                                 }
                                 .id(message.id)
                             } else {
@@ -517,10 +629,13 @@ struct ConversationView: View {
                                     }
                                 #endif
                             }
-                        case let .tools(tools): ToolActivity(tools: tools).id(tools[0].id)
+                        case let .tools(tools):
+                            ToolActivity(tools: tools, profileID: client.view.active_profile_id).id(tools[0].id)
                         }
                     }
-                    if thread?.working == true {
+                    if thread?.working == true && !messages.contains(where: {
+                        $0.toolResult?.checkout?.state == "running"
+                    }) {
                         HStack(spacing: 8) {
                             WorkingIndicator()
                             if let activity = thread?.activity {
@@ -533,9 +648,6 @@ struct ConversationView: View {
                         }
                         .accessibilityElement(children: .combine)
                     }
-                    if let error {
-                        Text(verbatim: error).font(.callout).foregroundStyle(Noora.labelDestructive)
-                    }
                     Color.clear.frame(height: 1).id("latest")
                         .onAppear { atLatest = true; unseenActivity = false }
                         .onDisappear { atLatest = false }
@@ -543,7 +655,8 @@ struct ConversationView: View {
                 .padding()
             }
             .scrollDismissesKeyboard(.interactively)
-            .openingAtLatest()
+            // Someone at the latest message keeps it right above the composer, as in Messages.
+            .openingAtLatest(following: atLatest)
             .overlay(alignment: .bottom) {
                 if !atLatest, thread != nil {
                     JumpToLatestButton(unseen: unseenActivity) {
@@ -554,6 +667,10 @@ struct ConversationView: View {
                 }
             }
             .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: atLatest)
+            .onChange(of: outgoing?.args["request_id"] as? String) { _, id in
+                guard id != nil else { return }
+                withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo("latest", anchor: .bottom) }
+            }
             .onChange(of: thread?.messages.last?.id) { previous, _ in
                 // The first messages open at the end through the scroll view's initial offset:
                 // scrolling the lazy stack before it has measured its rows left it at a stale offset.
@@ -589,12 +706,22 @@ struct ConversationView: View {
                 .padding(.horizontal).padding(.top, 4)
             }
         }
-        .overlay { if thread == nil, error == nil { ProgressView() } }
-        .safeAreaInset(edge: .bottom) {
+        .overlay {
+            if thread == nil {
+                if let error {
+                    ConversationUnavailable(error: error) { Task { await refresh() } }
+                } else {
+                    ProgressView()
+                }
+            }
+        }
+        .bottomGlassBar {
             VStack(alignment: .trailing, spacing: 8) {
+                // A failed send has its own Retry Sending. The thread keeps refreshing by itself.
+                if thread != nil, let error, outgoing?.failed != true { ErrorBanner(error: error) }
                 if let status = thread?.ship_status {
                     ShipStatusView(status: status, busy: sending, canArchive: thread?.can_archive == true,
-                                   archive: { confirmingArchive = true },
+                                   archive: { requestArchive() },
                                    reconcile: thread?.ship_request_id == nil ? nil : { Task { await ship(reconcile: true) } })
                 }
                 if thread?.state == "workspace_unavailable" || thread?.state == "resuming_workspace" {
@@ -608,7 +735,7 @@ struct ConversationView: View {
                     Text("The owner must authorize future messages with their current sign-in. This does not resume previous work.")
                         .font(.callout).foregroundStyle(Noora.labelSecondary)
                     if thread?.can_reauthorize == true {
-                        Button("Authorize future messages") {
+                        Button("Authorize Future Messages") {
                             Task { await reauthorize() }
                         }
                         .disabled(sending)
@@ -622,15 +749,16 @@ struct ConversationView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 #endif
+                // A suggestion shares the row with Ship and Prompts unless large text needs the width.
+                if dynamicTypeSize.isAccessibilitySize { suggestedReplies }
                 HStack(spacing: 8) {
-                    if !sending, !voice.busy, !messages.contains(where: { $0.decision?.status == "pending" }) {
-                        SavedPromptPickerButton(client: client, text: $reply) { replyFocused = true }
-                    }
-                    if reply.isEmpty, !sending, !voice.busy, let suggestions = thread?.suggestions, !suggestions.isEmpty {
-                        SuggestedReplies(suggestions: suggestions, icons: thread?.suggestion_icons ?? [:]) { suggestion in
-                            reply = suggestion
-                            replyFocused = true
+                    #if os(iOS)
+                        if !sending, !voice.busy, !messages.contains(where: { $0.decision?.status == "pending" }) {
+                            SavedPromptPickerButton(client: client, text: $reply) { replyFocused = true }
                         }
+                    #endif
+                    if offersSuggestions, !dynamicTypeSize.isAccessibilitySize {
+                        suggestedReplies
                     } else {
                         Spacer(minLength: 0)
                     }
@@ -638,23 +766,29 @@ struct ConversationView: View {
                         // Floats over the messages, right above Send, so it is in reach of the thumb.
                         promptsButton
                             .labelStyle(.iconOnly)
-                            .font(.system(size: 17, weight: .medium))
+                            .font(.body.weight(.medium))
                             .glassButtonStyle()
                             .controlSize(.large)
                             .buttonBorderShape(.circle)
-                            .frame(width: 44, height: 44)
+                            .frame(width: promptsTarget, height: promptsTarget)
                             .padding(.trailing, 4)
                     #endif
                 }
-                ReplyComposer(reply: $reply, disabled: thread?.working != false || thread?.reauthorization_required == true || retryingWorkspace, sending: sending, voice: voice, mentions: mentions, focus: $replyFocused, attachments: $attachments) {
+                if let outgoing {
+                    OutgoingMessageStatus(failed: outgoing.failed) { Task { await send(retry: true) } }
+                }
+                ReplyComposer(reply: $reply, disabled: outgoing != nil || thread?.working != false || thread?.reauthorization_required == true || retryingWorkspace, sending: sending, voice: voice, mentions: mentions, focus: $replyFocused, attachments: $attachments, promptClient: macPromptClient) {
                     Task { await send() }
                 }
             }
             .padding(.horizontal)
             .padding(.vertical, 8)
+            .sensoryFeedback(.error, trigger: outgoing?.failures) { _, failures in (failures ?? 0) > 0 }
         }
         .background {
             Noora.backgroundPrimary
+                // Under the bars too: their edges would show as black strips in dark appearance.
+                .ignoresSafeArea()
             #if os(iOS)
                 .overlay { SandboxReadyEffect(residency: thread?.workspace_ready_id) }
             #endif
@@ -664,6 +798,26 @@ struct ConversationView: View {
             .navigationBarTitleDisplayMode(.inline)
         #endif
             .toolbar {
+                #if os(macOS)
+                    // In the split view the window title is the list's, so the detail names its thread
+                    // once, in its own toolbar; Thread Details lives behind the Info button.
+                    if let thread {
+                        ToolbarItem(placement: .principal) {
+                            VStack(spacing: 1) {
+                                Text(verbatim: thread.title ?? thread.goal ?? "")
+                                    .font(.headline).lineLimit(1)
+                                if let subtitle = subtitle(thread) {
+                                    Text(verbatim: subtitle).font(.caption).foregroundStyle(Noora.labelSecondary).lineLimit(1)
+                                }
+                            }
+                            .frame(maxWidth: 360)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityElement(children: .combine)
+                            .accessibilityAddTraits(.isHeader)
+                        }
+                        .sharedBackgroundHidden()
+                    }
+                #endif
                 if thread?.can_ship == true {
                     ToolbarItem(placement: .primaryAction) {
                         Button("Ship", systemImage: "arrow.up.circle") { Task { await ship() } }
@@ -672,6 +826,15 @@ struct ConversationView: View {
                             .accessibilityIdentifier("ship-thread")
                     }
                 }
+                #if os(macOS)
+                    ToolbarItem(placement: .primaryAction) { promptsButton }
+                    ToolbarItem(placement: .primaryAction) {
+                        Button("Thread Details", systemImage: "info.circle") { showingDetails = true }
+                            .help("Thread Details")
+                            .accessibilityIdentifier("session-details")
+                            .disabled(thread == nil)
+                    }
+                #endif
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
                         if thread?.section != "archived" {
@@ -691,73 +854,55 @@ struct ConversationView: View {
                         if thread?.section == "archived" {
                             Button("Restore", systemImage: "tray.and.arrow.up") { Task { await archive(false) } }
                         } else {
-                            Button("Archive", systemImage: "archivebox", role: .destructive) { confirmingArchive = true }
+                            // Archiving is undone with Restore, so it isn't destructive.
+                            Button("Archive", systemImage: "archivebox") { requestArchive() }
                         }
                     } label: {
-                        Label("Session actions", systemImage: "ellipsis")
+                        Label("Thread Actions", systemImage: "ellipsis")
                     }
-                    .help("Session actions")
+                    .help("Thread Actions")
                     .accessibilityIdentifier("session-actions")
                     .disabled(thread == nil || updatingArchive)
                 }
-                #if os(macOS)
-                    ToolbarItem(placement: .primaryAction) { promptsButton }
+                #if os(iOS)
+                    if let thread {
+                        ToolbarItem(placement: .principal) {
+                            Button { showingDetails = true } label: {
+                                VStack(spacing: 1) {
+                                    Text(verbatim: thread.title ?? thread.goal ?? "")
+                                        .font(.headline).lineLimit(1)
+                                    if shared {
+                                        ParticipantsLabel(owner: thread.owner, participants: thread.participants ?? [])
+                                    } else if let detail = titleDetail(thread) {
+                                        Text(verbatim: detail).font(.caption).foregroundStyle(Noora.labelSecondary).lineLimit(1)
+                                    }
+                                }
+                                .foregroundStyle(Noora.labelPrimary)
+                                .padding(.horizontal, 20).padding(.vertical, 6)
+                                .frame(minHeight: 44)
+                                .titlePill()
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityHint("Thread Details")
+                            .accessibilityIdentifier("session-details")
+                        }
+                        .sharedBackgroundHidden()
+                    }
                 #endif
             }
-            // Jump only once the sheet is gone, so the scroll is not lost under it.
-            .sheet(isPresented: $showingPrompts, onDismiss: {
-                if let target = chosenPrompt {
+            .focusedSceneValue(\.threadActions, threadActions)
+            // Jump only once the prompts are gone, so the scroll is not lost under them.
+            .onChange(of: showingPrompts) { _, showing in
+                if !showing, let target = chosenPrompt {
                     chosenPrompt = nil
                     pendingJump = target
                 }
-            }) {
-                PromptIndex(
-                    prompts: messages.filter { $0.role == "user" },
-                    hasOlder: hasOlder,
-                    loading: loadingOlder,
-                    older: { await loadOlder() },
-                    choose: { target in
-                        chosenPrompt = target
-                        showingPrompts = false
-                    }
-                )
             }
             .task(id: scenePhase == .active ? id : nil) {
                 guard scenePhase == .active else { return }
                 await follow()
             }
             .task { await mentions.load(client) }
-            .toolbar {
-                if let thread {
-                    ToolbarItem(placement: .principal) {
-                        Button { showingDetails = true } label: {
-                            VStack(spacing: 1) {
-                                Text(verbatim: thread.title ?? thread.goal ?? "")
-                                    .font(.headline).lineLimit(1)
-                                if shared {
-                                    ParticipantsLabel(owner: thread.owner, participants: thread.participants ?? [])
-                                } else if let detail = titleDetail(thread) {
-                                    Text(verbatim: detail).font(.caption).foregroundStyle(Noora.labelSecondary).lineLimit(1)
-                                }
-                            }
-                            .foregroundStyle(Noora.labelPrimary)
-                            #if os(macOS)
-                                .frame(maxWidth: 360)
-                                .fixedSize(horizontal: false, vertical: true)
-                            #endif
-                            #if os(iOS)
-                            .padding(.horizontal, 20).padding(.vertical, 6)
-                            .frame(minHeight: 44)
-                            .titlePill()
-                            #endif
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityHint("Session details")
-                        .accessibilityIdentifier("session-details")
-                    }
-                    .sharedBackgroundHidden()
-                }
-            }
             .task { await snoozeChoices.follow(client) }
             // The Live Activity's Snooze opens the thread with its choices over it. Dialog
             // buttons take the presenting view's tint; the choices read as plain text.
@@ -787,14 +932,8 @@ struct ConversationView: View {
             .sheet(isPresented: $showingDetails) {
                 if let thread { SessionDetails(thread: thread) }
             }
-            .alert("Archive Thread?", isPresented: $confirmingArchive) {
-                Button("Cancel", role: .cancel) {}
-                Button("Archive", role: .destructive) { Task { await archive(true) } }
-            } message: {
-                Text(thread?.working == true
-                    ? "Its run stops. You can find it under Archived."
-                    : "You can find it under Archived.")
-            }
+            // Only a working thread asks: archiving it stops its run, which Restore doesn't bring back.
+            .stopAndArchiveAlert($archiving) { _ in Task { await archive(true) } }
             // The live socket: server changes and the agent's calls to this app's tools.
             .task(id: scenePhase == .active ? id : nil) {
                 guard scenePhase == .active else { return }
@@ -809,6 +948,28 @@ struct ConversationView: View {
             .onDisappear { voice.cancel() }
     }
 
+    private var offersSuggestions: Bool {
+        reply.isEmpty && !sending && !voice.busy && thread?.suggestions?.isEmpty == false
+    }
+
+    @ViewBuilder private var suggestedReplies: some View {
+        if offersSuggestions {
+            SuggestedReplies(suggestions: thread?.suggestions ?? [], icons: thread?.suggestion_icons ?? [:]) { suggestion in
+                reply = suggestion
+                replyFocused = true
+            }
+        }
+    }
+
+    /// On the Mac, saved prompts are a menu in the composer's row, beside attachments.
+    private var macPromptClient: AppClient? {
+        #if os(macOS)
+            messages.contains(where: { $0.decision?.status == "pending" }) ? nil : client
+        #else
+            nil
+        #endif
+    }
+
     /// Lists the person's earlier messages to jump back to.
     private var promptsButton: some View {
         Button { showingPrompts = true } label: {
@@ -817,6 +978,71 @@ struct ConversationView: View {
         .help("Prompts")
         .accessibilityHint("Choose a prompt to jump back to it")
         .disabled(thread == nil)
+        // A popover beside the button on the Mac and a regular-width iPad; a sheet with detents on iPhone.
+        #if os(macOS)
+            .popover(isPresented: $showingPrompts, arrowEdge: .bottom) { promptIndex(sheet: false) }
+        #else
+            .popover(isPresented: Binding(
+                get: { showingPrompts && horizontalSizeClass == .regular },
+                set: { showingPrompts = $0 }
+            )) { promptIndex(sheet: false) }
+            .sheet(isPresented: Binding(
+                get: { showingPrompts && horizontalSizeClass != .regular },
+                set: { showingPrompts = $0 }
+            )) { promptIndex(sheet: true) }
+        #endif
+    }
+
+    private func promptIndex(sheet: Bool) -> some View {
+        PromptIndex(
+            prompts: messages.filter { $0.role == "user" },
+            hasOlder: hasOlder,
+            loading: loadingOlder,
+            older: { await loadOlder() },
+            choose: { target in
+                chosenPrompt = target
+                showingPrompts = false
+            },
+            sheet: sheet
+        )
+    }
+
+    /// The toolbar title's second line on the Mac: who shares the thread, or where it runs and its state.
+    private func subtitle(_ thread: AppConversation) -> String? {
+        guard shared else { return titleDetail(thread) }
+        let names = ([thread.owner] + (thread.participants ?? [])).compactMap { $0?.handle }
+        return names.map { "@\($0)" }.formatted(.list(type: .and))
+    }
+
+    /// The open thread's actions for the menu bar's Thread menu.
+    private var threadActions: ThreadActions? {
+        guard let thread else { return nil }
+        let archived = thread.section == "archived"
+        return ThreadActions(
+            canShip: thread.can_ship == true && !sending,
+            ship: { Task { await ship() } },
+            canSnooze: !archived,
+            snoozeChoices: snoozeChoices,
+            working: thread.working,
+            snoozed: thread.snooze != nil,
+            snooze: { until in Task { await snooze(until: until) } },
+            pickSnoozeTime: { pickingSnoozeTime = true },
+            archived: archived,
+            canArchive: !updatingArchive,
+            archive: { requestArchive() },
+            restore: { Task { await archive(false) } },
+            showPrompts: { showingPrompts = true },
+            showDetails: { showingDetails = true }
+        )
+    }
+
+    /// Archives at once, since Restore undoes it; a working thread first confirms that its run stops.
+    private func requestArchive() {
+        if thread?.working == true {
+            archiving = thread
+        } else {
+            Task { await archive(true) }
+        }
     }
 
     /// Shows a newer latest page. Once earlier pages are loaded, messages that
@@ -837,17 +1063,21 @@ struct ConversationView: View {
         // conversation with an older cache snapshot, or clear it when the cache fails.
         if thread == nil { await reloadStored() }
         while !Task.isCancelled {
-            do {
-                let latest = try await client.conversation("thread", ["id": id])
-                guard !Task.isCancelled else { return }
-                show(latest)
-                live = true
-                error = nil
-            } catch {
-                guard !Task.isCancelled else { return }
-                self.error = error.localizedDescription
-            }
+            await refresh()
             try? await Task.sleep(for: thread?.working == true ? .seconds(2) : .seconds(15))
+        }
+    }
+
+    private func refresh() async {
+        do {
+            let latest = try await client.conversation("thread", ["id": id])
+            guard !Task.isCancelled else { return }
+            show(latest)
+            live = true
+            error = nil
+        } catch {
+            guard !Task.isCancelled else { return }
+            self.error = error.localizedDescription
         }
     }
 
@@ -969,19 +1199,31 @@ struct ConversationView: View {
     }
 
     /// Sends the composer's text.
-    private func send() async {
+    private func send(retry: Bool = false) async {
         let text = reply
         guard !sending, !voice.busy, thread?.working == false,
-              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty else { return }
+              retry || (outgoing == nil && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty)) else { return }
         sending = true
         defer { sending = false }
         followSent = true
+        let generation = client.view.generation
         do {
-            show(try await client.conversation("send_message", ["id": id, "content": text, "attachments": attachments.map(\.payload)]))
-            reply = ""
-            attachments = []
+            if !retry {
+                outgoing = try OutgoingMessage(["id": id, "content": text, "attachments": attachments.map(\.payload)])
+                reply = ""
+                attachments = []
+            }
+            guard let args = outgoing?.args else { return }
+            outgoing?.failed = false
+            error = nil
+            let result = try await client.conversation("send_message", args)
+            guard generation == client.view.generation else { return }
+            outgoing = nil
+            show(result)
             error = nil
         } catch {
+            guard generation == client.view.generation else { return }
+            outgoing?.failed = true
             followSent = false
             self.error = error.localizedDescription
         }
@@ -993,13 +1235,17 @@ struct ConversationView: View {
 private struct JumpToLatestButton: View {
     let unseen: Bool
     let action: () -> Void
+    @ScaledMetric(relativeTo: .body) private var circle: CGFloat = 40
+    @ScaledMetric(relativeTo: .body) private var scaledTarget: CGFloat = 44
+    /// Grows with Dynamic Type, never below a 44-point target.
+    private var target: CGFloat { max(44, scaledTarget) }
 
     var body: some View {
         Button(action: action) {
             Image(systemName: "arrow.down")
-                .font(.system(size: 15, weight: .semibold))
+                .font(.subheadline.weight(.semibold))
                 .foregroundStyle(Noora.labelPrimary)
-                .frame(width: 40, height: 40)
+                .frame(width: max(40, circle), height: max(40, circle))
                 .interactiveGlass(in: Circle())
                 .overlay(alignment: .topTrailing) {
                     if unseen {
@@ -1009,7 +1255,7 @@ private struct JumpToLatestButton: View {
                             .offset(x: 1, y: -1)
                     }
                 }
-                .frame(width: 44, height: 44)
+                .frame(width: target, height: target)
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
@@ -1053,58 +1299,92 @@ private struct PromptIndex: View {
     let loading: Bool
     let older: () async -> Void
     let choose: (String) -> Void
+    /// Presented as a sheet, on iPhone or in compact width, which needs its own Close button.
+    var sheet = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
-            List {
-                if hasOlder {
-                    Button(loading ? LocalizedStringKey("Loading earlier prompts…") : LocalizedStringKey("Load earlier prompts")) { Task { await older() } }
-                        .disabled(loading).frame(minHeight: 44)
-                }
-                if prompts.isEmpty {
-                    Text("No prompts in loaded history.").foregroundStyle(Noora.labelSecondary)
-                }
-                ForEach(prompts) { message in
-                    Button { choose(message.id) } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(verbatim: message.content.trimmingCharacters(in: .whitespacesAndNewlines))
-                                .lineLimit(2).multilineTextAlignment(.leading)
-                                .foregroundStyle(Noora.labelPrimary)
-                            if let date = message.createdDate {
-                                Text(date, format: .dateTime.month(.abbreviated).day().hour().minute())
-                                    .font(.caption).foregroundStyle(Noora.labelSecondary)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                        .contentShape(Rectangle())
-                        .accessibilityElement(children: .combine)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityHint("Jump to this message")
-                }
+        #if os(macOS)
+            // A popover: its title leads the content, and clicking outside or Escape closes it.
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Prompts")
+                    .font(.headline)
+                    .padding([.horizontal, .top], 16)
+                    .padding(.bottom, 8)
+                list
             }
-            .navigationTitle("Prompts")
-            #if os(iOS)
-                .navigationBarTitleDisplayMode(.inline)
-            #endif
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .frame(width: 360, height: 420)
+        #else
+            NavigationStack {
+                list
+                    .navigationTitle("Prompts")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        if sheet {
+                            ToolbarItem(placement: .cancellationAction) { CloseButton { dismiss() } }
+                        }
+                    }
+            }
+            // A popover takes the content's size; a sheet takes its detents.
+            .frame(width: sheet ? nil : 380, height: sheet ? nil : 440)
+            .presentationDetents([.medium, .large])
+        #endif
+    }
+
+    private var list: some View {
+        List {
+            if hasOlder {
+                Button(loading ? LocalizedStringKey("Loading Earlier Prompts…") : LocalizedStringKey("Load Earlier Prompts")) { Task { await older() } }
+                    .disabled(loading).touchTarget()
+            }
+            if prompts.isEmpty {
+                Text("No prompts in loaded history.").foregroundStyle(Noora.labelSecondary)
+            }
+            ForEach(prompts) { message in
+                Button { choose(message.id) } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(verbatim: message.content.trimmingCharacters(in: .whitespacesAndNewlines))
+                            .lineLimit(2).multilineTextAlignment(.leading)
+                            .foregroundStyle(Noora.labelPrimary)
+                        if let date = message.createdDate {
+                            Text(date, format: .dateTime.month(.abbreviated).day().hour().minute())
+                                .font(.caption).foregroundStyle(Noora.labelSecondary)
+                        }
+                    }
+                    .touchTarget()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .accessibilityElement(children: .combine)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Jump to this message")
+            }
         }
-        .frame(idealWidth: 380, idealHeight: 440)
-        .presentationDetents([.medium, .large])
     }
 }
 
 /// Tool calls as expandable evidence: a summary that says whether they are
 /// still running, and each call's name, state and result on request.
-private struct ToolActivity: View {
+struct ToolActivity: View {
     let tools: [AppMessage]
+    var profileID: String? = nil
     @State private var expanded = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var running: Bool { tools.contains { $0.toolStatus == "running" } }
 
     var body: some View {
-        if tools.count == 1 {
+        if tools.contains(where: { $0.toolResult?.checkout != nil }) {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(tools) { tool in
+                    if let receipt = tool.toolResult?.checkout {
+                        CheckoutActivity(tool: tool, receipt: receipt, profileID: profileID)
+                    } else {
+                        ToolCallRow(tool: tool)
+                    }
+                }
+            }
+        } else if tools.count == 1 {
             ToolCallRow(tool: tools[0])
         } else {
             DisclosureGroup(isExpanded: $expanded) {
@@ -1119,10 +1399,67 @@ private struct ToolActivity: View {
                     Text(running ? LocalizedStringKey("Using \(tools.count) tools…") : LocalizedStringKey("Used \(tools.count) tools"))
                         .font(.subheadline.weight(.medium)).foregroundStyle(Noora.labelPrimary)
                 }
-                .frame(minHeight: 44)
+                .touchTarget()
+                #if os(macOS)
+                    // The Mac's disclosure answers only its arrow; the rows inside open from their titles too.
+                    .contentShape(Rectangle())
+                    .onTapGesture { withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { expanded.toggle() } }
+                #endif
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+}
+
+private struct CheckoutActivity: View {
+    let tool: AppMessage
+    let receipt: CheckoutReceipt
+    @AppStorage private var technicalDetails: Bool
+    @ScaledMetric(relativeTo: .subheadline) private var iconWidth = 26.0
+
+    init(tool: AppMessage, receipt: CheckoutReceipt, profileID: String?) {
+        self.tool = tool
+        self.receipt = receipt
+        _technicalDetails = AppStorage(wrappedValue: false, ActivityDetailsSetting.key(profileID))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                if receipt.state == "running" {
+                    WorkingIndicator()
+                } else {
+                    Image(systemName: receipt.state == "succeeded" ? "checkmark" : "exclamationmark.circle")
+                        .frame(width: iconWidth)
+                        .foregroundStyle(Noora.labelSecondary)
+                        .accessibilityHidden(true)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(receipt.title).font(.subheadline.weight(.semibold)).foregroundStyle(Noora.labelPrimary)
+                    if let repository = receipt.repository {
+                        Text(verbatim: technicalDetails ? [repository, receipt.branch, "/workspace/repository"]
+                            .compactMap { $0 }.joined(separator: " · ") : repository)
+                            .font(.footnote).foregroundStyle(Noora.labelSecondary)
+                    } else if receipt.state != "running" {
+                        Text(receipt.detail).font(.footnote).foregroundStyle(Noora.labelSecondary)
+                    }
+                }
+            }
+            .accessibilityElement(children: .combine)
+            if receipt.state == "missing_identity" {
+                Button("Connect GitHub") {
+                    Task { await AppClient.shared.perform("navigate", ["url": "/profile/github"]) }
+                }
+                .font(.footnote.weight(.medium))
+                .padding(.leading, iconWidth + 8)
+            }
+            if receipt.state != "running" {
+                ToolCallRow(tool: tool, receiptDetails: true, expanded: technicalDetails)
+                    .padding(.leading, iconWidth + 8)
+                    .id(technicalDetails)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -1132,94 +1469,148 @@ struct ToolCallRow: View {
     @State private var expanded = false
     @State private var showAll = false
     @State private var showRaw = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private let receiptDetails: Bool
+
+    init(tool: AppMessage, receiptDetails: Bool = false, expanded: Bool = false) {
+        self.tool = tool
+        self.receiptDetails = receiptDetails
+        _expanded = State(initialValue: expanded)
+    }
 
     private var running: Bool { tool.toolStatus == "running" }
 
+    #if os(macOS)
+        /// Lines the output up with the title, past the leading chevron.
+        private static let indent = 20.0
+    #else
+        private static let indent = 0.0
+    #endif
+
+    /// A disclosure row, not a card: the output shows in a quiet code box when opened. The
+    /// chevron leads on the Mac, as in Finder's outlines, and trails on iOS, as in Settings.
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Button { expanded.toggle() } label: {
-                HStack(spacing: 8) {
-                    if !dynamicTypeSize.isAccessibilitySize {
-                        ToolStatusIcon(running: running)
-                    }
-                    let layout = dynamicTypeSize.isAccessibilitySize
-                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-                        : AnyLayout(HStackLayout(spacing: 8))
-                    layout {
-                        Text(verbatim: tool.toolName ?? String(localized: "Tool"))
-                            .font(.subheadline.weight(.medium)).foregroundStyle(Noora.labelPrimary)
-                        Text(running ? LocalizedStringKey("Running") : LocalizedStringKey("Done"))
-                            .font(.caption).foregroundStyle(Noora.labelSecondary)
-                            .fixedSize(horizontal: true, vertical: true)
-                    }
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    if !dynamicTypeSize.isAccessibilitySize {
-                        Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.caption)
-                    }
-                }
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.borderless)
-            .disabled(running)
-            .accessibilityValue(expanded ? Text("Expanded") : Text("Collapsed"))
+            Button {
+                withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { expanded.toggle() }
+            } label: { header }
+                .buttonStyle(.plain)
+                .disabled(running)
+                .accessibilityValue(expanded ? Text("Expanded") : Text("Collapsed"))
             if let build = tool.build {
-                BuildProgressView(build: build).padding(.bottom, 10)
+                BuildProgressView(build: build).padding(.leading, Self.indent)
             }
-            if expanded {
-                if let cases = tool.toolResult?.testCases {
-                    Text("\(cases.count) test cases").font(.caption).foregroundStyle(Noora.labelSecondary)
-                    ForEach(Array((showAll ? cases : Array(cases.prefix(3))).enumerated()), id: \.offset) { _, item in
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(verbatim: item.name).font(.subheadline.weight(.medium))
-                            if let suite = item.suite { Text(verbatim: suite).font(.caption).foregroundStyle(Noora.labelSecondary) }
-                            if let module = item.module { Text(verbatim: module).font(.caption).foregroundStyle(Noora.labelSecondary) }
-                            HStack {
-                                if item.flaky == true { Text("Flaky").foregroundStyle(Noora.labelDestructive) }
-                                if let state = item.state { Text(verbatim: state).foregroundStyle(Noora.labelSecondary) }
-                            }.font(.caption)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(10)
-                        .background(Noora.backgroundPrimary, in: RoundedRectangle(cornerRadius: 8))
-                    }
-                    if cases.count > 3 { moreButton }
-                } else {
-                    Text(verbatim: showAll ? (tool.toolResult?.text ?? tool.content) : (tool.toolResult?.preview ?? tool.content))
-                        .font(.caption.monospaced()).textSelection(.enabled)
-                        .lineLimit(showAll ? nil : 8)
-                    // Wrapped lines can overflow even a short source string.
-                    moreButton
-                }
-                Divider().padding(.vertical, 4)
-                Button { showRaw.toggle() } label: {
-                    Label(showRaw ? LocalizedStringKey("Hide raw result") : LocalizedStringKey("Raw result"), systemImage: "curlybraces")
-                        .font(.caption).frame(minHeight: 44)
-                }.buttonStyle(.borderless)
-                if showRaw {
-                    ScrollView([.horizontal, .vertical]) {
-                        Text(verbatim: tool.toolResult?.raw ?? tool.content)
-                            .font(.caption.monospaced()).textSelection(.enabled)
-                            .fixedSize(horizontal: true, vertical: true).padding(8)
-                    }.frame(height: 200)
-                        .background(Noora.backgroundPrimary, in: RoundedRectangle(cornerRadius: 8))
-                    ShareLink(item: tool.content) {
-                        Label("Share raw result", systemImage: "square.and.arrow.up").font(.caption).frame(minHeight: 44)
-                    }.buttonStyle(.borderless)
-                }
-                Spacer(minLength: 6)
-            }
+            if expanded { output.padding(.leading, Self.indent) }
         }
-        .foregroundStyle(Noora.labelPrimary)
-        .padding(.horizontal, 12)
-        .background(Noora.backgroundSecondary, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Noora.border, lineWidth: 1))
+        .padding(.vertical, 2)
     }
 
-    private var moreButton: some View {
-        Button(showAll ? LocalizedStringKey("Show less") : LocalizedStringKey("Show more")) { showAll.toggle() }
-            .font(.caption).frame(minHeight: 44).buttonStyle(.borderless)
+    private var header: some View {
+        HStack(spacing: 8) {
+            #if os(macOS)
+                chevron.frame(width: 12)
+            #endif
+            if !receiptDetails, !dynamicTypeSize.isAccessibilitySize {
+                ToolStatusIcon(running: running)
+            }
+            let layout = dynamicTypeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                : AnyLayout(HStackLayout(spacing: 6))
+            layout {
+                if receiptDetails {
+                    Text("Tool details").foregroundStyle(.secondary)
+                } else {
+                    Text(verbatim: tool.toolName ?? String(localized: "Tool")).fontWeight(.medium)
+                        .foregroundStyle(Noora.labelPrimary)
+                    Text(running ? LocalizedStringKey("Running") : LocalizedStringKey("Done"))
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                }
+            }
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            #if os(iOS)
+                if !dynamicTypeSize.isAccessibilitySize { chevron }
+            #endif
+        }
+        .font(.callout)
+        .touchTarget()
+        .contentShape(Rectangle())
+    }
+
+    private var chevron: some View {
+        Image(systemName: "chevron.right")
+            .font(.caption2.weight(.bold))
+            .foregroundStyle(.secondary)
+            .rotationEffect(.degrees(expanded ? 90 : 0))
+            .opacity(running ? 0 : 1)
+            .accessibilityHidden(true)
+    }
+
+    private var output: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let cases = tool.toolResult?.testCases {
+                Text("\(cases.count) test cases").font(.caption).foregroundStyle(.secondary)
+                ForEach(Array((showAll ? cases : Array(cases.prefix(3))).enumerated()), id: \.offset) { _, item in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(verbatim: item.name).font(.callout.weight(.medium))
+                        if let suite = item.suite { Text(verbatim: suite).font(.caption).foregroundStyle(.secondary) }
+                        if let module = item.module { Text(verbatim: module).font(.caption).foregroundStyle(.secondary) }
+                        HStack {
+                            if item.flaky == true { Text("Flaky").foregroundStyle(Noora.labelDestructive) }
+                            if let state = item.state { Text(verbatim: state).foregroundStyle(.secondary) }
+                        }.font(.caption)
+                    }
+                }
+            } else {
+                Text(verbatim: showAll ? (tool.toolResult?.text ?? tool.content) : (tool.toolResult?.preview ?? tool.content))
+                    .font(Self.code)
+                    .textSelection(.enabled)
+                    .lineLimit(showAll ? nil : 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(8)
+                    .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
+            }
+            // Side by side where they fit; stacked at large text sizes.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 16) { outputActions }
+                VStack(alignment: .leading, spacing: 4) { outputActions }
+            }
+            .font(.caption)
+            #if os(macOS)
+                .buttonStyle(.link)
+            #else
+                .buttonStyle(.borderless)
+            #endif
+            if showRaw {
+                ScrollView([.horizontal, .vertical]) {
+                    Text(verbatim: tool.toolResult?.raw ?? tool.content)
+                        .font(.caption.monospaced()).textSelection(.enabled)
+                        .fixedSize(horizontal: true, vertical: true).padding(8)
+                }
+                .frame(height: 200)
+                .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
+            }
+        }
+    }
+
+    #if os(macOS)
+        private static let code = Font.callout.monospaced()
+    #else
+        private static let code = Font.caption.monospaced()
+    #endif
+
+    @ViewBuilder private var outputActions: some View {
+        // Wrapped lines can overflow even a short source string, so text always offers more.
+        if (tool.toolResult?.testCases?.count ?? .max) > 3 {
+            Button(showAll ? LocalizedStringKey("Show Less") : LocalizedStringKey("Show More")) { showAll.toggle() }
+                .touchTarget()
+        }
+        Button(showRaw ? LocalizedStringKey("Hide Raw Result") : LocalizedStringKey("Show Raw Result")) { showRaw.toggle() }
+            .touchTarget()
+        if showRaw {
+            ShareLink(item: tool.content) { Text("Share Raw Result") }.touchTarget()
+        }
     }
 }
 
@@ -1278,34 +1669,41 @@ private struct ToolStatusIcon: View {
 /// the current one spinning while its run works, the rest open.
 private struct PlanView: View {
     let progress: AppProgress
+    @ScaledMetric(relativeTo: .callout) private var iconWidth = 18.0
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("Plan").font(.subheadline.weight(.medium)).foregroundStyle(Noora.labelPrimary)
-                Spacer()
-                Text("\(progress.completed) of \(progress.total) done")
-                    .font(.caption).foregroundStyle(Noora.labelSecondary)
-            }
-            ProgressView(value: Double(progress.completed), total: Double(max(progress.total, 1)))
-                .tint(Noora.primary)
-            ForEach(Array(progress.steps.enumerated()), id: \.offset) { _, step in
-                // Centered: the spinner has no text baseline to align with.
-                HStack(spacing: 8) {
-                    icon(step.status).frame(width: 18)
-                    Text(verbatim: step.title)
-                        .font(.subheadline)
-                        .foregroundStyle(step.status == "completed" ? Noora.labelSecondary : Noora.labelPrimary)
-                        .strikethrough(step.status == "completed", color: Noora.labelSecondary)
+        // A system group box; checked steps just dim, as in Reminders.
+        GroupBox {
+            VStack(alignment: .leading, spacing: 6) {
+                ProgressView(value: Double(progress.completed), total: Double(max(progress.total, 1)))
+                    .controlSize(.small)
+                    .padding(.bottom, 2)
+                ForEach(Array(progress.steps.enumerated()), id: \.offset) { _, step in
+                    HStack(spacing: 6) {
+                        icon(step.status).frame(width: iconWidth)
+                        Text(verbatim: step.title)
+                            .foregroundStyle(step.status == "completed" ? .secondary : .primary)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityValue(Text(label(step.status)))
                 }
-                .accessibilityElement(children: .combine)
-                .accessibilityValue(Text(label(step.status)))
             }
+            .font(.callout)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            #if os(macOS)
+                .padding(4)
+            #endif
+        } label: {
+            HStack {
+                Text("Plan")
+                Spacer()
+                Text("\(progress.completed) of \(progress.total) done").foregroundStyle(.secondary).monospacedDigit()
+            }
+            .font(.callout.weight(.medium))
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Noora.backgroundSecondary, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Noora.border, lineWidth: 1))
+        #if os(iOS)
+            .backgroundStyle(Noora.backgroundSecondary)
+        #endif
     }
 
     @ViewBuilder

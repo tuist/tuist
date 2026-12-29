@@ -64,6 +64,8 @@ struct CargoTestReport {
     struct Test {
         let name: String
         let status: String
+        /// Milliseconds, when the line says (`<0.012s>`, as Tuist's test runner and libtest's `--report-time` print it).
+        var duration = 0
     }
 
     struct Section {
@@ -113,13 +115,15 @@ struct CargoTestReport {
             duration += elapsed
             let cases: [[String: Any]] = tests.map { test in
                 let identity = heading.isDoctest ? (suite: "doctests", name: test.name) : NextestReport.identity(test.name)
-                return ["name": identity.name, "test_suite_name": identity.suite, "status": test.status, "duration": 0]
+                return [
+                    "name": identity.name, "test_suite_name": identity.suite, "status": test.status, "duration": test.duration,
+                ]
             }
             let suites: [[String: Any]] = Dictionary(grouping: cases, by: { $0["test_suite_name"] as? String ?? "" })
                 .sorted { $0.key < $1.key }.map { name, cases in
                     [
                         "name": name,
-                        "duration": 0,
+                        "duration": min(Int(Int32.max), cases.reduce(0) { $0 + ($1["duration"] as? Int ?? 0) }),
                         "status": cases.contains { $0["status"] as? String == "failure" } ? "failure" : "success",
                     ]
                 }
@@ -135,12 +139,19 @@ struct CargoTestReport {
         return Self(modules: modules, duration: duration, binaries: Dictionary(binaries, uniquingKeysWith: { first, _ in first }))
     }
 
+    /// The report of a run whose binaries ran at once for `seconds` of wall time, which is its duration, as Gradle's
+    /// is: the sum of the binaries' own times counts every overlap again.
+    func ran(for seconds: TimeInterval) -> Self {
+        Self(modules: modules, duration: CargoCommandService.milliseconds(seconds), binaries: binaries)
+    }
+
     private static func clean(_ string: String) -> String {
         string.replacingOccurrences(of: "\u{1B}\\[[0-9;]*m", with: "", options: .regularExpression)
     }
 
     private static let runningPattern = try? NSRegularExpression(pattern: #"^running ([0-9]+) tests?$"#)
-    private static let testPattern = try? NSRegularExpression(pattern: #"^test (.+) \.\.\. (ok|FAILED|ignored(?:, .*)?)$"#)
+    private static let testPattern =
+        try? NSRegularExpression(pattern: #"^test (.+) \.\.\. (ok|FAILED|ignored(?:, .*)?)(?: <([0-9]+(?:\.[0-9]+)?)s>)?$"#)
     private static let headingPattern = try? NSRegularExpression(pattern: #"^Running (?:unittests )?(.+) \((.+)\)$"#)
     private static let summaryPattern = try? NSRegularExpression(
         pattern: #"^test result: (ok|FAILED)\. ([0-9]+) passed; ([0-9]+) failed; ([0-9]+) ignored; 0 measured; [0-9]+ filtered out; finished in ([0-9]+(?:\.[0-9]+)?)s$"#
@@ -165,11 +176,11 @@ struct CargoTestReport {
         guard let parts = captures(headingPattern, line) else { return nil }
         let binary = URL(fileURLWithPath: parts[1]).lastPathComponent
             .replacingOccurrences(of: #"-[0-9a-f]{16}(?:\.exe)?$"#, with: "", options: .regularExpression)
-        let path = parts[1].hasPrefix("/") ? parts[1] : directory + "/" + parts[1]
+        let path = CargoProcess.path((parts[1] as NSString).isAbsolutePath ? parts[1] : directory + "/" + parts[1])
         var matches = targets.filter { target in
-            let source = parts[0].hasPrefix("/") ? parts[0] : target.packageDirectory + "/" + parts[0]
+            let source = (parts[0] as NSString).isAbsolutePath ? parts[0] : target.packageDirectory + "/" + parts[0]
             return (target.name == binary || target.name.replacingOccurrences(of: "-", with: "_") == binary)
-                && target.source == source
+                && CargoProcess.path(target.source) == CargoProcess.path(source)
         }
         // Packages of a workspace can share a target's name and package-relative source (`tests/tests.rs` as
         // `integration`): the binary's location says whose it is.
@@ -201,8 +212,8 @@ struct CargoTestReport {
     private static func owns(_ heading: Heading, _ test: Test, packages: Set<String>, directory: String) -> Bool {
         guard let package = heading.packageDirectory, let separator = test.name.range(of: " - ") else { return false }
         let file = String(test.name[..<separator.lowerBound])
-        let path = file.hasPrefix("/") ? file : (heading.workspaceRoot ?? directory) + "/" + file
-        let owner = packages.filter { path.hasPrefix($0 + "/") }.max { $0.count < $1.count }
+        let path = CargoProcess.path((file as NSString).isAbsolutePath ? file : (heading.workspaceRoot ?? directory) + "/" + file)
+        let owner = packages.filter { path.hasPrefix(CargoProcess.path($0) + "/") }.max { $0.count < $1.count }
         return owner == package
     }
 
@@ -244,9 +255,12 @@ struct CargoTestReport {
                     with: "",
                     options: .regularExpression
                 )
+                let seconds = values.count > 2 ? Double(values[2]) : nil
                 tests.append(Test(
                     name: name,
-                    status: values[1] == "ok" ? "success" : values[1] == "FAILED" ? "failure" : "skipped"
+                    status: values[1] == "ok" ? "success" : values[1] == "FAILED" ? "failure" : "skipped",
+                    // At least 1: 0 is how the server tells the tests nothing timed.
+                    duration: seconds.map { min(Int(Int32.max), max(1, CargoCommandService.milliseconds($0))) } ?? 0
                 ))
             } else if let values = captures(summaryPattern, line) {
                 var counts: [String: Int] = [:]

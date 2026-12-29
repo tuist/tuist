@@ -5,15 +5,19 @@ defmodule Tuist.Builds.Build do
 
   `build_runs` is `ReplacingMergeTree(updated_at)`: a build is written once as a
   `processing` placeholder and again once `ProcessBuildWorker` has parsed its
-  xcactivitylog. `updated_at` is the dedup version, so the row written second has
-  to carry the higher one; `inserted_at` stays the build's own timestamp and the
-  partition key.
+  xcactivitylog. `updated_at` is the dedup version; `inserted_at` stays the
+  build's own timestamp and the partition key.
 
-  A first write takes `updated_at` from `inserted_at`. A write that replaces a
-  known row passes that row's version, bumped, as `updated_at`, and
+  The two lowest versions are reserved for `processing` and `failed_processing`,
+  in that order. An actual build result, even a failed build, beats both.
+  Rows sit in ingestion buffers for seconds before ClickHouse can see them,
+  so neither the worker nor a duplicate create request can rely on reading
+  the row the other wrote.
+
+  Any other first write takes `updated_at` from `inserted_at`. A write that
+  replaces a known row passes that row's version, bumped, as `updated_at`, and
   `to_buffer_map/1` treats it as a floor: the stored version is the later of it
-  and now. Ordering therefore does not depend on the writing pods' clocks
-  agreeing, only on each writer reading the row it replaces.
+  and now.
   """
   use Ecto.Schema
   use Tuist.Ingestion.Bufferable
@@ -25,6 +29,8 @@ defmodule Tuist.Builds.Build do
 
   @status_values ["success", "failure", "processing", "failed_processing"]
   @category_values ["clean", "incremental"]
+  @placeholder_version ~N[1970-01-01 00:00:00.000000]
+  @processing_failure_version NaiveDateTime.add(@placeholder_version, 1, :microsecond)
   @ci_provider_values ["github", "gitlab", "bitrise", "circleci", "buildkite", "codemagic"]
 
   @derive {
@@ -215,17 +221,17 @@ defmodule Tuist.Builds.Build do
       %DateTime{} = dt -> DateTime.to_naive(dt)
       other -> other
     end)
-    |> then(fn attrs ->
-      Map.update(attrs, :updated_at, attrs.inserted_at, fn
-        nil -> attrs.inserted_at
-        floor -> Enum.max([NaiveDateTime.utc_now(), floor], NaiveDateTime)
-      end)
-    end)
+    |> then(&Map.put(&1, :updated_at, version(&1)))
     |> Map.new(fn
       {key, %NaiveDateTime{} = ndt} -> {key, %{ndt | microsecond: {elem(ndt.microsecond, 0), 6}}}
       other -> other
     end)
   end
+
+  defp version(%{status: "processing"}), do: @placeholder_version
+  defp version(%{status: "failed_processing"}), do: @processing_failure_version
+  defp version(%{updated_at: nil, inserted_at: timestamp}), do: timestamp
+  defp version(%{updated_at: floor}), do: Enum.max([NaiveDateTime.utc_now(), floor], NaiveDateTime)
 
   def validate_custom_metadata(custom_tags, custom_values) when is_list(custom_tags) and is_map(custom_values) do
     changeset =

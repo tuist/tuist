@@ -59,7 +59,7 @@ func (m *Manager) setupNetlinkLinks(ctx context.Context, ns string, addrs Addres
 	var absent netlink.LinkNotFoundError
 	tap, err := guest.LinkByName(TapName)
 	if errors.As(err, &absent) {
-		if err = m.run(ctx, "ip", "-n", ns, "tuntap", "add", "name", TapName, "mode", "tap"); err != nil {
+		if err = m.run(ctx, "ip", "-n", ns, "tuntap", "add", "name", TapName, "mode", "tap", "user", m.tapOwner(addrs)); err != nil {
 			return err
 		}
 	} else if err != nil {

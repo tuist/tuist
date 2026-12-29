@@ -15,6 +15,10 @@ defmodule LuftServer.Threads.Thread do
     field :goal, :string
     field :provider, :string
     field :model, :string
+    # What the threads route chose when the thread started; nil follows
+    # Luft's default (the first ChatGPT subscription, low effort).
+    field :subscription_id, :binary_id
+    field :reasoning_effort, :string
     field :repository, :string
     field :base_branch, :string
     field :branch, :string

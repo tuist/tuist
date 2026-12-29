@@ -8,6 +8,8 @@ import (
 	"github.com/tuist/tuist/infra/tart-kubelet/internal/hostdisk"
 	"github.com/tuist/tuist/infra/tart-kubelet/internal/macosandbox"
 	"sort"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -36,6 +38,9 @@ const defaultPrewarmTimeout = time.Hour
 // Pod's first VM takes.
 type goldenEnsurer interface {
 	ensureGolden(ctx context.Context, image string) (name string, materialized bool, err error)
+	// Base prewarming keeps only an OCI record, not a runnable golden.
+	prewarmBase(ctx context.Context, image string) error
+	uncachedBases(ctx context.Context, bases []string) ([]string, error)
 	// heldGoldens names the golden bases on this host's disk.
 	heldGoldens(ctx context.Context) (map[string]struct{}, error)
 	// podsAwaitGolden reports whether a Pod waits on a golden pull.
@@ -83,6 +88,14 @@ type Prewarmer struct {
 	// jobsDeferredSince is when staging started waiting for this host's
 	// jobs, zero while it is not waiting.
 	jobsDeferredSince time.Time
+
+	// budgetMu guards budgetKept, the images the last staging pass's golden
+	// budget kept (BudgetNodeLabels).
+	budgetMu   sync.Mutex
+	budgetKept []string
+
+	// staging is set while a staging pull runs (StagingNodeLabels).
+	staging atomic.Bool
 }
 
 // defaultPrewarmSyncRetry matches the requeue a Pod gets while the image

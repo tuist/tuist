@@ -3,8 +3,10 @@ import Testing
 import TuistConfig
 import TuistCore
 
+import TestCoverageAttribution
 @testable import TuistKit
 
+@Suite(.coverageAttribution)
 struct TuistCacheProfileResolverTests {
     @Test func explicit_cache_profile_overrides_target_focus() throws {
         // Given

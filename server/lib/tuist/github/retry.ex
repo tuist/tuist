@@ -63,6 +63,53 @@ defmodule Tuist.GitHub.Retry do
   end
 
   @doc """
+  Whether GitHub refused the request because a rate limit was exhausted.
+
+  GitHub answers both rate limits, primary and secondary, with a 403 or a 429, and a 403
+  also means a missing permission. Its rate-limit headers tell them apart: an exhausted
+  primary limit sets `x-ratelimit-remaining` to 0, and a secondary one may set
+  `retry-after`. A secondary limit can come without either, so its message is the fallback.
+  https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api#exceeding-the-rate-limit
+  """
+  def rate_limited?(%Req.Response{status: 429}), do: true
+
+  def rate_limited?(%Req.Response{status: 403, body: body} = response) do
+    Req.Response.get_header(response, "x-ratelimit-remaining") == ["0"] or
+      Req.Response.get_header(response, "retry-after") != [] or rate_limit_message?(body)
+  end
+
+  def rate_limited?(_response), do: false
+
+  defp rate_limit_message?(%{"message" => message}), do: rate_limit_message?(message)
+  defp rate_limit_message?(body) when is_binary(body), do: body |> String.downcase() |> String.contains?("rate limit")
+  defp rate_limit_message?(_body), do: false
+
+  @doc """
+  Seconds to wait before asking again after a rate-limited response: its
+  `retry-after`, else the time until the exhausted primary limit resets, else
+  the minute GitHub asks for when it says neither.
+  """
+  def rate_limit_delay(%Req.Response{} = response) do
+    with nil <- integer_header(response, "retry-after"),
+         ["0"] <- Req.Response.get_header(response, "x-ratelimit-remaining"),
+         reset when is_integer(reset) <- integer_header(response, "x-ratelimit-reset") do
+      max(reset - System.os_time(:second), 1)
+    else
+      seconds when is_integer(seconds) -> max(seconds, 1)
+      _ -> 60
+    end
+  end
+
+  defp integer_header(response, name) do
+    with [value | _] <- Req.Response.get_header(response, name),
+         {integer, ""} <- Integer.parse(value) do
+      integer
+    else
+      _ -> nil
+    end
+  end
+
+  @doc """
   Returns the standard retry options for GitHub API requests.
 
   ## Returns

@@ -11,26 +11,31 @@ defmodule TuistWeb.Internal.AtlasDatabaseController do
 
   use TuistWeb, :controller
 
-  alias Tuist.Environment
   alias Tuist.Ops.Database
 
   @doc """
   Run a read-only SQL statement. Body: `{"query": "...", "limit": n}`.
 
-  Runs through the least-privilege `tuist_ops_ro` role (when configured) so a
-  write is blocked by role privileges, not only by the read-only transaction.
+  When `TUIST_ATLAS_DB_READONLY_ROLE` is set, the statement runs on a
+  connection logged in as that role, which can read every column except
+  credentials such as `oauth_tokens.value`, the bearer tokens the API accepts.
   """
   def query(conn, %{"query" => sql} = params) when is_binary(sql) do
-    opts =
-      [role: Environment.atlas_db_readonly_role()] ++
-        case params do
-          %{"limit" => limit} when is_integer(limit) and limit > 0 -> [limit: limit]
-          _ -> []
-        end
+    limit_opts =
+      case params do
+        %{"limit" => limit} when is_integer(limit) and limit > 0 -> [limit: limit]
+        _ -> []
+      end
 
-    case Database.execute(sql, opts) do
-      {:ok, result} ->
-        json(conn, Database.to_json_map(result))
+    with {:ok, login_opts} <- Database.readonly_login_opts(),
+         {:ok, result} <- Database.execute(sql, login_opts ++ limit_opts) do
+      json(conn, Database.to_json_map(result))
+    else
+      {:error, :login_not_configured} ->
+        conn |> put_status(:service_unavailable) |> json(%{error: "read-only database login is not configured"})
+
+      {:error, {:login_failed, reason}} ->
+        conn |> put_status(:service_unavailable) |> json(%{error: "read-only database login failed: #{reason}"})
 
       {:error, reason} ->
         conn |> put_status(:unprocessable_entity) |> json(%{error: to_string(reason)})

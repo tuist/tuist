@@ -12,9 +12,11 @@ import TuistProcess
 import TuistSupport
 import TuistTesting
 
+import TestCoverageAttribution
 @testable import TuistServer
 
 // swiftlint:disable:next type_body_length
+@Suite(.coverageAttribution)
 struct ServerAuthenticationControllerTests {
     struct TestError: Error, Equatable {}
 
@@ -1085,6 +1087,37 @@ struct ServerAuthenticationControllerTests {
         #expect(tokens == [expected, expected])
         #expect(credentialsBox.value == ServerCredentials(accessToken: accessToken.token))
         verify(exchangeOIDCTokenService).exchangeOIDCToken(oidcToken: .any, serverURL: .any).called(1)
+    }
+
+    @Test(
+        .withMockedEnvironment(),
+        .withMockedDependencies(),
+        .inTemporaryDirectory
+    ) func authenticationToken_keeps_another_origins_session_instead_of_signing_in_with_the_workload_identity() async throws {
+        let exchangeOIDCTokenService = MockExchangeOIDCTokenServicing()
+        let subject = ServerAuthenticationController(
+            refreshAuthTokenService: refreshAuthTokenService,
+            refreshOAuthTokenService: refreshOAuthTokenService,
+            exchangeOIDCTokenService: exchangeOIDCTokenService,
+            cachedValueStore: CachedValueStore(backend: .inSystemProcess)
+        )
+        let mockEnvironment = try #require(Environment.mocked)
+        mockEnvironment.variables = ["TUIST_OIDC_TOKEN": "workload-identity-token"]
+        let credentialsStore = ServerCredentialsStore(
+            backend: .fileSystem,
+            configDirectory: try #require(FileSystem.temporaryTestDirectory)
+        )
+        let httpsURL = try #require(URL(string: "https://tuist.example"))
+        let session = ServerCredentials(accessToken: "https-access-token", refreshToken: "https-refresh-token")
+        try await credentialsStore.store(credentials: session, serverURL: httpsURL)
+
+        let token = try await ServerCredentialsStore.$current.withValue(credentialsStore) {
+            try await subject.authenticationToken(serverURL: try #require(URL(string: "http://tuist.example")))
+        }
+
+        #expect(token == nil)
+        #expect(try await credentialsStore.read(serverURL: httpsURL) == session)
+        verify(exchangeOIDCTokenService).exchangeOIDCToken(oidcToken: .any, serverURL: .any).called(0)
     }
 
     @Test(

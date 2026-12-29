@@ -4,8 +4,10 @@ import Foundation
 import Path
 import Testing
 
+import TestCoverageAttribution
 @testable import TuistSupport
 
+@Suite(.coverageAttribution)
 struct VolumeSpaceTests {
     @Test(.inTemporaryDirectory)
     func readReportsTheVolumeBackingAnExistingDirectory() throws {

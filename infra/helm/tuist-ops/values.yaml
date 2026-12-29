@@ -85,6 +85,10 @@ tailnetHostname: ops
 # CNPG cluster sized for tuist-ops only. Three tables, a few
 # hundred rows over its lifetime. Backups go to S3 (Tigris).
 postgresql:
+  # Connect over TLS and verify the server against CNPG's `<cluster>-ca`
+  # (mounts its ca.crt and sets DATABASE_SSL_CA_CERT_FILE). Revert: false,
+  # one deploy; the app falls back to plaintext without the variable.
+  clientTLS: true
   # Two instances, not one, and the reason is node drains rather than
   # data volume or query load.
   #
@@ -119,13 +123,17 @@ postgresql:
   owner: tuist_ops
   image:
     repository: ghcr.io/cloudnative-pg/postgresql
-    # Pinned to the live cluster's image. #11224 bumped this to 16.6 AND
-    # added max_connections in one change, but CNPG's webhook rejects
-    # changing the image and parameters in the same apply — which is why
-    # tuist-ops hasn't deployed since 2026-06-11. Apply the parameters
-    # first (image unchanged = config-only change); the 16.6 bump lands in
-    # a follow-up once this is live (image-only change, also allowed).
-    tag: "16.4"
+    # 16.16 fixes the 2026-11-12 CVE batch (CVE-2026-6460 and the other
+    # CVSS 8.8 low-privilege RCE issues). CNPG no longer ships bare `X.Y`
+    # operand tags, so this uses the maintained `-standard-bookworm`
+    # flavor (base moves bullseye->bookworm); the cluster is C-collation,
+    # so no collation REINDEX is required.
+    #
+    # CNPG's webhook rejects changing the image and `parameters` in the
+    # same apply, so this is an image-only change: leave `max_connections`
+    # (below) exactly as it is on the live cluster. If parameters must
+    # also change, do it in a separate apply (before or after this one).
+    tag: "16.16-standard-bookworm"
   parameters:
     max_connections: "40"
   resources:

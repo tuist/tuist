@@ -1,0 +1,8253 @@
+{
+  "013net.net": {
+    "costs": "paid",
+    "hosted": "IL",
+    "hosts": [
+      "013net.net"
+    ],
+    "jurisdiction": "IL",
+    "mx_hosts": [
+      "mx20.013net.net"
+    ],
+    "remark": "Mailbox for 013 Netvision customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "139.com": {
+    "costs": "free",
+    "hosted": "CN",
+    "hosts": [
+      "139.com"
+    ],
+    "jurisdiction": "CN",
+    "mx_hosts": [
+      "mx1.mail.139.com",
+      "mx2.mail.139.com",
+      "mx3.mail.139.com"
+    ],
+    "signup_verification": [
+      "mobile"
+    ],
+    "type": "isp"
+  },
+  "21cn.com": {
+    "costs": "free",
+    "hosted": "CN",
+    "hosts": [
+      "189.cn",
+      "21cn.com",
+      "citiz.net",
+      "vip.21cn.com",
+      "vip.citiz.net",
+      "vnet.citiz.net"
+    ],
+    "jurisdiction": "CN",
+    "mx_hosts": [
+      "bent-hw.21cn.net",
+      "mta-189.21cn.com",
+      "mta.21cn.com",
+      "mta.bnet.cn",
+      "mx2-189.21cn.com",
+      "mx3-189.21cn.com"
+    ],
+    "remark": "Chinese portal and free email from 21CN/Tianyi.",
+    "signup_verification": [
+      "mobile"
+    ],
+    "type": "mailbox"
+  },
+  "24-mail.com": {
+    "costs": "free",
+    "hosted": "US",
+    "hosts": [
+      "24-mail.com"
+    ],
+    "mx_hosts": [
+      "24-mail.com"
+    ],
+    "remark": "b1gMail-family freemail (modern2026 template). Public signup: 3-stage wizard (cookie overlay -> account+password -> address incl. altmail -> TOS + Cloudflare Turnstile execute mode). altmail required - receives the Freischalt-Code activation mail. Must use canonical non-www host (www-bound Turnstile tokens are safecode-flagged). Free 1 GB; imap.24-mail.com:143 STARTTLS and pop.24-mail.com:110 answer live (:993/:587 filtered). Site IP-throttles after a successful registration.",
+    "signup_verification": [
+      "email",
+      "other"
+    ],
+    "type": "mailbox"
+  },
+  "2925.com": {
+    "cloud": "Alibaba Cloud",
+    "costs": "free",
+    "hosted": "JP",
+    "hosts": [
+      "2925.com"
+    ],
+    "jurisdiction": "CN",
+    "mx_hosts": [
+      "mailmx01.2925.com",
+      "proxy.2925.com.yiyoucdn.com"
+    ],
+    "remark": "Duoyi 2925 mail — login-only; requires Duoyi game account.",
+    "signup_verification": [
+      "other"
+    ],
+    "type": "mailbox"
+  },
+  "2980.com": {
+    "costs": "free",
+    "hosted": "CN",
+    "hosts": [
+      "2980.com"
+    ],
+    "jurisdiction": "CN",
+    "mx_hosts": [
+      "mailmx01.2980.com",
+      "proxy.2980.com.dycdn.com"
+    ],
+    "signup_verification": [
+      "mobile"
+    ],
+    "type": "mailbox"
+  },
+  "2mail.co": {
+    "cloud": "Cloudflare",
+    "costs": "free",
+    "hosted": "CA",
+    "hosts": [
+      "2mail.co",
+      "mail2tor.co",
+      "onionmail.com",
+      "onionmail.org"
+    ],
+    "mx_hosts": [
+      "mail.onionmail.com",
+      "mxmail.2mail.co",
+      "mxmail.mail2tor.co",
+      "mxmail.onionmail.org"
+    ],
+    "remark": "OnionMail anonymous Tor mail; 2mail.co redirects to onionmail.org (service of Onion Search Engine LLC); signup page Cloudflare-blocked, verification unconfirmed.",
+    "type": "mailbox"
+  },
+  "33mail.com": {
+    "cloud": "AWS",
+    "costs": "freemium",
+    "hosted": "US",
+    "hosts": [
+      "33mail.com"
+    ],
+    "mx_hosts": [
+      "alt1.aspmx.l.google.com",
+      "alt2.aspmx.l.google.com",
+      "aspmx.l.google.com",
+      "aspmx2.googlemail.com",
+      "aspmx3.googlemail.com",
+      "aspmx4.googlemail.com",
+      "aspmx5.googlemail.com"
+    ],
+    "remark": "Alias forwarding service; unlimited private addresses forward to a real inbox.",
+    "signup_verification": [
+      "none"
+    ],
+    "type": "forwarding"
+  },
+  "a1.net": {
+    "costs": "paid",
+    "hosted": "AT",
+    "hosts": [
+      "a1.net"
+    ],
+    "jurisdiction": "AT",
+    "mx_hosts": [
+      "smx01.a1.net"
+    ],
+    "remark": "Mailbox for A1 Austria customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "aaahawk.com": {
+    "costs": "paid",
+    "hosted": "US",
+    "hosts": [
+      "aaahawk.com",
+      "access4less.net",
+      "balista.com",
+      "brevard.net",
+      "capecod.net",
+      "cmn.net",
+      "comnetcom.net",
+      "ctlnet.com",
+      "cvn.net",
+      "cyberia.com",
+      "cyberia.net",
+      "dave-world.net",
+      "davesworld.net",
+      "desupernet.net",
+      "doitnow.com",
+      "early.com",
+      "earthlink.net",
+      "ezonline.com",
+      "ezonline.net",
+      "fgi.net",
+      "futureone.com",
+      "gate.net",
+      "gowebway.com",
+      "hit.net",
+      "iag.net",
+      "igc.org",
+      "inconnect.com",
+      "indy.net",
+      "infionline.net",
+      "interserv.com",
+      "ionet.net",
+      "ipa.net",
+      "ix.netcom.com",
+      "jps.net",
+      "kc.rmi.net",
+      "lanminds.com",
+      "ldd.net",
+      "lightspeed.net",
+      "mcn.net",
+      "midwest.net",
+      "mindspring.com",
+      "mtneer.net",
+      "neaccess.net",
+      "nemonet.com",
+      "oneimage.com",
+      "onemain.com",
+      "palmnet.net",
+      "penn.com",
+      "peoplepc.com",
+      "pipeline.com",
+      "radiks.net",
+      "ramlink.net",
+      "rconnect.com",
+      "redrose.net",
+      "ria.net",
+      "rmi.com",
+      "rmi.net",
+      "rmii.com",
+      "rnet.com",
+      "shianet.org",
+      "southwind.net",
+      "springmail.com",
+      "sprintmail.com",
+      "sprynet.com",
+      "sunlink.net",
+      "supernet.com",
+      "surfree.com",
+      "teleport.com",
+      "thegrid.net",
+      "tiac.net",
+      "tir.com",
+      "tir.net",
+      "together.net",
+      "travelin.com",
+      "uid.onemain.com",
+      "uplink.net",
+      "zoomnet.net"
+    ],
+    "jurisdiction": "US",
+    "mx_hosts": [
+      "mx01.earthlink-vadesecure.net",
+      "mx02.earthlink-vadesecure.net",
+      "mx03.earthlink-vadesecure.net",
+      "mx04.earthlink-vadesecure.net"
+    ],
+    "remark": "EarthLink ISP customer-mail fleet; requires ISP subscription.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "absamail.co.za": {
+    "costs": "paid",
+    "hosted": "ZA",
+    "hosts": [
+      "absamail.co.za"
+    ],
+    "jurisdiction": "ZA",
+    "mx_hosts": [
+      "mx.inbound.vox.co.za"
+    ],
+    "remark": "ABSA/Vox Telecom (ZA) mail; subscription. Geo-blocked.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "abv.bg": {
+    "costs": "free",
+    "hosted": "BG",
+    "hosts": [
+      "abv.bg",
+      "gbg.bg",
+      "gyuvetch.bg"
+    ],
+    "jurisdiction": "BG",
+    "mx_hosts": [
+      "pmx.abv.bg",
+      "smx.abv.bg"
+    ],
+    "remark": "No reachable mail ports observed: imap.abv.bg NXDOMAIN, mail.abv.bg:993 timeout.",
+    "signup_verification": [
+      "mobile"
+    ],
+    "type": "mailbox"
+  },
+  "addy.io": {
+    "cloud": "UpCloud",
+    "costs": "freemium",
+    "hosted": "PL",
+    "hosts": [
+      "addy.io",
+      "anonaddy.com",
+      "anonaddy.me"
+    ],
+    "jurisdiction": "GB",
+    "mx_hosts": [
+      "mail.anonaddy.me",
+      "mail2.anonaddy.me",
+      "mx1.addy.io",
+      "mx2.addy.io"
+    ],
+    "remark": "Open-source anonymous email forwarding (formerly AnonAddy).",
+    "signup_verification": [
+      "email"
+    ],
+    "type": "forwarding"
+  },
+  "afrihost.co.za": {
+    "costs": "paid",
+    "hosted": "ZA",
+    "hosts": [
+      "afrihost.co.za"
+    ],
+    "jurisdiction": "ZA",
+    "mx_hosts": [
+      "spe.ucebox.co.za"
+    ],
+    "remark": "Afrihost (ZA) ISP mail; requires subscription.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "agentmail.to": {
+    "cloud": "Vercel",
+    "costs": "freemium",
+    "hosted": "US",
+    "hosts": [
+      "agentmail.to"
+    ],
+    "jurisdiction": "US",
+    "mx_hosts": [
+      "inbound-smtp.us-east-1.amazonaws.com"
+    ],
+    "remark": "API-first mailbox provider for AI agents. New inboxes use agentmail.to by default; IMAP/SMTP access verified. Free tier (3 inboxes, 3,000 emails/month) requires no card, paid plans from $20/month. Agent sign-up can omit a human email for a receive-only inbox; email OTP unlocks full permissions.",
+    "signup_verification": [
+      "none"
+    ],
+    "type": "mailbox"
+  },
+  "agentplane.net": {
+    "cloud": "Cloudflare",
+    "costs": "free",
+    "hosts": [
+      "agentplane.net"
+    ],
+    "mx_hosts": [
+      "route1.mx.cloudflare.net",
+      "route2.mx.cloudflare.net",
+      "route3.mx.cloudflare.net"
+    ],
+    "remark": "Mail-only domain (no website) issuing random-word aliases via Cloudflare Email Routing; addresses observed receiving account signup/login mail (disposable/disposable#340).",
+    "signup_verification": [
+      "email"
+    ],
+    "type": "forwarding"
+  },
+  "aland.net": {
+    "costs": "paid",
+    "hosted": "FI",
+    "hosts": [
+      "aland.net"
+    ],
+    "mx_hosts": [
+      "mail.aland.net"
+    ],
+    "remark": "Ålcom (AX) ISP mail; requires subscription (redirects to alcom.ax).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "aliasvault.net": {
+    "cloud": "Leaseweb",
+    "costs": "freemium",
+    "hosted": "NL",
+    "hosts": [
+      "aliasvault.net"
+    ],
+    "jurisdiction": "NL",
+    "mx_hosts": [
+      "mail.aliasvault.net"
+    ],
+    "remark": "AliasVault open-source password and email-alias manager; hosted aliases forward to real inbox.",
+    "signup_verification": [
+      "email"
+    ],
+    "type": "forwarding"
+  },
+  "alice.it": {
+    "cloud": "Google Cloud",
+    "costs": "paid",
+    "hosted": "IT",
+    "hosts": [
+      "alice.it"
+    ],
+    "jurisdiction": "IT",
+    "mx_hosts": [
+      "mx.tim.it"
+    ],
+    "remark": "TIM (IT) ISP mail; requires subscription. Geo-blocked.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "aliyun.com": {
+    "cloud": "Alibaba Cloud",
+    "costs": "free",
+    "hosted": "CN",
+    "hosts": [
+      "aliyun.com"
+    ],
+    "jurisdiction": "CN",
+    "mx_hosts": [
+      "mx2.mail.aliyun.com"
+    ],
+    "remark": "Alibaba Mail Personal Edition; login-only page — signup requires an Alibaba Cloud account (phone-verified).",
+    "signup_verification": [
+      "mobile"
+    ],
+    "type": "mailbox"
+  },
+  "altiboxmail.dk": {
+    "costs": "paid",
+    "hosted": "DK",
+    "hosts": [
+      "altiboxmail.dk",
+      "lyse.net",
+      "ntebb.no"
+    ],
+    "jurisdiction": "DK",
+    "mx_hosts": [
+      "mx1.altibox.net",
+      "mx1dk.altibox.net",
+      "mx2.altibox.net",
+      "mx2dk.altibox.net",
+      "mx3.altibox.net"
+    ],
+    "remark": "Altibox ISP mail fleet (NO/DK: altiboxmail.dk, lyse.net, ntebb.no); requires subscription. Geo-blocked.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "anonymail.hu": {
+    "costs": "free",
+    "hosted": "HU",
+    "hosts": [
+      "anonymail.hu",
+      "posta.net"
+    ],
+    "jurisdiction": "HU",
+    "mx_hosts": [
+      "mx1.anonymail.hu",
+      "mx2.anonymail.hu"
+    ],
+    "remark": "Hungarian anonymous email (posta.net is an A-record alias). Appears abandoned/dead - parked/empty page.",
+    "type": "mailbox"
+  },
+  "anvianet.fi": {
+    "costs": "paid",
+    "hosted": "FI",
+    "hosts": [
+      "anvianet.fi",
+      "elisanet.fi",
+      "kolumbus.fi",
+      "kotikone.fi",
+      "kotiposti.net",
+      "netikka.fi",
+      "netti.fi",
+      "saunalahti.fi",
+      "wippies.fi"
+    ],
+    "jurisdiction": "FI",
+    "mx_hosts": [
+      "mx-stp.mail.saunalahti.fi",
+      "mx-tnl.mail.saunalahti.fi"
+    ],
+    "remark": "Elisa (FI) ISP mail; requires subscription. Geo-blocked.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "aon.at": {
+    "costs": "free",
+    "hosted": "AT",
+    "hosts": [
+      "aon.at"
+    ],
+    "jurisdiction": "AT",
+    "mx_hosts": [
+      "smx01.a1.net"
+    ],
+    "signup_verification": [
+      "other"
+    ],
+    "type": "mailbox"
+  },
+  "apple": {
+    "costs": "paid",
+    "hosts": [
+      "privaterelay.appleid.com"
+    ],
+    "jurisdiction": "US",
+    "mx_hosts": [
+      "smtp1.privaterelay.appleid.com",
+      "smtp2.privaterelay.appleid.com",
+      "smtp3.privaterelay.appleid.com",
+      "smtp4.privaterelay.appleid.com"
+    ],
+    "remark": "Apple iCloud+ Hide My Email / Private Relay addresses.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "forwarding"
+  },
+  "asahi-net.jp": {
+    "cloud": "AWS",
+    "costs": "paid",
+    "hosted": "DE",
+    "hosts": [
+      "asahi-net.jp"
+    ],
+    "jurisdiction": "JP",
+    "mx_hosts": [
+      "alt1.aspmx.l.google.com",
+      "alt2.aspmx.l.google.com",
+      "alt3.aspmx.l.google.com",
+      "alt4.aspmx.l.google.com",
+      "aspmx.l.google.com"
+    ],
+    "remark": "Mailbox for Asahi Net customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "astermail.org": {
+    "cloud": "Cloudflare",
+    "costs": "free",
+    "hosted": "CA",
+    "hosts": [
+      "aster.cx",
+      "astermail.org"
+    ],
+    "jurisdiction": "US",
+    "mx_hosts": [
+      "mx.aster.cx",
+      "mx.astermail.org"
+    ],
+    "remark": "Encrypted email with optional recovery email. Password recovery requires a downloaded security code.",
+    "signup_verification": [
+      "none"
+    ],
+    "type": "mailbox"
+  },
+  "atlanticbb.net": {
+    "costs": "paid",
+    "hosted": "US",
+    "hosts": [
+      "atlanticbb.net"
+    ],
+    "jurisdiction": "US",
+    "mx_hosts": [
+      "mx.breezelineohio.net"
+    ],
+    "remark": "Mailbox for Breezeline/Atlantic Broadband customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "atomicmail.io": {
+    "cloud": "Cloudflare",
+    "costs": "free",
+    "hosted": "CA",
+    "hosts": [
+      "atomicmail.io"
+    ],
+    "jurisdiction": "EE",
+    "mx_hosts": [
+      "mail1.atomicmail.io"
+    ],
+    "remark": "Privacy-focused encrypted email service with free tier. Uses seed phrase for account recovery instead of personal data.",
+    "signup_verification": [
+      "none"
+    ],
+    "type": "mailbox"
+  },
+  "au.com": {
+    "costs": "paid",
+    "hosted": "JP",
+    "hosts": [
+      "au.com",
+      "auone-net.jp",
+      "ezweb.ne.jp"
+    ],
+    "mx_hosts": [
+      "fa1217.secure.jp",
+      "mx03.au.com",
+      "mx04.au.com",
+      "mx05.au.com",
+      "mx06.au.com",
+      "mx11.au.com",
+      "mx12.au.com",
+      "mx13.au.com",
+      "mx14.au.com",
+      "mx21.au.com",
+      "mx22.au.com",
+      "mx23.au.com",
+      "mx24.au.com"
+    ],
+    "remark": "au/KDDI (JP) mobile ISP mail; requires subscription.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "autistici.org": {
+    "costs": "free",
+    "hosts": [
+      "inventati.org"
+    ],
+    "jurisdiction": "IT",
+    "mx_hosts": [
+      "mx1.investici.org",
+      "mx2.investici.org",
+      "mx3.investici.org"
+    ],
+    "old_hosts": [
+      "autistici.org"
+    ],
+    "remark": "Free activist mailbox provider; account requests are acceptance/affinity-based rather than automated open registration.",
+    "signup_verification": [
+      "other"
+    ],
+    "type": "mailbox"
+  },
+  "ayna.com": {
+    "cloud": "Cloudflare",
+    "costs": "free",
+    "discontinued": true,
+    "hosted": "CA",
+    "hosts": [
+      "ayna.com"
+    ],
+    "jurisdiction": "JO",
+    "mx_hosts": [
+      "alt1.aspmx.l.google.com",
+      "alt2.aspmx.l.google.com",
+      "alt3.aspmx.l.google.com",
+      "alt4.aspmx.l.google.com",
+      "aspmx.l.google.com"
+    ],
+    "remark": "Former Saudi freemail; domain repurposed (drone software company). Service discontinued.",
+    "type": "mailbox"
+  },
+  "azet.sk": {
+    "costs": "free",
+    "hosted": "SK",
+    "hosts": [
+      "azet.sk"
+    ],
+    "jurisdiction": "SK",
+    "mx_hosts": [
+      "smtp2.azet.sk"
+    ],
+    "remark": "Slovak portal freemail; signup requires only username/password (no phone or email verification observed).",
+    "signup_verification": [
+      "none"
+    ],
+    "type": "mailbox"
+  },
+  "balticom.lv": {
+    "costs": "paid",
+    "hosted": "LV",
+    "hosts": [
+      "balticom.lv"
+    ],
+    "jurisdiction": "LV",
+    "mx_hosts": [
+      "mx1.inbox.lv"
+    ],
+    "remark": "Balticom (LV) ISP mail; requires subscription.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "bbox.fr": {
+    "costs": "paid",
+    "hosts": [
+      "bbox.fr"
+    ],
+    "jurisdiction": "FR",
+    "mx_hosts": [
+      "mx.bbox.fr",
+      "mx-b.bbox.fr"
+    ],
+    "remark": "Bouygues Telecom (FR) ISP mail; requires subscription. Geo-blocked.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "bbsyd.dk": {
+    "costs": "paid",
+    "hosts": [
+      "bbsyd.dk",
+      "stofanet.dk"
+    ],
+    "jurisdiction": "DK",
+    "mx_hosts": [
+      "mx-lb-1.stofanet.dk"
+    ],
+    "remark": "Stofa (DK) ISP mail; requires subscription. Geo-blocked.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "beeble.com": {
+    "cloud": "Hetzner",
+    "costs": "free",
+    "hosted": "FI",
+    "hosts": [
+      "beeble.com"
+    ],
+    "jurisdiction": "LV",
+    "mx_hosts": [
+      "m1c2.beeble.com"
+    ],
+    "remark": "Encrypted mail and cloud storage; anonymous signup without personal data.",
+    "signup_verification": [
+      "none"
+    ],
+    "type": "mailbox"
+  },
+  "bestweb.net": {
+    "costs": "paid",
+    "hosted": "US",
+    "hosts": [
+      "bestweb.net"
+    ],
+    "jurisdiction": "US",
+    "mx_hosts": [
+      "gw1.bestweb.net",
+      "gw2.bestweb.net",
+      "smx-1.bestweb.net",
+      "smx-2.bestweb.net"
+    ],
+    "remark": "Mailbox for BestWeb/FirstLight customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "bezeqint.net": {
+    "cloud": "AWS",
+    "costs": "paid",
+    "hosted": "CA",
+    "hosts": [
+      "bezeqint.net"
+    ],
+    "jurisdiction": "IL",
+    "mx_hosts": [
+      "mailmx.bezeqint.net",
+      "mailmx2.bezeqint.net"
+    ],
+    "remark": "Mailbox for Bezeq International customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "biglobe.jp": {
+    "cloud": "AWS",
+    "costs": "paid",
+    "hosted": "JP",
+    "hosts": [
+      "biglobe.jp",
+      "biglobe.ne.jp",
+      "memail.jp"
+    ],
+    "jurisdiction": "JP",
+    "mx_hosts": [
+      "bgmgate1.biglobe.ne.jp",
+      "bgmgate2.biglobe.ne.jp",
+      "bgmgate9.biglobe.ne.jp"
+    ],
+    "remark": "BIGLOBE (JP) ISP mail; requires subscription.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "bigpond.com": {
+    "costs": "paid",
+    "hosted": "AU",
+    "hosts": [
+      "bigpond.com",
+      "bigpond.net.au"
+    ],
+    "jurisdiction": "AU",
+    "mx_hosts": [
+      "extmail.bigpond.com",
+      "extmail.bpbb.bigpond.com"
+    ],
+    "remark": "Telstra BigPond ISP mail; requires subscription. Geo-blocked.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "black.com": {
+    "cloud": "Cloudflare",
+    "costs": "paid",
+    "hosted": "CA",
+    "hosts": [
+      "black.com"
+    ],
+    "mx_hosts": [
+      "mail.black.com"
+    ],
+    "remark": "black.com premium mail; signup closed pending 2.0 relaunch (\"Launching Summer 2026\").",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "mailbox"
+  },
+  "blacksburg.net": {
+    "costs": "paid",
+    "hosted": "US",
+    "hosts": [
+      "blacksburg.net"
+    ],
+    "jurisdiction": "US",
+    "mx_hosts": [
+      "mx1.blacksburg.net",
+      "mx2.blacksburg.net",
+      "mx3.blacksburg.net"
+    ],
+    "remark": "Mailbox for Blacksburg.Net customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "bluewin.ch": {
+    "costs": "free",
+    "hosted": "CH",
+    "hosts": [
+      "bluemail.ch",
+      "bluemail.dk",
+      "bluewin.ch"
+    ],
+    "jurisdiction": "CH",
+    "mx_hosts": [
+      "mx01.p.bluenet.ch",
+      "mx02.p.bluenet.ch"
+    ],
+    "signup_verification": [
+      "mobile"
+    ],
+    "type": "mailbox"
+  },
+  "bmail.ag": {
+    "cloud": "OVH",
+    "costs": "free",
+    "hosted": "US",
+    "hosts": [
+      "bmail.ag"
+    ],
+    "mx_hosts": [
+      "smtp.bmail.ag"
+    ],
+    "remark": "E2EE mail secured by SGX enclaves/OPAQUE; anonymous signup.",
+    "signup_verification": [
+      "none"
+    ],
+    "type": "mailbox"
+  },
+  "bol.com.br": {
+    "costs": "free",
+    "hosted": "BR",
+    "hosts": [
+      "bol.com.br"
+    ],
+    "jurisdiction": "BR",
+    "mx_hosts": [
+      "mx3.bol.com.br"
+    ],
+    "remark": "BOL (UOL group) mail; site geo-blocks non-BR visitors — historically free, could not verify current signup.",
+    "signup_verification": [
+      "other"
+    ],
+    "type": "mailbox"
+  },
+  "bravealias.com": {
+    "cloud": "AWS",
+    "costs": "free",
+    "hosted": "DE",
+    "hosts": [
+      "bravealias.com"
+    ],
+    "jurisdiction": "US",
+    "mx_hosts": [
+      "inbound-smtp.us-west-2.amazonaws.com"
+    ],
+    "remark": "Brave Email Aliases (browser-integrated forwarding).",
+    "signup_verification": [
+      "email"
+    ],
+    "type": "forwarding"
+  },
+  "btinternet.com": {
+    "costs": "paid",
+    "hosted": "GB",
+    "hosts": [
+      "btinternet.com",
+      "btopenworld.com",
+      "talk21.com"
+    ],
+    "jurisdiction": "GB",
+    "mx_hosts": [
+      "mx.bt.prod.cloud.openwave.ai"
+    ],
+    "type": "isp"
+  },
+  "bulc.club": {
+    "costs": "free",
+    "hosted": "US",
+    "hosts": [
+      "bulc.club"
+    ],
+    "mx_hosts": [
+      "bulc.club"
+    ],
+    "remark": "Free unlimited forwarders alias@username.bulc.club with community spam-filter ratings.",
+    "signup_verification": [
+      "email"
+    ],
+    "type": "forwarding"
+  },
+  "bump.email": {
+    "cloud": "Cloudflare",
+    "costs": "free",
+    "hosted": "CA",
+    "hosts": [
+      "bump.email",
+      "bumpmail.io"
+    ],
+    "jurisdiction": "US",
+    "mx_hosts": [
+      "mailserver.purelymail.com",
+      "mx.bump.email",
+      "mx2.bump.email"
+    ],
+    "remark": "alias.email free email-alias service.",
+    "signup_verification": [
+      "email"
+    ],
+    "type": "forwarding"
+  },
+  "burnermail.io": {
+    "cloud": "Cloudflare",
+    "costs": "freemium",
+    "hosted": "CA",
+    "hosts": [
+      "burnermail.io"
+    ],
+    "mx_hosts": [
+      "mail.burnermail.io"
+    ],
+    "remark": "Burner Mail (Kozmos); browser-extension-generated aliases forward to real inbox.",
+    "signup_verification": [
+      "email"
+    ],
+    "type": "forwarding"
+  },
+  "c2.hu": {
+    "costs": "free",
+    "hosted": "HU",
+    "hosts": [
+      "c2.hu"
+    ],
+    "jurisdiction": "HU",
+    "mx_hosts": [
+      "mail.c2.hu"
+    ],
+    "remark": "Hungarian webmail; anonymous signup (issue #208).",
+    "signup_verification": [
+      "none"
+    ],
+    "type": "mailbox"
+  },
+  "centrum.cz": {
+    "costs": "free",
+    "hosted": "CZ",
+    "hosts": [
+      "centrum.cz",
+      "atlas.cz",
+      "volny.cz"
+    ],
+    "jurisdiction": "CZ",
+    "mx_hosts": [
+      "atlas-cz-10mx1.eco-mx.cz",
+      "atlas-cz-10mx2.eco-mx.cz",
+      "atlas-cz-20mx1.eco-mx.cz",
+      "atlas-cz-20mx2.eco-mx.cz",
+      "centrum-cz-10mx1.eco-mx.cz",
+      "centrum-cz-10mx2.eco-mx.cz",
+      "centrum-cz-20mx1.eco-mx.cz",
+      "centrum-cz-20mx2.eco-mx.cz",
+      "volny-cz-10mx1.eco-mx.cz",
+      "volny-cz-10mx2.eco-mx.cz",
+      "volny-cz-20mx1.eco-mx.cz",
+      "volny-cz-20mx2.eco-mx.cz"
+    ],
+    "remark": "Czech Centrum/Atlas/Volny freemail family.",
+    "signup_verification": [
+      "mobile"
+    ],
+    "type": "mailbox"
+  },
+  "centrum.sk": {
+    "cloud": "Cloudflare",
+    "costs": "free",
+    "hosted": "CA",
+    "hosts": [
+      "centrum.sk",
+      "atlas.sk",
+      "pobox.sk"
+    ],
+    "jurisdiction": "SK",
+    "mx_hosts": [
+      "nm-sk-10mx1.eco-mx.cz",
+      "nm-sk-10mx2.eco-mx.cz",
+      "nm-sk-20mx1.eco-mx.cz",
+      "nm-sk-20mx2.eco-mx.cz"
+    ],
+    "remark": "Slovak Centrum/Atlas/Pobox freemail family. Registration at reg.centrum.sk carries mobile-verification signals. IMAP imap.centrum.sk:143/993 answers live.",
+    "signup_verification": [
+      "mobile"
+    ],
+    "type": "mailbox"
+  },
+  "centurylink.net": {
+    "cloud": "Oracle Cloud",
+    "costs": "paid",
+    "hosted": "US",
+    "hosts": [
+      "centurylink.net",
+      "centurytel.net"
+    ],
+    "jurisdiction": "US",
+    "mx_hosts": [
+      "mx.centurylink.net"
+    ],
+    "remark": "CenturyLink/Lumen ISP mail (incl. legacy centurytel.net); requires subscription. Geo-blocked.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "charter.net": {
+    "cloud": "AWS",
+    "costs": "paid",
+    "hosted": "US",
+    "hosts": [
+      "adelphia.net",
+      "brighthouse.com",
+      "carolina.rr.com",
+      "charter.net",
+      "cinci.rr.com",
+      "elp.rr.com",
+      "hot.rr.com",
+      "hvc.rr.com",
+      "kc.rr.com",
+      "ma.rr.com",
+      "maine.rr.com",
+      "nc.rr.com",
+      "neb.rr.com",
+      "new.rr.com",
+      "nycap.rr.com",
+      "roadrunner.com",
+      "rochester.rr.com",
+      "rr.com",
+      "san.rr.com",
+      "satx.rr.com",
+      "sc.rr.com",
+      "socal.rr.com",
+      "spectrum.net",
+      "stny.rr.com",
+      "stx.rr.com",
+      "triad.rr.com",
+      "twc.com",
+      "twcny.rr.com",
+      "tx.rr.com",
+      "wi.rr.com"
+    ],
+    "jurisdiction": "US",
+    "mx_hosts": [
+      "cdptpa-postmx01.email.rr.com",
+      "dnvrco-postmx01.email.rr.com",
+      "mx0.charter.net",
+      "pkvw-mx.msg.pkvw.co.charter.net"
+    ],
+    "remark": "Free email for Charter/Spectrum customers.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "chello.at": {
+    "costs": "paid",
+    "hosted": "NL",
+    "hosts": [
+      "chello.at"
+    ],
+    "jurisdiction": "AT",
+    "mx_hosts": [
+      "mx.mymagenta.at"
+    ],
+    "remark": "Magenta/UPC (AT) ISP mail; requires subscription. Geo-blocked.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "chello.nl": {
+    "cloud": "AWS",
+    "costs": "paid",
+    "hosted": "DE",
+    "hosts": [
+      "chello.nl"
+    ],
+    "jurisdiction": "NL",
+    "mx_hosts": [
+      "mxin10.ziggo.nl",
+      "mxin5.ziggo.nl"
+    ],
+    "remark": "Mailbox for Ziggo/Chello customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "clix.pt": {
+    "costs": "free",
+    "hosted": "PT",
+    "hosts": [
+      "clix.pt",
+      "mail.pt"
+    ],
+    "jurisdiction": "PT",
+    "mx_hosts": [
+      "a.mx.gtt.smail.eu",
+      "b.mx.gtt.smail.eu"
+    ],
+    "remark": "Portuguese free webmail (Clix/Mail.pt). No public signup - ISP-tied.",
+    "type": "mailbox"
+  },
+  "club-internet.fr": {
+    "costs": "paid",
+    "hosted": "FR",
+    "hosts": [
+      "club-internet.fr"
+    ],
+    "jurisdiction": "FR",
+    "mx_hosts": [
+      "smtp-in.sfr.fr"
+    ],
+    "remark": "Mailbox for SFR/Club Internet customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "cock.li": {
+    "costs": "free",
+    "hosted": "RO",
+    "hosts": [
+      "420blaze.it",
+      "aaathats3as.com",
+      "airmail.cc",
+      "cocaine.ninja",
+      "cock.email",
+      "cock.li",
+      "cock.lu",
+      "cumallover.me",
+      "dicksinhisan.us",
+      "dicksinmyan.us",
+      "firemail.cc",
+      "getbackinthe.kitchen",
+      "hitler.rocks",
+      "horsefucker.org",
+      "loves.dicksinhisan.us",
+      "loves.dicksinmyan.us",
+      "memeware.net",
+      "national.shitposting.agency",
+      "nigge.rs",
+      "nuke.africa",
+      "rape.lol",
+      "redchan.it",
+      "shitposting.agency",
+      "tfwno.gf",
+      "waifu.club",
+      "wants.dicksinhisan.us",
+      "wants.dicksinmyan.us"
+    ],
+    "jurisdiction": "US",
+    "mx_hosts": [
+      "mx1.cock.li",
+      "mx2.cock.li"
+    ],
+    "old_hosts": [
+      "8chan.co",
+      "goat.si"
+    ],
+    "remark": "Anonymous email hosting; registration opens periodically.",
+    "signup_verification": [
+      "none"
+    ],
+    "type": "mailbox"
+  },
+  "cogeco.ca": {
+    "costs": "paid",
+    "hosted": "CA",
+    "hosts": [
+      "cogeco.ca"
+    ],
+    "jurisdiction": "CA",
+    "mx_hosts": [
+      "mx.cogeco.ca",
+      "mx.cogeco.net"
+    ],
+    "remark": "Mailbox for Cogeco customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "comcast.net": {
+    "costs": "paid",
+    "hosted": "US",
+    "hosts": [
+      "comcast.net"
+    ],
+    "jurisdiction": "US",
+    "mx_hosts": [
+      "mx1.mxge.comcast.net",
+      "mx1a1.comcast.net",
+      "mx1c1.comcast.net",
+      "mx1h1.comcast.net",
+      "mx2.mxge.comcast.net",
+      "mx2a1.comcast.net",
+      "mx2c1.comcast.net",
+      "mx2h1.comcast.net"
+    ],
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "concentric.net": {
+    "cloud": "UltraDNS",
+    "costs": "paid",
+    "hosted": "US",
+    "hosts": [
+      "concentric.net"
+    ],
+    "jurisdiction": "US",
+    "mx_hosts": [
+      "mx1c28.concentric.com",
+      "mx2c28.concentric.com",
+      "mx3c28.concentric.com",
+      "mx4c28.concentric.com"
+    ],
+    "remark": "Mailbox for Concentric/Lumen customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "countermail.com": {
+    "cloud": "Cloudflare",
+    "costs": "paid",
+    "hosted": "CA",
+    "hosts": [
+      "countermail.com",
+      "cmail.nu"
+    ],
+    "jurisdiction": "SE",
+    "mx_hosts": [
+      "db1.countermail.com"
+    ],
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "mailbox"
+  },
+  "daum.net": {
+    "costs": "free",
+    "hosted": "KR",
+    "hosts": [
+      "hanmail.net",
+      "daum.net",
+      "kakao.com",
+      "naver.com"
+    ],
+    "jurisdiction": "KR",
+    "mx_hosts": [
+      "mx1.hanmail.net",
+      "mx1.kakao.com",
+      "mx1.mail.naver.com",
+      "mx1.naver.com",
+      "mx2.hanmail.net",
+      "mx2.kakao.com",
+      "mx2.naver.com",
+      "mx3.hanmail.net",
+      "mx3.kakao.com",
+      "mx3.naver.com",
+      "mx4.hanmail.net",
+      "mx4.kakao.com",
+      "mx4.mail.naver.com",
+      "mx5.mail.naver.com",
+      "mx6.mail.naver.com"
+    ],
+    "signup_verification": [
+      "mobile"
+    ],
+    "type": "mailbox"
+  },
+  "dial-up.net": {
+    "costs": "paid",
+    "hosts": [
+      "dial-up.net",
+      "isdsl.net"
+    ],
+    "mx_hosts": [
+      "av.dial-up.net",
+      "mxi.is.co.za"
+    ],
+    "remark": "Internet Solutions (ZA) ISP mail fleet (dial-up.net, isdsl.net); requires subscription. Geo-blocked.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "digi.ro": {
+    "costs": "paid",
+    "hosted": "RO",
+    "hosts": [
+      "digi.ro"
+    ],
+    "jurisdiction": "RO",
+    "mx_hosts": [
+      "mx.digi.ro"
+    ],
+    "remark": "Mailbox for DIGI Romania customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "dismail.de": {
+    "cloud": "Hetzner",
+    "costs": "free",
+    "hosted": "DE",
+    "hosts": [
+      "dismail.de"
+    ],
+    "jurisdiction": "DE",
+    "mx_hosts": [
+      "mx1.dismail.de",
+      "mx2.dismail.de"
+    ],
+    "remark": "Registration requires invite link; email activation is manual/request-based.",
+    "signup_verification": [
+      "other"
+    ],
+    "type": "mailbox"
+  },
+  "disroot.org": {
+    "costs": "free",
+    "hosted": "NL",
+    "hosts": [
+      "disroot.org"
+    ],
+    "jurisdiction": "NL",
+    "mx_hosts": [
+      "disroot.org"
+    ],
+    "signup_verification": [
+      "other"
+    ],
+    "type": "mailbox"
+  },
+  "dnainternet.net": {
+    "costs": "paid",
+    "hosts": [
+      "dnainternet.net",
+      "welho.com"
+    ],
+    "jurisdiction": "FI",
+    "mx_hosts": [
+      "mx.dnamail.fi"
+    ],
+    "remark": "DNA (FI) ISP mail; requires subscription. Geo-blocked.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "dslextreme.com": {
+    "cloud": "Cloudflare",
+    "costs": "paid",
+    "hosted": "CA",
+    "hosts": [
+      "dslextreme.com"
+    ],
+    "jurisdiction": "US",
+    "mx_hosts": [
+      "dslextreme-com.mx.av-mx.com"
+    ],
+    "remark": "Mailbox for DSL Extreme customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "du.ae": {
+    "costs": "paid",
+    "hosted": "AE",
+    "hosts": [
+      "du.ae"
+    ],
+    "jurisdiction": "AE",
+    "mx_hosts": [
+      "du-ae.mail.protection.outlook.com"
+    ],
+    "remark": "Mailbox for du UAE customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "duck.com": {
+    "cloud": "Azure",
+    "costs": "free",
+    "hosted": "IE",
+    "hosts": [
+      "duck.com"
+    ],
+    "jurisdiction": "US",
+    "mx_hosts": [
+      "smtp-inbound1.duck.com"
+    ],
+    "remark": "DuckDuckGo Email Protection; @duck.com aliases forward to the real inbox.",
+    "signup_verification": [
+      "email"
+    ],
+    "type": "forwarding"
+  },
+  "e-mail.jp": {
+    "costs": "paid",
+    "hosted": "JP",
+    "hosts": [
+      "e-mail.jp"
+    ],
+    "jurisdiction": "JP",
+    "mx_hosts": [
+      "kddi141.e-mail.jp",
+      "kddi142.e-mail.jp",
+      "kddi143.e-mail.jp",
+      "kddi144.e-mail.jp",
+      "kddi145.e-mail.jp",
+      "kddi146.e-mail.jp"
+    ],
+    "remark": "Japanese freemail (CakePHP multi-step signup). Verified paid-only: all service_code plans are ~JPY 3,000/year.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "mailbox"
+  },
+  "e4ward.com": {
+    "cloud": "Cloudflare",
+    "costs": "freemium",
+    "hosted": "CA",
+    "hosts": [
+      "e4ward.com"
+    ],
+    "mx_hosts": [
+      "mx1.e4ward.com",
+      "mx2.e4ward.com",
+      "mx3.e4ward.com",
+      "mx4.e4ward.com",
+      "mx5.e4ward.com"
+    ],
+    "remark": "Email alias forwarding service operating since 2004.",
+    "signup_verification": [
+      "email"
+    ],
+    "type": "forwarding"
+  },
+  "eclipso.de": {
+    "costs": "free",
+    "hosted": "DE",
+    "hosts": [
+      "eclipso.at",
+      "eclipso.be",
+      "eclipso.ch",
+      "eclipso.de",
+      "eclipso.dk",
+      "eclipso.email",
+      "eclipso.es",
+      "eclipso.eu",
+      "eclipso.it",
+      "eclipso.me",
+      "eclipso.net",
+      "eclipso.nl",
+      "eclipso.uk",
+      "eclipsomail.com",
+      "eclipsomail.de",
+      "maileurope.at",
+      "maileurope.ch",
+      "maileurope.co.uk",
+      "maileurope.de",
+      "maileurope.es",
+      "maileurope.fr",
+      "maileurope.it",
+      "maileurope.nl",
+      "teamvielfalt.eu"
+    ],
+    "jurisdiction": "DE",
+    "mx_hosts": [
+      "mail.eclipso.de",
+      "mail.teamvielfalt.eu"
+    ],
+    "remark": "German freemail with OpenPGP/S-MIME support; anonymous signup.",
+    "signup_verification": [
+      "none"
+    ],
+    "type": "mailbox"
+  },
+  "elektrine.com": {
+    "costs": "free",
+    "hosted": "US",
+    "hosts": [
+      "elektrine.com"
+    ],
+    "mx_hosts": [
+      "mail.elektrine.com"
+    ],
+    "old_hosts": [
+      "z.org"
+    ],
+    "remark": "Short free email service (formerly z.org) with aliases, XMPP and static web hosting. Tor onion: elekhj7afj4qnrr4yd3bkzslsyo5jgfxw3orgjkhlcxifueodybyiiad.onion",
+    "signup_verification": [
+      "none"
+    ],
+    "type": "mailbox"
+  },
+  "emailalias.io": {
+    "cloud": "DigitalOcean",
+    "costs": "freemium",
+    "hosted": "US",
+    "hosts": [
+      "emailalias.io"
+    ],
+    "jurisdiction": "IN",
+    "mx_hosts": [
+      "smtp.google.com"
+    ],
+    "remark": "Alias forwarding with leak/exposure detection.",
+    "signup_verification": [
+      "email"
+    ],
+    "type": "forwarding"
+  },
+  "emailn.de": {
+    "costs": "free",
+    "hosted": "DE",
+    "hosts": [
+      "emailn.de",
+      "emailn.eu",
+      "emailn.ch",
+      "emailn.at"
+    ],
+    "jurisdiction": "DE",
+    "mx_hosts": [
+      "mx1.emailn.de"
+    ],
+    "remark": "Signup requires alternate email for recovery; phone is optional; no CAPTCHA required.",
+    "signup_verification": [
+      "email"
+    ],
+    "type": "mailbox"
+  },
+  "erine.email": {
+    "cloud": "Cloudflare",
+    "costs": "free",
+    "hosted": "CA",
+    "hosts": [
+      "erine.email"
+    ],
+    "mx_hosts": [
+      "smtp-in.erine.email"
+    ],
+    "remark": "Erine.email privacy alias forwarding service.",
+    "signup_verification": [
+      "email"
+    ],
+    "type": "forwarding"
+  },
+  "ese.kr": {
+    "costs": "free",
+    "hosted": "KR",
+    "hosts": [
+      "lko.co.kr",
+      "mall.tko.co.kr",
+      "nuo.co.kr",
+      "tko.co.kr"
+    ],
+    "jurisdiction": "KR",
+    "mx_hosts": [
+      "mail.ese.kr"
+    ],
+    "remark": "Korean Kornet freemail; unreachable from verification vantage.",
+    "signup_verification": [
+      "other"
+    ],
+    "type": "mailbox"
+  },
+  "etisalat": {
+    "costs": "paid",
+    "hosts": [
+      "emirates.net.ae",
+      "etisalat.ae",
+      "etisalat.com.eg"
+    ],
+    "jurisdiction": "AE",
+    "mx_hosts": [
+      "fmhimail01.emirates.net.ae",
+      "fmkimail01.emirates.net.ae",
+      "mail.etisalat.ae",
+      "mail.etisalat.com.eg",
+      "mail2.etisalat.ae",
+      "mx3.eand.com.eg"
+    ],
+    "remark": "Mailbox for e& (Etisalat) customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "everyone.net": {
+    "costs": "paid",
+    "hosted": "CA",
+    "hosts": [
+      "1nsyncfan.com",
+      "alecsmail.com",
+      "animalwoman.net",
+      "antongijsen.com",
+      "austrosearch.net",
+      "baudoinconsulting.com",
+      "birdowner.net",
+      "bmlsports.net",
+      "brazilmail.com.br",
+      "brittonsign.com",
+      "buryfans.com",
+      "close2you.net",
+      "cry4helponline.com",
+      "davegracey.com",
+      "ecbsolutions.net",
+      "from-belgium.com",
+      "from-france.net",
+      "from-germany.net",
+      "gencmail.com",
+      "globalsite.com.br",
+      "hackermail.net",
+      "i-mailbox.net",
+      "rxdoc.biz",
+      "sale-sale-sale.com",
+      "the-brazilian.com",
+      "the-madman.com",
+      "the-prayer.com",
+      "the-student.net",
+      "the-wild-west.com",
+      "thewizzkid.com",
+      "torchmail.com",
+      "urgentmail.biz",
+      "xzapmail.com"
+    ],
+    "jurisdiction": "US",
+    "mx_hosts": [
+      "mx.generic-isp.com",
+      "sitemail.everyone.net",
+      "sitemail2.everyone.net",
+      "sitemail3.everyone.net",
+      "sitemail4.everyone.net"
+    ],
+    "remark": "everyone.net is a B2B hosted-mail platform; vanity domains (as-if.com etc.) are parked/legacy - no public signup.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "hosting"
+  },
+  "fastmail.com": {
+    "costs": "paid",
+    "hosted": "US",
+    "hosts": [
+      "123mail.org",
+      "150mail.com",
+      "150ml.com",
+      "16mail.com",
+      "2-mail.com",
+      "4email.net",
+      "50mail.com",
+      "airpost.net",
+      "aliencamel.com",
+      "allmail.net",
+      "bestmail.us",
+      "cluemail.com",
+      "elitemail.org",
+      "emailcorner.net",
+      "emailengine.net",
+      "emailengine.org",
+      "emailgroups.net",
+      "emailplus.org",
+      "emailuser.net",
+      "eml.cc",
+      "f-m.fm",
+      "fast-email.com",
+      "fast-mail.org",
+      "fastem.com",
+      "fastemail.us",
+      "fastemailer.com",
+      "fastest.cc",
+      "fastimap.com",
+      "fastmail.ca",
+      "fastmail.cn",
+      "fastmail.co.uk",
+      "fastmail.com",
+      "fastmail.com.au",
+      "fastmail.de",
+      "fastmail.es",
+      "fastmail.fm",
+      "fastmail.fr",
+      "fastmail.im",
+      "fastmail.in",
+      "fastmail.jp",
+      "fastmail.mx",
+      "fastmail.net",
+      "fastmail.nl",
+      "fastmail.org",
+      "fastmail.se",
+      "fastmail.to",
+      "fastmail.tw",
+      "fastmail.uk",
+      "fastmail.us",
+      "fastmailbox.net",
+      "fastmessaging.com",
+      "fea.st",
+      "fmail.co.uk",
+      "fmailbox.com",
+      "fmgirl.com",
+      "fmguy.com",
+      "foobox.com",
+      "foobox.net",
+      "ftml.net",
+      "h-mail.us",
+      "hailmail.net",
+      "hello.net.au",
+      "imap-mail.com",
+      "imap.cc",
+      "imapmail.org",
+      "immerbox.com",
+      "immermail.com",
+      "inoutbox.com",
+      "internet-e-mail.com",
+      "internet-mail.org",
+      "internetemails.net",
+      "internetmailing.net",
+      "jetemail.net",
+      "justemail.net",
+      "lifetimeaddress.com",
+      "letterboxes.org",
+      "mail-central.com",
+      "mail-page.com",
+      "mailandftp.com",
+      "mailas.com",
+      "mailbolt.com",
+      "mailc.net",
+      "mailcan.com",
+      "mailforce.net",
+      "mailftp.com",
+      "mailhaven.com",
+      "mailingaddress.org",
+      "mailite.com",
+      "mailmight.com",
+      "mailnew.com",
+      "mailsent.net",
+      "mailservice.ms",
+      "mailup.net",
+      "mailworks.org",
+      "mailzone.com",
+      "ml1.net",
+      "mm.st",
+      "myfastmail.com",
+      "mymacmail.com",
+      "nospammail.net",
+      "onepost.net",
+      "ownmail.net",
+      "penguinmail.com",
+      "permanentmail.com",
+      "petml.com",
+      "pobox.com",
+      "postinbox.com",
+      "postpro.net",
+      "proinbox.com",
+      "promessage.com",
+      "realemail.net",
+      "reallyfast.biz",
+      "reallyfast.info",
+      "rushpost.com",
+      "sent.as",
+      "sent.at",
+      "sent.com",
+      "siemprebox.com",
+      "siempremail.com",
+      "speedpost.net",
+      "speedymail.org",
+      "ssl-mail.com",
+      "sudanmail.net",
+      "swift-mail.com",
+      "the-fastest.net",
+      "the-quickest.com",
+      "theinternetemail.com",
+      "veribox.net",
+      "veryfast.biz",
+      "veryspeedy.net",
+      "warpmail.net",
+      "xsmail.com",
+      "yepmail.net",
+      "your-mail.com"
+    ],
+    "jurisdiction": "AU",
+    "mx_hosts": [
+      "eu1-smtp.messagingengine.com",
+      "eu2-smtp.messagingengine.com",
+      "in1-smtp.messagingengine.com",
+      "in2-smtp.messagingengine.com",
+      "mail.b-io.co",
+      "park-mx.above.com",
+      "us1-smtp.messagingengine.com",
+      "us2-smtp.messagingengine.com"
+    ],
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "mailbox"
+  },
+  "fibertel.com.ar": {
+    "costs": "paid",
+    "hosted": "AR",
+    "hosts": [
+      "fibertel.com.ar"
+    ],
+    "jurisdiction": "AR",
+    "mx_hosts": [
+      "mx1.fibertel.com.ar"
+    ],
+    "remark": "Mailbox for Fibertel/Personal customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "firemail.de": {
+    "cloud": "Hetzner",
+    "costs": "free",
+    "hosted": "DE",
+    "hosts": [
+      "firemail.de",
+      "firemail.at",
+      "firemail.eu"
+    ],
+    "jurisdiction": "DE",
+    "mx_hosts": [
+      "mx1.firemail.de"
+    ],
+    "remark": "Signup form requires alternate email and CAPTCHA; mobile field appears optional.",
+    "signup_verification": [
+      "email",
+      "other"
+    ],
+    "type": "mailbox"
+  },
+  "forthnet.gr": {
+    "costs": "paid",
+    "hosted": "GR",
+    "hosts": [
+      "forthnet.gr"
+    ],
+    "jurisdiction": "GR",
+    "mx_hosts": [
+      "mailrelay.nova.gr",
+      "mailrelay2.nova.gr"
+    ],
+    "remark": "Mailbox for Nova/Forthnet customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "forwardemail.net": {
+    "costs": "freemium",
+    "hosted": "US",
+    "hosts": [
+      "forwardemail.net"
+    ],
+    "jurisdiction": "US",
+    "mx_hosts": [
+      "mx1.forwardemail.net",
+      "mx2.forwardemail.net"
+    ],
+    "remark": "Open-source forwarding and custom-domain hosting. Explicitly whitelisted in disposable (issue #249), overriding strict tier.",
+    "signup_verification": [
+      "none"
+    ],
+    "type": "forwarding"
+  },
+  "fpt.vn": {
+    "costs": "paid",
+    "hosted": "VN",
+    "hosts": [
+      "fpt.vn"
+    ],
+    "jurisdiction": "VN",
+    "mx_hosts": [
+      "mta.fpt.vn"
+    ],
+    "remark": "Mailbox for FPT Telecom Vietnam customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "free.fr": {
+    "costs": "paid",
+    "hosted": "FR",
+    "hosts": [
+      "aliceadsl.fr",
+      "chez.com",
+      "free.fr"
+    ],
+    "jurisdiction": "FR",
+    "mx_hosts": [
+      "mx1.free.fr",
+      "mx2.free.fr"
+    ],
+    "type": "isp"
+  },
+  "freemail.hu": {
+    "costs": "free",
+    "hosted": "HU",
+    "hosts": [
+      "freemail.hu",
+      "freemail.c3.hu"
+    ],
+    "jurisdiction": "HU",
+    "mx_hosts": [
+      "fmx.freemail.hu"
+    ],
+    "remark": "Hungarian freemail (Mediaworks). Public registration at accounts.freemail.hu/a/register: 5-step wizard (cookie consent -> @freemail.hu local part + names -> password -> security Q/A + secondary email (required, not verified) + optional phone -> profile comboboxes -> TOS + Google reCAPTCHA v2). IMAP imap.freemail.hu:993 and freemail.hu:143 answer live.",
+    "signup_verification": [
+      "email"
+    ],
+    "type": "mailbox"
+  },
+  "freenet.de": {
+    "costs": "free",
+    "hosted": "DE",
+    "hosts": [
+      "bossmail.de",
+      "fn.de",
+      "freenet.de",
+      "freenetmail.de",
+      "geekmail.de",
+      "justmail.de"
+    ],
+    "jurisdiction": "DE",
+    "mx_hosts": [
+      "mx.freenet.de"
+    ],
+    "signup_verification": [
+      "mobile"
+    ],
+    "type": "mailbox"
+  },
+  "freeola.com": {
+    "cloud": "Cloudflare",
+    "costs": "free",
+    "hosted": "CA",
+    "hosts": [
+      "1me.net",
+      "1mum.com",
+      "4x4man.com",
+      "bikemechanics.com",
+      "boltonfans.com",
+      "camidge.com",
+      "cd2.com",
+      "club4x4.net",
+      "clubalfa.com",
+      "clubhonda.net",
+      "dfwatson.com",
+      "f1fans.net",
+      "freeola.com",
+      "freeola.net",
+      "gazibooks.com",
+      "lagerlouts.com",
+      "liverpoolfans.com",
+      "uk2k.com",
+      "uk7.net",
+      "uk8.net",
+      "ukcool.com",
+      "x5g.com"
+    ],
+    "jurisdiction": "GB",
+    "mx_hosts": [
+      "bradfordfans.com",
+      "mx2.freeola.com",
+      "mx3.freeola.com",
+      "mx4.freeola.com",
+      "mx5.freeola.com"
+    ],
+    "old_hosts": [
+      "bradfordfans.com"
+    ],
+    "signup_verification": [
+      "mobile"
+    ],
+    "type": "mailbox"
+  },
+  "gazeta.pl": {
+    "costs": "free",
+    "hosts": [
+      "gazeta.pl"
+    ],
+    "jurisdiction": "PL",
+    "mx_hosts": [
+      "mx.poczta.gazeta.pl"
+    ],
+    "remark": "Polish portal freemail; registration form includes required phoneNumber field.",
+    "signup_verification": [
+      "mobile"
+    ],
+    "type": "mailbox"
+  },
+  "gmail.com": {
+    "cloud": "Google Cloud",
+    "costs": "free",
+    "hosted": "US",
+    "hosts": [
+      "gmail.com",
+      "googlemail.com"
+    ],
+    "jurisdiction": "US",
+    "mx_hosts": [
+      "alt1.gmail-smtp-in.l.google.com",
+      "alt2.gmail-smtp-in.l.google.com",
+      "alt3.gmail-smtp-in.l.google.com",
+      "alt4.gmail-smtp-in.l.google.com",
+      "gmail-smtp-in.l.google.com"
+    ],
+    "signup_verification": [
+      "mobile"
+    ],
+    "type": "mailbox"
+  },
+  "godmail.dk": {
+    "costs": "freemium",
+    "hosted": "NL",
+    "hosts": [
+      "godmail.dk"
+    ],
+    "jurisdiction": "DK",
+    "mx_hosts": [
+      "mx.dka.mailcore.net"
+    ],
+    "remark": "Godmail.dk Danish freemium mail; free signup (\"Ingen betalingskort. Ingen forpligtelser\"), paid tiers exist. Signup anchor (#signup) exists but the page carries phone/SMS/telephone requirement signals. IMAP imap.godmail.dk:143/993 answers live.",
+    "signup_verification": [
+      "mobile"
+    ],
+    "type": "mailbox"
+  },
+  "gvdnet.dk": {
+    "costs": "paid",
+    "hosted": "DK",
+    "hosts": [
+      "gvdnet.dk"
+    ],
+    "jurisdiction": "DK",
+    "mx_hosts": [
+      "fallbackmx.spamexperts.eu",
+      "lastmx.spamexperts.net",
+      "mx.spamexperts.com"
+    ],
+    "remark": "Tiger Media hosting-bundled mail (DK); requires hosting subscription.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "hosting"
+  },
+  "hetnet.nl": {
+    "cloud": "AWS",
+    "costs": "paid",
+    "hosted": "IE",
+    "hosts": [
+      "hetnet.nl"
+    ],
+    "jurisdiction": "NL",
+    "mx_hosts": [
+      "mx.kpnmail.nl"
+    ],
+    "remark": "Mailbox for KPN/HetNet customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "hey.com": {
+    "cloud": "Cloudflare",
+    "costs": "paid",
+    "hosted": "CA",
+    "hosts": [
+      "hey.com",
+      "emailit.com"
+    ],
+    "jurisdiction": "US",
+    "mx_hosts": [
+      "home-mx.app.hey.com",
+      "work-mx.app.hey.com"
+    ],
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "mailbox"
+  },
+  "hidemail.app": {
+    "cloud": "Cloudflare",
+    "costs": "paid",
+    "hosted": "CA",
+    "hosts": [
+      "hidemail.app",
+      "my.hidemail.app"
+    ],
+    "jurisdiction": "GB",
+    "mx_hosts": [
+      "in1-smtp.messagingengine.com",
+      "in2-smtp.messagingengine.com",
+      "mx.sendgrid.net"
+    ],
+    "remark": "Hide Mail app; masked addresses at my.hidemail.app (Fastmail backend).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "forwarding"
+  },
+  "home.nl": {
+    "cloud": "AWS",
+    "costs": "paid",
+    "hosted": "IE",
+    "hosts": [
+      "home.nl"
+    ],
+    "jurisdiction": "NL",
+    "mx_hosts": [
+      "mxin10.ziggo.nl",
+      "mxin5.ziggo.nl"
+    ],
+    "remark": "Mailbox for Ziggo/Home customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "hushmail.com": {
+    "cloud": "Cloudflare",
+    "costs": "paid",
+    "hosted": "US",
+    "hosts": [
+      "hush.ai",
+      "hush.com",
+      "hushmail.com",
+      "hushmail.me",
+      "mac.hush.com"
+    ],
+    "jurisdiction": "CA",
+    "mx_hosts": [
+      "plsmtp1.hushmail.com",
+      "plsmtp2.hushmail.com"
+    ],
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "mailbox"
+  },
+  "i.softbank.jp": {
+    "costs": "paid",
+    "hosts": [
+      "i.softbank.jp"
+    ],
+    "jurisdiction": "JP",
+    "mx_hosts": [
+      "msv.softbank.jp"
+    ],
+    "remark": "SoftBank (JP) mobile ISP mail; requires subscription. Geo-blocked.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "i.ua": {
+    "cloud": "Cloudflare",
+    "costs": "free",
+    "hosted": "CA",
+    "hosts": [
+      "i.ua"
+    ],
+    "jurisdiction": "UA",
+    "mx_hosts": [
+      "mx11.i.ua",
+      "mx2.i.ua",
+      "mx3.i.ua"
+    ],
+    "signup_verification": [
+      "mobile"
+    ],
+    "type": "mailbox"
+  },
+  "iam.net.ma": {
+    "costs": "paid",
+    "hosts": [
+      "iam.net.ma",
+      "menara.ma"
+    ],
+    "jurisdiction": "MA",
+    "mx_hosts": [
+      "fai1.menara.ma",
+      "fsi1.menara.ma",
+      "mx1.menara.ma",
+      "mx2.menara.ma",
+      "mx3.menara.ma"
+    ],
+    "remark": "Mailbox for Maroc Telecom customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "iana": {
+    "hosts": [
+      "example",
+      "example.com",
+      "example.edu",
+      "example.net",
+      "example.org",
+      "home.arpa",
+      "internal",
+      "invalid",
+      "local",
+      "localhost",
+      "test",
+      "test.de"
+    ],
+    "jurisdiction": "US",
+    "remark": "IANA/ICANN special-use and documentation domains (RFC 2606/6761/6762/8375, ICANN reserved .internal) - never real mail providers.",
+    "type": "reserved"
+  },
+  "ice.email": {
+    "cloud": "Hetzner",
+    "costs": "free",
+    "hosted": "FI",
+    "hosts": [
+      "ice.email"
+    ],
+    "mx_hosts": [
+      "ice.email"
+    ],
+    "remark": "Privacy-first freemail with temp-mail and custom domains; anonymous signup.",
+    "signup_verification": [
+      "none"
+    ],
+    "type": "mailbox"
+  },
+  "ichimail.com": {
+    "cloud": "Cloudflare",
+    "costs": "free",
+    "hosted": "CA",
+    "hosts": [
+      "ichimail.com"
+    ],
+    "mx_hosts": [
+      "mx1.ichimail.com",
+      "mx2.ichimail.com"
+    ],
+    "remark": "Free personal/professional/anonymous email.",
+    "signup_verification": [
+      "none"
+    ],
+    "type": "mailbox"
+  },
+  "ig.com.br": {
+    "cloud": "AWS",
+    "costs": "paid",
+    "hosted": "US",
+    "hosts": [
+      "ig.com.br"
+    ],
+    "jurisdiction": "BR",
+    "mx_hosts": [
+      "mx-ha.skymail.net.br"
+    ],
+    "remark": "iG Mail is paid-only (from R$99.90/yr, \"ASSINAR AGORA\").",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "mailbox"
+  },
+  "iinet.net.au": {
+    "cloud": "AWS",
+    "costs": "paid",
+    "hosted": "AU",
+    "hosts": [
+      "iinet.net.au",
+      "internode.on.net",
+      "tpg.com.au"
+    ],
+    "jurisdiction": "AU",
+    "mx_hosts": [
+      "mx-10.au-east.atmailcloud.com",
+      "mx-20.au-east.atmailcloud.com"
+    ],
+    "remark": "iiNet (AU/TPG) ISP mail; requires subscription.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "ik.me": {
+    "costs": "free",
+    "hosted": "CH",
+    "hosts": [
+      "ik.me",
+      "ikmail.com",
+      "etik.com"
+    ],
+    "jurisdiction": "ME",
+    "mx_hosts": [
+      "mta-gw.infomaniak.ch"
+    ],
+    "remark": "Infomaniak free email domains.",
+    "signup_verification": [
+      "mobile"
+    ],
+    "type": "mailbox"
+  },
+  "iki.fi": {
+    "costs": "paid",
+    "hosted": "FI",
+    "hosts": [
+      "iki.fi"
+    ],
+    "jurisdiction": "FI",
+    "mx_hosts": [
+      "mail.iki.fi",
+      "mail2.iki.fi",
+      "mail3.iki.fi"
+    ],
+    "remark": "IKI ry association; iki.fi addresses are e-mail/web forwarding for paid members (40 EUR lifetime).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "forwarding"
+  },
+  "inbox.com": {
+    "cloud": "DigitalOcean",
+    "costs": "paid",
+    "hosted": "DE",
+    "hosts": [
+      "ak47.hu",
+      "avh.hu",
+      "cia.hu",
+      "coder.hu",
+      "cracker.hu",
+      "csinibaba.hu",
+      "eposta.hu",
+      "fbi.hu",
+      "inbox.com",
+      "irj.hu",
+      "jakuza.hu",
+      "kgb.hu",
+      "lamer.hu",
+      "levele.hu",
+      "maffia.hu",
+      "primposta.com",
+      "primposta.hu",
+      "pro.hu",
+      "reply.hu",
+      "send.hu",
+      "shotgun.hu",
+      "skizo.hu",
+      "sniper.hu",
+      "soldier.hu",
+      "theend.hu",
+      "warrior.hu"
+    ],
+    "jurisdiction": "US",
+    "mx_hosts": [
+      "inmail1.index.hu",
+      "mail.index.hu",
+      "mx.dka.mailcore.net"
+    ],
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "mailbox"
+  },
+  "inbox.lv": {
+    "costs": "free",
+    "hosted": "LV",
+    "hosts": [
+      "inbox.eu",
+      "inbox.la",
+      "inbox.lt",
+      "inbox.lv",
+      "inbox.vg",
+      "mail.ee",
+      "mail.lv"
+    ],
+    "jurisdiction": "LV",
+    "mx_hosts": [
+      "mx-in.inbox.eu",
+      "mx1.inbox.lv",
+      "mx2.inbox.lv"
+    ],
+    "signup_verification": [
+      "mobile"
+    ],
+    "type": "mailbox"
+  },
+  "indapass.hu": {
+    "costs": "free",
+    "discontinued": true,
+    "hosted": "HU",
+    "hosts": [
+      "indamail.hu",
+      "vipmail.hu",
+      "webmail.hu"
+    ],
+    "jurisdiction": "HU",
+    "mx_hosts": [
+      "mx.dka.mailcore.net"
+    ],
+    "remark": "no signup possible since 2024",
+    "signup_verification": [
+      "none"
+    ],
+    "type": "mailbox"
+  },
+  "india.com": {
+    "cloud": "Akamai",
+    "costs": "free",
+    "discontinued": true,
+    "hosted": "DE",
+    "hosts": [
+      "india.com"
+    ],
+    "jurisdiction": "IN",
+    "mx_hosts": [
+      "india-com.mail.protection.outlook.com"
+    ],
+    "remark": "Former freemail portal; domain is now Zee Media corporate. No public signup.",
+    "type": "mailbox"
+  },
+  "inet.fi": {
+    "cloud": "DigitalOcean",
+    "costs": "paid",
+    "hosted": "DE",
+    "hosts": [
+      "inet.fi",
+      "pp.inet.fi",
+      "pp1.inet.fi",
+      "pp2.inet.fi",
+      "pp3.inet.fi",
+      "pp4.inet.fi",
+      "pp5.inet.fi",
+      "pp6.inet.fi",
+      "pp7.inet.fi",
+      "pp8.inet.fi",
+      "pp9.inet.fi"
+    ],
+    "jurisdiction": "FI",
+    "mx_hosts": [
+      "mail.cm.telia.net",
+      "mx.dka.mailcore.net"
+    ],
+    "remark": "Inet mail operated by Inbox.com AS; login-only, no public signup observed (only closed-account reactivation).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "mailbox"
+  },
+  "inleed.com": {
+    "cloud": "Cloudflare",
+    "costs": "free",
+    "hosted": "CA",
+    "hosts": [
+      "inleed.xyz",
+      "mail24.se"
+    ],
+    "jurisdiction": "SE",
+    "mx_hosts": [
+      "mail.inleed.xyz",
+      "mail.mail24.se"
+    ],
+    "remark": "Swedish web hoster; mailbox signup by email only.",
+    "signup_verification": [
+      "email"
+    ],
+    "type": "mailbox"
+  },
+  "interia.pl": {
+    "costs": "free",
+    "hosted": "PL",
+    "hosts": [
+      "adresik.net",
+      "int.pl",
+      "interia.com",
+      "interia.eu",
+      "interia.pl",
+      "interiowy.pl",
+      "intmail.pl",
+      "ogarnij.se",
+      "pacz.to",
+      "pisz.to",
+      "poczta.fm",
+      "vip.interia.pl"
+    ],
+    "jurisdiction": "PL",
+    "mx_hosts": [
+      "mx.interia.pl"
+    ],
+    "remark": "Poczta Interia domains. The wildcard *.hub.pl is documented by Interia but omitted here because it is not a concrete hostname.",
+    "signup_verification": [
+      "mobile"
+    ],
+    "type": "mailbox"
+  },
+  "intnet.mu": {
+    "costs": "paid",
+    "hosted": "MU",
+    "hosts": [
+      "intnet.mu"
+    ],
+    "jurisdiction": "MU",
+    "mx_hosts": [
+      "mailsecurity.myt.mu",
+      "mxrb.myt.mu"
+    ],
+    "remark": "Mauritius Telecom ISP mail; requires subscription. Geo-blocked.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "inwi.ma": {
+    "costs": "paid",
+    "hosted": "MA",
+    "hosts": [
+      "inwi.ma"
+    ],
+    "jurisdiction": "MA",
+    "mx_hosts": [
+      "mail1.inwi.ma",
+      "mail2.inwi.ma"
+    ],
+    "remark": "Mailbox for Inwi Morocco customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "iol.it": {
+    "costs": "paid",
+    "hosted": "IT",
+    "hosts": [
+      "inwind.it",
+      "iol.it"
+    ],
+    "jurisdiction": "IT",
+    "mx_hosts": [
+      "smtp-in.inwind.it",
+      "smtp-in.iol.it"
+    ],
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "mailbox"
+  },
+  "iol.pt": {
+    "cloud": "Cloudflare",
+    "costs": "free",
+    "hosted": "CA",
+    "hosts": [
+      "iol.pt"
+    ],
+    "jurisdiction": "PT",
+    "mx_hosts": [
+      "smtp-box-01.iol.pt"
+    ],
+    "remark": "IOL Portuguese portal free email. mail.iol.pt NXDOMAIN - no reachable IMAP/POP3 found.",
+    "signup_verification": [
+      "none"
+    ],
+    "type": "mailbox"
+  },
+  "ironvest": {
+    "costs": "freemium",
+    "hosts": [
+      "opayq.com"
+    ],
+    "jurisdiction": "US",
+    "mx_hosts": [
+      "mx.junkemailfilter.net",
+      "mx.junkemailfilter.org",
+      "plato.junkemailfilter.com"
+    ],
+    "remark": "IronVest (formerly Abine Blur) masked email aliases.",
+    "signup_verification": [
+      "email"
+    ],
+    "type": "forwarding"
+  },
+  "japan.com": {
+    "cloud": "Cloudflare",
+    "costs": "free",
+    "discontinued": true,
+    "hosted": "CA",
+    "hosts": [
+      "japan.com",
+      "london.com"
+    ],
+    "jurisdiction": "US",
+    "mx_hosts": [
+      "webmail.pear.com"
+    ],
+    "remark": "Former freemail; domain repurposed as travel site. Mail service discontinued.",
+    "type": "mailbox"
+  },
+  "jetable.org": {
+    "costs": "free",
+    "hosts": [
+      "jetable.org"
+    ],
+    "mx_hosts": [
+      "smtp.yopmail.com"
+    ],
+    "remark": "French temporary forwarding; aliases auto-expire after a chosen lifetime.",
+    "signup_verification": [
+      "none"
+    ],
+    "type": "forwarding"
+  },
+  "jubii.dk": {
+    "cloud": "DigitalOcean",
+    "costs": "free",
+    "hosted": "DE",
+    "hosts": [
+      "123mail.dk",
+      "12fuel.dk",
+      "12mail.dk",
+      "12move.dk",
+      "2night.dk",
+      "2senior.dk",
+      "9260.dk",
+      "anarki.dk",
+      "anderledes.dk",
+      "backbone.dk",
+      "begavet.dk",
+      "bemybaby.dk",
+      "bitnisse.dk",
+      "christensen.dk",
+      "christiansen.dk",
+      "citromail.hu",
+      "city.dk",
+      "cool.dk",
+      "cyberdude.dk",
+      "e-box.dk",
+      "e-mail.dk",
+      "e-postboks.dk",
+      "elinstallatoer.dk",
+      "elsker.dk",
+      "elvis.dk",
+      "email.dk",
+      "email.it",
+      "eriksen.dk",
+      "exclusivemail.co.za",
+      "fald.dk",
+      "fedt.dk",
+      "feminin.dk",
+      "flirt.dk",
+      "forening.dk",
+      "fraekkert.dk",
+      "frandsen.dk",
+      "frederiksen.dk",
+      "freestart.hu",
+      "funkymail.dk",
+      "gadefejer.dk",
+      "gaf-net.dk",
+      "gason.dk",
+      "grin.dk",
+      "groovymail.dk",
+      "grov.dk",
+      "hammergod.dk",
+      "hansen.dk",
+      "hardworking.dk",
+      "heaven.dk",
+      "hemmelig.dk",
+      "henningsen.dk",
+      "henriksen.dk",
+      "hippie.dk",
+      "homemail.co.za",
+      "hot.ee",
+      "huleboer.dk",
+      "husk-mig.dk",
+      "iloveu.dk",
+      "inbound.dk",
+      "indbakke.dk",
+      "infile.dk",
+      "info.dk",
+      "io.dk",
+      "it.dk",
+      "iversen.dk",
+      "jacobsen.dk",
+      "jakobsen.dk",
+      "johansen.dk",
+      "jubii.dk",
+      "jubiichat.dk",
+      "jubiiconnect.dk",
+      "jubiigames.dk",
+      "jubiimail.dk",
+      "jubiipost.dk",
+      "jubiipostadresse.dk",
+      "jyde.dk",
+      "klog.dk",
+      "knudsen.dk",
+      "knus.dk",
+      "krudt.dk",
+      "kulturel.dk",
+      "kvalme.dk",
+      "larsen.dk",
+      "laursen.dk",
+      "lazy.dk",
+      "luukku.com",
+      "lystig.dk",
+      "madsen.dk",
+      "magicmail.co.za",
+      "mail-mig.dk",
+      "mail4.dk",
+      "mail6.dk",
+      "mail8.dk",
+      "mailbox.co.za",
+      "maildanmark.dk",
+      "mailroyal.dk",
+      "mailster.dk",
+      "manmail.dk",
+      "maskulin.dk",
+      "mathiesen.dk",
+      "mikaelsen.dk",
+      "mikkelsen.dk",
+      "min-postkasse.dk",
+      "mortensen.dk",
+      "musling.dk",
+      "natteliv.dk",
+      "netbruger.dk",
+      "olesen.dk",
+      "online.ee",
+      "pedal.dk",
+      "pedersen.dk",
+      "pengemand.dk",
+      "petersen.dk",
+      "pokerface.dk",
+      "popme.dk",
+      "postman.dk",
+      "poulsen.dk",
+      "privatpost.dk",
+      "quake.dk",
+      "rasmussen.dk",
+      "ravemail.co.za",
+      "ready.dk",
+      "retromail.dk",
+      "ringmybell.dk",
+      "secret.dk",
+      "sexysurfer.dk",
+      "simonsen.dk",
+      "skrivnu.dk",
+      "sleepy.dk",
+      "sol.dk",
+      "sorensen.dk",
+      "sporty.dk",
+      "starmail.co.za",
+      "submail.dk",
+      "superbruger.dk",
+      "svendsen.dk",
+      "talent.dk",
+      "tanke.dk",
+      "tastmig.dk",
+      "taxidriver.dk",
+      "teens.dk",
+      "teknik.dk",
+      "thecricket.co.za",
+      "thegolf.co.za",
+      "thepub.co.za",
+      "therugby.co.za",
+      "thomsen.dk",
+      "tjekket.dk",
+      "trustme.dk",
+      "ungdom.dk",
+      "vestergaard.dk",
+      "video.dk",
+      "vittig.dk",
+      "webmail.co.za",
+      "websurfer.co.za",
+      "wildwildweb.dk",
+      "workmail.co.za",
+      "zoomail.dk",
+      "zybermail.dk"
+    ],
+    "jurisdiction": "DK",
+    "mx_hosts": [
+      "mx.dka.mailcore.net"
+    ],
+    "remark": "Danish/international email (MailCore, now part of Inbox.com). No public signup: portal is login-only.",
+    "type": "mailbox"
+  },
+  "juno.com": {
+    "costs": "free",
+    "hosted": "US",
+    "hosts": [
+      "juno.com",
+      "netzero.net"
+    ],
+    "jurisdiction": "US",
+    "mx_hosts": [
+      "mx.dca.untd.com",
+      "mx.vgs.untd.com"
+    ],
+    "remark": "Juno (United Online) free webmail; signup requires mobile SMS verification and billing address.",
+    "signup_verification": [
+      "mobile"
+    ],
+    "type": "mailbox"
+  },
+  "kabelmail.de": {
+    "costs": "paid",
+    "hosted": "DE",
+    "hosts": [
+      "kabelmail.de"
+    ],
+    "jurisdiction": "DE",
+    "mx_hosts": [
+      "mx3.vodafonemail.de",
+      "mx5.vodafonemail.de"
+    ],
+    "remark": "Mailbox for Vodafone/Kabel Deutschland customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "keko.com.ar": {
+    "cloud": "Hetzner",
+    "costs": "free",
+    "hosted": "FI",
+    "hosts": [
+      "keko.com.ar"
+    ],
+    "jurisdiction": "AR",
+    "mx_hosts": [
+      "correo.keko.com.ar",
+      "mail.keko.com.ar"
+    ],
+    "remark": "Argentinian freemail (Keko).",
+    "type": "mailbox"
+  },
+  "kolabnow.com": {
+    "costs": "paid",
+    "hosted": "CH",
+    "hosts": [
+      "kolabnow.com"
+    ],
+    "jurisdiction": "CH",
+    "mx_hosts": [
+      "mx01.kolabnow.com",
+      "mx02.kolabnow.com",
+      "mx03.kolabnow.com"
+    ],
+    "remark": "Kolab Now paid mail; signup requires existing email address; paid after free-month trial.",
+    "signup_verification": [
+      "email",
+      "payment"
+    ],
+    "type": "mailbox"
+  },
+  "kpnmail": {
+    "costs": "paid",
+    "hosts": [
+      "freeler.nl",
+      "kpnmail.nl",
+      "telfort.nl",
+      "telfortglasvezel.nl",
+      "xs4all.nl"
+    ],
+    "jurisdiction": "NL",
+    "mx_hosts": [
+      "mx.kpnmail.nl"
+    ],
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "lantic.net": {
+    "costs": "paid",
+    "hosted": "ZA",
+    "hosts": [
+      "lantic.net"
+    ],
+    "mx_hosts": [
+      "mx.inbound.vox.co.za"
+    ],
+    "remark": "Vox/Lantic (ZA) ISP mail; requires subscription. Geo-blocked.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "laposte.net": {
+    "cloud": "Google Cloud",
+    "costs": "free",
+    "hosted": "US",
+    "hosts": [
+      "laposte.net"
+    ],
+    "jurisdiction": "FR",
+    "mx_hosts": [
+      "smtpz4.laposte.net"
+    ],
+    "remark": "French La Poste mail. Signup is an SPA flow expected to need a French mobile; IMAP/POP3 answer live.",
+    "signup_verification": [
+      "mobile"
+    ],
+    "type": "mailbox"
+  },
+  "latino.com": {
+    "costs": "free",
+    "discontinued": true,
+    "hosted": "US",
+    "hosts": [
+      "latino.com"
+    ],
+    "jurisdiction": "US",
+    "mx_hosts": [
+      "mail.latino.com"
+    ],
+    "remark": "Former freemail; domain parked (WordPress placeholder). No signup.",
+    "type": "mailbox"
+  },
+  "lavabit.com": {
+    "costs": "paid",
+    "hosted": "NL",
+    "hosts": [
+      "lavabit.com"
+    ],
+    "jurisdiction": "US",
+    "mx_hosts": [
+      "lavabit.com"
+    ],
+    "remark": "Lavabit paid mail; \"We are not accepting new users at this time.\"",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "mailbox"
+  },
+  "libero.it": {
+    "costs": "free",
+    "hosted": "IT",
+    "hosts": [
+      "libero.it",
+      "blu.it",
+      "virgilio.it"
+    ],
+    "jurisdiction": "IT",
+    "mx_hosts": [
+      "smtp-in.blu.it",
+      "smtp-in.libero.it",
+      "smtp-in.virgilio.it"
+    ],
+    "signup_verification": [
+      "mobile"
+    ],
+    "type": "mailbox"
+  },
+  "librem.one": {
+    "cloud": "DigitalOcean",
+    "costs": "paid",
+    "hosted": "US",
+    "hosts": [
+      "librem.one"
+    ],
+    "jurisdiction": "US",
+    "mx_hosts": [
+      "mx.librem.one"
+    ],
+    "remark": "The free Basic tier is Chat & Social only. Librem Mail is part of the paid Complete bundle. The signup form asks for a Librem One address, which on the free tier is the Matrix/Mastodon username, not a mailbox.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "mailbox"
+  },
+  "link.net": {
+    "costs": "paid",
+    "hosted": "EG",
+    "hosts": [
+      "link.net"
+    ],
+    "mx_hosts": [
+      "mx.linkdatacenter.net"
+    ],
+    "remark": "Mailbox for LINKdotNET Egypt customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "liveinternet.ru": {
+    "costs": "free",
+    "hosted": "RU",
+    "hosts": [
+      "liveinternet.ru"
+    ],
+    "jurisdiction": "RU",
+    "mx_hosts": [
+      "mx.li.ru"
+    ],
+    "remark": "LiveInternet Russian portal free email.",
+    "signup_verification": [
+      "none"
+    ],
+    "type": "mailbox"
+  },
+  "love.cz": {
+    "cloud": "Hetzner",
+    "costs": "free",
+    "hosted": "DE",
+    "hosts": [
+      "love.cz"
+    ],
+    "jurisdiction": "CZ",
+    "mx_hosts": [
+      "mailin1.love.cz",
+      "mailin2.love.cz"
+    ],
+    "remark": "Czech freemail (love.cz).",
+    "type": "mailbox"
+  },
+  "lycos.com": {
+    "cloud": "Cloudflare",
+    "costs": "free",
+    "discontinued": true,
+    "hosted": "CA",
+    "hosts": [
+      "lycos.co.uk",
+      "lycos.de",
+      "lycos.es",
+      "lycos.it",
+      "lycos.nl",
+      "lycos.com"
+    ],
+    "jurisdiction": "US",
+    "mx_hosts": [
+      "mx.lycos.com.cust.b.hostedemail.com"
+    ],
+    "old_hosts": [
+      "lycos.at"
+    ],
+    "remark": "Email services discontinued.",
+    "signup_verification": [
+      "none"
+    ],
+    "type": "mailbox"
+  },
+  "mail-online.cz": {
+    "cloud": "AWS",
+    "costs": "free",
+    "hosted": "CA",
+    "hosts": [
+      "mail-online.cz",
+      "mail-online.dk",
+      "mail-online.email",
+      "mail.world",
+      "post-online.dk",
+      "weekonline.com"
+    ],
+    "jurisdiction": "CZ",
+    "mx_hosts": [
+      "mail-online.cz",
+      "mail.mail-online.cz",
+      "mail.mail-online.dk",
+      "mail.mail-online.email",
+      "mail.mail-online.se",
+      "mail.mail.world",
+      "mail.post-online.dk",
+      "mail.weekonline.com"
+    ],
+    "remark": "Mail-Online.dk group; free public signup page exists (offers @mail-online.dk/@post-online.dk). Verification method unconfirmed.",
+    "type": "mailbox"
+  },
+  "mail.bg": {
+    "costs": "free",
+    "hosted": "BG",
+    "hosts": [
+      "mail.bg"
+    ],
+    "jurisdiction": "BG",
+    "mx_hosts": [
+      "mx2.mail.bg",
+      "mx3.mail.bg"
+    ],
+    "remark": "Mail.bg free Bulgarian mailbox provider. Public signup at mail.bg/signup with hCaptcha; page advertises free IMAP/POP3/SMTP over SSL after activation (may require contacting support). IMAP on imap.mail.bg:143/993 answers.",
+    "signup_verification": [
+      "mobile"
+    ],
+    "type": "mailbox"
+  },
+  "mail.com": {
+    "cloud": "IONOS",
+    "costs": "free",
+    "hosted": "DE",
+    "hosts": [
+      "2trom.com",
+      "accountant.com",
+      "acdcfan.com",
+      "activist.com",
+      "adexec.com",
+      "africamail.com",
+      "aircraftmail.com",
+      "allergist.com",
+      "alumni.com",
+      "alumnidirector.com",
+      "angelic.com",
+      "appraiser.net",
+      "archaeologist.com",
+      "arcticmail.com",
+      "artlover.com",
+      "asia-mail.com",
+      "asia.com",
+      "atheist.com",
+      "auctioneer.net",
+      "australiamail.com",
+      "bartender.net",
+      "bellair.net",
+      "berlin.com",
+      "bikerider.com",
+      "birdlover.com",
+      "blader.com",
+      "boardermail.com",
+      "brazilmail.com",
+      "brew-master.com",
+      "brew-meister.com",
+      "bsdmail.com",
+      "californiamail.com",
+      "cash4u.com",
+      "catlover.com",
+      "cheerful.com",
+      "chef.net",
+      "chemist.com",
+      "chinamail.com",
+      "clubmember.org",
+      "collector.org",
+      "columnist.com",
+      "comic.com",
+      "computer4u.com",
+      "consultant.com",
+      "contractor.net",
+      "coolsite.net",
+      "counsellor.com",
+      "cutey.com",
+      "cyber-wizard.com",
+      "cyberdude.com",
+      "cybergal.com",
+      "cyberservices.com",
+      "dallasmail.com",
+      "dbzmail.com",
+      "deliveryman.com",
+      "diplomats.com",
+      "disciples.com",
+      "discofan.com",
+      "disposable.com",
+      "doglover.com",
+      "doramail.com",
+      "dr.com",
+      "dublin.com",
+      "dutchmail.com",
+      "elvisfan.com",
+      "email.com",
+      "engineer.com",
+      "englandmail.com",
+      "europe.com",
+      "europemail.com",
+      "execs.com",
+      "fastservice.com",
+      "financier.com",
+      "fireman.net",
+      "galaxyhit.com",
+      "gardener.com",
+      "geologist.com",
+      "germanymail.com",
+      "graduate.org",
+      "graphic-designer.com",
+      "greenmail.net",
+      "groupmail.com",
+      "hackermail.com",
+      "hairdresser.net",
+      "hilarious.com",
+      "hiphopfan.com",
+      "homemail.com",
+      "hot-shot.com",
+      "housemail.com",
+      "humanoid.net",
+      "iname.com",
+      "innocent.com",
+      "inorbit.com",
+      "instruction.com",
+      "instructor.net",
+      "insurer.com",
+      "irelandmail.com",
+      "israelmail.com",
+      "italymail.com",
+      "job4u.com",
+      "journalist.com",
+      "keromail.com",
+      "kissfans.com",
+      "kittymail.com",
+      "koreamail.com",
+      "legislator.com",
+      "linuxmail.org",
+      "lmxmail.sk",
+      "lobbyist.com",
+      "lovecat.com",
+      "madonnafan.com",
+      "mail-me.com",
+      "mail.com",
+      "marchmail.com",
+      "me-mail.hu",
+      "metalfan.com",
+      "mexicomail.com",
+      "mindless.com",
+      "minister.com",
+      "moscowmail.com",
+      "munich.com",
+      "musician.org",
+      "muslim.com",
+      "myself.com",
+      "net-shopping.com",
+      "ninfan.com",
+      "nonpartisan.com",
+      "null.net",
+      "nycmail.com",
+      "optician.com",
+      "orthodontist.net",
+      "pacific-ocean.com",
+      "pacificwest.com",
+      "pediatrician.com",
+      "petlover.com",
+      "photographer.net",
+      "physicist.net",
+      "planetmail.com",
+      "planetmail.net",
+      "polandmail.com",
+      "politician.com",
+      "post.com",
+      "presidency.com",
+      "priest.com",
+      "programmer.net",
+      "protestant.com",
+      "publicist.com",
+      "qualityservice.com",
+      "radiologist.net",
+      "ravemail.com",
+      "realtyagent.com",
+      "reborn.com",
+      "reggaefan.com",
+      "registerednurses.com",
+      "reincarnate.com",
+      "religious.com",
+      "repairman.com",
+      "representative.com",
+      "rescueteam.com",
+      "rocketship.com",
+      "safrica.com",
+      "saintly.com",
+      "salesperson.net",
+      "samerica.com",
+      "sanfranmail.com",
+      "scotlandmail.com",
+      "secretary.net",
+      "snakebite.com",
+      "socialworker.net",
+      "sociologist.com",
+      "solution4u.com",
+      "songwriter.net",
+      "spainmail.com",
+      "surgical.net",
+      "swedenmail.com",
+      "swissmail.com",
+      "teachers.org",
+      "tech-center.com",
+      "techie.com",
+      "technologist.com",
+      "theplate.com",
+      "therapist.net",
+      "toke.com",
+      "toothfairy.com",
+      "torontomail.com",
+      "tvstar.com",
+      "uae.ac",
+      "umpire.com",
+      "usa.com",
+      "uymail.com",
+      "webname.com",
+      "worker.com",
+      "workmail.com",
+      "writeme.com"
+    ],
+    "jurisdiction": "US",
+    "mx_hosts": [
+      "instruction.com",
+      "mail.thirdechelon.net",
+      "mx00.mail.com",
+      "mx01.mail.com"
+    ],
+    "signup_verification": [
+      "mobile"
+    ],
+    "type": "mailbox"
+  },
+  "mail.de": {
+    "costs": "free",
+    "hosted": "DE",
+    "hosts": [
+      "mail.de",
+      "mail.ch",
+      "mail.fr",
+      "mail.uk",
+      "mail.co.uk"
+    ],
+    "jurisdiction": "DE",
+    "mx_hosts": [
+      "mx01.mail.de",
+      "mx02.mail.de"
+    ],
+    "remark": "mail.de FreeMail provider and related country domains.",
+    "signup_verification": [
+      "mobile"
+    ],
+    "type": "mailbox"
+  },
+  "mail.dk": {
+    "cloud": "AWS",
+    "costs": "paid",
+    "hosted": "DE",
+    "hosts": [
+      "c.dk",
+      "esenet.dk",
+      "mail.dk",
+      "mail.tele.dk",
+      "os.dk",
+      "pc.dk",
+      "post.tele.dk",
+      "privat.dk",
+      "tdcadsl.dk",
+      "tele.dk",
+      "webspeed.dk",
+      "youmail.dk"
+    ],
+    "jurisdiction": "DK",
+    "mx_hosts": [
+      "fpo.mail.dk",
+      "fpo9.mail.dk",
+      "mailgrinder.tdc.dk"
+    ],
+    "remark": "Mailbox for YouSee customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "mail.io": {
+    "cloud": "DigitalOcean",
+    "costs": "free",
+    "hosted": "NL",
+    "hosts": [
+      "mail.io"
+    ],
+    "mx_hosts": [
+      "inbound-smtp.us-west-2.amazonaws.com"
+    ],
+    "remark": "Spam-filtering freemail (\"pollution control\"); anonymous signup.",
+    "signup_verification": [
+      "none"
+    ],
+    "type": "mailbox"
+  },
+  "mail.kz": {
+    "costs": "free",
+    "hosted": "KZ",
+    "hosts": [
+      "mail.kz",
+      "el.kz",
+      "mailto.kz",
+      "mbx.kz",
+      "edu.kz",
+      "edu.mail.kz",
+      "med.mail.kz",
+      "gov.mail.kz"
+    ],
+    "jurisdiction": "KZ",
+    "mx_hosts": [
+      "mail.el.kz",
+      "mgw.gov.kz",
+      "post.mail.kz",
+      "post.mailto.kz"
+    ],
+    "old_hosts": [
+      "hotmail.kz"
+    ],
+    "remark": "Mail.KZ mailbox domains shown in the current login/registration UI. Some domains are organization-specific, especially edu/gov/med.",
+    "signup_verification": [
+      "mobile"
+    ],
+    "type": "mailbox"
+  },
+  "mail.ru": {
+    "costs": "free",
+    "hosted": "RU",
+    "hosts": [
+      "aport2000.ru",
+      "bk.ru",
+      "e-mail.ru",
+      "fax.ru",
+      "goldmail.ru",
+      "hotmail.ru",
+      "icq.com",
+      "icqmail.com",
+      "imail.ru",
+      "inbox.ru",
+      "internet.ru",
+      "land.ru",
+      "list.ru",
+      "mail.ru",
+      "mailru.com",
+      "my.com",
+      "newmail.ru",
+      "omen.ru",
+      "supermail.ru",
+      "vk.com",
+      "xmail.ru",
+      "zmail.ru"
+    ],
+    "jurisdiction": "RU",
+    "mx_hosts": [
+      "e-mail.ru",
+      "e.m.onl",
+      "e.nm.ru",
+      "emx.mail.ru",
+      "mail.email.ru",
+      "mx01.nicmail.ru",
+      "mx02.nicmail.ru",
+      "mx03.nicmail.ru",
+      "mx1.timeweb.ru",
+      "mx2.timeweb.ru",
+      "mx30.aha.ru",
+      "mxs.mail.ru",
+      "newmail.ru",
+      "supermail.ru"
+    ],
+    "old_hosts": [
+      "aport.ru",
+      "email.ru",
+      "vipmail.ru"
+    ],
+    "signup_verification": [
+      "mobile"
+    ],
+    "type": "mailbox"
+  },
+  "mail2world.com": {
+    "costs": "free",
+    "hosted": "US",
+    "hosts": [
+      "correoinfinitum.com",
+      "correoprodigy.com",
+      "cycsa.servicioscorreo.com",
+      "eninfinitum.com",
+      "fetcorp.mitmx.net",
+      "infinitum.com.mx",
+      "infinitummail.com",
+      "infinitumzone.net",
+      "mail2007.com",
+      "mail2abc.com",
+      "mail2actor.com",
+      "mail2adorable.com",
+      "mail2adoration.com",
+      "mail2adore.com",
+      "mail2adventure.com",
+      "mail2aeolus.com",
+      "mail2aether.com",
+      "mail2affection.com",
+      "mail2afghanistan.com",
+      "mail2africa.com",
+      "mail2agent.com",
+      "mail2aha.com",
+      "mail2aim.com",
+      "mail2air.com",
+      "mail2airforce.com",
+      "mail2alabama.com",
+      "mail2alaska.com",
+      "mail2alexa.com",
+      "mail2alien.com",
+      "mail2allan.com",
+      "mail2allen.com",
+      "mail2allison.com",
+      "mail2alpha.com",
+      "mail2alyssa.com",
+      "mail2amanda.com",
+      "mail2amber.com",
+      "mail2american.com",
+      "mail2andrea.com",
+      "mail2andy.com",
+      "mail2anna.com",
+      "mail2anything.com",
+      "mail2aphrodite.com",
+      "mail2apollo.com",
+      "mail2april.com",
+      "mail2aquarius.com",
+      "mail2architect.com",
+      "mail2ares.com",
+      "mail2aries.com",
+      "mail2arizona.com",
+      "mail2armenia.com",
+      "mail2army.com",
+      "mail2art.com",
+      "mail2artemis.com",
+      "mail2artist.com",
+      "mail2ashley.com",
+      "mail2ask.com",
+      "mail2astronomer.com",
+      "mail2athena.com",
+      "mail2athlete.com",
+      "mail2atlas.com",
+      "mail2atom.com",
+      "mail2attitude.com",
+      "mail2australia.com",
+      "mail2austria.com",
+      "mail2azerbaijan.com",
+      "mail2baby.com",
+      "mail2bahrain.com",
+      "mail2ballerina.com",
+      "mail2ballplayer.com",
+      "mail2band.com",
+      "mail2bangladesh.com",
+      "mail2bank.com",
+      "mail2banker.com",
+      "mail2baptist.com",
+      "mail2bar.com",
+      "mail2barbados.com",
+      "mail2basketball.com",
+      "mail2batman.com",
+      "mail2batter.com",
+      "mail2beach.com",
+      "mail2beast.com",
+      "mail2beatles.com",
+      "mail2beauty.com",
+      "mail2belgium.com",
+      "mail2ben.com",
+      "mail2best.com",
+      "mail2beth.com",
+      "mail2betty.com",
+      "mail2beverly.com",
+      "mail2biker.com",
+      "mail2billionaire.com",
+      "mail2billy.com",
+      "mail2bio.com",
+      "mail2biologist.com",
+      "mail2black.com",
+      "mail2blackbelt.com",
+      "mail2blonde.com",
+      "mail2blues.com",
+      "mail2bob.com",
+      "mail2bombay.com",
+      "mail2bosnia.com",
+      "mail2boss.com",
+      "mail2boston.com",
+      "mail2boy.com",
+      "mail2brazil.com",
+      "mail2breakfast.com",
+      "mail2brian.com",
+      "mail2broker.com",
+      "mail2brussels.com",
+      "mail2bug.com",
+      "mail2bulgaria.com",
+      "mail2business.com",
+      "mail2busted.com",
+      "mail2butterfly.com",
+      "mail2buy.com",
+      "mail2ca.com",
+      "mail2california.com",
+      "mail2cambodia.com",
+      "mail2cameroon.com",
+      "mail2canada.com",
+      "mail2cancer.com",
+      "mail2capricorn.com",
+      "mail2cardiologist.com",
+      "mail2care.com",
+      "mail2casey.com",
+      "mail2cat.com",
+      "mail2caterer.com",
+      "mail2catlover.com",
+      "mail2cell.com",
+      "mail2chef.com",
+      "mail2chemist.com",
+      "mail2cherry.com",
+      "mail2chicago.com",
+      "mail2china.com",
+      "mail2chinese.com",
+      "mail2chocolate.com",
+      "mail2christian.com",
+      "mail2cliff.com",
+      "mail2close.com",
+      "mail2club.com",
+      "mail2coach.com",
+      "mail2coastguard.com",
+      "mail2colin.com",
+      "mail2college.com",
+      "mail2colombia.com",
+      "mail2color.com",
+      "mail2colorado.com",
+      "mail2comedian.com",
+      "mail2computer.com",
+      "mail2computers.com",
+      "mail2connect.com",
+      "mail2connecticut.com",
+      "mail2consultant.com",
+      "mail2cool.com",
+      "mail2costarica.com",
+      "mail2cowboy.com",
+      "mail2cowgirl.com",
+      "mail2craig.com",
+      "mail2crave.com",
+      "mail2crazy.com",
+      "mail2create.com",
+      "mail2croatia.com",
+      "mail2cry.com",
+      "mail2curt.com",
+      "mail2customs.com",
+      "mail2cute.com",
+      "mail2cutey.com",
+      "mail2dad.com",
+      "mail2dallas.com",
+      "mail2dana.com",
+      "mail2dance.com",
+      "mail2dancer.com",
+      "mail2darling.com",
+      "mail2darren.com",
+      "mail2dave.com",
+      "mail2dc.com",
+      "mail2dealer.com",
+      "mail2deer.com",
+      "mail2delicious.com",
+      "mail2demeter.com",
+      "mail2democrat.com",
+      "mail2dentist.com",
+      "mail2desert.com",
+      "mail2designer.com",
+      "mail2developer.com",
+      "mail2devoted.com",
+      "mail2devotion.com",
+      "mail2diamond.com",
+      "mail2diana.com",
+      "mail2dictator.com",
+      "mail2die4.com",
+      "mail2diehard.com",
+      "mail2dilemma.com",
+      "mail2dinosaur.com",
+      "mail2diplomat.com",
+      "mail2director.com",
+      "mail2disco.com",
+      "mail2diver.com",
+      "mail2divorced.com",
+      "mail2doctor.com",
+      "mail2doglover.com",
+      "mail2don.com",
+      "mail2donald.com",
+      "mail2dream.com",
+      "mail2dreamer.com",
+      "mail2dude.com",
+      "mail2earth.com",
+      "mail2eastend.com",
+      "mail2eat.com",
+      "mail2economist.com",
+      "mail2ecuador.com",
+      "mail2egypt.com",
+      "mail2electron.com",
+      "mail2elizabeth.com",
+      "mail2elliot.com",
+      "mail2elvis.com",
+      "mail2emily.com",
+      "mail2emperor.com",
+      "mail2engineer.com",
+      "mail2english.com",
+      "mail2eos.com",
+      "mail2eric.com",
+      "mail2eris.com",
+      "mail2eritrea.com",
+      "mail2eros.com",
+      "mail2ethiopia.com",
+      "mail2eu.com",
+      "mail2europe.com",
+      "mail2everything.com",
+      "mail2exciting.com",
+      "mail2expert.com",
+      "mail2fairy.com",
+      "mail2faith.com",
+      "mail2fan.com",
+      "mail2fanatic.com",
+      "mail2fancy.com",
+      "mail2fantasy.com",
+      "mail2farmer.com",
+      "mail2fashion.com",
+      "mail2fiji.com",
+      "mail2films.com",
+      "mail2finland.com",
+      "mail2firm.com",
+      "mail2flexible.com",
+      "mail2florida.com",
+      "mail2fly.com",
+      "mail2fond.com",
+      "mail2football.com",
+      "mail2found.com",
+      "mail2france.com",
+      "mail2frankfurt.com",
+      "mail2free.com",
+      "mail2freedom.com",
+      "mail2french.com",
+      "mail2friendship.com",
+      "mail2fun.com",
+      "mail2gabriel.com",
+      "mail2galaxy.com",
+      "mail2games.com",
+      "mail2gary.com",
+      "mail2gemini.com",
+      "mail2genes.com",
+      "mail2georgia.com",
+      "mail2gerald.com",
+      "mail2german.com",
+      "mail2germany.com",
+      "mail2girl.com",
+      "mail2glen.com",
+      "mail2goddess.com",
+      "mail2gold.com",
+      "mail2golfer.com",
+      "mail2good.com",
+      "mail2gordon.com",
+      "mail2government.com",
+      "mail2grab.com",
+      "mail2grace.com",
+      "mail2grandma.com",
+      "mail2grandpa.com",
+      "mail2greece.com",
+      "mail2green.com",
+      "mail2gsm.com",
+      "mail2guy.com",
+      "mail2hades.com",
+      "mail2hawaii.com",
+      "mail2headhunter.com",
+      "mail2heaven.com",
+      "mail2hecate.com",
+      "mail2hell.com",
+      "mail2help.com",
+      "mail2henry.com",
+      "mail2her.com",
+      "mail2hercules.com",
+      "mail2hermes.com",
+      "mail2hestia.com",
+      "mail2highschool.com",
+      "mail2him.com",
+      "mail2hip.com",
+      "mail2hiphop.com",
+      "mail2hollywood.com",
+      "mail2honey.com",
+      "mail2hongkong.com",
+      "mail2hope.com",
+      "mail2horse.com",
+      "mail2host.com",
+      "mail2hot.com",
+      "mail2hotel.com",
+      "mail2houston.com",
+      "mail2hungary.com",
+      "mail2hyperspace.com",
+      "mail2ice-cream.com",
+      "mail2iceland.com",
+      "mail2idontknow.com",
+      "mail2illinois.com",
+      "mail2imam.com",
+      "mail2in.com",
+      "mail2indian.com",
+      "mail2indiana.com",
+      "mail2indonesia.com",
+      "mail2infinity.com",
+      "mail2iowa.com",
+      "mail2ireland.com",
+      "mail2iris.com",
+      "mail2irresistible.com",
+      "mail2isaac.com",
+      "mail2italian.com",
+      "mail2italy.com",
+      "mail2jail.com",
+      "mail2jake.com",
+      "mail2james.com",
+      "mail2jane.com",
+      "mail2japan.com",
+      "mail2japanese.com",
+      "mail2jason.com",
+      "mail2java.com",
+      "mail2jazz.com",
+      "mail2jennifer.com",
+      "mail2jenny.com",
+      "mail2jeremy.com",
+      "mail2jerry.com",
+      "mail2jessica.com",
+      "mail2jesus.com",
+      "mail2jew.com",
+      "mail2jim.com",
+      "mail2jody.com",
+      "mail2joe.com",
+      "mail2john.com",
+      "mail2join.com",
+      "mail2jones.com",
+      "mail2jordan.com",
+      "mail2josh.com",
+      "mail2joy.com",
+      "mail2julian.com",
+      "mail2juliet.com",
+      "mail2junk.com",
+      "mail2justin.com",
+      "mail2justme.com",
+      "mail2kansas.com",
+      "mail2karate.com",
+      "mail2karen.com",
+      "mail2karma.com",
+      "mail2kathy.com",
+      "mail2katie.com",
+      "mail2kay.com",
+      "mail2keen.com",
+      "mail2keith.com",
+      "mail2kelly.com",
+      "mail2kentucky.com",
+      "mail2kevin.com",
+      "mail2kim.com",
+      "mail2king.com",
+      "mail2kiss.com",
+      "mail2kyle.com",
+      "mail2la.com",
+      "mail2laura.com",
+      "mail2lauren.com",
+      "mail2lawyer.com",
+      "mail2leo.com",
+      "mail2letter.com",
+      "mail2liberia.com",
+      "mail2libertarian.com",
+      "mail2libra.com",
+      "mail2libya.com",
+      "mail2life.com",
+      "mail2linda.com",
+      "mail2linux.com",
+      "mail2lisa.com",
+      "mail2london.com",
+      "mail2lost.com",
+      "mail2lovable.com",
+      "mail2love.com",
+      "mail2lovely.com",
+      "mail2lucky.com",
+      "mail2lunch.com",
+      "mail2lust.com",
+      "mail2luxembourg.com",
+      "mail2mail4.com",
+      "mail2malaysia.com",
+      "mail2malta.com",
+      "mail2mambo.com",
+      "mail2man.com",
+      "mail2many.com",
+      "mail2marc.com",
+      "mail2maria.com",
+      "mail2mark.com",
+      "mail2mars.com",
+      "mail2martin.com",
+      "mail2mason.com",
+      "mail2master.com",
+      "mail2matt.com",
+      "mail2matthew.com",
+      "mail2mauritania.com",
+      "mail2mauritius.com",
+      "mail2maxwell.com",
+      "mail2maybe.com",
+      "mail2mba.com",
+      "mail2me4u.com",
+      "mail2mechanic.com",
+      "mail2mel.com",
+      "mail2melanie.com",
+      "mail2melody.com",
+      "mail2memphis.com",
+      "mail2mexican.com",
+      "mail2mgz.com",
+      "mail2miami.com",
+      "mail2michael.com",
+      "mail2michelle.com",
+      "mail2michigan.com",
+      "mail2mike.com",
+      "mail2milan.com",
+      "mail2milano.com",
+      "mail2millennium.com",
+      "mail2mindreader.com",
+      "mail2mini.com",
+      "mail2miracle.com",
+      "mail2missionary.com",
+      "mail2model.com",
+      "mail2mom.com",
+      "mail2monaco.com",
+      "mail2money.com",
+      "mail2monica.com",
+      "mail2montreal.com",
+      "mail2moon.com",
+      "mail2mp3.com",
+      "mail2mrright.com",
+      "mail2msright.com",
+      "mail2music.com",
+      "mail2musician.com",
+      "mail2my.com",
+      "mail2mygsm.com",
+      "mail2mymac.com",
+      "mail2mypc.com",
+      "mail2namibia.com",
+      "mail2nathan.com",
+      "mail2nauru.com",
+      "mail2nebraska.com",
+      "mail2ned.com",
+      "mail2neil.com",
+      "mail2nemesis.com",
+      "mail2netherlands.com",
+      "mail2network.com",
+      "mail2nevada.com",
+      "mail2newyork.com",
+      "mail2newzealand.com",
+      "mail2nice.com",
+      "mail2nick.com",
+      "mail2night.com",
+      "mail2nike.com",
+      "mail2noble.com",
+      "mail2noel.com",
+      "mail2northpole.com",
+      "mail2nowhere.com",
+      "mail2ny.com",
+      "mail2oasis.com",
+      "mail2oceanographer.com",
+      "mail2ohio.com",
+      "mail2ok.com",
+      "mail2one.com",
+      "mail2onfire.com",
+      "mail2online.com",
+      "mail2oops.com",
+      "mail2open.com",
+      "mail2oregon.com",
+      "mail2oslo.com",
+      "mail2pakistan.com",
+      "mail2pal.com",
+      "mail2palau.com",
+      "mail2pan.com",
+      "mail2panama.com",
+      "mail2paralegal.com",
+      "mail2paris.com",
+      "mail2parker.com",
+      "mail2party.com",
+      "mail2passion.com",
+      "mail2patricia.com",
+      "mail2paul.com",
+      "mail2peace.com",
+      "mail2pennsylvania.com",
+      "mail2peru.com",
+      "mail2peter.com",
+      "mail2pharoah.com",
+      "mail2phil.com",
+      "mail2phoenix.com",
+      "mail2pilot.com",
+      "mail2pisces.com",
+      "mail2platinum.com",
+      "mail2pluto.com",
+      "mail2poet.com",
+      "mail2poland.com",
+      "mail2pop.com",
+      "mail2portugal.com",
+      "mail2power.com",
+      "mail2priest.com",
+      "mail2prince.com",
+      "mail2princess.com",
+      "mail2producer.com",
+      "mail2professor.com",
+      "mail2psycho.com",
+      "mail2psychologist.com",
+      "mail2qatar.com",
+      "mail2queen.com",
+      "mail2racer.com",
+      "mail2rachel.com",
+      "mail2rage.com",
+      "mail2rainmaker.com",
+      "mail2randy.com",
+      "mail2rap.com",
+      "mail2rare.com",
+      "mail2rave.com",
+      "mail2ray.com",
+      "mail2realtor.com",
+      "mail2rebecca.com",
+      "mail2recruiter.com",
+      "mail2recycle.com",
+      "mail2redhead.com",
+      "mail2reed.com",
+      "mail2register.com",
+      "mail2republican.com",
+      "mail2rich.com",
+      "mail2ricky.com",
+      "mail2rita.com",
+      "mail2rob.com",
+      "mail2robert.com",
+      "mail2rock.com",
+      "mail2rocker.com",
+      "mail2romania.com",
+      "mail2rome.com",
+      "mail2romeo.com",
+      "mail2ronald.com",
+      "mail2rose.com",
+      "mail2royal.com",
+      "mail2runner.com",
+      "mail2russell.com",
+      "mail2russia.com",
+      "mail2safe.com",
+      "mail2sagittarius.com",
+      "mail2sail.com",
+      "mail2salaam.com",
+      "mail2samurai.com",
+      "mail2sanfrancisco.com",
+      "mail2santa.com",
+      "mail2sarah.com",
+      "mail2sat.com",
+      "mail2saturn.com",
+      "mail2saudi.com",
+      "mail2save.com",
+      "mail2school.com",
+      "mail2science.com",
+      "mail2scientist.com",
+      "mail2scorpio.com",
+      "mail2scott.com",
+      "mail2sean.com",
+      "mail2search.com",
+      "mail2seattle.com",
+      "mail2secretagent.com",
+      "mail2sensual.com",
+      "mail2sevenseas.com",
+      "mail2sexy.com",
+      "mail2seychelles.com",
+      "mail2ship.com",
+      "mail2shoot.com",
+      "mail2shop.com",
+      "mail2silver.com",
+      "mail2singapore.com",
+      "mail2skier.com",
+      "mail2sky.com",
+      "mail2slim.com",
+      "mail2slovakia.com",
+      "mail2smile.com",
+      "mail2smith.com",
+      "mail2smooth.com",
+      "mail2soccer.com",
+      "mail2son.com",
+      "mail2song.com",
+      "mail2sos.com",
+      "mail2sound.com",
+      "mail2southafrica.com",
+      "mail2southpole.com",
+      "mail2spain.com",
+      "mail2spanish.com",
+      "mail2sports.com",
+      "mail2sporty.com",
+      "mail2srilanka.com",
+      "mail2star.com",
+      "mail2stephanie.com",
+      "mail2steve.com",
+      "mail2stewart.com",
+      "mail2stock.com",
+      "mail2stockmarket.com",
+      "mail2strong.com",
+      "mail2student.com",
+      "mail2studio.com",
+      "mail2sun.com",
+      "mail2superman.com",
+      "mail2surfer.com",
+      "mail2suzie.com",
+      "mail2sweden.com",
+      "mail2sweetheart.com",
+      "mail2swim.com",
+      "mail2swimmer.com",
+      "mail2swiss.com",
+      "mail2sydney.com",
+      "mail2taboo.com",
+      "mail2tanzania.com",
+      "mail2taurus.com",
+      "mail2taylor.com",
+      "mail2taz.com",
+      "mail2teacher.com",
+      "mail2techie.com",
+      "mail2technician.com",
+      "mail2teen.com",
+      "mail2teletubbie.com",
+      "mail2tenderness.com",
+      "mail2terry.com",
+      "mail2texas.com",
+      "mail2therapy.com",
+      "mail2time.com",
+      "mail2tonga.com",
+      "mail2tony.com",
+      "mail2touch.com",
+      "mail2tracy.com",
+      "mail2tramp.com",
+      "mail2travel.com",
+      "mail2trekkie.com",
+      "mail2trex.com",
+      "mail2triallawyer.com",
+      "mail2trick.com",
+      "mail2trillionaire.com",
+      "mail2truck.com",
+      "mail2try.com",
+      "mail2tunisia.com",
+      "mail2turbo.com",
+      "mail2turkey.com",
+      "mail2tv.com",
+      "mail2tycoon.com",
+      "mail2uae.com",
+      "mail2uk.com",
+      "mail2usa.com",
+      "mail2utah.com",
+      "mail2v.com",
+      "mail2vacation.com",
+      "mail2venous.com",
+      "mail2venus.com",
+      "mail2vickie.com",
+      "mail2victor.com",
+      "mail2victoria.com",
+      "mail2vienna.com",
+      "mail2vietnam.com",
+      "mail2virgo.com",
+      "mail2wallstreet.com",
+      "mail2wally.com",
+      "mail2walter.com",
+      "mail2washington.com",
+      "mail2wave.com",
+      "mail2way.com",
+      "mail2waycool.com",
+      "mail2webmaster.com",
+      "mail2wed.com",
+      "mail2why.com",
+      "mail2wife.com",
+      "mail2wild.com",
+      "mail2willie.com",
+      "mail2winner.com",
+      "mail2wire.com",
+      "mail2wired.com",
+      "mail2wisconsin.com",
+      "mail2wiz.com",
+      "mail2woman.com",
+      "mail2world.com",
+      "mail2world.org",
+      "mail2worship.com",
+      "mail2wow.com",
+      "mail2xfiles.com",
+      "mail2xox.com",
+      "mail2yahalla.com",
+      "mail2yes.com",
+      "mail2yoga.com",
+      "mail2youssef.com",
+      "mail2zenith.com",
+      "mail2zephir.com",
+      "mail2zeus.com",
+      "mail2zoo.com",
+      "prodigy.net.mx",
+      "prodigymovil.com",
+      "prodigywifi.com.mx",
+      "serrano1.mitmx.net",
+      "servicios.telmex.com",
+      "teleco.servicioscorreo.com",
+      "telmexmail.com",
+      "telnormail.com"
+    ],
+    "jurisdiction": "US",
+    "mx_hosts": [
+      "fallbackmx.spamesxperts.eu",
+      "lastmx.spamexperts.net",
+      "mx.spamexperts.com",
+      "publicms1.mail2world.com",
+      "publicms2.mail2world.com",
+      "publicms3.mail2world.com"
+    ],
+    "remark": "Free freemail w/ 600+ vanity domains (mail2*.com fleet selectable at signup); form includes phone + alt email + verification code fields. No public signup CTA found on mail2world.com (portal login only); page carries phone/mobile signals. IMAP imap.mail2world.com:143 and pop3.mail2world.com:110 answer live.",
+    "signup_verification": [
+      "email",
+      "mobile"
+    ],
+    "type": "mailbox"
+  },
+  "mailbox.hu": {
+    "costs": "paid",
+    "hosted": "HU",
+    "hosts": [
+      "mailbox.hu"
+    ],
+    "jurisdiction": "HU",
+    "mx_hosts": [
+      "mail.mailbox.hu"
+    ],
+    "remark": "Hungarian ad-free freemail (Laravel signup form, honeypot + rendered_at timing check). Verified paid-only: arany/gyemant/orokos plans EUR 24-299.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "mailbox"
+  },
+  "mailbox.org": {
+    "costs": "paid",
+    "hosted": "DE",
+    "hosts": [
+      "mailbox.org",
+      "secure.mailbox.org"
+    ],
+    "jurisdiction": "DE",
+    "mx_hosts": [
+      "mx-n.mailbox.org",
+      "mx1.mailbox.org",
+      "mx2.mailbox.org",
+      "mx3.mailbox.org",
+      "mx4.mailbox.org",
+      "mxtls1.mailbox.org",
+      "mxtls2.mailbox.org"
+    ],
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "mailbox"
+  },
+  "mailerhost.net": {
+    "costs": "free",
+    "hosts": [
+      "deskmail.com",
+      "hookup.net",
+      "lovergirl.com",
+      "nameplanet.com",
+      "populus.net",
+      "unomail.com",
+      "xmsg.com"
+    ],
+    "mx_hosts": [
+      "mail.mailerhost.net"
+    ],
+    "remark": "Mailerhost white-label freemail platform (legacy); no public signup page found.",
+    "signup_verification": [
+      "other"
+    ],
+    "type": "hosting"
+  },
+  "mailexpire.com": {
+    "costs": "free",
+    "hosted": "US",
+    "hosts": [
+      "mailexpire.com"
+    ],
+    "mx_hosts": [
+      "mailexpire.com"
+    ],
+    "remark": "Temporary forwarding aliases with auto-expiry.",
+    "signup_verification": [
+      "none"
+    ],
+    "type": "forwarding"
+  },
+  "mailfence.com": {
+    "cloud": "OVH",
+    "costs": "free",
+    "hosted": "IT",
+    "hosts": [
+      "mailfence.com"
+    ],
+    "jurisdiction": "BE",
+    "mx_hosts": [
+      "smtp1.mailfence.com",
+      "smtp2.mailfence.com"
+    ],
+    "remark": "Privacy-focused encrypted email service based in Belgium with OpenPGP support. Offers free tier with 500MB storage.",
+    "signup_verification": [
+      "email"
+    ],
+    "type": "mailbox"
+  },
+  "mailgenie.net": {
+    "costs": "free",
+    "hosts": [
+      "bikeracers.net",
+      "boyzoneclub.com",
+      "from-israel.com",
+      "from-korea.com",
+      "from-outerspace.com",
+      "from-spain.net",
+      "fromdelaware.com",
+      "fromflorida.net",
+      "fromillinois.com",
+      "frommaine.net",
+      "fromsouthdakota.com",
+      "kapoorweb.com",
+      "karachioye.com",
+      "khosropour.com",
+      "mahmoodweb.com",
+      "the-davis-home.com",
+      "the-hooligan.com"
+    ],
+    "mx_hosts": [
+      "mta1.mailgenie.net"
+    ],
+    "remark": "Mailgenie white-label freemail platform (legacy); no public signup page found.",
+    "signup_verification": [
+      "other"
+    ],
+    "type": "hosting"
+  },
+  "mailnull.com": {
+    "cloud": "AWS",
+    "costs": "free",
+    "hosted": "US",
+    "hosts": [
+      "mailnull.com"
+    ],
+    "jurisdiction": "US",
+    "mx_hosts": [
+      "mx.mailgw.com"
+    ],
+    "remark": "Mailgw free forwarding accounts with spam filtering.",
+    "signup_verification": [
+      "email"
+    ],
+    "type": "forwarding"
+  },
+  "mailo.com": {
+    "costs": "free",
+    "hosted": "FR",
+    "hosts": [
+      "africamel.net",
+      "brusseler.com",
+      "calidifontain.be",
+      "emailasso.net",
+      "europamel.net",
+      "francemel.fr",
+      "inmano.com",
+      "lavache.com",
+      "mailo.alsace",
+      "mailo.be",
+      "mailo.bzh",
+      "mailo.ca",
+      "mailo.cat",
+      "mailo.com",
+      "mailo.corsica",
+      "mailo.es",
+      "mailo.eu",
+      "mailo.fr",
+      "mailo.it",
+      "mailo.lu",
+      "mailo.pt",
+      "mailo.uk",
+      "mailoo.org",
+      "monemail.com",
+      "mongenie.com",
+      "net-c.be",
+      "net-c.ca",
+      "net-c.cat",
+      "net-c.com",
+      "net-c.es",
+      "net-c.fr",
+      "net-c.it",
+      "net-c.lu",
+      "net-c.nl",
+      "net-c.pl",
+      "netc.eu",
+      "netc.fr",
+      "netc.it",
+      "netc.lu",
+      "netc.pl",
+      "netcmail.com",
+      "netcourrier.com",
+      "ntymail.com",
+      "perso.be",
+      "teaser.fr"
+    ],
+    "jurisdiction": "FR",
+    "mx_hosts": [
+      "mongeniemx.mailobj.net",
+      "mx-domain.netcourrier.com",
+      "mx.mailo.com"
+    ],
+    "remark": "French email service offering free and premium accounts. Signup requires recovery email, personal information (name, DOB), and CAPTCHA verification.",
+    "signup_verification": [
+      "email",
+      "other"
+    ],
+    "type": "mailbox"
+  },
+  "manyme.com": {
+    "cloud": "AWS",
+    "costs": "free",
+    "hosted": "DE",
+    "hosts": [
+      "manyme.com"
+    ],
+    "jurisdiction": "US",
+    "mx_hosts": [
+      "inbound-smtp.us-east-1.amazonaws.com"
+    ],
+    "remark": "ManyMe auto-created forwarders name@username.manyme.com.",
+    "signup_verification": [
+      "email"
+    ],
+    "type": "forwarding"
+  },
+  "me.com": {
+    "cloud": "Apple",
+    "costs": "free",
+    "hosted": "US",
+    "hosts": [
+      "icloud.com",
+      "mac.com",
+      "me.com"
+    ],
+    "jurisdiction": "US",
+    "mx_hosts": [
+      "mx01.mail.icloud.com",
+      "mx02.mail.icloud.com",
+      "mx3.mail.icloud.com"
+    ],
+    "signup_verification": [
+      "mobile"
+    ],
+    "type": "mailbox"
+  },
+  "memail.com": {
+    "cloud": "Azure",
+    "costs": "paid",
+    "hosted": "DE",
+    "hosts": [
+      "memail.com",
+      "abimail.com",
+      "actimail.com",
+      "adminteam.com",
+      "alemail.com",
+      "americanemail.com",
+      "androidmail.com",
+      "apomail.com",
+      "austria-mail.com",
+      "baselmail.com",
+      "bayernemail.com",
+      "bccmail.com",
+      "berlinemail.com",
+      "bestemail.com",
+      "bestmail.com",
+      "billionairemail.com",
+      "bitcoinemail.com",
+      "bradleymail.com",
+      "brucemail.com",
+      "cannabismail.com",
+      "ccemail.com",
+      "clubemail.com",
+      "com-mail.com",
+      "cubemail.com",
+      "dadmail.com",
+      "deutschlandmail.com",
+      "direct-mail.com",
+      "e--mail.com",
+      "e-mailserver.com",
+      "eavholdings.com",
+      "einschreiben.com",
+      "emailetiquette.com",
+      "emailpoint.com",
+      "emailprime.com",
+      "emailrealestate.com",
+      "emailq.com",
+      "emailstorage.com",
+      "emailsucks.com",
+      "emailpro.com",
+      "email-account.com",
+      "emailwithpersonality.com",
+      "emailprofi.com",
+      "emaildienst.com",
+      "email-management.com",
+      "emailhamburg.com",
+      "emailberlin.com",
+      "email-service.com",
+      "email123.com",
+      "email-online.com",
+      "emaildienste.com",
+      "email-me.com",
+      "emailchicago.com",
+      "emailnow.com",
+      "emailmemail.com",
+      "emailsms.com",
+      "emailhawaii.com",
+      "espmail.com",
+      "ewebmail.com",
+      "expomail.com",
+      "fatmail.com",
+      "firstmailer.com",
+      "fischermail.com",
+      "frankenmail.com",
+      "freememail.com",
+      "fsmail.com",
+      "gamemail.com",
+      "gay-mail.com",
+      "getmemail.com",
+      "globalmail.com",
+      "globalmailservices.com",
+      "gratisemail.com",
+      "greatemail.com",
+      "hamburgemail.com",
+      "happyemail.com",
+      "harvardmail.com",
+      "hauckemail.com",
+      "hauckmail.com",
+      "hotmailr.com",
+      "hotmailaddress.com",
+      "hotmailbox.com",
+      "igotemail.com",
+      "iitalia.com",
+      "ilovemail.com",
+      "india-mail.com",
+      "ivanova.com",
+      "johnsmail.com",
+      "kr-mail.com",
+      "lawyer-email.com",
+      "letsemail.com",
+      "lewismail.com",
+      "libertyemail.com",
+      "likemail.com",
+      "loginmail.com",
+      "lopezmail.com",
+      "luxemail.com",
+      "macmail.com",
+      "mail-net.com",
+      "mailus.com",
+      "mailuno.com",
+      "mailemail.com",
+      "mail-office.com",
+      "mailro.com",
+      "maillbox.com",
+      "mailarabia.com",
+      "mailnames.com",
+      "mailmen.com",
+      "mailboxus.com",
+      "mailgermany.com",
+      "maildump.com",
+      "mailtiger.com",
+      "mailtr.com",
+      "mailler.com",
+      "me-mail.com",
+      "memailone.com",
+      "memailer.com",
+      "memailusa.com",
+      "memailplus.com",
+      "memail360.com",
+      "memail365.com",
+      "memaildns.com",
+      "memail-ag.com",
+      "memailteam.com",
+      "memail-inc.com",
+      "memailteams.com",
+      "memailme.com",
+      "memailinc.com",
+      "memails.com",
+      "memailag.com",
+      "memail24.com",
+      "memailbox.com",
+      "memailfree.com",
+      "memailing.com",
+      "meomail.com",
+      "meymail.com",
+      "mi-mail.com",
+      "millionairemail.com",
+      "mimails.com",
+      "mintmail.com",
+      "momail.com",
+      "mremail.com",
+      "murphymail.com",
+      "musicmail.com",
+      "my-memail.com",
+      "myemailaccount.com",
+      "myemailapp.com",
+      "mypersonalemail.com",
+      "mywebmail.com",
+      "neumail.com",
+      "nortonemail.com",
+      "online-email.com",
+      "openmailbox.com",
+      "oromail.com",
+      "paxemail.com",
+      "platinmail.com",
+      "platinummail.com",
+      "pocketmail.com",
+      "policemail.com",
+      "post-box.com",
+      "ppemail.com",
+      "premiummail.com",
+      "promemail.com",
+      "rexmail.com",
+      "rheinmail.com",
+      "rickymail.com",
+      "riomail.com",
+      "routemail.com",
+      "rumail.com",
+      "saarmail.com",
+      "saleemail.com",
+      "salesemail.com",
+      "schoolemail.com",
+      "securememail.com",
+      "securemailservice.com",
+      "securewebmail.com",
+      "setmail.com",
+      "simplyme.com",
+      "southafricamail.com",
+      "stanfordemail.com",
+      "studentenwohnheim.com",
+      "swissemail.com",
+      "tamail.com",
+      "tuckermail.com",
+      "tuemail.com",
+      "unimail.com",
+      "universitymail.com",
+      "universityemail.com",
+      "us-mail.com",
+      "usawebmail.com",
+      "vip-mail.com",
+      "webmailportal.com",
+      "webmailapp.com",
+      "webmailplus.com",
+      "webmemail.com",
+      "wedmail.com",
+      "wemail.com",
+      "whatsmail.com",
+      "wiremail.com",
+      "xmemail.com",
+      "xtramail.com",
+      "xtrememail.com",
+      "youhavemail.com",
+      "yourpersonalemail.com",
+      "youtubestar.com",
+      "zedmail.com",
+      "starmail.org",
+      "studentcenter.org",
+      "artmail.net",
+      "blackmail.net",
+      "bossmail.net",
+      "bulkmail.net",
+      "e-mailing.net",
+      "e-mail.net",
+      "emailaddress.net",
+      "emailme.net",
+      "emailhosting.net",
+      "emailer.net",
+      "emaillogin.net",
+      "emailonline.net",
+      "emailcloud.net",
+      "gaymail.net",
+      "hausverwalter.net",
+      "hemail.net",
+      "hot-mail.net",
+      "imail.net",
+      "iwebmail.net",
+      "mail.net",
+      "mailbase.net",
+      "mailings.net",
+      "mail5.net",
+      "mailapp.net",
+      "mailoffice.net",
+      "mailmail.net",
+      "macmail.net",
+      "memail.net",
+      "memaildns.net",
+      "mimail.net",
+      "my-memail.net",
+      "mywebmail.net",
+      "newmail.net",
+      "newyorkmail.net",
+      "pascha.net",
+      "privateemail.net",
+      "remail.net",
+      "secure-mail.net",
+      "servicio.net",
+      "shemail.net",
+      "socialteam.net",
+      "unimail.net",
+      "vipmail.net",
+      "wemail.net",
+      "worldemail.net",
+      "i.at",
+      "7.at",
+      "vip.vip",
+      "it.de"
+    ],
+    "jurisdiction": "DE",
+    "mx_hosts": [
+      "abimail.com",
+      "actimail.com",
+      "alemail.com",
+      "bossmail.net",
+      "box.ozonagram.com",
+      "cubemail.com",
+      "dadmail.com",
+      "direct-mail.com",
+      "eforward1.registrar-servers.com",
+      "eforward2.registrar-servers.com",
+      "eforward3.registrar-servers.com",
+      "eforward4.registrar-servers.com",
+      "eforward5.registrar-servers.com",
+      "emailetiquette.com",
+      "emailhawaii.com",
+      "emailprime.com",
+      "frankenmail.com",
+      "fwd1.porkbun.com",
+      "fwd2.porkbun.com",
+      "greatemail.com",
+      "hallomail.com",
+      "ilovemail.com",
+      "lewismail.com",
+      "libertyemail.com",
+      "mail.likemail.com",
+      "mail.mailnames.com",
+      "mail.mailro.com",
+      "mail.nortonemail.com",
+      "mail.southafricamail.com",
+      "mail1.namebrightmail.com",
+      "mail2.namebrightmail.com",
+      "mailaustria.com",
+      "mailboxus.com",
+      "mailler.com",
+      "mailnames.com",
+      "mailoffice.net",
+      "mx.stackmail.com",
+      "mx01.memail-dns.com",
+      "mx01.memail.com",
+      "mx02.memail.com",
+      "mx03.memail.com",
+      "mx04.memail.com",
+      "oromail.com",
+      "paxemail.com",
+      "privateemail.net",
+      "route1.mx.cloudflare.net",
+      "route2.mx.cloudflare.net",
+      "route3.mx.cloudflare.net",
+      "routemail.com",
+      "salesemail.com",
+      "schoolemail.com",
+      "worldemail.net"
+    ],
+    "old_hosts": [
+      "adriamail.com",
+      "arztmail.com",
+      "austinemail.com",
+      "canadamail.net",
+      "companymail.net",
+      "e-mailadresse.com",
+      "email-tr.com",
+      "erosmail.com",
+      "floweremail.com",
+      "hallomail.com",
+      "ladiesemail.com",
+      "mailaustria.com",
+      "memail-dns.com",
+      "memail-dns.net",
+      "memailup.com",
+      "pfalzmail.com",
+      "protonmailbox.com",
+      "simplymemail.com",
+      "simplymymail.com",
+      "usmilitarymail.com"
+    ],
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "mailbox"
+  },
+  "meta.ua": {
+    "cloud": "Cloudflare",
+    "costs": "free",
+    "hosted": "CA",
+    "hosts": [
+      "meta.ua"
+    ],
+    "jurisdiction": "UA",
+    "mx_hosts": [
+      "mxs2.meta.ua",
+      "mxs3.meta.ua"
+    ],
+    "remark": "META.ua free Ukrainian mailbox provider.",
+    "signup_verification": [
+      "mobile"
+    ],
+    "type": "mailbox"
+  },
+  "mobily.com.sa": {
+    "costs": "paid",
+    "hosted": "SA",
+    "hosts": [
+      "mobily.com.sa"
+    ],
+    "jurisdiction": "SA",
+    "mx_hosts": [
+      "amber.mobily.com.sa",
+      "bmx1.mobily.com.sa",
+      "bmx2.mobily.com.sa",
+      "bmx3.mobily.com.sa",
+      "bmx4.mobily.com.sa",
+      "bronze.mobily.com.sa",
+      "garnet.mobily.com.sa",
+      "opal.mobily.com.sa",
+      "pearl.mobily.com.sa"
+    ],
+    "remark": "Mailbox for Mobily Saudi Arabia customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "mozmail.com": {
+    "cloud": "Google Cloud",
+    "costs": "freemium",
+    "hosted": "US",
+    "hosts": [
+      "mozmail.com",
+      "relay.firefox.com"
+    ],
+    "jurisdiction": "US",
+    "mx_hosts": [
+      "inbound-smtp.us-west-2.amazonaws.com"
+    ],
+    "remark": "Firefox Relay email masks forwarding to the real inbox.",
+    "signup_verification": [
+      "email"
+    ],
+    "type": "forwarding"
+  },
+  "mtnonline.com": {
+    "costs": "paid",
+    "hosted": "NG",
+    "hosts": [
+      "mtnonline.com"
+    ],
+    "jurisdiction": "NG",
+    "mx_hosts": [
+      "mailstore1.secureserver.net",
+      "smtp.secureserver.net"
+    ],
+    "remark": "Mailbox for MTN Nigeria customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "mts.rs": {
+    "costs": "paid",
+    "hosted": "RS",
+    "hosts": [
+      "mts.rs"
+    ],
+    "jurisdiction": "RS",
+    "mx_hosts": [
+      "mailgw.mts.rs"
+    ],
+    "remark": "Mailbox for mts Serbia customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "munkebonet.dk": {
+    "costs": "paid",
+    "hosted": "DK",
+    "hosts": [
+      "munkebonet.dk"
+    ],
+    "jurisdiction": "DK",
+    "mx_hosts": [
+      "fallbackmx.spamexperts.eu",
+      "lastmx.spamexperts.net",
+      "mx.spamexperts.com"
+    ],
+    "remark": "Munkebo Net (DK) local ISP mail; requires membership.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "murena.io": {
+    "cloud": "Hetzner",
+    "costs": "free",
+    "hosted": "FI",
+    "hosts": [
+      "murena.io",
+      "e.email"
+    ],
+    "jurisdiction": "FR",
+    "mx_hosts": [
+      "mail.ecloud.global"
+    ],
+    "remark": "/e/OS deGoogled ecosystem mail; email-only verification.",
+    "signup_verification": [
+      "email"
+    ],
+    "type": "mailbox"
+  },
+  "mweb.co.za": {
+    "costs": "paid",
+    "hosted": "ZA",
+    "hosts": [
+      "iafrica.com",
+      "mweb.co.za",
+      "worldonline.co.za"
+    ],
+    "jurisdiction": "ZA",
+    "mx_hosts": [
+      "fallbackmx.spamexperts.eu",
+      "lastmx.spamexperts.net",
+      "mx.spamexperts.com",
+      "nav-gateway.mweb.co.za"
+    ],
+    "remark": "Mailbox for MWEB South Africa customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "my.id": {
+    "costs": "free",
+    "discontinued": true,
+    "hosts": [],
+    "jurisdiction": "ID",
+    "mx_hosts": [],
+    "old_hosts": [
+      "my.id"
+    ],
+    "remark": "Indonesian .id portal mail; service discontinued.",
+    "signup_verification": [
+      "mobile"
+    ],
+    "type": "mailbox"
+  },
+  "mynet.com": {
+    "costs": "free",
+    "hosted": "TR",
+    "hosts": [
+      "mynet.com"
+    ],
+    "jurisdiction": "TR",
+    "mx_hosts": [
+      "mbmail.mynet.com"
+    ],
+    "remark": "Mynet Turkish portal free email.",
+    "signup_verification": [
+      "none"
+    ],
+    "type": "mailbox"
+  },
+  "nate.com": {
+    "costs": "free",
+    "hosted": "KR",
+    "hosts": [
+      "nate.com",
+      "empas.com"
+    ],
+    "jurisdiction": "KR",
+    "mx_hosts": [
+      "mx1.empal.com",
+      "mx1.nate.com"
+    ],
+    "remark": "Nate Mail. empas.com is supported as a legacy login/email domain according to Nate Mail login help.",
+    "signup_verification": [
+      "mobile"
+    ],
+    "type": "mailbox"
+  },
+  "neomail.co.za": {
+    "costs": "free",
+    "discontinued": true,
+    "hosted": "ZA",
+    "hosts": [
+      "neomail.co.za"
+    ],
+    "jurisdiction": "ZA",
+    "mx_hosts": [
+      "neomail.co.za"
+    ],
+    "remark": "Former ZA freemail; bare web server index, service dead. No signup.",
+    "type": "mailbox"
+  },
+  "neonmail.io": {
+    "cloud": "Contabo",
+    "costs": "free",
+    "hosted": "DE",
+    "hosts": [
+      "neonmail.io"
+    ],
+    "mx_hosts": [
+      "neonmail.io"
+    ],
+    "remark": "Privacy-first mail; no phone or email verification, 12-word recovery phrase.",
+    "signup_verification": [
+      "none"
+    ],
+    "type": "mailbox"
+  },
+  "netcabo.pt": {
+    "cloud": "Cloudflare",
+    "costs": "paid",
+    "hosted": "CA",
+    "hosts": [
+      "netcabo.pt"
+    ],
+    "jurisdiction": "PT",
+    "mx_hosts": [
+      "2019102901.pamx1.hotmail.com"
+    ],
+    "remark": "Mailbox for NOS (Netcabo) Portugal customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "netease": {
+    "costs": "free",
+    "hosts": [
+      "163.com",
+      "126.com",
+      "188.com",
+      "yeah.net",
+      "tom.com",
+      "renren.com",
+      "pmail.net"
+    ],
+    "jurisdiction": "CN",
+    "mx_hosts": [
+      "126mx00.mxmail.netease.com",
+      "126mx01.mxmail.netease.com",
+      "126mx02.mxmail.netease.com",
+      "126mx03.mxmail.netease.com",
+      "163mx00.mxmail.netease.com",
+      "163mx01.mxmail.netease.com",
+      "163mx02.mxmail.netease.com",
+      "163mx03.mxmail.netease.com",
+      "188mx00.mxmail.netease.com",
+      "188mx01.mxmail.netease.com",
+      "hzmx01.mxmail.netease.com",
+      "hzmx02.mxmail.netease.com",
+      "tommx.tom.com",
+      "yeahmx00.mxmail.netease.com",
+      "yeahmx01.mxmail.netease.com"
+    ],
+    "remark": "NetEase portal mail (163.com/126.com/yeah.net); anonymous signup.",
+    "signup_verification": [
+      "none"
+    ],
+    "type": "mailbox"
+  },
+  "netins.net": {
+    "cloud": "AWS",
+    "costs": "paid",
+    "hosted": "US",
+    "hosts": [
+      "netins.net"
+    ],
+    "jurisdiction": "US",
+    "mx_hosts": [
+      "mx.netins.net.cust.b.hostedemail.com"
+    ],
+    "remark": "Mailbox for Aureon/NetIns customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "netvigator.com": {
+    "costs": "paid",
+    "hosted": "HK",
+    "hosts": [
+      "netvigator.com"
+    ],
+    "jurisdiction": "HK",
+    "mx_hosts": [
+      "imsmx1.netvigator.com",
+      "imsmx2.netvigator.com"
+    ],
+    "remark": "Mailbox for Netvigator/HKT customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "nifty.com": {
+    "cloud": "AWS",
+    "costs": "paid",
+    "hosted": "US",
+    "hosts": [
+      "nifty.com",
+      "nifty.ne.jp"
+    ],
+    "jurisdiction": "JP",
+    "mx_hosts": [
+      "mx2.nifty.com"
+    ],
+    "remark": "@nifty (JP) ISP mail; requires subscription.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "o2.pl": {
+    "costs": "free",
+    "hosted": "PL",
+    "hosts": [
+      "o2.pl",
+      "wp.pl",
+      "tlen.pl",
+      "go2.pl",
+      "prokonto.pl"
+    ],
+    "jurisdiction": "PL",
+    "mx_hosts": [
+      "mx.tlen.pl",
+      "mx.wp.pl",
+      "mx5.wp.pl"
+    ],
+    "signup_verification": [
+      "mobile"
+    ],
+    "type": "mailbox"
+  },
+  "ocn.ne.jp": {
+    "cloud": "AWS",
+    "costs": "paid",
+    "hosted": "US",
+    "hosts": [
+      "ocn.ne.jp"
+    ],
+    "jurisdiction": "JP",
+    "mx_hosts": [
+      "mw2prrw31p.bizmw.com"
+    ],
+    "remark": "NTT OCN (JP) ISP mail; requires subscription. Geo-blocked (403).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "oi.com.br": {
+    "costs": "paid",
+    "hosted": "BR",
+    "hosts": [
+      "oi.com.br",
+      "oi.net.br"
+    ],
+    "jurisdiction": "BR",
+    "mx_hosts": [
+      "mx7.oi.com.br",
+      "smtp.oi.net.br"
+    ],
+    "remark": "Mailbox for Oi customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "onet.pl": {
+    "cloud": "AWS",
+    "costs": "free",
+    "hosted": "DE",
+    "hosts": [
+      "op.pl",
+      "onet.pl",
+      "poczta.onet.pl",
+      "vp.pl",
+      "onet.eu",
+      "autograf.pl",
+      "buziaczek.pl",
+      "spoko.pl",
+      "poczta.onet.eu",
+      "onet.com.pl",
+      "amorki.pl",
+      "opoczta.pl"
+    ],
+    "jurisdiction": "PL",
+    "mx_hosts": [
+      "mx.poczta.onet.pl"
+    ],
+    "signup_verification": [
+      "mobile"
+    ],
+    "type": "mailbox"
+  },
+  "online.de": {
+    "cloud": "IONOS",
+    "costs": "free",
+    "hosted": "DE",
+    "hosts": [
+      "online.de"
+    ],
+    "jurisdiction": "DE",
+    "mx_hosts": [
+      "mx00.emig.kundenserver.de",
+      "mx01.emig.kundenserver.de"
+    ],
+    "remark": "Online.de provides email addresses to 1&1/IONOS broadband subscribers in Germany.",
+    "signup_verification": [
+      "other"
+    ],
+    "type": "isp"
+  },
+  "online.nl": {
+    "cloud": "Cloudflare",
+    "costs": "paid",
+    "hosted": "NL",
+    "hosts": [
+      "online.nl"
+    ],
+    "jurisdiction": "NL",
+    "mx_hosts": [
+      "mx.capitar.com",
+      "smtp-in.online.nl"
+    ],
+    "remark": "Online.nl (NL) ISP mail; requires subscription.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "online.no": {
+    "cloud": "Azure",
+    "costs": "free",
+    "hosted": "NO",
+    "hosts": [
+      "online.no"
+    ],
+    "jurisdiction": "NO",
+    "mx_hosts": [
+      "mx1c60.megamailservers.eu",
+      "mx2c60.megamailservers.eu",
+      "mx3c60.megamailservers.eu",
+      "mx4c60.megamailservers.eu"
+    ],
+    "remark": "Free email/magazine from Telenor Norway.",
+    "signup_verification": [
+      "other"
+    ],
+    "type": "mailbox"
+  },
+  "onsmail.com": {
+    "cloud": "Contabo",
+    "costs": "free",
+    "hosted": "DE",
+    "hosts": [
+      "onsmail.com"
+    ],
+    "mx_hosts": [
+      "mail.onsmail.com"
+    ],
+    "remark": "Former zero-knowledge encrypted mail; service dead. No signup.",
+    "type": "mailbox"
+  },
+  "optimum.net": {
+    "costs": "paid",
+    "hosted": "US",
+    "hosts": [
+      "optimum.net"
+    ],
+    "jurisdiction": "US",
+    "mx_hosts": [
+      "mx.altice.prod.cloud.openwave.ai"
+    ],
+    "remark": "Mailbox for Optimum/Altice customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "optonline.net": {
+    "costs": "paid",
+    "hosted": "US",
+    "hosts": [
+      "optonline.net"
+    ],
+    "jurisdiction": "US",
+    "mx_hosts": [
+      "mx.altice.prod.cloud.openwave.ai"
+    ],
+    "remark": "Optimum/Altice (US) ISP mail; requires subscription. Geo-blocked.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "optusnet.com.au": {
+    "costs": "paid",
+    "hosted": "AU",
+    "hosts": [
+      "optusnet.com.au"
+    ],
+    "jurisdiction": "AU",
+    "mx_hosts": [
+      "mx-10.au-east.atmailcloud.com",
+      "mx-20.au-east.atmailcloud.com"
+    ],
+    "remark": "Optus (AU) ISP mail on atmailcloud; requires subscription. Geo-blocked.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "orange.fr": {
+    "costs": "paid",
+    "hosted": "FR",
+    "hosts": [
+      "orange.fr",
+      "orange.net",
+      "wanadoo.fr"
+    ],
+    "jurisdiction": "FR",
+    "mx_hosts": [
+      "custmx.cscdns.net",
+      "smtp-in.orange.fr",
+      "smtp-in2.orange.fr"
+    ],
+    "type": "isp"
+  },
+  "orange.ma": {
+    "costs": "paid",
+    "hosted": "MA",
+    "hosts": [
+      "orange.ma"
+    ],
+    "jurisdiction": "MA",
+    "mx_hosts": [
+      "mx2.orange.ma",
+      "mx3.orange.ma"
+    ],
+    "remark": "Mailbox for Orange Morocco customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "orange.ro": {
+    "costs": "free",
+    "hosted": "RO",
+    "hosts": [
+      "orange.ro"
+    ],
+    "jurisdiction": "RO",
+    "mx_hosts": [
+      "smtp-ina.orange.com",
+      "smtp-inb.orange.com"
+    ],
+    "signup_verification": [
+      "other"
+    ],
+    "type": "mailbox"
+  },
+  "otenet.gr": {
+    "costs": "paid",
+    "hosted": "GR",
+    "hosts": [
+      "otenet.gr"
+    ],
+    "jurisdiction": "GR",
+    "mx_hosts": [
+      "mx.otenet.gr",
+      "mx2.otenet.gr",
+      "mx3.otenet.gr",
+      "mx4.otenet.gr"
+    ],
+    "remark": "Mailbox for OTE Greece customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "outlook.com": {
+    "cloud": "Azure",
+    "costs": "free",
+    "hosted": "CA",
+    "hosts": [
+      "hotmail.at",
+      "hotmail.ba",
+      "hotmail.be",
+      "hotmail.ca",
+      "hotmail.ch",
+      "hotmail.cl",
+      "hotmail.co.il",
+      "hotmail.co.jp",
+      "hotmail.co.nz",
+      "hotmail.co.th",
+      "hotmail.co.uk",
+      "hotmail.co.za",
+      "hotmail.com",
+      "hotmail.com.ar",
+      "hotmail.com.au",
+      "hotmail.com.br",
+      "hotmail.com.hk",
+      "hotmail.com.pl",
+      "hotmail.com.ru",
+      "hotmail.com.tr",
+      "hotmail.com.tw",
+      "hotmail.cz",
+      "hotmail.de",
+      "hotmail.dk",
+      "hotmail.ee",
+      "hotmail.es",
+      "hotmail.fi",
+      "hotmail.fr",
+      "hotmail.gr",
+      "hotmail.hu",
+      "hotmail.ie",
+      "hotmail.it",
+      "hotmail.lt",
+      "hotmail.lu",
+      "hotmail.lv",
+      "hotmail.ly",
+      "hotmail.nl",
+      "hotmail.no",
+      "hotmail.pt",
+      "hotmail.rs",
+      "hotmail.se",
+      "hotmail.sh",
+      "hotmail.sk",
+      "hotmail.ua",
+      "live.at",
+      "live.be",
+      "live.ca",
+      "live.ch",
+      "live.cl",
+      "live.cn",
+      "live.co.uk",
+      "live.co.za",
+      "live.com",
+      "live.com.ar",
+      "live.com.au",
+      "live.com.mx",
+      "live.com.my",
+      "live.com.pt",
+      "live.com.sg",
+      "live.de",
+      "live.dk",
+      "live.fi",
+      "live.fr",
+      "live.hk",
+      "live.ie",
+      "live.in",
+      "live.it",
+      "live.jp",
+      "live.nl",
+      "live.no",
+      "live.ru",
+      "live.se",
+      "livemail.tw",
+      "msn.com",
+      "msn.com.au",
+      "msn.nl",
+      "outlook.at",
+      "outlook.be",
+      "outlook.bg",
+      "outlook.cl",
+      "outlook.cm",
+      "outlook.co",
+      "outlook.co.id",
+      "outlook.co.il",
+      "outlook.co.nz",
+      "outlook.co.th",
+      "outlook.com",
+      "outlook.com.ar",
+      "outlook.com.au",
+      "outlook.com.br",
+      "outlook.com.es",
+      "outlook.com.gr",
+      "outlook.com.pe",
+      "outlook.com.tr",
+      "outlook.com.ua",
+      "outlook.com.vn",
+      "outlook.cz",
+      "outlook.de",
+      "outlook.dk",
+      "outlook.es",
+      "outlook.fr",
+      "outlook.hu",
+      "outlook.ie",
+      "outlook.in",
+      "outlook.it",
+      "outlook.jp",
+      "outlook.kr",
+      "outlook.lv",
+      "outlook.my",
+      "outlook.ph",
+      "outlook.pt",
+      "outlook.ro",
+      "outlook.sa",
+      "outlook.sg",
+      "outlook.si",
+      "outlook.sk",
+      "passport.com",
+      "windowslive.com"
+    ],
+    "jurisdiction": "US",
+    "mx_hosts": [
+      "apc.olc.protection.outlook.com",
+      "eur.olc.protection.outlook.com",
+      "extmail.msn.bigpond.com",
+      "hotmail-com.olc.protection.outlook.com",
+      "hotmail-cz.f-v1.mx.microsoft",
+      "hotmail-nl.b-v1.mx.microsoft",
+      "live-com.olc.protection.outlook.com",
+      "msn-com.olc.protection.outlook.com",
+      "nam.olc.protection.outlook.com",
+      "outlook-com.olc.protection.outlook.com",
+      "outlook-cz.d-v1.mx.microsoft"
+    ],
+    "remark": "Microsoft freemail (Outlook/Hotmail/Live); anonymous signup possible (CAPTCHA-only flow; phone demanded on risk-flagged attempts).",
+    "signup_verification": [
+      "none"
+    ],
+    "type": "mailbox"
+  },
+  "overmail.de": {
+    "costs": "free",
+    "hosted": "DE",
+    "hosts": [
+      "overmail.de",
+      "overmail.com",
+      "overmail.eu",
+      "overmail.ch"
+    ],
+    "jurisdiction": "DE",
+    "mx_hosts": [
+      "mail.aikq.de",
+      "mail.overmail.de",
+      "mx1.aikq.de"
+    ],
+    "remark": "Signup form shows free email registration and requires safe code/CAPTCHA; contact email/phone fields are not visibly marked required, but identity/address fields are requested. Live check 2026-12-06: signup page reachable, but TLS certificate for imap.overmail.de:993 and pop.overmail.de:995 expired 2023-09-14 (CN over-mail.org), so secure mailbox access is currently broken upstream.",
+    "signup_verification": [
+      "other"
+    ],
+    "type": "mailbox"
+  },
+  "ownmail.ai": {
+    "cloud": "Hetzner",
+    "costs": "free",
+    "hosted": "FI",
+    "hosts": [
+      "ownmail.ai"
+    ],
+    "mx_hosts": [
+      "inbound-smtp.eu-west-1.amazonaws.com"
+    ],
+    "remark": "E2EE mail with AI inbox features; anonymous signup.",
+    "signup_verification": [
+      "none"
+    ],
+    "type": "mailbox"
+  },
+  "paced.email": {
+    "cloud": "Cloudflare",
+    "costs": "freemium",
+    "hosted": "CA",
+    "hosts": [
+      "paced.email"
+    ],
+    "jurisdiction": "GB",
+    "mx_hosts": [
+      "fb.mail.gandi.net",
+      "spool.mail.gandi.net"
+    ],
+    "remark": "Alias/burner addresses and newsletter digests forwarding to a real inbox.",
+    "signup_verification": [
+      "email"
+    ],
+    "type": "forwarding"
+  },
+  "passagen.se": {
+    "cloud": "Cloudflare",
+    "costs": "free",
+    "hosted": "CA",
+    "hosts": [
+      "passagen.se"
+    ],
+    "jurisdiction": "SE",
+    "mx_hosts": [
+      "mx1.spray.mail2world.com",
+      "mx2.spray.mail2world.com",
+      "mx3.spray.mail2world.com"
+    ],
+    "remark": "Swedish Passagen/Spray mail; MX runs on mail2world.com infrastructure. imap.passagen.se NXDOMAIN - no reachable IMAP found.",
+    "signup_verification": [
+      "other"
+    ],
+    "type": "mailbox"
+  },
+  "pissmail.com": {
+    "cloud": "Contabo",
+    "costs": "free",
+    "discontinued": true,
+    "hosted": "DE",
+    "hosts": [
+      "child.pizza",
+      "dmc.chat",
+      "genocide.fun",
+      "hatesje.ws",
+      "incel.email",
+      "pissmail.com",
+      "shitposting.expert"
+    ],
+    "mx_hosts": [
+      "mail.pissmail.com"
+    ],
+    "remark": "Self-hosted email service operated by a single person. Offline as of 2024.",
+    "signup_verification": [
+      "none"
+    ],
+    "type": "mailbox"
+  },
+  "planet.nl": {
+    "cloud": "AWS",
+    "costs": "paid",
+    "hosted": "IE",
+    "hosts": [
+      "planet.nl"
+    ],
+    "jurisdiction": "NL",
+    "mx_hosts": [
+      "mx.kpnmail.nl"
+    ],
+    "remark": "Mailbox for KPN customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "ploud.fr": {
+    "costs": "paid",
+    "hosted": "FR",
+    "hosts": [
+      "ploud.fr"
+    ],
+    "jurisdiction": "FR",
+    "mx_hosts": [
+      "mxn1.psiade.com",
+      "mxn2.psiade.com"
+    ],
+    "remark": "French non-profit hosting cooperative; member mailboxes, email verification.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "pobox.hu": {
+    "cloud": "Contabo",
+    "costs": "free",
+    "hosted": "DE",
+    "hosts": [
+      "pobox.hu"
+    ],
+    "jurisdiction": "HU",
+    "mx_hosts": [
+      "pobox.hu"
+    ],
+    "remark": "Hungarian freemail (Pobox).",
+    "type": "mailbox"
+  },
+  "portugalmail.pt": {
+    "costs": "free",
+    "hosted": "PT",
+    "hosts": [
+      "portugalmail.pt"
+    ],
+    "jurisdiction": "PT",
+    "mx_hosts": [
+      "a.mx.portugalmail.pt",
+      "b.mx.portugalmail.pt",
+      "f.mx.portugalmail.pt"
+    ],
+    "remark": "Portuguese free webmail provider.",
+    "signup_verification": [
+      "none"
+    ],
+    "type": "mailbox"
+  },
+  "posteo.de": {
+    "costs": "paid",
+    "hosted": "DE",
+    "hosts": [
+      "posteo.at",
+      "posteo.au",
+      "posteo.be",
+      "posteo.ca",
+      "posteo.ch",
+      "posteo.cl",
+      "posteo.co",
+      "posteo.co.uk",
+      "posteo.com",
+      "posteo.com.br",
+      "posteo.cr",
+      "posteo.cz",
+      "posteo.de",
+      "posteo.dk",
+      "posteo.ee",
+      "posteo.es",
+      "posteo.eu",
+      "posteo.fi",
+      "posteo.gl",
+      "posteo.gr",
+      "posteo.hn",
+      "posteo.hr",
+      "posteo.hu",
+      "posteo.ie",
+      "posteo.in",
+      "posteo.is",
+      "posteo.it",
+      "posteo.jp",
+      "posteo.la",
+      "posteo.li",
+      "posteo.lt",
+      "posteo.lu",
+      "posteo.me",
+      "posteo.mx",
+      "posteo.my",
+      "posteo.net",
+      "posteo.nl",
+      "posteo.no",
+      "posteo.nz",
+      "posteo.org",
+      "posteo.pe",
+      "posteo.pl",
+      "posteo.pm",
+      "posteo.pt",
+      "posteo.ro",
+      "posteo.se",
+      "posteo.sg",
+      "posteo.si",
+      "posteo.tn",
+      "posteo.uk",
+      "posteo.us"
+    ],
+    "jurisdiction": "DE",
+    "mx_hosts": [
+      "mx01.posteo.de",
+      "mx02.posteo.de",
+      "mx03.posteo.de",
+      "mx04.posteo.de",
+      "mxv6.posteo.de"
+    ],
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "mailbox"
+  },
+  "privatemail.com": {
+    "cloud": "Cloudflare",
+    "costs": "free",
+    "hosted": "CA",
+    "hosts": [
+      "private-mail.com",
+      "privatemail.com"
+    ],
+    "mx_hosts": [
+      "mx1.mailchannels.net",
+      "mx2.mailchannels.net",
+      "smtp.privatemail.com"
+    ],
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "mailbox"
+  },
+  "proton.me": {
+    "costs": "free",
+    "hosted": "DE",
+    "hosts": [
+      "proton.me",
+      "protonmail.ch",
+      "protonmail.com",
+      "pm.me"
+    ],
+    "jurisdiction": "CH",
+    "mx_hosts": [
+      "mail.protonmail.ch",
+      "mailsec.protonmail.ch"
+    ],
+    "remark": "Swiss encrypted mail; email-only signup enables anonymous accounts.",
+    "signup_verification": [
+      "email"
+    ],
+    "type": "mailbox"
+  },
+  "proxiedmail.com": {
+    "cloud": "DigitalOcean",
+    "costs": "freemium",
+    "hosted": "NL",
+    "hosts": [
+      "proxiedmail.com"
+    ],
+    "mx_hosts": [
+      "mxa.mailgun.org",
+      "mxb.mailgun.org"
+    ],
+    "remark": "ProxiedMail unlimited email aliases proxied to real inbox.",
+    "signup_verification": [
+      "email"
+    ],
+    "type": "forwarding"
+  },
+  "pt.lu": {
+    "costs": "paid",
+    "hosted": "LU",
+    "hosts": [
+      "pt.lu"
+    ],
+    "jurisdiction": "LU",
+    "mx_hosts": [
+      "mx.pt.lu"
+    ],
+    "remark": "POST Luxembourg ISP mail; requires subscription. Geo-blocked.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "ptt.rs": {
+    "costs": "paid",
+    "hosted": "RS",
+    "hosts": [
+      "ptt.rs"
+    ],
+    "jurisdiction": "RS",
+    "mx_hosts": [
+      "it.ptt.rs"
+    ],
+    "remark": "Mailbox for Serbian PTT customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "purelymail.com": {
+    "cloud": "AWS",
+    "costs": "paid",
+    "hosted": "US",
+    "hosts": [
+      "purelymail.com"
+    ],
+    "jurisdiction": "US",
+    "mx_hosts": [
+      "mailserver.purelymail.com"
+    ],
+    "remark": "Low-cost paid mailbox provider; also powers Bump email aliases.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "mailbox"
+  },
+  "qip.ru": {
+    "costs": "free",
+    "hosted": "RU",
+    "hosts": [
+      "qip.ru"
+    ],
+    "jurisdiction": "RU",
+    "mx_hosts": [
+      "e.m.onl"
+    ],
+    "remark": "QIP.ru Russian portal mail; site 403-blocks foreign visitors — signup unverifiable.",
+    "signup_verification": [
+      "other"
+    ],
+    "type": "mailbox"
+  },
+  "qis.net": {
+    "costs": "paid",
+    "hosted": "US",
+    "hosts": [
+      "qis.net"
+    ],
+    "jurisdiction": "US",
+    "mx_hosts": [
+      "mail.qis.net"
+    ],
+    "remark": "Mailbox for Quantum Internet & Telephone customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "qq.com": {
+    "cloud": "Tencent Cloud",
+    "costs": "free",
+    "hosted": "CN",
+    "hosts": [
+      "foxmail.com",
+      "mailpanda.com",
+      "penpen.com",
+      "qmail.com",
+      "qq.com",
+      "vip.qq.com"
+    ],
+    "jurisdiction": "CN",
+    "mx_hosts": [
+      "mx1.qq.com",
+      "mx2.qq.com",
+      "mx3.qq.com",
+      "mxbiz1.qq.com",
+      "mxbiz2.qq.com"
+    ],
+    "signup_verification": [
+      "mobile"
+    ],
+    "type": "mailbox"
+  },
+  "qrypty.com": {
+    "costs": "free",
+    "hosted": "IS",
+    "hosts": [
+      "qrypty.com"
+    ],
+    "jurisdiction": "US",
+    "mx_hosts": [
+      "mail.qrypty.com"
+    ],
+    "remark": "Anonymous encrypted mail; no phone, password or personal data.",
+    "signup_verification": [
+      "none"
+    ],
+    "type": "mailbox"
+  },
+  "rambler.ru": {
+    "costs": "free",
+    "hosted": "RU",
+    "hosts": [
+      "autorambler.ru",
+      "lenta.ru",
+      "myrambler.ru",
+      "rambler.ru",
+      "ro.ru"
+    ],
+    "jurisdiction": "RU",
+    "mx_hosts": [
+      "inmx.rambler.ru"
+    ],
+    "signup_verification": [
+      "mobile"
+    ],
+    "type": "mailbox"
+  },
+  "rcn.com": {
+    "costs": "paid",
+    "hosted": "US",
+    "hosts": [
+      "erols.com",
+      "rcn.com",
+      "starpower.net"
+    ],
+    "jurisdiction": "US",
+    "mx_hosts": [
+      "mx.rcn.com"
+    ],
+    "remark": "Mailbox for RCN/StarPower/Erols customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "rediff.com": {
+    "cloud": "Akamai",
+    "costs": "free",
+    "hosted": "DE",
+    "hosts": [
+      "rediff.com",
+      "rediffmail.com",
+      "rediffmailpro.com"
+    ],
+    "jurisdiction": "IN",
+    "mx_hosts": [
+      "mx.pro.rediff.akadns.net",
+      "mx.rediffmail.rediff.akadns.net"
+    ],
+    "signup_verification": [
+      "mobile"
+    ],
+    "type": "mailbox"
+  },
+  "riseup.net": {
+    "costs": "free",
+    "hosted": "US",
+    "hosts": [
+      "riseup.net"
+    ],
+    "jurisdiction": "US",
+    "mx_hosts": [
+      "mx1.riseup.net"
+    ],
+    "remark": "signup only possible via invitation",
+    "signup_verification": [
+      "other"
+    ],
+    "type": "mailbox"
+  },
+  "rogers.com": {
+    "cloud": "Azure",
+    "costs": "paid",
+    "hosted": "CA",
+    "hosts": [
+      "rogers.com"
+    ],
+    "jurisdiction": "CA",
+    "mx_hosts": [
+      "mx-rogers.mail.am0.yahoodns.net"
+    ],
+    "remark": "Rogers (CA) ISP mail on Yahoo infra; requires ISP subscription. Geo-blocked from vantage.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "runbox.com": {
+    "costs": "paid",
+    "hosted": "NO",
+    "hosts": [
+      "mailhost.work",
+      "mailhouse.biz",
+      "messagebox.email",
+      "offshore.rocks",
+      "rbox.co",
+      "rbox.me",
+      "rbx.email",
+      "rbx.life",
+      "rbx.run",
+      "rnbx.uk",
+      "run.box",
+      "runbox.at",
+      "runbox.biz",
+      "runbox.bz",
+      "runbox.ch",
+      "runbox.co",
+      "runbox.co.in",
+      "runbox.com",
+      "runbox.cz",
+      "runbox.dk",
+      "runbox.email",
+      "runbox.eu",
+      "runbox.io",
+      "runbox.is",
+      "runbox.it",
+      "runbox.ky",
+      "runbox.la",
+      "runbox.li",
+      "runbox.me",
+      "runbox.nl",
+      "runbox.no",
+      "runbox.pt",
+      "runbox.rocks",
+      "runbox.uk",
+      "runbox.us",
+      "runbox7.com",
+      "xobnur.uk"
+    ],
+    "jurisdiction": "NO",
+    "mx_hosts": [
+      "mail.eye-mail.net",
+      "mx.runbox.com"
+    ],
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "mailbox"
+  },
+  "safaricom.co.ke": {
+    "costs": "paid",
+    "hosted": "US",
+    "hosts": [
+      "safaricom.co.ke"
+    ],
+    "jurisdiction": "KE",
+    "mx_hosts": [
+      "mx1.hc502-0.eu.iphmx.com",
+      "mx2.hc502-0.eu.iphmx.com"
+    ],
+    "remark": "Mailbox for Safaricom Kenya customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "safe-mail.net": {
+    "costs": "free",
+    "hosted": "IL",
+    "hosts": [
+      "safe-mail.net"
+    ],
+    "jurisdiction": "IL",
+    "remark": "Secure webmail provider (SSL Capital, IL); free 3MB tier requires existing email + manual approval (days); premium tiers paid.",
+    "signup_verification": [
+      "email"
+    ],
+    "type": "mailbox"
+  },
+  "salzburg.co.at": {
+    "costs": "paid",
+    "hosted": "AT",
+    "hosts": [
+      "salzburg.co.at"
+    ],
+    "jurisdiction": "AT",
+    "mx_hosts": [
+      "mx-in.cablelink.at"
+    ],
+    "remark": "Salzburg AG/Cablelink ISP mail; requires subscription. Geo-blocked.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "sanipass.com": {
+    "costs": "free",
+    "discontinued": true,
+    "hosted": "FR",
+    "hosts": [
+      "sanipass.com"
+    ],
+    "mx_hosts": [
+      "mx0.123-reg.co.uk",
+      "mx1.123-reg.co.uk"
+    ],
+    "remark": "Formerly advertised free email at sanipass.com/host/index.html; the service is now defunct.",
+    "signup_verification": [
+      "none"
+    ],
+    "type": "mailbox"
+  },
+  "sapo.pt": {
+    "costs": "free",
+    "hosted": "PT",
+    "hosts": [
+      "sapo.pt"
+    ],
+    "jurisdiction": "PT",
+    "mx_hosts": [
+      "mx.sapo.pt"
+    ],
+    "signup_verification": [
+      "mobile"
+    ],
+    "type": "mailbox"
+  },
+  "sasktel.net": {
+    "costs": "paid",
+    "hosted": "CA",
+    "hosts": [
+      "sasktel.net"
+    ],
+    "jurisdiction": "CA",
+    "mx_hosts": [
+      "mx1c11.megamailservers.com",
+      "mx2c11.megamailservers.com",
+      "mx3c11.megamailservers.com"
+    ],
+    "remark": "SaskTel (CA) ISP mail; requires subscription (webmail.sasktel.net login-only).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "scarlet.nl": {
+    "cloud": "Hetzner",
+    "costs": "paid",
+    "hosted": "FI",
+    "hosts": [
+      "scarlet.nl"
+    ],
+    "jurisdiction": "NL",
+    "mx_hosts": [
+      "mx.capitar.com"
+    ],
+    "remark": "Scarlet (NL/BE) ISP mail; requires subscription. Geo-blocked.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "seckinmail.com": {
+    "costs": "free",
+    "hosted": "US",
+    "hosts": [
+      "seckinmail.com"
+    ],
+    "mx_hosts": [
+      "seckinmail-com-bk.mr.outblaze.com",
+      "seckinmail-com.mr.outblaze.com"
+    ],
+    "remark": "Freemail hosted on the Outblaze platform; unreachable from verification vantage — signup unverifiable.",
+    "signup_verification": [
+      "other"
+    ],
+    "type": "mailbox"
+  },
+  "seznam.cz": {
+    "costs": "free",
+    "hosted": "CZ",
+    "hosts": [
+      "seznam.cz",
+      "email.cz",
+      "post.cz"
+    ],
+    "jurisdiction": "CZ",
+    "mx_hosts": [
+      "mx1.seznam.cz",
+      "mx2.seznam.cz"
+    ],
+    "signup_verification": [
+      "mobile"
+    ],
+    "type": "mailbox"
+  },
+  "sfr.fr": {
+    "costs": "paid",
+    "hosted": "FR",
+    "hosts": [
+      "neuf.fr",
+      "numericable.fr",
+      "sfr.fr"
+    ],
+    "jurisdiction": "FR",
+    "mx_hosts": [
+      "smtp-in.sfr.fr"
+    ],
+    "remark": "SFR (FR) ISP mail (incl. neuf.fr, numericable.fr); requires subscription. Geo-blocked.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "shaw.ca": {
+    "cloud": "Akamai",
+    "costs": "paid",
+    "hosted": "CA",
+    "hosts": [
+      "shaw.ca"
+    ],
+    "jurisdiction": "CA",
+    "mx_hosts": [
+      "shw-central.mx.a.cloudfilter.net"
+    ],
+    "remark": "Shaw (CA) ISP mail, now Rogers; requires subscription (redirects to rogers.com).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "sibnet.ru": {
+    "costs": "free",
+    "hosted": "RU",
+    "hosts": [
+      "sibnet.ru"
+    ],
+    "jurisdiction": "RU",
+    "mx_hosts": [
+      "mx.sibnet.ru"
+    ],
+    "remark": "Russian portal mail (Sibnet); email-only verification. Registration page exists (/registration) but no mail ports reachable: imap.sibnet.ru NXDOMAIN, mail.sibnet.ru:143 timeout.",
+    "signup_verification": [
+      "email",
+      "other"
+    ],
+    "type": "mailbox"
+  },
+  "simplelogin": {
+    "costs": "freemium",
+    "hosts": [
+      "8alias.com",
+      "8shield.net",
+      "aleeas.com",
+      "dralias.com",
+      "pass2mail.com",
+      "passfwd.com",
+      "passinbox.com",
+      "passmail.com",
+      "passmail.net",
+      "silomails.com",
+      "simplelogin.co",
+      "simplelogin.com",
+      "simplelogin.fr",
+      "simplelogin.io",
+      "slmail.me",
+      "slmails.com"
+    ],
+    "mx_hosts": [
+      "mx1.simplelogin.co",
+      "mx2.simplelogin.co"
+    ],
+    "remark": "Proton's open-source email aliasing service.",
+    "signup_verification": [
+      "email"
+    ],
+    "type": "forwarding"
+  },
+  "sina.com": {
+    "costs": "free",
+    "hosted": "US",
+    "hosts": [
+      "sina.com",
+      "sina.com.cn",
+      "sina.cn",
+      "vip.sina.com"
+    ],
+    "jurisdiction": "CN",
+    "mx_hosts": [
+      "freemx1.sinamail.sina.com.cn",
+      "freemx2.sinamail.sina.com.cn",
+      "freemx3.sinamail.sina.com.cn",
+      "mx1.vip.sina.com",
+      "mx2.vip.sina.com",
+      "mx3.vip.sina.com",
+      "sinamx.vip.sina.com"
+    ],
+    "signup_verification": [
+      "mobile"
+    ],
+    "type": "mailbox"
+  },
+  "sitepro.email": {
+    "costs": "free",
+    "discontinued": true,
+    "hosted": "DE",
+    "hosts": [
+      "sitepro.email",
+      "siteprofree.email"
+    ],
+    "mx_hosts": [
+      "siteprofree.email",
+      "webmail.site.pro"
+    ],
+    "remark": "SitePro white-label webmail; site unreachable, no public signup.",
+    "signup_verification": [
+      "other"
+    ],
+    "type": "hosting"
+  },
+  "skiff.com": {
+    "cloud": "Cloudflare",
+    "costs": "paid",
+    "hosted": "CA",
+    "hosts": [
+      "skiff.com"
+    ],
+    "jurisdiction": "US",
+    "mx_hosts": [
+      "skiff.com"
+    ],
+    "remark": "Skiff Mail was sunset on 2024-08-09; automatic forwarding continued only until 2025-02-09.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "mailbox"
+  },
+  "sky.com": {
+    "costs": "paid",
+    "hosted": "GB",
+    "hosts": [
+      "sky.com"
+    ],
+    "jurisdiction": "GB",
+    "mx_hosts": [
+      "mx-eu.mail.am0.yahoodns.net"
+    ],
+    "remark": "Mailbox for Sky UK customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "sky.it": {
+    "costs": "paid",
+    "hosted": "IT",
+    "hosts": [
+      "sky.it"
+    ],
+    "jurisdiction": "IT",
+    "mx_hosts": [
+      "mxa-009f8f01.gslb.pphosted.com",
+      "mxb-009f8f01.gslb.pphosted.com"
+    ],
+    "remark": "Sky Italia; @sky.it mail is legacy subscriber-only — no public signup (mail.sky.it does not resolve).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "sky.sannet.ne.jp": {
+    "costs": "paid",
+    "hosts": [
+      "sky.sannet.ne.jp"
+    ],
+    "jurisdiction": "JP",
+    "mx_hosts": [
+      "mx.mail.gol.com",
+      "mx2.mail.gol.com"
+    ],
+    "remark": "SANNET (JP) ISP mail via gol.com; requires subscription. Geo-blocked.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "skymail.de": {
+    "cloud": "Hetzner",
+    "costs": "free",
+    "hosted": "DE",
+    "hosts": [
+      "skymail.de",
+      "skymail.at",
+      "skymail.eu",
+      "maills.ch",
+      "maills.de",
+      "hemail.de"
+    ],
+    "jurisdiction": "DE",
+    "mx_hosts": [
+      "mx1.skymail.de"
+    ],
+    "old_hosts": [
+      "maills.net"
+    ],
+    "remark": "Signup page visibly offers skymail.de/skymail.at/skymail.eu; login page also lists maills.ch, maills.de, hemail.de, maills.net. Verify availability before merging.",
+    "signup_verification": [
+      "email",
+      "other"
+    ],
+    "type": "mailbox"
+  },
+  "skynet.be": {
+    "costs": "paid",
+    "hosted": "BE",
+    "hosts": [
+      "skynet.be"
+    ],
+    "jurisdiction": "BE",
+    "mx_hosts": [
+      "mx.gtm-tc2.proximus.be"
+    ],
+    "remark": "Mailbox for Proximus/Skynet customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "sltnet.lk": {
+    "costs": "paid",
+    "hosts": [
+      "sltnet.lk"
+    ],
+    "jurisdiction": "LK",
+    "mx_hosts": [
+      "mailin-03.gw.sltidc.lk",
+      "mailin-04.gw.sltidc.lk",
+      "mailin-05.gw.sltidc.lk",
+      "mailin-06.gw.sltidc.lk",
+      "mailin-07.gw.sltidc.lk"
+    ],
+    "remark": "Sri Lanka Telecom ISP mail; requires subscription. Geo-blocked.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "sneakemail.com": {
+    "cloud": "AWS",
+    "costs": "freemium",
+    "hosted": "US",
+    "hosts": [
+      "sneakemail.com",
+      "snkmail.com",
+      "snkml.com",
+      "liamekaens.com"
+    ],
+    "jurisdiction": "US",
+    "mx_hosts": [
+      "mail.sneakemail.com"
+    ],
+    "remark": "Account creation is currently disabled",
+    "type": "forwarding"
+  },
+  "so-net.ne.jp": {
+    "cloud": "AWS",
+    "costs": "paid",
+    "hosted": "US",
+    "hosts": [
+      "so-net.ne.jp"
+    ],
+    "jurisdiction": "JP",
+    "mx_hosts": [
+      "ms-ext91.so-net.ne.jp"
+    ],
+    "remark": "So-net/Sony (JP) ISP mail; requires subscription.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "sohu.com": {
+    "cloud": "Tencent Cloud",
+    "costs": "free",
+    "hosted": "CN",
+    "hosts": [
+      "sohu.com"
+    ],
+    "jurisdiction": "CN",
+    "mx_hosts": [
+      "sohumx.h.a.sohu.com",
+      "sohumx1.sohu.com",
+      "sohumx2.sohu.com"
+    ],
+    "signup_verification": [
+      "mobile"
+    ],
+    "type": "mailbox"
+  },
+  "solcon.nl": {
+    "cloud": "Leaseweb",
+    "costs": "paid",
+    "hosted": "NL",
+    "hosts": [
+      "solcon.nl"
+    ],
+    "jurisdiction": "NL",
+    "mx_hosts": [
+      "mx101.solcon.nl",
+      "mx102.solcon.nl",
+      "mx103.solcon.nl",
+      "mx104.solcon.nl"
+    ],
+    "remark": "Solcon (NL) ISP mail; requires subscription.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "soverin.net": {
+    "costs": "paid",
+    "hosted": "NL",
+    "hosts": [
+      "soverin.net"
+    ],
+    "jurisdiction": "NL",
+    "mx_hosts": [
+      "mx.soverin.net",
+      "mx02.soverin.net",
+      "mx03.soverin.net"
+    ],
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "mailbox"
+  },
+  "spamex.com": {
+    "cloud": "AWS",
+    "costs": "paid",
+    "hosted": "US",
+    "hosts": [
+      "spamex.com"
+    ],
+    "mx_hosts": [
+      "smtp.spamex.com"
+    ],
+    "remark": "Long-running paid disposable email forwarding service.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "forwarding"
+  },
+  "spamgourmet.com": {
+    "costs": "free",
+    "hosted": "US",
+    "hosts": [
+      "spamgourmet.com",
+      "spamgourmet.net",
+      "spamgourmet.org",
+      "spamcannon.com",
+      "spamcannon.net",
+      "antichef.com",
+      "antichef.net",
+      "dfgh.net",
+      "neverbox.com",
+      "recursor.net",
+      "spameater.org",
+      "xoxy.net"
+    ],
+    "jurisdiction": "US",
+    "mx_hosts": [
+      "gourmet7.spamgourmet.com"
+    ],
+    "remark": "Forwarding addresses auto-created on first use, expiring after a set message count.",
+    "signup_verification": [
+      "email"
+    ],
+    "type": "forwarding"
+  },
+  "speedy.com.ar": {
+    "costs": "paid",
+    "hosted": "AR",
+    "hosts": [
+      "speedy.com.ar"
+    ],
+    "jurisdiction": "AR",
+    "mx_hosts": [
+      "ar.vmx.terra.com"
+    ],
+    "remark": "Mailbox for Speedy/Movistar Argentina customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "spike.team": {
+    "cloud": "AWS",
+    "costs": "free",
+    "discontinued": true,
+    "hosted": "US",
+    "hosts": [
+      "spike.team"
+    ],
+    "mx_hosts": [
+      "mxc.bolt.im",
+      "mxd.bolt.im"
+    ],
+    "remark": "Spike mail domain; site returns 404. No public signup.",
+    "type": "mailbox"
+  },
+  "startmail.com": {
+    "costs": "paid",
+    "hosted": "NL",
+    "hosts": [
+      "startmail.com",
+      "use.startmail.com"
+    ],
+    "jurisdiction": "NL",
+    "mx_hosts": [
+      "mx1.startmail.com",
+      "mx2.startmail.com",
+      "mx3.startmail.com",
+      "mx4.startmail.com"
+    ],
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "mailbox"
+  },
+  "stc.com.sa": {
+    "cloud": "Akamai",
+    "costs": "paid",
+    "hosted": "DE",
+    "hosts": [
+      "stc.com.sa"
+    ],
+    "jurisdiction": "SA",
+    "mx_hosts": [
+      "imssvip1.stc.com.sa",
+      "imssvipdr1.stc.com.sa"
+    ],
+    "remark": "Mailbox for stc Saudi Arabia customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "stipte.nl": {
+    "cloud": "Hetzner",
+    "costs": "paid",
+    "hosted": "FI",
+    "hosts": [
+      "stipte.nl"
+    ],
+    "jurisdiction": "NL",
+    "mx_hosts": [
+      "mx.capitar.com"
+    ],
+    "remark": "Stipte (NL) ISP mail; requires subscription.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "sudomail.com": {
+    "cloud": "Cloudflare",
+    "costs": "paid",
+    "hosted": "US",
+    "hosts": [
+      "sudomail.com"
+    ],
+    "jurisdiction": "US",
+    "mx_hosts": [
+      "t7vv3w4chgwc.wmjb.mail-manager-smtp.amazonaws.com"
+    ],
+    "remark": "MySudo (Anonyome Labs) in-app email addresses for privacy compartments; sudomail.com redirects to mysudo.com.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "mailbox"
+  },
+  "sunrise.ch": {
+    "costs": "paid",
+    "hosted": "CH",
+    "hosts": [
+      "hispeed.ch",
+      "sunrise.ch"
+    ],
+    "jurisdiction": "CH",
+    "mx_hosts": [
+      "mxin1-hispeed-ch.edge.unified.services",
+      "mxin1-sunrise-ch.edge.unified.services",
+      "mxin2-hispeed-ch.edge.unified.services",
+      "mxin2-sunrise-ch.edge.unified.services"
+    ],
+    "remark": "Mailbox for Sunrise Switzerland customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "swva.net": {
+    "costs": "paid",
+    "hosted": "US",
+    "hosts": [
+      "swva.net"
+    ],
+    "mx_hosts": [
+      "gatewaymx.swva.net"
+    ],
+    "remark": "Mailbox for Citizens/SWVA customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "sympatico.ca": {
+    "cloud": "AWS",
+    "costs": "paid",
+    "hosted": "CA",
+    "hosts": [
+      "sympatico.ca"
+    ],
+    "jurisdiction": "CA",
+    "mx_hosts": [
+      "mx.sympatico.ca"
+    ],
+    "remark": "Bell Sympatico (CA) ISP mail; requires subscription (redirects to noovomoi.ca).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "systemli.org": {
+    "costs": "free",
+    "hosted": "SE",
+    "hosts": [
+      "systemli.org"
+    ],
+    "jurisdiction": "DE",
+    "mx_hosts": [
+      "mail.systemli.org"
+    ],
+    "remark": "Requires invitation code; every account later receives invite codes.",
+    "signup_verification": [
+      "other"
+    ],
+    "type": "mailbox"
+  },
+  "t-com.hr": {
+    "costs": "paid",
+    "hosted": "HR",
+    "hosts": [
+      "t-com.hr"
+    ],
+    "jurisdiction": "HR",
+    "mx_hosts": [
+      "mx01.t-com.hr",
+      "mx02.t-com.hr",
+      "mx03.t-com.hr"
+    ],
+    "remark": "Mailbox for Hrvatski Telekom customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "t-online.de": {
+    "cloud": "AWS",
+    "costs": "free",
+    "hosted": "IE",
+    "hosts": [
+      "t-online.de",
+      "magenta.de"
+    ],
+    "jurisdiction": "DE",
+    "mx_hosts": [
+      "mx00.magenta.de",
+      "mx00.t-online.de",
+      "mx01.magenta.de",
+      "mx01.t-online.de",
+      "mx02.magenta.de",
+      "mx02.t-online.de",
+      "mx03.magenta.de",
+      "mx03.t-online.de"
+    ],
+    "signup_verification": [
+      "mobile"
+    ],
+    "type": "mailbox"
+  },
+  "t-online.hu": {
+    "costs": "paid",
+    "hosted": "HU",
+    "hosts": [
+      "t-online.hu"
+    ],
+    "jurisdiction": "HU",
+    "mx_hosts": [
+      "mx.t-online.hu"
+    ],
+    "remark": "Mailbox for Magyar Telekom customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "talktalk.co.uk": {
+    "costs": "paid",
+    "hosted": "FR",
+    "hosts": [
+      "talktalk.co.uk",
+      "talktalk.net"
+    ],
+    "jurisdiction": "GB",
+    "mx_hosts": [
+      "eu-smtp-inbound-1.mimecast.com",
+      "eu-smtp-inbound-2.mimecast.com",
+      "mx001.tt.xion.oxcs.net",
+      "mx002.tt.xion.oxcs.net",
+      "mx003.tt.xion.oxcs.net",
+      "mx004.tt.xion.oxcs.net"
+    ],
+    "remark": "Free email for TalkTalk customers.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "tb9.de": {
+    "costs": "free",
+    "discontinued": true,
+    "hosted": "DE",
+    "hosts": [
+      "tb9.de"
+    ],
+    "jurisdiction": "DE",
+    "mx_hosts": [
+      "w01f166d.kasserver.com"
+    ],
+    "remark": "German b1gMail-style provider. Signup is not possible due to broken CAPTCHA.",
+    "signup_verification": [
+      "other"
+    ],
+    "type": "mailbox"
+  },
+  "tdc.dk": {
+    "cloud": "AWS",
+    "costs": "paid",
+    "hosted": "US",
+    "hosts": [
+      "tdc.dk"
+    ],
+    "jurisdiction": "DK",
+    "mx_hosts": [
+      "mxa-00360101.gslb.pphosted.com",
+      "mxb-00360101.gslb.pphosted.com"
+    ],
+    "remark": "Mailbox for TDC Denmark customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "tedata.net": {
+    "costs": "paid",
+    "hosts": [
+      "tedata.net"
+    ],
+    "jurisdiction": "JO",
+    "mx_hosts": [
+      "tedata-net.mail.protection.outlook.com"
+    ],
+    "remark": "Mailbox for TEData Egypt customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "tele2.nl": {
+    "cloud": "Azure",
+    "costs": "paid",
+    "hosted": "NL",
+    "hosts": [
+      "tele2.nl"
+    ],
+    "jurisdiction": "NL",
+    "mx_hosts": [
+      "mx10.se.isp-net.nl",
+      "mx20.se.isp-net.nl"
+    ],
+    "remark": "Tele2 NL mail, now Odido; requires subscription (redirects to odido.nl).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "telecom.com.ar": {
+    "costs": "paid",
+    "hosted": "AR",
+    "hosts": [
+      "personal.com.ar",
+      "telecom.com.ar"
+    ],
+    "jurisdiction": "AR",
+    "mx_hosts": [
+      "buepac-mx-08.teco.com.ar"
+    ],
+    "remark": "Mailbox for Telecom Argentina / Personal customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "telenet.be": {
+    "costs": "paid",
+    "hosted": "BE",
+    "hosts": [
+      "telenet.be"
+    ],
+    "jurisdiction": "BE",
+    "mx_hosts": [
+      "mx1.telenet-ops.be",
+      "mx2.telenet-ops.be"
+    ],
+    "remark": "Mailbox for Telenet customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "telenor": {
+    "costs": "paid",
+    "hosts": [
+      "telenor.dk",
+      "telenor.no",
+      "telenor.se"
+    ],
+    "jurisdiction": "NO",
+    "mx_hosts": [
+      "telenor-dk.mail.protection.outlook.com",
+      "telenor-no.mail.protection.outlook.com",
+      "tsemx.telenor.se"
+    ],
+    "remark": "Mailbox for Telenor customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "telia.com": {
+    "costs": "paid",
+    "hosted": "SE",
+    "hosts": [
+      "telia.com"
+    ],
+    "jurisdiction": "SE",
+    "mx_hosts": [
+      "mail.telia.com"
+    ],
+    "remark": "Telia (SE) ISP mail; requires subscription (redirects to telia.se).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "telkomsa.net": {
+    "costs": "paid",
+    "hosted": "ZA",
+    "hosts": [
+      "telkomsa.net"
+    ],
+    "jurisdiction": "ZA",
+    "mx_hosts": [
+      "telkomsa-mx1.e-purifier.com",
+      "telkomsa-mx2.e-purifier.com"
+    ],
+    "remark": "Telkom SA ISP mail; requires subscription (customer webmail portal).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "telus.net": {
+    "cloud": "AWS",
+    "costs": "paid",
+    "hosted": "US",
+    "hosts": [
+      "telus.net"
+    ],
+    "jurisdiction": "CA",
+    "mx_hosts": [
+      "alt1.aspmx.l.google.com",
+      "alt2.aspmx.l.google.com",
+      "alt3.aspmx.l.google.com",
+      "alt4.aspmx.l.google.com",
+      "aspmx.l.google.com"
+    ],
+    "remark": "TELUS (CA) ISP mail; requires ISP subscription. Geo-blocked.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "terra.com.br": {
+    "cloud": "Azure",
+    "costs": "paid",
+    "hosted": "US",
+    "hosts": [
+      "terra.com.br"
+    ],
+    "jurisdiction": "BR",
+    "mx_hosts": [
+      "mx.terra.com.br"
+    ],
+    "remark": "Terra Mail is paid-only (subscription plans; free trial only).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "mailbox"
+  },
+  "thelemail.com": {
+    "cloud": "Cloudflare",
+    "costs": "freemium",
+    "hosted": "CA",
+    "hosts": [
+      "temail.org"
+    ],
+    "jurisdiction": "PT",
+    "mx_hosts": [
+      "mail.thelemail.com"
+    ],
+    "remark": "End-to-end encrypted mailbox service from Portugal. Free Personal/Free Family plans use @temail.org (1 GB per mailbox); paid plans add storage and custom domains. Signup does not require an external email, phone or payment method.",
+    "signup_verification": [
+      "none"
+    ],
+    "type": "mailbox"
+  },
+  "thexyz.com": {
+    "costs": "paid",
+    "hosted": "US",
+    "hosts": [
+      "thexyz.com"
+    ],
+    "jurisdiction": "CA",
+    "mx_hosts": [
+      "mx.thexyz.com",
+      "mx2.thexyz.com"
+    ],
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "mailbox"
+  },
+  "tildamail.com": {
+    "costs": "free",
+    "discontinued": true,
+    "hosts": [
+      "tildamail.com"
+    ],
+    "mx_hosts": [
+      "inbound-smtp.us-west-2.amazonaws.com"
+    ],
+    "remark": "Former decentralized E2EE email; service dead. No signup.",
+    "type": "mailbox"
+  },
+  "tin.it": {
+    "costs": "paid",
+    "hosted": "IT",
+    "hosts": [
+      "tin.it"
+    ],
+    "jurisdiction": "IT",
+    "mx_hosts": [
+      "mx.tin.it"
+    ],
+    "remark": "TIM (IT) ISP mail; requires subscription. Geo-blocked.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "tinkmail.me": {
+    "cloud": "Cloudflare",
+    "costs": "free",
+    "hosted": "CA",
+    "hosts": [
+      "tinkmail.me"
+    ],
+    "jurisdiction": "ME",
+    "mx_hosts": [
+      "mx1.tinkmail.me",
+      "mx2.tinkmail.me"
+    ],
+    "remark": "Freemail with 10GB storage; email-only verification.",
+    "signup_verification": [
+      "email"
+    ],
+    "type": "mailbox"
+  },
+  "tiscali.cz": {
+    "costs": "free",
+    "hosted": "CZ",
+    "hosts": [
+      "tiscali.cz"
+    ],
+    "jurisdiction": "CZ",
+    "mx_hosts": [
+      "tax.virusfree.cz",
+      "tbx.virusfree.cz",
+      "tcx.spamfree.cz",
+      "tdx.spamfree.cz"
+    ],
+    "remark": "Czech portal freemail (\"e-mail zdarma\"); signup requires a contact email (contactEmail + confirm).",
+    "signup_verification": [
+      "email"
+    ],
+    "type": "mailbox"
+  },
+  "tiscali.it": {
+    "costs": "free",
+    "discontinued": true,
+    "hosted": "IT",
+    "hosts": [
+      "tiscali.it"
+    ],
+    "jurisdiction": "IT",
+    "mx_hosts": [
+      "etb-1.mail.tiscali.it",
+      "etb-2.mail.tiscali.it",
+      "etb-3.mail.tiscali.it",
+      "etb-4.mail.tiscali.it",
+      "imp-5.mail.tiscali.it"
+    ],
+    "remark": "no signup possible since 2020",
+    "signup_verification": [
+      "none"
+    ],
+    "type": "mailbox"
+  },
+  "tungmail.com": {
+    "costs": "free",
+    "hosted": "US",
+    "hosts": [
+      "tungmail.com"
+    ],
+    "mx_hosts": [
+      "mail.tungmail.com"
+    ],
+    "remark": "E2EE mail with hide-my-email aliases; no phone/KYC.",
+    "signup_verification": [
+      "none"
+    ],
+    "type": "mailbox"
+  },
+  "turknet.com.tr": {
+    "costs": "paid",
+    "hosted": "TR",
+    "hosts": [
+      "turknet.com.tr"
+    ],
+    "jurisdiction": "TR",
+    "mx_hosts": [
+      "smtpbackup.netonehosting.com",
+      "smtpgw.netonehosting.com"
+    ],
+    "remark": "Mailbox for TurkNet customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "tutanota.com": {
+    "costs": "free",
+    "hosted": "DE",
+    "hosts": [
+      "keemail.me",
+      "tuta.com",
+      "tuta.io",
+      "tutamail.com",
+      "tutanota.com",
+      "tutanota.de"
+    ],
+    "jurisdiction": "DE",
+    "mx_hosts": [
+      "mail.tutanota.de"
+    ],
+    "remark": "German encrypted mail (Tuta); anonymous signup.",
+    "signup_verification": [
+      "none"
+    ],
+    "type": "mailbox"
+  },
+  "tvnet.lv": {
+    "costs": "free",
+    "hosted": "EE",
+    "hosts": [
+      "tvnet.lv"
+    ],
+    "jurisdiction": "LV",
+    "mx_hosts": [
+      "mx1.inbox.lv"
+    ],
+    "remark": "TVNET Pasts — inbox.lv-hosted (mx1.inbox.lv), login-only page; no public registration observed.",
+    "signup_verification": [
+      "other"
+    ],
+    "type": "mailbox"
+  },
+  "ubbi.com.br": {
+    "cloud": "Oracle Cloud",
+    "costs": "free",
+    "discontinued": true,
+    "hosted": "GB",
+    "hosts": [
+      "ubbi.com.br"
+    ],
+    "jurisdiction": "BR",
+    "mx_hosts": [
+      "mail.ubbi.com.br"
+    ],
+    "remark": "Former Brazilian freemail; domain parked. No signup.",
+    "type": "mailbox"
+  },
+  "ubikom.cc": {
+    "cloud": "AWS",
+    "costs": "free",
+    "hosted": "DE",
+    "hosts": [
+      "ubikom.cc"
+    ],
+    "mx_hosts": [
+      "mail.ubikom.cc"
+    ],
+    "remark": "Former freemail; service dead. No signup.",
+    "type": "mailbox"
+  },
+  "ukr.net": {
+    "cloud": "Google Cloud",
+    "costs": "free",
+    "hosted": "US",
+    "hosts": [
+      "ukr.net"
+    ],
+    "jurisdiction": "UA",
+    "mx_hosts": [
+      "mxs.ukr.net"
+    ],
+    "remark": "Ukrainian FREEMAIL provider. Public registration at accounts.ukr.net: shape-matching captcha plus SMS code to a +380 mobile (verified field gates the submit button); recoveryEmail validated via a discover_email API. Free tier includes IMAP imap.ukr.net:993/143 (banners verified).",
+    "signup_verification": [
+      "mobile"
+    ],
+    "type": "mailbox"
+  },
+  "uol.com.br": {
+    "costs": "paid",
+    "hosted": "BR",
+    "hosts": [
+      "uol.com.br"
+    ],
+    "jurisdiction": "BR",
+    "mx_hosts": [
+      "mx.uol.com.br"
+    ],
+    "remark": "UOL Mail is a subscriber product (email.uol.com.br is subscriber webmail). Site geo-blocks non-BR visitors.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "usa.net": {
+    "costs": "paid",
+    "hosted": "US",
+    "hosts": [
+      "usa.net"
+    ],
+    "jurisdiction": "US",
+    "mx_hosts": [
+      "mxpool01.netaddress.usa.net"
+    ],
+    "remark": "USA.NET (Net@ddress) legacy paid mail; site unreachable from vantage; known paid service.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "mailbox"
+  },
+  "utanet.at": {
+    "costs": "paid",
+    "hosts": [
+      "utanet.at"
+    ],
+    "jurisdiction": "AT",
+    "mx_hosts": [
+      "mail.drei.at"
+    ],
+    "remark": "Hutchison Drei (AT) ISP mail; requires subscription. Geo-blocked.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "uu.me": {
+    "cloud": "Cloudflare",
+    "costs": "free",
+    "hosted": "CA",
+    "hosts": [
+      "uu.me"
+    ],
+    "jurisdiction": "ME",
+    "mx_hosts": [
+      "mx3.uu.me"
+    ],
+    "remark": "Uumail private email alias forwarding.",
+    "signup_verification": [
+      "email"
+    ],
+    "type": "forwarding"
+  },
+  "versatel.nl": {
+    "costs": "paid",
+    "hosted": "NL",
+    "hosts": [
+      "versatel.nl"
+    ],
+    "jurisdiction": "NL",
+    "mx_hosts": [
+      "fallbackmx.spamexperts.eu",
+      "lastmx.spamexperts.net",
+      "mx.spamexperts.com"
+    ],
+    "remark": "Versatel (NL) ISP mail; requires subscription. Geo-blocked.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "vfemail.net": {
+    "cloud": "Cloudflare",
+    "costs": "free",
+    "hosted": "CA",
+    "hosts": [
+      "vfemail.net",
+      "tushmail.com",
+      "toothandmail.com",
+      "tightmail.com",
+      "powdermail.com",
+      "openmail.cc",
+      "offensivelytolerant.com",
+      "offcolormail.com",
+      "metadatamitigator.com",
+      "manlymail.net",
+      "mail-on.us",
+      "isonews2.com",
+      "expressmail.dk",
+      "clovermail.net",
+      "chewiemail.com"
+    ],
+    "jurisdiction": "US",
+    "mx_hosts": [
+      "mx1.vfemail.net",
+      "mx2.vfemail.net",
+      "mx3.vfemail.net"
+    ],
+    "remark": "US mail hosting since 2001 (IMAP/POP3/SMTP); anonymous signup.",
+    "signup_verification": [
+      "none"
+    ],
+    "type": "mailbox"
+  },
+  "videotron.ca": {
+    "cloud": "AWS",
+    "costs": "paid",
+    "hosted": "CA",
+    "hosts": [
+      "videotron.ca"
+    ],
+    "jurisdiction": "CA",
+    "mx_hosts": [
+      "mx.videotron.ca"
+    ],
+    "remark": "Videotron (CA) ISP mail; requires subscription (redirects to videotron.com).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "viettel.vn": {
+    "costs": "paid",
+    "hosted": "VN",
+    "hosts": [
+      "viettel.vn"
+    ],
+    "jurisdiction": "VN",
+    "mx_hosts": [
+      "mtasvr01.viettel.vn",
+      "mtasvr02.viettel.vn"
+    ],
+    "remark": "Mailbox for Viettel Vietnam customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "vip.163.com": {
+    "costs": "paid",
+    "hosted": "CN",
+    "hosts": [
+      "vip.163.com"
+    ],
+    "jurisdiction": "CN",
+    "mx_hosts": [
+      "vip163mx00.mxmail.netease.com",
+      "vip163mx01.mxmail.netease.com"
+    ],
+    "remark": "NetEase VIP163 — personal paid mailbox (个人收费邮箱).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "mailbox"
+  },
+  "virginmedia.com": {
+    "cloud": "Google Cloud",
+    "costs": "paid",
+    "hosted": "US",
+    "hosts": [
+      "blueyonder.co.uk",
+      "ntlworld.com",
+      "virgin.net",
+      "virginmedia.com"
+    ],
+    "jurisdiction": "GB",
+    "mx_hosts": [
+      "mx-10.eu-west.atmailcloud.com",
+      "mx-20.eu-west.atmailcloud.com"
+    ],
+    "remark": "Free email for Virgin Media customers.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "vivaldi.net": {
+    "cloud": "Cloudflare",
+    "costs": "free",
+    "hosted": "CA",
+    "hosts": [
+      "vivaldi.net"
+    ],
+    "jurisdiction": "NO",
+    "mx_hosts": [
+      "mxi-1.vivaldi.net",
+      "mxi-2.vivaldi.net"
+    ],
+    "remark": "Free email service for active Vivaldi Community members. Access granted through community reputation system (forum participation, social interactions, etc.) rather than traditional verification.",
+    "signup_verification": [
+      "other"
+    ],
+    "type": "mailbox"
+  },
+  "vnpt.vn": {
+    "costs": "paid",
+    "hosted": "VN",
+    "hosts": [
+      "vnpt.vn"
+    ],
+    "jurisdiction": "VN",
+    "mx_hosts": [
+      "gw12-new.vnpt.vn"
+    ],
+    "remark": "Mailbox for VNPT Vietnam customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "vodafone": {
+    "costs": "paid",
+    "hosts": [
+      "vodafone.com.eg",
+      "vodafone.pt"
+    ],
+    "mx_hosts": [
+      "mxx.eu.mpssec.net",
+      "mxy.eu.mpssec.net",
+      "vodafone-com-eg.mail.protection.outlook.com"
+    ],
+    "remark": "Mailbox for Vodafone customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "vodafonemail.de": {
+    "costs": "free",
+    "hosted": "DE",
+    "hosts": [
+      "vodafonemail.de",
+      "arcor.de"
+    ],
+    "jurisdiction": "DE",
+    "mx_hosts": [
+      "mx3.vodafonemail.de",
+      "mx5.vodafonemail.de"
+    ],
+    "remark": "Signup can be done via email-only validation, but e-mail activation needs phone validation",
+    "signup_verification": [
+      "mobile"
+    ],
+    "type": "mailbox"
+  },
+  "vodamail.co.za": {
+    "costs": "paid",
+    "hosted": "ZA",
+    "hosts": [
+      "vodamail.co.za"
+    ],
+    "jurisdiction": "ZA",
+    "mx_hosts": [
+      "mx1c51.megamailservers.com",
+      "mx2c51.megamailservers.eu",
+      "mx3c51.megamailservers.com",
+      "mx4c51.megamailservers.eu"
+    ],
+    "remark": "Mailbox for Vodacom South Africa customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "voo.be": {
+    "cloud": "Cloudflare",
+    "costs": "paid",
+    "hosted": "CA",
+    "hosts": [
+      "voo.be"
+    ],
+    "jurisdiction": "BE",
+    "mx_hosts": [
+      "mrouterin.brutele.be"
+    ],
+    "remark": "Mailbox for VOO customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "walla.co.il": {
+    "cloud": "Google Cloud",
+    "costs": "free",
+    "hosted": "US",
+    "hosts": [
+      "walla.co.il"
+    ],
+    "jurisdiction": "IL",
+    "mx_hosts": [
+      "mx1.hc494-80.c3s2.iphmx.com",
+      "mx2.hc494-80.c3s2.iphmx.com"
+    ],
+    "remark": "Walla Israeli portal free email. No public signup found (login-only).",
+    "type": "mailbox"
+  },
+  "walla.com": {
+    "cloud": "Google Cloud",
+    "costs": "free",
+    "hosted": "US",
+    "hosts": [
+      "walla.com"
+    ],
+    "jurisdiction": "IL",
+    "mx_hosts": [
+      "mx1.hc49497.c3s2.iphmx.com",
+      "mx2.hc49497.c3s2.iphmx.com"
+    ],
+    "remark": "Israeli portal freemail (Walla!).",
+    "type": "mailbox"
+  },
+  "wananchi.com": {
+    "costs": "paid",
+    "hosted": "KE",
+    "hosts": [
+      "wananchi.com"
+    ],
+    "jurisdiction": "KE",
+    "mx_hosts": [
+      "mta1.zos.wananchi.com",
+      "proxy.zos.wananchi.com"
+    ],
+    "remark": "Mailbox for Wananchi Kenya customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "waoo.dk": {
+    "costs": "paid",
+    "hosted": "DK",
+    "hosts": [
+      "waoo.dk"
+    ],
+    "jurisdiction": "DK",
+    "mx_hosts": [
+      "spamfilter.fibia.dk"
+    ],
+    "remark": "Mailbox for Waoo Denmark customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "web-mail.de": {
+    "cloud": "IONOS",
+    "costs": "free",
+    "hosted": "DE",
+    "hosts": [
+      "web-mail.de"
+    ],
+    "jurisdiction": "DE",
+    "mx_hosts": [
+      "mx00.ionos.de",
+      "mx01.ionos.de"
+    ],
+    "remark": "Former German free email; domain for sale. No signup.",
+    "type": "mailbox"
+  },
+  "webafrica.org.za": {
+    "cloud": "Cloudflare",
+    "costs": "paid",
+    "hosted": "CA",
+    "hosts": [
+      "webafrica.org.za"
+    ],
+    "jurisdiction": "ZA",
+    "mx_hosts": [
+      "fallbackmx.spamexperts.eu",
+      "lastmx.spamexperts.net",
+      "mx.spamexperts.com"
+    ],
+    "remark": "Webafrica (ZA) ISP mail; requires subscription. WAF-blocked.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "webgmx": {
+    "costs": "free",
+    "hosts": [
+      "abwesend.de",
+      "alpenjodel.de",
+      "alphafrau.de",
+      "baldmama.de",
+      "baldpapa.de",
+      "betriebsdirektor.de",
+      "bin-wieder-da.de",
+      "bist-eine-haelfte-von-mir.de",
+      "bleib-bei-mir.de",
+      "buerotiger.de",
+      "caramail.com",
+      "caramail.fr",
+      "coole-files.de",
+      "das-spiel-hat-90-minuten.de",
+      "der-ball-ist-rund.net",
+      "die-besten-bilder.de",
+      "die-genossen.de",
+      "die-optimisten.net",
+      "digi-dia-freakshow.de",
+      "digital-filestore.de",
+      "digitalfoto-model-award.de",
+      "download-privat.de",
+      "email-ausdrucker.de",
+      "email.de",
+      "es-ist-liebe.de",
+      "fahr-zur-hoelle.org",
+      "fantasymail.de",
+      "feinripptraeger.de",
+      "fettabernett.de",
+      "freemail.de",
+      "freudenkinder.de",
+      "gentlemansclub.de",
+      "gmx-ist-cool.de",
+      "gmx-topmail.de",
+      "gmx.at",
+      "gmx.biz",
+      "gmx.ca",
+      "gmx.ch",
+      "gmx.cn",
+      "gmx.co",
+      "gmx.co.in",
+      "gmx.co.uk",
+      "gmx.com",
+      "gmx.com.br",
+      "gmx.com.my",
+      "gmx.com.tr",
+      "gmx.de",
+      "gmx.es",
+      "gmx.eu",
+      "gmx.fr",
+      "gmx.hk",
+      "gmx.ie",
+      "gmx.info",
+      "gmx.it",
+      "gmx.li",
+      "gmx.lu",
+      "gmx.name",
+      "gmx.net",
+      "gmx.org",
+      "gmx.ph",
+      "gmx.pt",
+      "gmx.ru",
+      "gmx.se",
+      "gmx.sg",
+      "gmx.tm",
+      "gmx.tw",
+      "gmx.us",
+      "hab-verschlafen.de",
+      "habmalnefrage.de",
+      "herr-der-mails.de",
+      "ich-bin-verrueckt-nach-dir.de",
+      "ich-habe-fertig.com",
+      "ich-will-net.de",
+      "ist-allein.info",
+      "ist-einmalig.de",
+      "ist-es-liebe.de",
+      "ist-ganz-allein.de",
+      "ist-willig.de",
+      "kaffeeschluerfer.com",
+      "kommespaeter.de",
+      "lass-es-geschehen.de",
+      "liebt-den-mann-ihrer-chefin.de",
+      "liebt-dich.info",
+      "liebt-die-frau-seines-chefs.de",
+      "loveyouforever.de",
+      "maennerversteherin.com",
+      "mailueberfall.de",
+      "mein.gmx",
+      "meine-dateien.info",
+      "meine-diashow.de",
+      "meine-fotos.info",
+      "meine-urlaubsfotos.de",
+      "meine-wahrheit-deine-wahrheit.de",
+      "moechte-mit-dir-aufwachen.de",
+      "muskelshirt.de",
+      "netterchef.de",
+      "neue-dateien.de",
+      "nurfuerspam.de",
+      "office-dateien.de",
+      "partybombe.de",
+      "partyheld.de",
+      "peinliche-fotos.de",
+      "polizisten-duzer.de",
+      "public-files.de",
+      "quantentunnel.de",
+      "raubtierbaendiger.de",
+      "saeuferleber.de",
+      "sags-per-mail.de",
+      "schmusemail.de",
+      "schreib-doch-mal-wieder.de",
+      "shared-files.de",
+      "sonnenkinder.org",
+      "streber24.de",
+      "teilt-mit-dir-alle-geheimnisse.de",
+      "terminverpennt.de",
+      "topmail-files.de",
+      "tortenboxer.de",
+      "turboprinz.de",
+      "turboprinzessin.de",
+      "turnbeutel-vergesser.com",
+      "unterderbruecke.de",
+      "verlass-mich-nicht.de",
+      "vollbio.de",
+      "volloeko.de",
+      "vorabend-einchecker.de",
+      "vorsicht-bissig.de",
+      "vorsicht-scharf.de",
+      "war-im-urlaub.de",
+      "web.de",
+      "weibsvolk.org",
+      "weinenvorglueck.de",
+      "wenns-um-email-geht.de",
+      "will-hier-weg.de",
+      "wir-haben-nachwuchs.de",
+      "wir-sind-cool.org",
+      "wolke7.net",
+      "women-at-work.org"
+    ],
+    "jurisdiction": "DE",
+    "mx_hosts": [
+      "mx-ha01.web.de",
+      "mx-ha02.web.de",
+      "mx-ha03.web.de",
+      "mx0.gmx.net",
+      "mx00.caramail.com",
+      "mx00.emig.gmx.net",
+      "mx00.gmx.net",
+      "mx01.caramail.com",
+      "mx01.emig.gmx.net",
+      "mx01.gmx.net",
+      "mx1.gmx.net"
+    ],
+    "signup_verification": [
+      "mobile"
+    ],
+    "type": "mailbox"
+  },
+  "windstream.net": {
+    "cloud": "Oracle Cloud",
+    "costs": "paid",
+    "hosted": "US",
+    "hosts": [
+      "windstream.net"
+    ],
+    "jurisdiction": "US",
+    "mx_hosts": [
+      "mx01.windstream.net"
+    ],
+    "remark": "Windstream (US) ISP mail; requires subscription (GDPR-blocked from EU).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "wiwimail.com": {
+    "cloud": "DigitalOcean",
+    "costs": "free",
+    "hosted": "US",
+    "hosts": [
+      "wiwimail.com"
+    ],
+    "jurisdiction": "US",
+    "mx_hosts": [
+      "mail.nirclemail.com"
+    ],
+    "remark": "E2EE tracker-free mail (WindsMobile); anonymous signup.",
+    "signup_verification": [
+      "none"
+    ],
+    "type": "mailbox"
+  },
+  "xmail.com": {
+    "cloud": "Cloudflare",
+    "costs": "free",
+    "hosted": "CA",
+    "hosts": [
+      "xmail.com"
+    ],
+    "jurisdiction": "AE",
+    "mx_hosts": [
+      "mx.xmail.com",
+      "mx40.xmail.com"
+    ],
+    "remark": "Free AI-assisted mail with @xmail.com addresses; signup requires phone verification.",
+    "signup_verification": [
+      "mobile"
+    ],
+    "type": "mailbox"
+  },
+  "xmail.net": {
+    "costs": "paid",
+    "hosted": "CA",
+    "hosts": [
+      "xmail.net"
+    ],
+    "mx_hosts": [
+      "mail.xmail.net",
+      "smtp-in.xmail.net"
+    ],
+    "remark": "Freemail portal (on-screen keyboard signup form). Verified paid-only: US$9.95/year, signup ends at \"Continue to Payment\".",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "mailbox"
+  },
+  "xms.nl": {
+    "costs": "paid",
+    "hosted": "DE",
+    "hosts": [
+      "xms.nl"
+    ],
+    "jurisdiction": "NL",
+    "mx_hosts": [
+      "xms.nl"
+    ],
+    "remark": "KPN/XMS (NL) ISP mail; requires subscription. Unreachable from vantage.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "xtra.co.nz": {
+    "costs": "paid",
+    "hosted": "NZ",
+    "hosts": [
+      "xtra.co.nz"
+    ],
+    "jurisdiction": "NZ",
+    "mx_hosts": [
+      "mx.xm.smxcloud.com"
+    ],
+    "remark": "Spark NZ ISP mail; requires subscription. Geo-blocked.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "yaanimail.com": {
+    "costs": "paid",
+    "hosted": "TR",
+    "hosts": [
+      "superonline.com",
+      "superonline.net",
+      "yaanimail.com"
+    ],
+    "jurisdiction": "TR",
+    "mx_hosts": [
+      "mx.yaanimail.com"
+    ],
+    "remark": "YaaniMail free email for Turkcell/Superonline customers.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "yahoo.co.jp": {
+    "costs": "free",
+    "hosted": "JP",
+    "hosts": [
+      "yahoo.co.jp",
+      "ymail.ne.jp"
+    ],
+    "jurisdiction": "JP",
+    "mx_hosts": [
+      "mx1.mail.yahoo.co.jp",
+      "mx2.mail.yahoo.co.jp",
+      "mx3.mail.yahoo.co.jp",
+      "mx5.mail.yahoo.co.jp",
+      "zmx1.mail.yahoo.co.jp"
+    ],
+    "remark": "Yahoo Japan Mail. @ymail.ne.jp is a free Yahoo Mail address domain separate from @yahoo.co.jp.",
+    "signup_verification": [
+      "mobile"
+    ],
+    "type": "mailbox"
+  },
+  "yahoo/aol": {
+    "costs": "free",
+    "hosts": [
+      "aim.com",
+      "ameritech.net",
+      "aol.co.uk",
+      "aol.com",
+      "aol.de",
+      "aol.fr",
+      "aol.it",
+      "att.net",
+      "bellatlantic.net",
+      "bellsouth.net",
+      "citlink.net",
+      "compuserve.com",
+      "cox.net",
+      "cs.com",
+      "csi.com",
+      "currently.com",
+      "epix.net",
+      "flash.net",
+      "frontier.com",
+      "frontiernet.net",
+      "geocities.com",
+      "gvni.com",
+      "kimo.com",
+      "myyahoo.com",
+      "netscape.com",
+      "netscape.net",
+      "newnorth.net",
+      "nvbell.net",
+      "oddpost.com",
+      "pacbell.net",
+      "prodigy.net",
+      "rocketmail.com",
+      "sbcglobal.net",
+      "snet.net",
+      "swbell.net",
+      "the-cowboy.com",
+      "verizon.net",
+      "wans.net",
+      "wow.com",
+      "y7mail.com",
+      "yahoo.ar",
+      "yahoo.at",
+      "yahoo.be",
+      "yahoo.ca",
+      "yahoo.cl",
+      "yahoo.co.id",
+      "yahoo.co.il",
+      "yahoo.co.in",
+      "yahoo.co.kr",
+      "yahoo.co.nz",
+      "yahoo.co.th",
+      "yahoo.co.uk",
+      "yahoo.co.za",
+      "yahoo.com",
+      "yahoo.com.ar",
+      "yahoo.com.au",
+      "yahoo.com.br",
+      "yahoo.com.co",
+      "yahoo.com.hk",
+      "yahoo.com.mx",
+      "yahoo.com.my",
+      "yahoo.com.ph",
+      "yahoo.com.sg",
+      "yahoo.com.tr",
+      "yahoo.com.tw",
+      "yahoo.com.ve",
+      "yahoo.com.vn",
+      "yahoo.cz",
+      "yahoo.de",
+      "yahoo.dk",
+      "yahoo.es",
+      "yahoo.fi",
+      "yahoo.fr",
+      "yahoo.gr",
+      "yahoo.hu",
+      "yahoo.ie",
+      "yahoo.in",
+      "yahoo.it",
+      "yahoo.nl",
+      "yahoo.no",
+      "yahoo.pl",
+      "yahoo.pt",
+      "yahoo.ro",
+      "yahoo.se",
+      "ygm.com",
+      "ymail.com"
+    ],
+    "jurisdiction": "US",
+    "mx_hosts": [
+      "mail.yahoo.ar",
+      "mta5.am0.yahoodns.net",
+      "mta6.am0.yahoodns.net",
+      "mta7.am0.yahoodns.net",
+      "mx-aol.mail.gm0.yahoodns.net",
+      "mx-apac.mail.gm0.yahoodns.net",
+      "mx-att.mail.am0.yahoodns.net",
+      "mx-biz.mail.am0.yahoodns.net",
+      "mx-eu.mail.am0.yahoodns.net",
+      "mx-tw.mail.gm0.yahoodns.net"
+    ],
+    "signup_verification": [
+      "mobile"
+    ],
+    "type": "mailbox"
+  },
+  "yandex.ru": {
+    "cloud": "Yandex Cloud",
+    "costs": "free",
+    "hosted": "RU",
+    "hosts": [
+      "dezigner.ru",
+      "email.su",
+      "epage.ru",
+      "hu2.ru",
+      "mail2k.ru",
+      "nextmail.ru",
+      "nxt.ru",
+      "programist.ru",
+      "rin.ru",
+      "student.su",
+      "xaker.ru",
+      "ya.ru",
+      "yandex.by",
+      "yandex.com",
+      "yandex.com.tr",
+      "yandex.kz",
+      "yandex.pl",
+      "yandex.ru"
+    ],
+    "jurisdiction": "RU",
+    "mx_hosts": [
+      "mx.yandex.ru"
+    ],
+    "old_hosts": [
+      "tut.by"
+    ],
+    "signup_verification": [
+      "mobile"
+    ],
+    "type": "mailbox"
+  },
+  "yousee.dk": {
+    "costs": "paid",
+    "hosted": "DK",
+    "hosts": [
+      "yousee.dk"
+    ],
+    "jurisdiction": "DK",
+    "mx_hosts": [
+      "mxa-00360101.gslb.pphosted.com",
+      "mxb-00360101.gslb.pphosted.com"
+    ],
+    "remark": "Mailbox for YouSee Denmark customers (requires ISP subscription).",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "zaclys.com": {
+    "cloud": "OVH",
+    "costs": "paid",
+    "hosted": "FR",
+    "hosts": [
+      "zaclys.com"
+    ],
+    "jurisdiction": "FR",
+    "mx_hosts": [
+      "smtp.zaclys.com"
+    ],
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "mailbox"
+  },
+  "ziggo.nl": {
+    "costs": "paid",
+    "hosted": "NL",
+    "hosts": [
+      "casema.nl",
+      "quicknet.nl",
+      "upc.nl",
+      "upcmail.nl",
+      "vodafone.nl",
+      "ziggo.nl"
+    ],
+    "jurisdiction": "NL",
+    "mx_hosts": [
+      "front.mail.ziggo.com",
+      "mxin10.ziggo.nl",
+      "mxin5.ziggo.nl"
+    ],
+    "remark": "Ziggo/VodafoneZiggo (NL) ISP mail; requires subscription.",
+    "signup_verification": [
+      "payment"
+    ],
+    "type": "isp"
+  },
+  "zohomail.com": {
+    "costs": "free",
+    "hosted": "US",
+    "hosts": [
+      "zoho.com",
+      "zohomail.com",
+      "zohomail.eu",
+      "zohomail.in"
+    ],
+    "jurisdiction": "US",
+    "mx_hosts": [
+      "mx.zoho.eu",
+      "mx2.zoho.eu",
+      "mx3.zoho.eu",
+      "smtpin.zoho.com",
+      "smtpin.zoho.in",
+      "smtpin2.zoho.com",
+      "smtpin2.zoho.in",
+      "smtpin3.zoho.com",
+      "smtpin3.zoho.in"
+    ],
+    "remark": "Zoho personal mail domain.",
+    "signup_verification": [
+      "mobile"
+    ],
+    "type": "mailbox"
+  }
+}

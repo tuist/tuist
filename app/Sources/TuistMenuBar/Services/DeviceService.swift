@@ -4,6 +4,7 @@ import Mockable
 import Path
 import TuistAndroid
 import TuistAppStorage
+import TuistAuthentication
 import TuistAutomation
 import TuistCore
 import TuistLogging
@@ -33,6 +34,7 @@ enum DeviceServiceError: FatalError, Equatable {
     case apkNotFoundInArchive
     case missingPackageName(String)
     case noCompatibleMacBuild
+    case differentServer
 
     var description: String {
         switch self {
@@ -46,12 +48,16 @@ enum DeviceServiceError: FatalError, Equatable {
             return String(localized: "The preview \(id) does not have a package name set.")
         case .noCompatibleMacBuild:
             return String(localized: "None of this preview's macOS builds can run on this Mac's processor.")
+        case .differentServer:
+            return String(
+                localized: "This link belongs to a different Tuist server. Sign in to that server and open the link again."
+            )
         }
     }
 
     var type: ErrorType {
         switch self {
-        case .appDownloadFailed, .noCompatibleMacBuild:
+        case .appDownloadFailed, .noCompatibleMacBuild, .differentServer:
             return .abort
         case .appBundleNotFoundInArchive, .apkNotFoundInArchive, .missingPackageName:
             return .bug
@@ -99,6 +105,8 @@ final class DeviceService: DeviceServicing {
     private let fileSystem: FileSysteming
     private let appBundleLoader: AppBundleLoading
     private let menuBarFocusService: MenuBarFocusServicing
+    private let previewLaunchConfirmationService: PreviewLaunchConfirmationServicing
+    private let serverEnvironmentService: ServerEnvironmentServicing
     private let commandRunner: CommandRunning
     private let macPreviewsDirectory: AbsolutePath
 
@@ -114,6 +122,8 @@ final class DeviceService: DeviceServicing {
         fileSystem: FileSysteming = FileSystem(),
         appBundleLoader: AppBundleLoading = AppBundleLoader(),
         menuBarFocusService: MenuBarFocusServicing = MenuBarFocusService(),
+        previewLaunchConfirmationService: PreviewLaunchConfirmationServicing = PreviewLaunchConfirmationService(),
+        serverEnvironmentService: ServerEnvironmentServicing = AppServerEnvironmentService(),
         commandRunner: CommandRunning = CommandRunner(),
         macPreviewsDirectory: AbsolutePath? = nil
     ) {
@@ -128,6 +138,8 @@ final class DeviceService: DeviceServicing {
         self.fileSystem = fileSystem
         self.appBundleLoader = appBundleLoader
         self.menuBarFocusService = menuBarFocusService
+        self.previewLaunchConfirmationService = previewLaunchConfirmationService
+        self.serverEnvironmentService = serverEnvironmentService
         self.commandRunner = commandRunner
         // swiftlint:disable:next force_try
         self.macPreviewsDirectory = macPreviewsDirectory ?? (try! AbsolutePath(
@@ -177,15 +189,32 @@ final class DeviceService: DeviceServicing {
     func launchPreviewDeeplink(with previewDeeplinkURL: URL) async throws {
         await menuBarFocusService.focus()
         let urlComponents = URLComponents(url: previewDeeplinkURL, resolvingAgainstBaseURL: false)
+        // The parsed UUID is sent, never the link's text, which could hold `../` and reach a project the confirmation
+        // doesn't name.
         guard let previewId = urlComponents?.queryItems?.first(where: { $0.name == "preview_id" })?
-            .value,
+            .value.flatMap(UUID.init(uuidString:))?.uuidString.lowercased(),
             let fullHandle = urlComponents?.queryItems?.first(where: { $0.name == "full_handle" })?
             .value,
             let serverURLString = urlComponents?.queryItems?.first(where: {
                 $0.name == "server_url"
             })?.value,
-            let serverURL = URL(string: serverURLString)
+            let linkServerURL = URL(string: serverURLString)
         else { throw SimulatorsViewModelError.invalidDeeplink(previewDeeplinkURL.absoluteString) }
+
+        // A link may only name a server the user has a session with: the app's own, or one the CLI is signed in to.
+        var serverURL = serverEnvironmentService.url()
+        if Self.origin(of: linkServerURL) != Self.origin(of: serverURL) {
+            var linkOrigin = URLComponents(url: linkServerURL, resolvingAgainstBaseURL: false)
+            linkOrigin?.user = nil
+            linkOrigin?.password = nil
+            linkOrigin?.path = ""
+            linkOrigin?.query = nil
+            linkOrigin?.fragment = nil
+            guard let linkOriginURL = linkOrigin?.url,
+                  try await ServerCredentialsStore.current.read(serverURL: linkOriginURL) != nil
+            else { throw DeviceServiceError.differentServer }
+            serverURL = linkOriginURL
+        }
 
         // `platform=macos` runs on This Mac whatever the picker selection; otherwise the selected device is used.
         let platform = urlComponents?.queryItems?.first(where: { $0.name == "platform" })?.value
@@ -193,8 +222,15 @@ final class DeviceService: DeviceServicing {
             with: previewId,
             fullHandle: fullHandle,
             serverURL: serverURL,
-            device: platform == "macos" ? .thisMac : nil
+            device: platform == "macos" ? .thisMac : nil,
+            needsConfirmation: true
         )
+    }
+
+    private static func origin(of url: URL) -> [String?] {
+        let scheme = url.scheme?.lowercased()
+        let port = url.port ?? (scheme == "https" ? 443 : 80)
+        return [scheme, url.host?.lowercased(), String(port)]
     }
 
     func launchPreview(
@@ -202,14 +238,21 @@ final class DeviceService: DeviceServicing {
         fullHandle: String,
         serverURL: URL
     ) async throws {
-        try await launchPreview(with: previewId, fullHandle: fullHandle, serverURL: serverURL, device: nil)
+        try await launchPreview(
+            with: previewId,
+            fullHandle: fullHandle,
+            serverURL: serverURL,
+            device: nil,
+            needsConfirmation: false
+        )
     }
 
     private func launchPreview(
         with previewId: String,
         fullHandle: String,
         serverURL: URL,
-        device: Device?
+        device: Device?,
+        needsConfirmation: Bool
     ) async throws {
         guard let selectedDevice = device ?? selectedDevice else { throw SimulatorsViewModelError.noSelectedSimulator }
 
@@ -230,6 +273,20 @@ final class DeviceService: DeviceServicing {
                     serverURL: serverURL
                 )
             )
+
+            // Anyone can publish a preview and link to it, so a link alone never downloads or runs an app.
+            if needsConfirmation {
+                let appName = preview.displayName ?? preview.bundleIdentifier ?? fullHandle
+                // Handles ignore case, so a link could otherwise spell "appie" as "appIe" to pass for "apple".
+                guard await previewLaunchConfirmationService.confirm(
+                    appName: appName,
+                    fullHandle: fullHandle.lowercased(),
+                    serverURL: serverURL
+                ) else {
+                    await status.markAsDone(message: String(localized: "Installation cancelled"))
+                    return
+                }
+            }
 
             let app = try await downloadApp(
                 for: preview,

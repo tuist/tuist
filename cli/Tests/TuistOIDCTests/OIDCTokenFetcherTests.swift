@@ -21,4 +21,20 @@ struct OIDCTokenFetcherTests {
             )
         }
     }
+
+    @Test
+    func fetchDevinSessionToken_throws_when_the_session_holds_no_token() async throws {
+        // Given
+        let subject = OIDCTokenFetcher()
+        let stateDirectory = "/nonexistent/devin-\(UUID().uuidString)"
+
+        // When / Then
+        await #expect(throws: OIDCTokenFetcherError.missingDevinSessionToken(path: "\(stateDirectory)/oidc_token")) {
+            try await subject.fetchDevinSessionToken(
+                stateDirectory: stateDirectory,
+                exchangeURL: "https://app.devin.ai/api/oidc/token",
+                audience: "tuist"
+            )
+        }
+    }
 }

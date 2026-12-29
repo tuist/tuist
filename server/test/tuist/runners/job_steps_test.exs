@@ -1,6 +1,7 @@
 defmodule Tuist.Runners.JobStepsTest do
   use TuistTestSupport.Cases.DataCase, async: true
 
+  alias Tuist.Runners.JobLogs
   alias Tuist.Runners.JobSteps
 
   defp step(workflow_job_id, account_id, number, attrs \\ %{}) do
@@ -79,4 +80,61 @@ defmodule Tuist.Runners.JobStepsTest do
       assert [%{number: 1}] = JobSteps.list_for_job(900_006)
     end
   end
+
+  describe "record_from_log/3" do
+    defp log_line(workflow_job_id, line_number, seconds, markers) do
+      %{
+        workflow_job_id: workflow_job_id,
+        account_id: 42,
+        line_number: line_number,
+        ts: DateTime.add(~U[2026-12-15 10:00:00.000000Z], seconds, :second),
+        message: "line #{line_number}",
+        step_markers: markers
+      }
+    end
+
+    test "turns the log's step markers into steps that end where the next one starts" do
+      :ok =
+        JobLogs.append([
+          log_line(900_010, 1, 0, []),
+          log_line(900_010, 2, 3, ["start:Preparing executor"]),
+          log_line(900_010, 3, 10, ["end"]),
+          log_line(900_010, 4, 11, []),
+          log_line(900_010, 5, 12, ["start:step_script"]),
+          log_line(900_010, 6, 14, ["start:$ xcodebuild test"]),
+          log_line(900_010, 7, 400, ["end"]),
+          log_line(900_010, 8, 401, ["start:upload_artifacts"]),
+          log_line(900_010, 9, 430, [])
+        ])
+
+      :ok = JobSteps.record_from_log(900_010, 42, "success")
+
+      assert [
+               {1, "Preparing executor", 3, 10},
+               {2, "step_script", 12, 14},
+               {3, "$ xcodebuild test", 14, 400},
+               {4, "upload_artifacts", 401, 430}
+             ] =
+               900_010
+               |> JobSteps.list_for_job()
+               |> Enum.map(fn step ->
+                 {step.number, step.name, seconds(step.started_at), seconds(step.completed_at)}
+               end)
+
+      assert Enum.all?(JobSteps.list_for_job(900_010), &(&1.conclusion == "success"))
+    end
+
+    test "leaves the conclusion open for a job that did not succeed, and records nothing without markers" do
+      :ok = JobLogs.append([log_line(900_011, 1, 0, ["start:Running commands"]), log_line(900_011, 2, 5, [])])
+      :ok = JobLogs.append([log_line(900_012, 1, 0, []), log_line(900_012, 2, 5, [])])
+
+      :ok = JobSteps.record_from_log(900_011, 42, "failure")
+      :ok = JobSteps.record_from_log(900_012, 42, "success")
+
+      assert [%{name: "Running commands", conclusion: ""}] = JobSteps.list_for_job(900_011)
+      assert JobSteps.list_for_job(900_012) == []
+    end
+  end
+
+  defp seconds(datetime), do: DateTime.diff(datetime, ~U[2026-12-15 10:00:00.000000Z])
 end

@@ -7,7 +7,7 @@ defmodule AtlasWeb.AccountOverviewSummaryLiveTest do
   alias Atlas.Repo
 
   test "renders the persisted overview summary markdown", %{conn: conn} do
-    {conn, _user} = log_in_user(conn, %{email: "overview-summary@example.com"})
+    {conn, _user} = log_in_user(conn, %{role: :member, email: "overview-summary@example.com"})
 
     account =
       insert_account!(%{
@@ -35,7 +35,7 @@ defmodule AtlasWeb.AccountOverviewSummaryLiveTest do
   end
 
   test "shows an error when manual summarization is unavailable", %{conn: conn} do
-    {conn, _user} = log_in_user(conn, %{email: "overview-summary-error@example.com"})
+    {conn, _user} = log_in_user(conn, %{role: :member, email: "overview-summary-error@example.com"})
 
     account =
       insert_account!(%{

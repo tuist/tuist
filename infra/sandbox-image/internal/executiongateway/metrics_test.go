@@ -114,7 +114,7 @@ func TestExecutedActionPhasesAreAttributed(t *testing.T) {
 	at := func(s float64) *timestamppb.Timestamp {
 		return timestamppb.New(time.Unix(1_000, 0).Add(time.Duration(s * float64(time.Second))))
 	}
-	m.observePhases(&re.ExecutedActionMetadata{
+	m.observePhases("acme/app", &re.ExecutedActionMetadata{
 		QueuedTimestamp:                at(0),
 		WorkerStartTimestamp:           at(2),
 		InputFetchStartTimestamp:       at(2),
@@ -124,9 +124,12 @@ func TestExecutedActionPhasesAreAttributed(t *testing.T) {
 		OutputUploadStartTimestamp:     at(177),
 		OutputUploadCompletedTimestamp: at(176), // reversed: skipped
 	}, map[string]int64{"vm_preparing": 1500, "account_limit": 500})
-	m.observePhases(nil, nil)
+	m.observePhases("acme/app", nil, nil)
 	if got, want := strings.TrimSpace(out.String()), "waits=account_limit:500,vm_preparing:1500"; !strings.HasSuffix(got, want) {
 		t.Fatalf("phase line %q; want it to end with %q", got, want)
+	}
+	if got := out.String(); !strings.Contains(got, "action phases: project=acme/app queued=2s") {
+		t.Fatalf("phase line %q; want it to name the project first", got)
 	}
 
 	for phase, want := range map[string]float64{"queued": 2, "input_fetch": 170, "execution": 3.5} {
@@ -140,6 +143,17 @@ func TestExecutedActionPhasesAreAttributed(t *testing.T) {
 	}
 	if n := testutil.CollectAndCount(m.phases); n != 3 {
 		t.Fatalf("%d phase series; the reversed output upload must not be recorded", n)
+	}
+
+	// The executor's usage splits the execution into CPU and cold disk reads.
+	out.Reset()
+	usage, _ := structpb.NewStruct(map[string]any{"kind": "tuist.usage", "cpu_ms": 900, "wall_ms": 1200, "disk_read_ms": 280, "disk_read_bytes": 48 << 20, "major_faults": 3100})
+	usageAny, _ := anypb.New(usage)
+	m.observePhases("acme/app", &re.ExecutedActionMetadata{
+		ExecutionStartTimestamp: at(0), ExecutionCompletedTimestamp: at(1.2), AuxiliaryMetadata: []*anypb.Any{usageAny},
+	}, nil)
+	if got, want := strings.TrimSpace(out.String()), "execution=1.2s cpu=900ms disk_read=280ms/48MiB major_faults=3100"; !strings.HasSuffix(got, want) {
+		t.Fatalf("phase line %q; want it to end with %q", got, want)
 	}
 }
 
@@ -155,7 +169,7 @@ func TestPhaseLogIncludesCASReadsOnlyForSlowInputFetches(t *testing.T) {
 	start := time.Unix(1_000, 0)
 	for _, fetch := range []time.Duration{slowInputFetch - time.Millisecond, slowInputFetch} {
 		out.Reset()
-		newMetrics(prometheus.NewRegistry()).observePhases(&re.ExecutedActionMetadata{
+		newMetrics(prometheus.NewRegistry()).observePhases("acme/app", &re.ExecutedActionMetadata{
 			InputFetchStartTimestamp: timestamppb.New(start), InputFetchCompletedTimestamp: timestamppb.New(start.Add(fetch)),
 			AuxiliaryMetadata: []*anypb.Any{otherAny, readsAny},
 		}, nil)

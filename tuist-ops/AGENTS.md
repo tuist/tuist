@@ -26,8 +26,9 @@ secrets, and CNPG database, independent of the customer server.
   throwaway Ed25519 key for one macOS or OVH Linux host after a person approved Atlas'
   `request_host_ssh`, in every env including staging. Same Atlas trust and
   tailnet-role check as elevations; each approval issues once. The
-  certificate's principal is `diag@<machine>`, its KeyID names approver,
-  thread and approval, and it carries `source-address
+  certificate's principal is `diag@<machine>`, or `ops@<machine>` for the
+  `operator` tier (`host_ssh_grants.tier`), its KeyID names approver,
+  thread, approval and tier, and it carries `source-address
   100.64.0.0/10,192.168.0.0/16` (the tailnet, where macOS tunnels arrive,
   and the pod network, where the tunnel to an OVH Linux host's InternalIP
   arrives) and only `permit-pty`; keep all of those. The CA private key
@@ -42,8 +43,10 @@ secrets, and CNPG database, independent of the customer server.
   `JIT.TailscaleClient`, not email allowlists.
 - `/elevate-github <login> [duration] <intent>` uses the same human approval flow,
   but changes live organization membership. Elevate only active `member`s, never
-  existing admins or non-members. `RevertWorker` must demote back to `member`,
-  retry failures, and surface `revert_failed` on Slack; that job enforces expiry.
+  existing admins or non-members. `RevertWorker` must demote back to `member`
+  the account with the GitHub user id recorded at promotion (logins can be
+  renamed while it is an owner), retry failures or an answer about another
+  account, and surface `revert_failed` on Slack; that job enforces expiry.
   The GitHub App needs organization Members read/write permission.
 - Project-access read grants are self-serve with a reason; admin grants require
   Slack approval. The customer server verifies signed Ed25519 grants offline.

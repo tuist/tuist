@@ -2,25 +2,25 @@
 {
   "title": "Şablonlar",
   "titleTemplate": ":title · Projeler · Özellikler · Kılavuzlar · Tuist",
-  "description": "Projelerinizde kod oluşturmak için Tuist'te şablonların nasıl oluşturulacağını ve kullanılacağını öğrenin."
+  "description": "Tuist'te projelerinizde kod oluşturmak için şablonların nasıl oluşturulacağını ve kullanılacağını öğrenin."
 }
 ---
 # Şablonlar {#templates}
 
-Yerleşik bir mimariye sahip projelerde, geliştiriciler projeyle tutarlı yeni bileşenler veya özellikler başlatmak isteyebilir. `tuist scaffold` ile bir şablondan dosyalar oluşturabilirsiniz. Kendi şablonlarınızı tanımlayabilir veya Tuist ile birlikte gelen şablonları kullanabilirsiniz. Şablon oluşturma işleminin faydalı olabileceği bazı senaryolar şunlardır:
+Mimari yapısı oturmuş projelerde, geliştiriciler projeyle tutarlı yeni bileşenler veya özellikler oluşturmak isteyebilir. `tuist scaffold` ile bir şablondan dosyalar oluşturabilirsiniz. Kendi şablonlarınızı tanımlayabilir veya Tuist ile birlikte gelen şablonları kullanabilirsiniz. Bu işlemin faydalı olabileceği bazı senaryolar şunlardır:
 
 - Belirli bir mimariyi takip eden yeni bir özellik oluşturun: `tuist scaffold viper --name MyFeature`.
 - Yeni projeler oluşturun: `tuist scaffold feature-project --name Home`
 
 > [!NOTE]
-> **Tarz dayatmaz**
+> **Esnek**
 >
-> Tuist, şablonlarınızın içeriği ve bunları ne amaçla kullandığınız konusunda herhangi bir tarz dayatmaz. Tek gereklilik, belirli bir dizinde bulunmalarıdır.
+> Tuist, şablonlarınızın içeriği ve onları ne için kullandığınız konusunda size bir dayatmada bulunmaz. Tek gereklilik, belirli bir dizinde bulunmalarıdır.
 
 
 ## Şablon tanımlama {#defining-a-template}
 
-Şablonları tanımlamak için <.localized_link href="/guides/features/projects/editing">`tuist edit`</.localized_link> komutunu çalıştırabilir ve ardından şablonunuzu temsil eden `name_of_template` adlı bir dizini `Tuist/Templates` altında oluşturabilirsiniz. Şablonların, şablonu açıklayan bir bildirim dosyasına, yani `name_of_template.swift` dosyasına ihtiyacı vardır. Dolayısıyla, `framework` adında bir şablon oluşturuyorsanız, `Tuist/Templates` konumunda `framework` adında yeni bir dizin ve içinde `framework.swift` adında bir bildirim dosyası oluşturmalısınız; bu dosya şu şekilde görünebilir:
+Şablonları tanımlamak için <.localized_link href="/guides/features/projects/editing">`tuist edit`</.localized_link> komutunu çalıştırabilir ve ardından şablonunuzu temsil eden `Tuist/Templates` altında `name_of_template` adında bir dizin oluşturabilirsiniz. Şablonların, şablonu tanımlayan `name_of_template.swift` adında bir bildirim dosyasına ihtiyacı vardır. Dolayısıyla, `framework` adında bir şablon oluşturuyorsanız, `Tuist/Templates` altında `framework` adında yeni bir dizin ve şu şekilde görünebilecek `framework.swift` adında bir bildirim dosyası oluşturmalısınız:
 
 
 ```swift
@@ -53,7 +53,7 @@ let template = Template(
 
 ## Şablon kullanma {#using-a-template}
 
-Şablonu tanımladıktan sonra, bunu `scaffold` komutuyla kullanabiliriz:
+Şablonu tanımladıktan sonra, onu `scaffold` komutundan kullanabiliriz:
 
 ```bash
 tuist scaffold name_of_template --name Name --platform macos
@@ -63,13 +63,14 @@ tuist scaffold name_of_template --name Name --platform macos
 > platform isteğe bağlı bir argüman olduğundan, komutu `--platform macos` argümanı olmadan da çağırabiliriz.
 
 
-Eğer `.string` ve `.files` yeterli esnekliği sağlamıyorsa, `.file` seçeneği aracılığıyla [Stencil](https://stencil.fuller.li/en/latest/) şablonlama dilinden yararlanabilirsiniz. Bunun yanı sıra, burada tanımlanan ek filtreleri de kullanabilirsiniz.
+`.string` ve `.files` yeterli esnekliği sağlamıyorsa, [Stencil](https://stencil.fuller.li/en/latest/) şablonlama dilini `.file` durumu üzerinden kullanabilirsiniz. Bunun yanı sıra, burada tanımlanan ek filtreleri de kullanabilirsiniz.
 
-Dize enterpolasyonu kullanarak, yukarıdaki `\(nameAttribute)` ifadesi `{{ name }}` olarak çözümlenir. Şablon tanımında Stencil filtrelerini kullanmak isterseniz, bu enterpolasyonu manuel olarak uygulayabilir ve istediğiniz filtreleri ekleyebilirsiniz. Örneğin, name özelliğinin küçük harfli değerini elde etmek için `\(nameAttribute)` yerine `{ { name | lowercase } }` kullanabilirsiniz.
+Dize interpolasyonu kullanarak, yukarıdaki `\(nameAttribute)` ifadesi `{{ name }}` olarak çözümlenir. Şablon tanımında Stencil filtrelerini kullanmak isterseniz, bu interpolasyonu manuel olarak kullanabilir ve istediğiniz filtreleri ekleyebilirsiniz. Örneğin, name özelliğinin küçük harfli değerini almak için `\(nameAttribute)` yerine `{ { name | lowercase } }` kullanabilirsiniz.
 
-Ayrıca, tüm klasörleri belirtilen bir yola kopyalama imkanı sunan `.directory` öğesini de kullanabilirsiniz.
+Ayrıca, tüm klasörleri belirli bir yola kopyalama imkanı veren `.directory` seçeneğini de kullanabilirsiniz.
 
 > [!TIP]
-> **Proje açıklama yardımcıları**
+> **Proje açıklaması yardımcıları**
 >
-> Şablonlar, kodu şablonlar arasında yeniden kullanmak için <.localized_link href="/guides/features/projects/code-sharing">proje açıklama yardımcıları</.localized_link> kullanımını destekler.
+> Şablonlar, şablonlar arasında kodu yeniden kullanmak için <.localized_link href="/guides/features/projects/code-sharing">proje açıklaması yardımcıları</.localized_link> kullanımını destekler.
+

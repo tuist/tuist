@@ -46,7 +46,7 @@
 /* TuistPreviews/PreviewView/PreviewView.swift */
 "Bundle identifier" = "Bundle identifier";
 
-/* TuistMenuBar/Views/MenuBarLoginView.swift, TuistOnboarding/SelfHostedServerAlert.swift, TuistPreviews/PreviewView/PreviewView.swift, TuistProfile/AISubscriptionsSection.swift, TuistProfile/ProfileView.swift */
+/* TuistMenuBar/Services/PreviewLaunchConfirmationService.swift, TuistMenuBar/Views/MenuBarLoginView.swift, TuistOnboarding/SelfHostedServerAlert.swift, TuistPreviews/PreviewView/PreviewView.swift, TuistProfile/AISubscriptionsSection.swift, TuistProfile/ProfileView.swift */
 "Cancel" = "Cancel";
 
 /* TuistMenuBar/Views/MenuBarView/MenuBarView.swift */
@@ -123,6 +123,9 @@
 
 /* TuistMenuBar/Views/AppPreviews/AppPreviewsEmptyStateView.swift */
 "Install latest previews with one click." = "Install latest previews with one click.";
+
+/* TuistMenuBar/Services/DeviceService.swift */
+"Installation cancelled" = "Installation cancelled";
 
 /* TuistMenuBar/Services/DeviceService.swift */
 "Installation failed" = "Installation failed";
@@ -205,8 +208,11 @@
 /* TuistPreviews/PreviewView/PreviewView.swift */
 "Release notes" = "Release notes";
 
-/* TuistNoora/NooraButton.swift, TuistPreviews/PreviewRunButton.swift */
+/* TuistMenuBar/Services/PreviewLaunchConfirmationService.swift, TuistNoora/NooraButton.swift, TuistPreviews/PreviewRunButton.swift */
 "Run" = "Run";
+
+/* TuistMenuBar/Services/PreviewLaunchConfirmationService.swift */
+"Run a preview from %@?" = "Run a preview from %@?";
 
 /* TuistPreviews/PreviewsView/PreviewsView.swift */
 "Search" = "Search";
@@ -339,6 +345,9 @@
 "This link belongs to a different Tuist server. Sign in to that server and open the link again." = "This link belongs to a different Tuist server. Sign in to that server and open the link again.";
 "This link belongs to a different organization. Switch organizations and open the link again." = "This link belongs to a different organization. Switch organizations and open the link again.";
 "This navigation link is invalid or unsupported." = "This navigation link is invalid or unsupported.";
+
+/* TuistMenuBar/Services/PreviewLaunchConfirmationService.swift */
+"This link will download and run “%@” from %@. Only continue if you trust %@ and expected to open this preview." = "This link will download and run “%@” from %@. Only continue if you trust %@ and expected to open this preview.";
 
 /* TuistPreviews/PreviewView/PreviewView.swift */
 "Open on web" = "Open on web";

@@ -25,13 +25,13 @@ Native clients default to `https://luft.work`. Desktop `LUFT_URL` overrides the 
 
 ### Personal attention home
 
-`GET /api/accounts/:account_handle/home` returns a private `{status, snapshot, refresh_after_seconds}` envelope. A snapshot contains `generated_at`, `expires_at` and at most eight items with `thread_id`, `title`, `summary`, `priority` (`needs_you` or `worth_knowing`) and an application-assigned selection `reason` (`mention`, `participation` or `carry_forward`). `POST` to the same path requests a refresh. Responses are `Cache-Control: no-store`; clients keep them in memory only, clear them on account/session changes, failed authorisation or offline transitions, and enforce expiry locally.
+`GET /api/accounts/:account_handle/home` returns a private `{status, reason, snapshot, refresh_after_seconds}` envelope. `reason` is null or why the last generation failed: `chatgpt_not_connected`, `chatgpt_reconnect` (the subscription's credentials no longer work) or `generation_failed` (anything else, such as unusable model output). It accompanies `unavailable` when there is no snapshot and a kept snapshot otherwise; automatic retries keep it until a generation succeeds, and an explicit refresh clears it. A snapshot contains `generated_at`, `expires_at` and at most eight items with `thread_id`, `title`, `summary`, `priority` (`needs_you` or `worth_knowing`) and an application-assigned selection `reason` (`mention`, `participation` or `carry_forward`). A nonempty snapshot may include a plain-text `opener` up to 140 characters and its lead request may provide `lead_kind` (`decision` or `blocker`). These fields are optional; they cannot change the lead's thread or action. `POST` to the same path requests a refresh. Responses are `Cache-Control: no-store`. Native clients keep the last snapshot per account in their profile's local store, show it marked stale when a refresh fails or after its expiry, and forget it on account/session changes, failed authorisation, or an answer without a snapshot.
 
 Visits enqueue the first generation or refresh a snapshot at five minutes old. Per-person/account row locks coalesce work across replicas, explicit refreshes are throttled to 30 seconds, failures back off for 60 seconds, and abandoned attempts can be superseded after three minutes. Generation runs on the exact requesting session's own ChatGPT subscription in the `homes` Oban queue; there are no tools, workspace execution or fallback credentials. With no candidates, generation returns an empty snapshot without calling a model. A generation token prevents an older attempt from replacing newer work.
 
 The deterministic shortlist reserves up to six threads mentioning the person, eight recent owned/shared threads, and four previously surfaced threads, deduplicated. Archived and snoozed threads are excluded. Visibility uses the same account/owner/participant rules as thread reads. Each thread supplies bounded recent human/assistant excerpts and an anchor around the person's latest contribution or mention; attachments and tool results are not supplied. Previous generated prose is never evidence. There is no separate follow feature, semantic search, dependency DAG or exhaustive organisation-wide discovery. This is an advisory snapshot, not proof that no requests remain.
 
-The application records every supplied thread revision and message ID, rechecks source access before model dispatch/publication and on every home read, and suppresses the whole snapshot when an input becomes inaccessible or is deleted. Content may be stale until the next refresh, but expires after at most 30 minutes, sooner for a model-declared hard expiry. Current permissions are checked at request time; already delivered information cannot be recalled. Only the current snapshot is retained per person/account; hourly pruning removes expired snapshots and state dormant for 30 days. Apply migration `20261128000000_create_attention_homes` before deploying the new readers/workers. See `../server/data-export.md` for export and erasure of these Luft-owned tables.
+The application records every supplied thread revision and message ID, rechecks source access before model dispatch/publication and on every home read, and suppresses the whole snapshot when an input becomes inaccessible or is deleted. Content is marked stale after at most 30 minutes, sooner for a model-declared hard expiry, and stays readable until a newer snapshot replaces it. Current permissions are checked at request time; already delivered information cannot be recalled. Only the current snapshot is retained per person/account; hourly pruning removes state dormant for 30 days with its snapshot. Apply migration `20261128000000_create_attention_homes` before deploying the new readers/workers. See `../server/data-export.md` for export and erasure of these Luft-owned tables.
 
 ### Native session lifecycle
 
@@ -42,7 +42,7 @@ Boruta owns the downstream authorization-code, PKCE, access-grant and refresh li
 - Request objects (`request` and `request_uri`) are unsupported on native authorization and token endpoints and are rejected before Boruta parses them or makes HTTP requests. Both query and body parameter sources are checked.
 - Retrying the immediately previous refresh credential within 60 seconds returns the same replacement token pair, including across replicas, so losing the first response does not sign the client out. A later rotation or logout ends that recovery window. Authorization codes remain strictly single-use.
 - Each sign-in, sign-out, code exchange, refresh (including retries and reuse of a spent code or refresh token) and session revocation logs one line through `LuftServer.AuthEvents`: `auth_event`, `auth_outcome`, `auth_client`, `user_sub`, `session_id`, and the request's `client_address` (Cloudflare's `CF-Connecting-IP`, else the peer), `forwarded_for` and `user_agent`. Lines go to stdout, which the cluster's log collector ships to Pulse; they never carry tokens, codes or verifiers. Find a session's history with `auth_event=` and its `session_id`.
-- The API serves `/api/accounts/:account_handle/threads` and `/lounges` locally. `/threads/socket/websocket` terminates in Luft, including inbox and presence channels. `/api/me/ai-subscriptions` (list, `PUT /claude`, `POST /chatgpt/login`, `POST /chatgpt/login/poll`, `DELETE /chatgpt/login`, `DELETE /:provider`) is served by `LuftServer.AISubscriptions`, which keeps the credentials encrypted with `LuftServer.CredentialEncryption` and runs ChatGPT inference against OpenAI's Codex backend directly; ChatGPT sign-in needs `LUFT_CHATGPT_CLIENT_ID`. Each change that succeeds is broadcast to the person's `ai_subscriptions` channel on the same socket. MCP servers live in `LuftServer.MCPServers`: a person's own under `/api/me/mcp-servers` and an organization's under `/api/accounts/:account_handle/mcp-servers`, which every member lists and only admins change. In a thread other people take part in, a person's own servers are offered to their runs only once they share them with it under `/api/accounts/:account_handle/threads/:id/mcp-servers` (list, `PUT /:id/share`, `DELETE /:id/share`). Their OAuth sign-in returns to `/mcp-servers/callback`, which hands the answer to `luft://mcp-callback` for the app to complete with its bearer, and every request to an MCP or authorization server goes over a pinned, SSRF-guarded connection. Discovery drops each tool that breaks a rule and logs the rule. Only identity/organization, preview/project, account deletion and generic device-transport requests go upstream.
+- The API serves `/api/accounts/:account_handle/threads` and `/lounges` locally. `/threads/socket/websocket` terminates in Luft, including inbox and presence channels. `/api/me/ai-subscriptions` (list, `PUT /claude`, `POST /chatgpt/login`, `POST /chatgpt/login/poll`, `DELETE /chatgpt/login`, `PATCH /:id` to rename, `DELETE /:id`, and `DELETE /:provider` for every subscription to a provider) is served by `LuftServer.AISubscriptions`, which keeps the credentials encrypted with `LuftServer.CredentialEncryption` and runs ChatGPT inference against OpenAI's Codex backend directly; ChatGPT sign-in needs `LUFT_CHATGPT_CLIENT_ID`. Each change that succeeds is broadcast to the person's `ai_subscriptions` channel on the same socket. `/api/me/model-routing` (`GET`, `PUT /:route`) is served by `LuftServer.ModelRouting`: it pins the subscription, model and reasoning effort each route (`threads`, `home`) runs on, null meaning Luft's default, checked against that subscription's catalog. A new thread keeps the subscription and effort its route chose, and a run never moves to another subscription: when the pinned one is disconnected, the run fails. Saves are broadcast on the `ai_subscriptions` channel too. MCP servers live in `LuftServer.MCPServers`: a person's own under `/api/me/mcp-servers` and an organization's under `/api/accounts/:account_handle/mcp-servers`, which every member lists and only admins change. In a thread other people take part in, a person's own servers are offered to their runs only once they share them with it under `/api/accounts/:account_handle/threads/:id/mcp-servers` (list, `PUT /:id/share`, `DELETE /:id/share`). Their OAuth sign-in returns to `/mcp-servers/callback`, which hands the answer to `luft://mcp-callback` for the app to complete with its bearer, and every request to an MCP or authorization server goes over a pinned, SSRF-guarded connection. Discovery drops each tool that breaks a rule and logs the rule. `/api/me/github-connection` (`GET`, `POST /attempts`, `POST`, `DELETE`) passes the person's GitHub connection through to Tuist, which keeps it beside the identities it checks repository access with: the app starts an attempt with its own PKCE challenge and callback, the browser authorizes GitHub on Tuist and returns a short-lived code to the app, and the app finishes with its verifier. Luft stores nothing of it. Only identity/organization, GitHub connection, preview/project, account deletion and generic device-transport requests go upstream.
 - Local runner registration returns a `luft_runner_local_…` credential once, stores only its SHA-256 hash, and binds it to the exact Luft session. Logout, expiry and revocation invalidate it. Legacy encrypted upstream wrappers remain recognizable but are not newly issued. Preview links and media use the Luft origin; object-storage URLs remain unchanged.
 
 ### MCP endpoint discovery
@@ -74,7 +74,7 @@ are not persisted. See the Luft storage section of `../server/data-export.md`.
 
 ### Conversation authority and cutover
 
-Threads run on the owner's ChatGPT subscription and offer the originating author's own MCP servers and the thread account's. Execution reloads Tuist authorization; it never chooses another sign-in for the same person. Tuist's built-in MCP tools, workspace/repository and notification APIs retain upstream secrets without owning conversations. Invoking Ship authorizes publication through the organization prompt; the host persists the exact validated snapshot before dispatch. An uncertain publication is reconciled by observation, never retried as a new write.
+Threads run on the owner's ChatGPT subscription and offer the originating author's own MCP servers and the thread account's. Execution reloads Tuist authorization; it never chooses another sign-in for the same person. Each replica reuses Tuist's answer about one sign-in and account for at most 30 seconds (`LuftServer.Tuist.Scope`, `scope_cache_ttl_ms`), so "fresh" authorization in this document means at most that old: a removed member or a revoked permission stops working within 30 seconds, on HTTP requests, agent runs and open sockets alike. Only Tuist's yes is reused, per sign-in and never per person; a refusal always asks again. Tuist's built-in MCP tools, workspace/repository and notification APIs retain upstream secrets without owning conversations. Invoking Ship authorizes publication through the organization prompt; the host persists the exact validated snapshot before dispatch. An uncertain publication is reconciled by observation, never retried as a new write.
 
 Luft supervises its durable agent hosts and uses Oban for recovery, shipping, timed snooze and notification jobs. Production replicas require the chart's dedicated distribution cookie and DNS clustering configuration. Keep `SECRET_KEY_BASE` stable and identical across replicas: it protects sessions, checkpoints, results and journal objects. The image includes the trusted native card kit, checksum-pinned NSH compiler and muontrap; it contains no browser frontend.
 
@@ -83,6 +83,12 @@ Follow [the offline cutover runbook](docs/conversation-cutover.md) before switch
 Boruta uses its upstream Ecto adapters with PostgreSQL-authoritative reads. `NativeAuth.exchange/1` locks the owning session and commits Boruta's writes with the encrypted retry response in one transaction. Keep those locks: the adapters' check-then-revoke flow alone does not serialize concurrent code redemption or refresh rotation. New Boruta releases may require more generated migrations (`mix boruta.gen.migration`). Apply the generated migrations and `20261119190200_configure_luft_oauth_grants` before starting this version. The former custom native credentials do not have Boruta grants and require a fresh sign-in; browser-cookie sessions remain valid.
 
 Take a database backup before this schema upgrade. A full schema downgrade is not supported by the upstream migration chain: `ClientsSignaturesAdapters`, for example, cannot reverse its column alterations. Prefer a forward fix or restore a pre-upgrade backup with writers stopped. The Luft-specific grant migration does have a rollback, which deletes native grants rather than truncating JWTs and therefore requires another sign-in; it does not make the upstream migrations reversible.
+
+### Conversation log
+
+Lounges and DMs are stored in one log: `conversations` (one row each, `kind` `lounge` or `direct`), `conversation_members` (who is in it and their read position) and `conversation_events` (its ordered entries, `kind` `message`). `LuftServer.Conversations` owns positions, retries by request ID and read positions. `LuftServer.Lounges` owns what is particular to lounges and DMs: names, direct-member keys, who may see one, and the `/lounges` routes' JSON. Threads still use their own tables; they are the next kind to move. A database trigger copies each conversation's `account_id` onto its members and events, so a writer cannot store a row under another account.
+
+Migration `20261203100000_move_lounges_to_conversations` renames the former lounge tables in place, so no row is copied and IDs, positions and request IDs are unchanged. It leaves updatable views named `lounges`, `lounge_members` and `lounge_messages`, because replicas of the previous release keep serving during a rollout. Drop those views, and their test in `test/luft_server/conversations_test.exs`, in a later release and before adding a kind of conversation or event.
 
 ### Retained browser cookie flow
 
@@ -123,7 +129,7 @@ Tuist server (the deployment Luft signs in to), all required for it to act as th
 - `TUIST_LUFT_SERVER_OAUTH_CLIENT_ID` (a UUID) and `TUIST_LUFT_SERVER_OAUTH_CLIENT_SECRET`.
 - `TUIST_LUFT_SERVER_OAUTH_REDIRECT_URIS`: `https://luft.work/auth/callback` (comma-separated, exact).
 
-This server (`config/runtime.exs`): `DATABASE_URL`, `SECRET_KEY_BASE`, `LUFT_SERVER_OAUTH_CLIENT_ID`, `LUFT_SERVER_OAUTH_CLIENT_SECRET`, and optionally `TUIST_URL` (default `https://tuist.dev`), `PUBLIC_URL` (default `https://luft.work`), the origin people see, and `LUFT_CHATGPT_CLIENT_ID`, the public OAuth client for ChatGPT subscription sign-in (the chart's `chatgptClient`), and `CREDENTIAL_ENCRYPTION_KEYS`, comma-separated keys of at least 32 bytes, newest first, that encrypt AI subscription and MCP server credentials instead of `SECRET_KEY_BASE`. Values written before a key existed keep decrypting with `SECRET_KEY_BASE` until they are re-encrypted.
+This server (`config/runtime.exs`): `DATABASE_URL`, `DATABASE_SSL_CA_CERT_FILE` (the CA to verify the database's certificate against; set, Ecto connects over TLS), `SECRET_KEY_BASE`, `LUFT_SERVER_OAUTH_CLIENT_ID`, `LUFT_SERVER_OAUTH_CLIENT_SECRET`, and optionally `TUIST_URL` (default `https://tuist.dev`), `PUBLIC_URL` (default `https://luft.work`), the origin people see, and `LUFT_CHATGPT_CLIENT_ID`, the public OAuth client for ChatGPT subscription sign-in (the chart's `chatgptClient`), and `CREDENTIAL_ENCRYPTION_KEYS`, comma-separated keys of at least 32 bytes, newest first, that encrypt AI subscription and MCP server credentials, notification tokens, thread checkpoints and tool results, and agent session journals instead of `SECRET_KEY_BASE` (required in production, which refuses to boot without one). Values still under `SECRET_KEY_BASE` read only while `CREDENTIAL_ENCRYPTION_LEGACY_FALLBACK=true` (credentials) or `DATA_ENCRYPTION_LEGACY_FALLBACK=true` (the rest); `bin/luft_server eval "LuftServer.CredentialEncryption.reencrypt_stored()"` moves them, and every value under an older key, to the newest key, and can be rerun safely.
 
 ## Local development
 
@@ -211,6 +217,95 @@ The trusted principals file maps verified user IDs to explicit `roles`
 (resource IDs) and `methods` (method IDs). Provisioning neither approves nor
 activates anything. Keep this file outside source control.
 
+#### Organization plugins
+
+A plugin is an entry in everyone's sidebar that can also store records, run Lua
+on them and draw a native screen. People create, change and delete plugins by
+asking in a thread; the agent's tools act as the person who asked and need that
+person's `can_create_threads`. Personal accounts, and servers without
+`LUFT_GIT_ENDPOINT`, have no plugins and no plugin tools.
+
+Everything lives in the organization's ops repository:
+
+| Where | What |
+| --- | --- |
+| `main`: `plugins/<id>/plugin.json` | The catalog: `{"format":1,"name":...,"icon":...}`. `save_plugin` changes it at once, without a second person. |
+| `plugins/<id>` branch: `app.json` | The live version's contract, number, author and approver |
+| `logic.lua`, `tests.lua`, `migrations/<n>.lua` | The Lua a person agreed to |
+| `screen.tsx`, `screen.js` | The screen's source and its NSH bundle |
+| `data/<collection>/<id>.json` | One file per record |
+| `requests.json` | The last 50 changes, so a client can repeat one safely |
+| `deleted-plugins/<id>/<commit>` branch | A deleted plugin, kept until someone removes it |
+
+Each plugin has its own branch so that using one never moves main or another
+plugin. Every change is one commit made against exactly what it read; when
+someone else wrote in between, the action runs again. Collections hold up to
+1,000 records: a list reads every record of its collection, which takes about
+100 ms at that size. A record holds up to 32 KB, and one call reads up to 32 MB
+and writes up to 16 MB of them. At most four calls run at once on a server, three
+of them for one organization; others wait up to three seconds and then get a 429.
+A call that has held its slot for ten seconds reads no more records and answers
+503, so slow storage can't keep others out for long.
+A delete removes a record from the plugin, not from the branch's history.
+
+`publish_plugin` (`Threads.PublishPlugin`, `Plugins.Release`) checks a version by
+running its tests, building its screen and rehearsing its migration on the
+stored records. Then Luft writes the question itself, naming any data that goes
+away, and publishes only the files that were checked, only if the person who
+answers can change plugins, and only over the version they were shown. Code and
+converted records land in one commit. It counts what goes away by comparing every
+record before and after, so a migration or rename can't drop a value unnamed, and
+it reads only the collections whose fields change. `delete_plugin` asks the same
+way once a plugin has a version.
+
+`Plugins.Logic` runs the Lua in its own process with a work budget, a heap cap, a
+deadline and a cap on record calls. It has no files, network or secrets, and
+only sees its own plugin's records. It does share this server's process, so it
+suits plugins an organization writes for itself, not ones from outside authors.
+
+| Endpoint under `/api/accounts/:account_handle/plugins` | Who |
+| --- | --- |
+| `GET /` returns `{plugins:[{id,name,icon}]}` | Members |
+| `GET /:id` returns the contract, `version`, `screen` and `can_act`; 404 while the plugin is only a name | Members |
+| `POST /:id/query` with `collection` and `where`, `search`, `sort`, `offset`, `limit` | Members |
+| `POST /:id/actions/:action` with `request_id`, `input` and optionally the `version` the person saw, which must still be live | `can_create_threads` |
+
+A plugin's own screen runs in the iPhone and iPad app, which treats it as
+untrusted: the app owns the bar and its Back, asks before a destructive action
+and names the record itself, and draws the records without the screen when that
+fails or doesn't go back.
+
+Opening, querying and acting on a plugin, and saving, publishing and deleting one
+from a thread, each log one line through `Plugins.Events`, refusals included:
+`plugin_event`, `plugin_outcome`, `user_sub`, `session_id`, `organization_id`,
+`plugin`, and the collection or action. A query adds `plugin_offset` and
+`plugin_returned`. Requests carry `client_address` and `user_agent`; thread work
+carries `thread_id` and, once someone agreed, `approved_by`. Record contents,
+filters, input and refusal messages are never logged. `GET /` isn't either,
+because every open app polls it. Find who read an organization's records in Pulse
+with `plugin_event=query` and its `organization_id`.
+
+A 422 carries a `message` for the person. Edits to the catalog keep manifest keys
+this version does not know.
+
+Published plugins are never edited to suit a new Luft. `priv/plugins/surface.json`
+lists what they rely on (field types, Lua functions, limits, screen components);
+add to it, but never remove an entry or lower a limit. Icon names are a fixed
+list shared with `luft/crates/core/src/plugins.rs` under the same rule. Tests
+compare the list with the code and run the saved plugins in
+`test/fixtures/plugins` unedited. Their screens are built only where `nsh` is
+installed, which CI doesn't have.
+
+A change to the catalog moves main, like another account's merge does. A behavior
+release proposed before it can no longer merge and has to be proposed and
+reviewed again.
+
+The activation signal is a plugin branch's first `Run <action>` commit: a person
+completed an action that changed a record. Creating or publishing a plugin,
+refused actions and migrations never make one. It covers every organization,
+holds no record content, and lasts as long as the branch. An action that only
+reads is not counted.
+
 #### Organization ops repositories
 
 Each organization has one private **ops repository** for its authored
@@ -219,18 +314,43 @@ this mapping neither limits their number nor grants access to them. The central
 Luft database stores only the scalar Tuist organization ID and an opaque UUID
 in `organization_ops_repositories`. Accounts within that organization
 share the repository but retain separate installations, grants and release refs.
-Resource records, invocation results and grants remain in PostgreSQL, not Git.
+Behavior resource records, invocation results and grants remain in PostgreSQL, not Git;
+plugin records are in Git.
 
 Apply `20261126000000_create_organization_ops_repositories` to the Luft
 database. Rerun the trusted initializer for each existing behavior database to
 add its nullable commit/review/merge columns; it preserves releases and resource rows.
 The initializer does not infer a `merge` grant from an existing activation grant.
-Set `LUFT_GIT_ENDPOINT=host:port` to the private Git gRPC endpoint. Provisioning
-is lazy, after verified Tuist scope, installation binding and author grants;
-there is no public raw-Git, repository-selection or credential endpoint. The Git
-service itself does not isolate tenants: it must stay private and reachable only
-by trusted services. Production enablement also needs the corresponding network
-policy; this change does not configure or deploy it.
+Set `LUFT_GIT_ENDPOINT=host:port` to the private Git gRPC endpoint. Luft creates
+the repository when a member first opens the organization in an app that lists
+plugins, or on the first save or proposal if that comes earlier, always after
+verifying the Tuist scope; there is no public raw-Git, repository-selection or
+credential endpoint. The Git service itself does not isolate tenants: it must
+stay private and reachable only by trusted services. Production enablement also needs the corresponding network
+policy. Production sets the endpoint through the chart's `git.endpoint`.
+
+`provisioned_at` records that the repository was created. If Enroute later does
+not know it, or lacks an object it should hold, Luft treats the data as lost:
+plugin reads and changes and releases fail with `repository_missing` (503), the
+server logs `Git storage lost data of organization <id>` with Enroute's reason,
+and nothing recreates the repository. [Restoring it](../infra/helm/luft-git/README.md#backup-and-restore) under the
+same key clears the error by itself. To give up on the old contents instead, assign a new key, and
+the next open creates an empty repository:
+
+```sql
+UPDATE organization_ops_repositories
+SET id = gen_random_uuid(), provisioned_at = NULL
+WHERE organization_id = <organization_id>;
+```
+
+Keeping the old key would find the same damaged repository again. Whatever is
+left under it stays in Enroute, and releases pinned to it stop verifying.
+
+The check cannot see a repository that still exists but went back to an older
+state or lost its main branch. Rows from before the `provisioned_at` column are
+recorded on their next use, so an earlier loss goes unnoticed. Server releases
+from before the column still recreate a lost repository on save, so look for the
+log line before rolling back to one.
 
 Proposals fork the observed `refs/heads/main` into
 `refs/heads/releases/<account_id>/<hash>` and write only

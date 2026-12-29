@@ -310,7 +310,7 @@
                         "editorMode": "code",
                         "format": "time_series",
                         "rawQuery": true,
-                        "rawSql": "WITH all_users AS (\n  SELECT\n    date_trunc('day', u.created_at) AS time,\n    COUNT(*) AS count\n  FROM public.users u\n  GROUP BY 1\n),\ncumulative_users AS (\n  SELECT\n    time,\n    'Users' AS label,\n    SUM(count) OVER (ORDER BY time) AS value\n  FROM all_users\n),\nall_orgs AS (\n  SELECT\n    date_trunc('day', o.created_at) AS time,\n    COUNT(*) AS count\n  FROM public.organizations o\n  GROUP BY 1\n),\ncumulative_orgs AS (\n  SELECT\n    time,\n    'Organizations' AS label,\n    SUM(count) OVER (ORDER BY time) AS value\n  FROM all_orgs\n)\n\n-- ✅ Only show values in the selected range, but accumulate across all time\nSELECT * FROM cumulative_users WHERE time BETWEEN date_trunc('day', to_timestamp($__from / 1000)) AND date_trunc('day', to_timestamp($__to / 1000))\nUNION ALL\nSELECT * FROM cumulative_orgs WHERE time BETWEEN date_trunc('day', to_timestamp($__from / 1000)) AND date_trunc('day', to_timestamp($__to / 1000))\nORDER BY time, label;",
+                        "rawSql": "WITH all_users AS (\n  SELECT\n    date_trunc('day', u.created_at) AS time,\n    COUNT(*) AS count\n  FROM public.users u\n  GROUP BY 1\n),\ncumulative_users AS (\n  SELECT\n    time,\n    'Users' AS label,\n    SUM(count) OVER (ORDER BY time) AS value\n  FROM all_users\n),\nall_orgs AS (\n  SELECT\n    date_trunc('day', o.created_at) AS time,\n    COUNT(*) AS count\n  FROM public.organizations o\n  JOIN public.accounts a ON a.organization_id = o.id\n  WHERE a.user_id IS NULL -- not the organization each person gets at sign-up\n  GROUP BY 1\n),\ncumulative_orgs AS (\n  SELECT\n    time,\n    'Organizations' AS label,\n    SUM(count) OVER (ORDER BY time) AS value\n  FROM all_orgs\n)\n\n-- ✅ Only show values in the selected range, but accumulate across all time\nSELECT * FROM cumulative_users WHERE time BETWEEN date_trunc('day', to_timestamp($__from / 1000)) AND date_trunc('day', to_timestamp($__to / 1000))\nUNION ALL\nSELECT * FROM cumulative_orgs WHERE time BETWEEN date_trunc('day', to_timestamp($__from / 1000)) AND date_trunc('day', to_timestamp($__to / 1000))\nORDER BY time, label;",
                         "sql": {
                           "columns": [
                             {
@@ -636,7 +636,7 @@
                         "editorMode": "code",
                         "format": "table",
                         "rawQuery": true,
-                        "rawSql": "SELECT p.id AS project_id, a.name AS account_handle,\n  CASE WHEN a.organization_id IS NOT NULL THEN 'Organization' ELSE 'Individual' END AS account_type,\n  a.billing_email AS billing_email\nFROM public.projects p JOIN public.accounts a ON p.account_id = a.id"
+                        "rawSql": "SELECT p.id AS project_id, a.name AS account_handle,\n  CASE WHEN a.user_id IS NULL THEN 'Organization' ELSE 'Individual' END AS account_type,\n  a.billing_email AS billing_email\nFROM public.projects p JOIN public.accounts a ON p.account_id = a.id"
                       }
                     },
                     "refId": "B",
@@ -1535,7 +1535,7 @@
                       "spec": {
                         "format": "table",
                         "range": true,
-                        "rawSql": "WITH org_with_subscriptions AS (\n  -- Find organizations that have accounts with active subscriptions\n  SELECT DISTINCT a.organization_id\n  FROM public.accounts a\n  INNER JOIN public.subscriptions s ON a.id = s.account_id \n  WHERE s.status IN ('active', 'trialing')\n    AND a.organization_id IS NOT NULL\n    AND a.organization_id > 0\n)\nSELECT \n  STRING_AGG(DISTINCT a.name::text, ', ') AS account_names,\n  COUNT(DISTINCT ur.user_id) AS member_count,\n  STRING_AGG(DISTINCT a.billing_email, ', ') FILTER (WHERE a.billing_email IS NOT NULL AND a.billing_email != '') AS billing_emails,\n  o.created_at AS organization_created\nFROM public.organizations o\nLEFT JOIN public.accounts a ON o.id = a.organization_id\nLEFT JOIN public.roles r ON o.id = r.resource_id AND r.resource_type = 'Organization'\nLEFT JOIN public.users_roles ur ON r.id = ur.role_id\nLEFT JOIN org_with_subscriptions ows ON o.id = ows.organization_id\nWHERE ows.organization_id IS NULL -- No active subscriptions\nGROUP BY o.id, o.created_at\nHAVING COUNT(DISTINCT ur.user_id) > 0 -- Only orgs with actual members\nORDER BY member_count DESC\nLIMIT 50"
+                        "rawSql": "WITH org_with_subscriptions AS (\n  -- Find organizations that have accounts with active subscriptions\n  SELECT DISTINCT a.organization_id\n  FROM public.accounts a\n  INNER JOIN public.subscriptions s ON a.id = s.account_id \n  WHERE s.status IN ('active', 'trialing')\n    AND a.organization_id IS NOT NULL\n    AND a.organization_id > 0\n)\nSELECT \n  STRING_AGG(DISTINCT a.name::text, ', ') AS account_names,\n  COUNT(DISTINCT ur.user_id) AS member_count,\n  STRING_AGG(DISTINCT a.billing_email, ', ') FILTER (WHERE a.billing_email IS NOT NULL AND a.billing_email != '') AS billing_emails,\n  o.created_at AS organization_created\nFROM public.organizations o\nLEFT JOIN public.accounts a ON o.id = a.organization_id\nLEFT JOIN public.roles r ON o.id = r.resource_id AND r.resource_type = 'Organization'\nLEFT JOIN public.users_roles ur ON r.id = ur.role_id\nLEFT JOIN org_with_subscriptions ows ON o.id = ows.organization_id\nWHERE ows.organization_id IS NULL -- No active subscriptions\n  AND a.user_id IS NULL -- not the organization each person gets at sign-up\nGROUP BY o.id, o.created_at\nHAVING COUNT(DISTINCT ur.user_id) > 0 -- Only orgs with actual members\nORDER BY member_count DESC\nLIMIT 50"
                       }
                     },
                     "refId": "A",
@@ -2576,7 +2576,7 @@
                         "editorMode": "code",
                         "format": "table",
                         "rawQuery": true,
-                        "rawSql": "SELECT p.id AS project_id, a.name AS account_handle,\n  CASE WHEN a.organization_id IS NOT NULL THEN 'Organization' ELSE 'Individual' END AS account_type,\n  a.billing_email AS billing_email\nFROM public.projects p JOIN public.accounts a ON p.account_id = a.id"
+                        "rawSql": "SELECT p.id AS project_id, a.name AS account_handle,\n  CASE WHEN a.user_id IS NULL THEN 'Organization' ELSE 'Individual' END AS account_type,\n  a.billing_email AS billing_email\nFROM public.projects p JOIN public.accounts a ON p.account_id = a.id"
                       }
                     },
                     "refId": "B",
@@ -3418,7 +3418,7 @@
                         "editorMode": "code",
                         "format": "table",
                         "rawQuery": true,
-                        "rawSql": "SELECT id AS account_id, name AS account_name, billing_email,\n  CASE WHEN organization_id IS NOT NULL THEN 'Organization' ELSE 'Individual' END AS account_type\nFROM public.accounts"
+                        "rawSql": "SELECT id AS account_id, name AS account_name, billing_email,\n  CASE WHEN user_id IS NULL THEN 'Organization' ELSE 'Individual' END AS account_type\nFROM public.accounts"
                       }
                     },
                     "refId": "B",
@@ -4719,7 +4719,7 @@
                         "editorMode": "code",
                         "format": "table",
                         "rawQuery": true,
-                        "rawSql": "SELECT id AS account_id, name AS account_name, billing_email,\n  CASE WHEN organization_id IS NOT NULL THEN 'Organization' ELSE 'Individual' END AS account_type\nFROM public.accounts"
+                        "rawSql": "SELECT id AS account_id, name AS account_name, billing_email,\n  CASE WHEN user_id IS NULL THEN 'Organization' ELSE 'Individual' END AS account_type\nFROM public.accounts"
                       }
                     },
                     "refId": "B",

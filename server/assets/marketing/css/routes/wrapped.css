@@ -1,0 +1,1007 @@
+/*
+ * Tuist Wrapped (/wrapped): a 3D particle world on a fixed full-screen
+ * canvas, with the page's sections as the content layer above it. The world
+ * is dark whatever the theme. Every section but the last is two screens
+ * tall: the first is its place, and the second is the distance the camera
+ * travels to the next. A place the camera walks through is --walk screens
+ * taller, which the hook sets too. The WrappedWorld hook sets --presence (1 at a
+ * section's place, 0 in flight) on each content block. While the world
+ * runs, a content block stays in the middle of the screen and only fades:
+ * it appears in its formation when the camera gets there, and never scrolls
+ * in or out. Without the world it sticks for its section's first screen.
+ */
+html:has(#marketing-wrapped) {
+  color-scheme: dark;
+}
+
+body:has(#marketing-wrapped) {
+  background: #000;
+}
+
+html:has(#wrapped-share[open]) {
+  overflow: hidden;
+}
+
+#marketing-wrapped {
+  --controls-top: max(14px, env(safe-area-inset-top));
+  --controls-height: 44px;
+  --page-inset: clamp(16px, 3vw, 56px);
+
+  display: block;
+  position: relative;
+  background: #000;
+  width: 100%;
+  color: var(--noora-surface-label-primary);
+  color-scheme: dark;
+
+  & > canvas[data-part="world"] {
+    display: block;
+    position: fixed;
+    /* The large viewport, so the canvas never resizes (and clears) when a
+       phone's browser bar slides away. */
+    inset: 0 0 auto 0;
+    width: 100%;
+    height: 100lvh;
+  }
+
+  /* Without WebGL2 there is no world to draw. */
+  &[data-state="static"] > canvas[data-part="world"] {
+    display: none;
+  }
+
+  & > [data-part="bar"] {
+    display: flex;
+    position: fixed;
+    z-index: var(--noora-z-index-2);
+    inset-block-start: var(--controls-top);
+    inset-inline-start: max(var(--page-inset), env(safe-area-inset-left));
+    color: #fff;
+
+    & [data-part="tuist"] {
+      display: flex;
+      align-items: center;
+      height: var(--controls-height);
+      color: inherit;
+    }
+
+    & [data-part="logo"] {
+      width: auto;
+      height: 24px;
+    }
+  }
+
+  & > [data-part="controls"] {
+    display: flex;
+    position: fixed;
+    align-items: center;
+    gap: var(--noora-spacing-5);
+    z-index: var(--noora-z-index-2);
+    inset-block-start: var(--controls-top);
+    inset-inline-end: max(var(--noora-spacing-6), env(safe-area-inset-right));
+    height: var(--controls-height);
+
+    & .noora-ghost-button {
+      position: relative;
+      cursor: pointer;
+      background-color: rgb(0 0 0 / 82%);
+
+      &::after {
+        position: absolute;
+        inset: -6px;
+        content: "";
+      }
+    }
+
+    & [data-part="trail"] {
+      transform-origin: center;
+      animation: wrapped-trail 2.8s linear infinite paused;
+    }
+
+    & [data-action="motion"]:enabled[aria-pressed="false"] [data-part="trail"] {
+      animation-play-state: running;
+    }
+  }
+
+  & > #wrapped-share {
+    margin: auto;
+    box-shadow: var(--noora-border-large);
+    border: 0;
+    border-radius: var(--noora-radius-8);
+    background: var(--noora-surface-background-primary);
+    padding: 0;
+    width: min(600px, 100% - 32px);
+    max-height: calc(100dvh - 32px);
+    color: inherit;
+
+    &::backdrop {
+      background: rgb(0 0 0 / 72%);
+    }
+
+    & > div {
+      display: grid;
+      gap: var(--noora-spacing-6);
+      padding: var(--noora-spacing-7);
+    }
+
+    & header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: var(--noora-spacing-4);
+    }
+
+    & h2 {
+      margin: 0;
+      font: var(--noora-font-weight-medium) var(--noora-font-heading-small);
+    }
+
+    & .noora-dismiss-icon {
+      position: relative;
+      flex: none;
+
+      &::after {
+        position: absolute;
+        inset: -12px;
+        content: "";
+      }
+
+      &:focus-visible {
+        box-shadow: var(--noora-border-small-focus);
+      }
+    }
+
+    & img {
+      box-shadow: var(--noora-border-small-default);
+      border-radius: var(--noora-radius-5);
+      background: #000;
+      width: 100%;
+      height: auto;
+    }
+
+    & form {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: var(--noora-spacing-4);
+
+      @media (max-width: 460px) {
+        grid-template-columns: minmax(0, 1fr);
+      }
+    }
+
+    & input {
+      min-width: 0;
+    }
+
+    & [data-copied] .icon-tabler-copy,
+    & button:not([data-copied]) .icon-tabler-check {
+      display: none;
+    }
+
+    & [role="alert"] {
+      margin: 0;
+      font: var(--noora-font-body-small);
+
+      &:empty {
+        display: none;
+      }
+    }
+  }
+
+  /* The world draws the sound wave through the button. Keep the fallback
+     icon in layout so the Noora outline never changes size. */
+  &[data-state="ready"] > [data-part="controls"] [data-part="music"] {
+    background-color: transparent;
+
+    & svg {
+      visibility: hidden;
+    }
+  }
+
+  /* The id outranks pages.css's `[id^="marketing-"] > section` frame. */
+  & > section[data-part="section"] {
+    /* Until the hook says otherwise: no walk, and the content in sight. */
+    --walk: 0;
+    --walked: 0;
+    --presence: 1;
+
+    position: relative;
+    z-index: var(--noora-z-index-1);
+    margin: 0;
+    max-width: none;
+    height: calc((2 + var(--walk)) * 100lvh);
+
+    &:last-of-type {
+      height: calc((1 + var(--walk)) * 100lvh);
+    }
+
+    & > [data-part="content"] {
+      display: flex;
+      position: sticky;
+      top: 0;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      gap: var(--noora-spacing-5);
+      opacity: var(--presence);
+      box-sizing: border-box;
+      padding: var(--noora-spacing-13) var(--noora-spacing-8);
+      height: 100svh;
+      pointer-events: none;
+      text-align: center;
+
+      & a,
+      & button {
+        pointer-events: auto;
+      }
+
+      & a {
+        position: relative;
+
+        &::after {
+          position: absolute;
+          inset: -12px 0;
+          content: "";
+        }
+      }
+    }
+  }
+
+  &[data-state="ready"] > section[data-part="section"] > [data-part="content"] {
+    position: fixed;
+    inset: 0 0 auto 0;
+  }
+
+  /* Hero. The world draws the title, so the DOM title is hidden from sight
+     once the hook reports `ready`. Until then it waits three seconds before
+     showing, which covers a slow bundle without flashing on a fast one, and
+     still shows the title when scripts never run. */
+  & [data-part="title"] {
+    animation: wrapped-late-title 400ms 3s both;
+    margin: 0;
+    color: #f0eee8;
+    font: 600 clamp(3rem, 11vw, 11rem) / 1 var(--noora-font-heading);
+    letter-spacing: -0.035em;
+  }
+
+  &[data-state="static"] [data-part="title"] {
+    animation: none;
+  }
+
+  &[data-state="ready"] [data-part="title"] {
+    position: absolute;
+    clip-path: inset(50%);
+    animation: none;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+
+  /* Figure sections: one number, what grew by it, and the two counts it
+     compares. */
+  & [data-part="figure"] {
+    margin: 0;
+    color: #fff;
+    font: var(--noora-font-weight-regular) clamp(4.5rem, 12vw, 10rem) / 1 var(--noora-font-heading);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.04em;
+
+    /* A figure said in words is a sentence, on two lines. */
+    &[data-size="words"] {
+      max-width: 17ch;
+      font-weight: var(--noora-font-weight-regular);
+      font-size: clamp(2.25rem, 5.6vw, 5.25rem);
+      text-wrap: balance;
+    }
+  }
+
+  & [data-part="label"] {
+    margin: 0;
+    color: rgb(255 255 255 / 88%);
+    font: var(--noora-font-weight-regular) var(--noora-font-heading-large);
+    letter-spacing: -0.02em;
+
+    /* On a phone the rings' core is narrow, so the label wraps inside it. */
+    @media (max-width: 700px) {
+      max-width: 14ch;
+    }
+  }
+
+  & [data-part="body"] {
+    margin: 0;
+    max-width: 38ch;
+    color: rgb(255 255 255 / 62%);
+    font: var(--noora-font-weight-regular) var(--noora-font-body-large);
+    text-wrap: balance;
+
+    @media (max-width: 700px) {
+      max-width: 26ch;
+    }
+  }
+
+  /* The cache's four figures. Without the world they are a grid. With it,
+     each is a marker on the outline of the hourglass: the hook sets --x and
+     --y, hundredths of the canvas's width and height, to where its point of
+     the outline is on screen, and the figure stands beside that point, on
+     the far side of a short line from it (--lead). */
+  & [data-part="markers"] {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--noora-spacing-10) var(--noora-spacing-9);
+    margin: 0;
+    max-width: 44rem;
+  }
+
+  & [data-part="marker"] {
+    /* The hook makes the line longer by --out, hundredths of the canvas's
+       width, where the hourglass comes out toward the text. */
+    --out: 0;
+    --lead: calc(clamp(14px, 4vw, 72px) + var(--out) * 1vw);
+    --gap: var(--noora-spacing-4);
+    /* Until the hook has placed it. */
+    --x: 50;
+    --y: 50;
+
+    display: flex;
+    flex-direction: column-reverse;
+    gap: var(--noora-spacing-2);
+
+    /* On a phone there is little room beside the hourglass. */
+    @media (max-width: 700px) {
+      --lead: calc(10px + var(--out) * 1vw);
+      --gap: var(--noora-spacing-3);
+
+      gap: var(--noora-spacing-1);
+    }
+
+    & dd {
+      margin: 0;
+      color: #fff;
+      font: var(--noora-font-weight-regular) clamp(1.5rem, 3.8vw, 3.75rem) / 1 var(--noora-font-heading);
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.035em;
+      white-space: nowrap;
+    }
+
+    & dt {
+      color: rgb(255 255 255 / 66%);
+      font: var(--noora-font-weight-regular) var(--noora-font-body-medium);
+      text-wrap: balance;
+
+      @media (max-width: 700px) {
+        font: var(--noora-font-weight-regular) var(--noora-font-body-small);
+      }
+    }
+
+    /* What a figure counts is in a note under its description, which is
+       underlined to say so. The note is the same secondary text, set off
+       by the space over it. */
+    & dt button {
+      display: inline;
+      appearance: none;
+      cursor: inherit;
+      margin: 0;
+      border: 0;
+      background: none;
+      padding: 0;
+      color: inherit;
+      font: inherit;
+      text-align: inherit;
+      text-decoration: underline dotted rgb(255 255 255 / 45%);
+      text-underline-offset: 0.3em;
+      text-wrap: inherit;
+
+      &:hover {
+        text-decoration-color: #fff;
+      }
+
+      &:focus-visible {
+        outline: 1px solid rgb(255 255 255 / 70%);
+        outline-offset: var(--noora-spacing-2);
+      }
+    }
+
+    & [data-part="note"] {
+      margin: var(--noora-spacing-5) 0 0;
+      text-wrap: pretty;
+
+      @media (max-width: 700px) {
+        margin-top: var(--noora-spacing-4);
+      }
+    }
+  }
+
+  &[data-state="ready"] [data-part="marker"] {
+    position: absolute;
+    top: calc(var(--y) * 1lvh);
+    left: calc(var(--x) * 1%);
+    width: max-content;
+
+    /* The note hangs under the description, as wide as there is room
+       beside the hourglass (--room), and takes none: the figure stays on
+       its point. It shows while the description is under the pointer or
+       has the focus, which a tap gives it. */
+    & dt {
+      position: relative;
+    }
+
+    & [data-part="note"] {
+      position: absolute;
+      top: 100%;
+      opacity: 0;
+      transition: opacity 0.16s ease-out;
+      width: var(--room);
+    }
+
+    & dt button:focus + [data-part="note"] {
+      opacity: 1;
+    }
+
+    @media (hover: hover) {
+      & dt button:hover + [data-part="note"] {
+        opacity: 1;
+      }
+    }
+
+    /* The line from the outline, and the point on it. */
+    &::before,
+    &::after {
+      position: absolute;
+      top: 50%;
+      content: "";
+    }
+
+    &::before {
+      background: rgb(255 255 255 / 45%);
+      width: var(--lead);
+      height: 1px;
+    }
+
+    &::after {
+      transform: translate(-50%, -50%);
+      border-radius: 50%;
+      background: #fff;
+      width: 5px;
+      height: 5px;
+    }
+
+    &[data-side="left"] {
+      --room: min(17rem, calc(var(--x) * 1vw - var(--lead) - var(--gap) - var(--noora-spacing-4)));
+
+      transform: translate(calc(-100% - var(--lead) - var(--gap)), -50%);
+      max-width: var(--room);
+      text-align: right;
+
+      & [data-part="note"] {
+        right: 0;
+      }
+
+      &::before {
+        left: calc(100% + var(--gap));
+      }
+
+      &::after {
+        left: calc(100% + var(--gap) + var(--lead));
+      }
+    }
+
+    &[data-side="right"] {
+      --room: min(17rem, calc((100 - var(--x)) * 1vw - var(--lead) - var(--gap) - var(--noora-spacing-4)));
+
+      transform: translate(calc(var(--lead) + var(--gap)), -50%);
+      max-width: var(--room);
+      text-align: left;
+
+      & [data-part="note"] {
+        left: 0;
+      }
+
+      &::before {
+        right: calc(100% + var(--gap));
+      }
+
+      &::after {
+        right: calc(100% + var(--gap) + var(--lead));
+        transform: translate(50%, -50%);
+      }
+    }
+  }
+
+  /* Kura's globe. Its words stand beside the whole globe, and give way to
+     the regions' figures as the camera comes down to it: the hook says how
+     far the walk has come (--walked, 0 to 1). A
+     figure stands over its region's bars, and shows only while the camera
+     is at its region: the hook marks the others data-away. */
+  & [data-part="lead"] {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--noora-spacing-5);
+  }
+
+  & [data-part="marker"][data-kind="region"] {
+    flex-direction: row;
+    align-items: baseline;
+    gap: var(--noora-spacing-3);
+
+    & dd {
+      font-size: clamp(1.125rem, 1.7vw, 1.625rem);
+      letter-spacing: -0.02em;
+    }
+
+    & dt {
+      text-wrap: nowrap;
+    }
+
+    /* On a phone two figures stand side by side: the name over the
+       number. */
+    @media (max-width: 700px) {
+      flex-direction: column;
+      align-items: center;
+      gap: var(--noora-spacing-1);
+    }
+  }
+
+  &[data-state="ready"] section[data-scene="globe"] {
+    & [data-part="lead"] {
+      align-items: flex-start;
+      align-self: flex-start;
+      opacity: clamp(0, calc(1 - (var(--walked) - 0.04) * 12), 1);
+      margin-inline-start: 4vw;
+      max-width: 42vw;
+      text-align: start;
+
+      & [data-part="figure"] {
+        font-size: clamp(2rem, 4.4vw, 4.25rem);
+      }
+    }
+
+    /* A figure stands over the tops of its region's bars, and stays on
+       the screen where they are at its edge. */
+    & [data-part="marker"] {
+      left: clamp(6.75rem, calc(var(--x) * 1%), calc(100% - 6.75rem));
+      transform: translate(-50%, calc(-100% - var(--noora-spacing-5)));
+
+      @media (max-width: 700px) {
+        left: clamp(3.75rem, calc(var(--x) * 1%), calc(100% - 3.75rem));
+      }
+
+      transition: opacity 0.3s ease-out;
+      max-width: none;
+
+      &::before,
+      &::after {
+        content: none;
+      }
+
+      &[data-away] {
+        opacity: 0;
+      }
+    }
+
+    /* On a tall screen there is no room beside the globe: it stands in
+       the upper half, and the words under it. */
+    @media (max-aspect-ratio: 1/1) {
+      & > [data-part="content"] {
+        display: grid;
+        align-content: end;
+        justify-items: center;
+
+        & > * {
+          grid-area: 1 / 1;
+          align-self: end;
+        }
+      }
+
+      & [data-part="lead"] {
+        align-items: center;
+        margin-inline-start: 0;
+        max-width: none;
+        text-align: center;
+      }
+    }
+  }
+
+  /* The test figures and what they count read as one heading. */
+  & [data-part="headline"] {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--noora-spacing-4);
+    margin: 0;
+
+    & [data-part="label"] {
+      max-width: none;
+      text-wrap: balance;
+    }
+  }
+
+  &[data-state="ready"] section:is([data-scene="blinds"], [data-scene="signal"], [data-scene="sand"]) {
+    & > [data-part="content"] {
+      gap: var(--noora-spacing-6);
+    }
+
+    & [data-part="body"] {
+      max-width: none;
+      font: var(--noora-font-weight-regular) var(--noora-font-body-medium);
+    }
+
+    @media (max-aspect-ratio: 1/1) {
+      &[data-scene="blinds"] [data-part="body"] {
+        max-width: 24ch;
+      }
+    }
+
+    /* Leave room for the link above the peaks on landscape phones. */
+    @media (orientation: landscape) and (max-height: 560px) {
+      & > [data-part="content"] {
+        gap: var(--noora-spacing-4);
+      }
+
+      & [data-part="figure"]:not([data-size="words"]) {
+        font-size: min(20svh, 12vw);
+      }
+
+      &[data-scene="signal"] > [data-part="content"] {
+        padding-block-end: 34svh;
+      }
+    }
+  }
+
+  & section[data-scene="signal"] > [data-part="content"] {
+    padding-block: 0 18svh;
+
+    @media (min-aspect-ratio: 1/1) {
+      padding-block-end: 28svh;
+    }
+  }
+
+  & section[data-scene="systems"] {
+    & [data-part="figure"] {
+      position: absolute;
+      top: 25lvh;
+      transform: translateY(-50%);
+      width: 90%;
+      max-width: none;
+      font-size: min(9lvh, clamp(2.25rem, 5.6vw, 5.25rem));
+    }
+
+    & [data-part="systems"] {
+      display: flex;
+      position: absolute;
+      top: 62lvh;
+      flex-wrap: wrap;
+      justify-content: center;
+      transform: translateY(-50%);
+      margin: 0;
+      padding: 0;
+      width: min(90vw, 156lvh);
+      color: rgb(255 255 255 / 88%);
+      font: var(--noora-font-weight-regular) var(--noora-font-heading-large);
+      list-style: none;
+
+      & li {
+        display: grid;
+        justify-items: center;
+        gap: var(--noora-spacing-5);
+        width: calc(100% / 6);
+      }
+
+      & svg {
+        aspect-ratio: 1;
+        width: 80%;
+        height: auto;
+      }
+
+      @media (max-aspect-ratio: 1/1) {
+        row-gap: 5lvh;
+        width: min(96vw, 68lvh);
+        font: var(--noora-font-weight-regular) var(--noora-font-body-large);
+
+        & li {
+          gap: var(--noora-spacing-3);
+          width: calc(100% / 3);
+        }
+      }
+    }
+  }
+
+  &[data-state="ready"] [data-part="systems"] {
+    opacity: clamp(0, (var(--walked) - 0.72) * 6, 1);
+
+    & svg {
+      visibility: hidden;
+    }
+  }
+
+  & > #recap {
+    --recap-height: auto;
+    --presence: 0;
+    --recap-top: calc(var(--controls-top) + var(--controls-height) + 14px);
+    --recap-bottom: clamp(16px, 3svh, 32px);
+
+    position: relative;
+    z-index: var(--noora-z-index-1);
+    margin: 0;
+    max-width: none;
+
+    & > [data-part="content"] {
+      display: grid;
+      place-items: center;
+      box-sizing: border-box;
+      padding: var(--recap-top) var(--page-inset) var(--recap-bottom);
+      min-height: 100svh;
+      color: #fff;
+      font-family: var(--noora-font-heading);
+      text-align: center;
+    }
+
+    & [data-part="mosaic"] {
+      display: grid;
+      grid-template-rows: 1fr 1.85fr 1fr;
+      grid-template-columns: 1fr 1.25fr 1fr;
+      grid-template-areas:
+        "growth tools ci"
+        "regions cover cache"
+        "flaky skipped build-time";
+      gap: clamp(9px, 0.95vw, 16px);
+      width: min(100%, 1560px);
+      height: clamp(620px, min(58vw, 100svh - var(--recap-top) - var(--recap-bottom)), 960px);
+    }
+
+    & [data-tile] {
+      display: flex;
+      position: relative;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      gap: 5px;
+      margin: 0;
+      box-shadow: var(--noora-border-small-default);
+      border-radius: var(--noora-radius-8);
+      padding: 12px;
+      color: #e5e4eb;
+      font-size: clamp(14px, 1.08vw, 18px);
+      line-height: 1.15;
+      text-wrap: balance;
+
+      & strong {
+        color: #fff;
+        font-weight: 500;
+        font-size: clamp(30px, min(3.55vw, 6.5svh), 64px);
+        line-height: 1;
+        letter-spacing: -0.045em;
+      }
+    }
+
+    & [data-tile="growth"] {
+      grid-area: growth;
+    }
+    & [data-tile="ci"] {
+      grid-area: ci;
+    }
+    & [data-tile="regions"] {
+      grid-area: regions;
+    }
+    & [data-tile="cache"] {
+      grid-area: cache;
+    }
+    & [data-tile="flaky"] {
+      grid-area: flaky;
+    }
+    & [data-tile="skipped"] {
+      grid-area: skipped;
+    }
+    & [data-tile="tools"] {
+      grid-area: tools;
+    }
+    & [data-tile="build-time"] {
+      grid-area: build-time;
+    }
+
+    & [data-tile="cover"] {
+      grid-area: cover;
+      gap: 0;
+      color: #fff;
+      font-weight: 500;
+      font-size: clamp(30px, 3.55vw, 60px);
+      line-height: 1.04;
+      letter-spacing: -0.055em;
+
+      & span:last-child {
+        font-size: 1.82em;
+        letter-spacing: -0.06em;
+      }
+    }
+
+    /* These boxes anchor the illustrations on the one canvas behind the grid. */
+    & [data-art] {
+      position: absolute;
+      inset: 0;
+    }
+
+    & [data-tile="growth"] span {
+      max-width: min(60%, 21ch);
+    }
+
+    & :is([data-tile="ci"], [data-tile="build-time"]) {
+      align-items: flex-start;
+      padding-inline: 7% 48%;
+      text-align: start;
+      text-wrap: pretty;
+
+      & [data-art] {
+        left: 52%;
+      }
+    }
+
+    & [data-tile="build-time"] {
+      padding-inline-end: 36%;
+    }
+
+    & [data-tile="cache"] {
+      justify-content: space-between;
+      align-items: flex-start;
+      padding: clamp(13px, 2vw, 34px);
+
+      & span {
+        align-self: flex-end;
+        max-width: 12ch;
+        text-align: end;
+      }
+    }
+
+    & :is([data-tile="regions"], [data-tile="tools"]) {
+      justify-content: flex-start;
+      padding-block-start: clamp(18px, 2vw, 34px);
+      padding-block-end: 0;
+
+      & [data-art] {
+        position: static;
+        flex: 1;
+        align-self: stretch;
+        order: 1;
+        margin-block-start: var(--noora-spacing-3);
+      }
+    }
+
+    & [data-tile="tools"] {
+      padding-block: clamp(18px, 3svh, 32px);
+
+      & strong {
+        font-size: clamp(24px, min(2.6vw, 4.6svh), 42px);
+      }
+    }
+
+    & [data-tile="flaky"] {
+      justify-content: flex-start;
+      padding-block-start: clamp(14px, 2.3svh, 28px);
+
+      & [data-art] {
+        top: 59%;
+      }
+    }
+
+    @media (max-width: 899px) {
+      & [data-part="mosaic"] {
+        grid-template-rows: min(60vw, 310px) repeat(2, clamp(145px, 37vw, 175px)) clamp(200px, 51vw, 265px);
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        grid-template-areas:
+          "cover cover"
+          "growth growth"
+          "ci ci"
+          "regions cache"
+          "flaky skipped"
+          "build-time build-time"
+          "tools tools";
+        grid-auto-rows: clamp(145px, 37vw, 175px);
+        max-width: 530px;
+        height: auto;
+      }
+
+      & [data-tile="cover"] {
+        font-size: min(9.2vw, 50px);
+      }
+    }
+  }
+
+  &[data-state="ready"] #recap {
+    height: var(--recap-height);
+
+    & > [data-part="content"] {
+      position: fixed;
+      opacity: var(--presence);
+      inset: 0 0 auto;
+      pointer-events: none;
+    }
+  }
+
+  &:not([data-state="ready"]) #recap {
+    & [data-tile] {
+      justify-content: center;
+      align-items: center;
+      padding: 12px;
+      text-align: center;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    & [data-part="title"] {
+      animation-duration: 1ms;
+      animation-delay: 0s;
+    }
+  }
+}
+
+@keyframes wrapped-trail {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+@keyframes wrapped-late-title {
+  from {
+    opacity: 0;
+  }
+}
+
+/* The playground (/wrapped?playground): see js/wrapped/playground.js. */
+#wrapped-playground {
+  display: flex;
+  position: fixed;
+  flex-direction: column;
+  gap: var(--noora-spacing-3);
+  z-index: var(--noora-z-index-3);
+  inset: var(--noora-spacing-13) var(--noora-spacing-6) var(--noora-spacing-6) auto;
+  border: 1px solid rgb(255 255 255 / 16%);
+  background: rgb(10 10 12 / 82%);
+  padding: var(--noora-spacing-5);
+  width: 300px;
+  max-width: calc(100% - 64px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  color: rgb(255 255 255 / 80%);
+  font: var(--noora-font-weight-regular) var(--noora-font-code-small);
+
+  & summary {
+    cursor: pointer;
+    padding-block: var(--noora-spacing-2);
+    color: #fff;
+    text-transform: uppercase;
+  }
+
+  & label {
+    display: grid;
+    grid-template-columns: 96px 1fr 44px;
+    align-items: center;
+    gap: var(--noora-spacing-3);
+    padding-block: 2px;
+  }
+
+  & label > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  & input {
+    min-width: 0;
+    accent-color: var(--noora-purple-400);
+  }
+
+  & output {
+    font-variant-numeric: tabular-nums;
+    text-align: end;
+  }
+
+  & button {
+    flex: none;
+    cursor: pointer;
+    border: 1px solid rgb(255 255 255 / 24%);
+    background: none;
+    padding: var(--noora-spacing-3);
+    color: #fff;
+    font: inherit;
+    text-transform: uppercase;
+  }
+}

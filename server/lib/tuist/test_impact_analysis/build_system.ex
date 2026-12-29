@@ -3,8 +3,8 @@ defmodule Tuist.TestImpactAnalysis.BuildSystem do
   What coverage-based test selection reads from each build system that
   selects, so the shared code never names one:
 
-  - its block in the baseline and runs requests (`xcode`, `mix`, `gradle`; Cargo
-    sends none), whose keys an impact run stores as its `build_context`;
+  - its block in the baseline and runs requests (`xcode`, `mix`, `gradle`; Cargo and Struo
+    send none), whose keys an impact run stores as its `build_context`;
   - the key of that block that scopes baselines (`scheme`), which the
     generic `scope` of a request takes precedence over: a baseline
     must be of the same scheme, and a request without one accepts
@@ -14,7 +14,8 @@ defmodule Tuist.TestImpactAnalysis.BuildSystem do
     by the modules the plan job sends (which already leave out the ones with
     nothing selected), each shard reading the whole skip list and keeping
     what its test files hold, since a Mix shard runs files; Cargo's the same
-    way, a shard keeping what its nextest binaries hold.
+    way, a shard keeping what its nextest binaries hold, and Struo's, a shard
+    running whole graph targets.
   """
 
   @build_systems %{
@@ -22,7 +23,9 @@ defmodule Tuist.TestImpactAnalysis.BuildSystem do
     "mix" => %{block: :mix, keys: ~w(scheme app), shards: "module"},
     "gradle" => %{block: :gradle, keys: ~w(scheme), shards: "suite"},
     # Cargo sends only the generic `scope` (its nextest scheme); its shards run nextest binaries.
-    "cargo" => %{block: :cargo, keys: [], shards: "module"}
+    "cargo" => %{block: :cargo, keys: [], shards: "module"},
+    # Struo (formerly Once) sends only the generic `scope`; its shards run whole graph targets.
+    "once" => %{block: :once, keys: [], shards: "module"}
   }
 
   @doc "Whether projects of the build system select tests by coverage."

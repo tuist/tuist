@@ -13,7 +13,7 @@ defmodule Tuist.Docs.ReleaseStatus do
   """
 
   alias Oban.Cron.Expression
-  alias Tuist.Environment
+  alias Tuist.GitHub.PublicAPI
   alias Tuist.KeyValueStore
 
   @api "https://api.github.com/repos/tuist/tuist"
@@ -395,10 +395,8 @@ defmodule Tuist.Docs.ReleaseStatus do
 
   defp request(url, accept \\ "application/vnd.github+json") do
     headers = [{"accept", accept}, {"user-agent", "tuist-server"}]
-    token = Environment.github_token_update_package_releases()
-    headers = if is_binary(token) and token != "", do: [{"authorization", "Bearer #{token}"} | headers], else: headers
 
-    case Req.get(url,
+    case PublicAPI.get(url,
            headers: headers,
            finch: Tuist.Finch,
            decode_body: accept != "application/vnd.github.raw+json",

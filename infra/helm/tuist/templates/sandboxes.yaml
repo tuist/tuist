@@ -9,11 +9,25 @@
 {{- if not $templateTag }}
 {{- fail "sandboxes.templateImage.tag is required: the tag names the guest template version on every node. Pin a sha-<git-sha> tag built by sandbox-image.yml." }}
 {{- end }}
+{{- /* What nodes pull: the tag, plus the digest the deploy verified for it. */}}
+{{- $imageVersion := $imageTag }}
+{{- with .Values.sandboxes.image.digest }}
+{{- $imageVersion = printf "%s@%s" $imageTag . }}
+{{- end }}
+{{- $templateDigests := .Values.sandboxes.templateImage.digests | default dict }}
+{{- $templateVersion := $templateTag }}
+{{- with $templateDigests.default }}
+{{- $templateVersion = printf "%s@%s" $templateTag . }}
+{{- end }}
 {{- if not .Values.sandboxes.nodePools }}
 {{- fail "sandboxes.nodePools is required: restrict the privileged DaemonSet to the bare-metal pools that run sandboxes" }}
 {{- end }}
 {{- $serverName := include "tuist.componentName" (dict "root" . "component" "server") }}
+{{- /* The data-key init container keeps the plaintext URL: moving it changes
+the Pod spec, which replaces in-place-upgraded daemons and pauses their
+sandboxes. */}}
 {{- $serverURL := printf "http://%s.%s.svc.cluster.local:%v" $serverName .Release.Namespace (.Values.server.service.port | default 80) }}
+{{- $internalTLS := eq (include "tuist.internalTLSMode" .) "use" }}
 {{- /* The node-local runner-cache agent serves workers' repository checkouts. */}}
 {{- $checkoutAgent := and .Values.runnersFleetLinux.enabled .Values.runnersFleetLinux.cacheVolumes.enabled }}
 {{- $checkoutAgentName := include "tuist.componentName" (dict "root" . "component" "runner-cache-volumes") }}
@@ -54,7 +68,8 @@ automountServiceAccountToken: false
 ---
 # The server resizes daemon Pods in place: it grows a node's carve-out when
 # sandboxes need more memory than the floor, and shrinks it back once they
-# pause, so the memory goes back to runner Pods.
+# pause, so the memory goes back to runner Pods. It watches a growing Pod to
+# see the kubelet apply the resize as soon as it writes the Pod's status.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -66,7 +81,7 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: [pods]
-    verbs: [get]
+    verbs: [get, watch]
   - apiGroups: [""]
     resources: [pods/resize]
     verbs: [get, patch]
@@ -103,7 +118,12 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: [pods]
+    {{- if .Values.sandboxes.encryptedData.rollout.enabled }}
+    # The encryption rollout restarts one drained node's daemon and template Pods.
+    verbs: [get, list, delete]
+    {{- else }}
     verbs: [get, list]
+    {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -149,9 +169,13 @@ with new configuration (a Pod's environment cannot change).
 */}}
 {{- $vmm := .Values.sandboxes.vmm.enabled }}
 {{- $inPlace := and $vmm .Values.sandboxes.vmm.inPlaceUpgrades }}
-{{- $vmmImageTag := .Values.sandboxes.vmm.image.tag | default $imageTag }}
+{{- $vmmImageVersion := .Values.sandboxes.vmm.image.tag | default $imageVersion }}
 {{- $encrypted := .Values.sandboxes.encryptedData.enabled }}
+{{- $dataKeyImageVersion := .Values.sandboxes.encryptedData.image.tag | default $imageVersion }}
 {{- $dataKeyPublic := .Values.sandboxes.encryptedData.keyServicePublicKey | default .Values.kuraVolumesCSI.keyServicePublicKey }}
+{{- if and .Values.sandboxes.encryptedData.rollout.enabled (or (not $encrypted) (not .Values.sandboxes.encryptedData.nodeLabel)) }}
+{{- fail "sandboxes.encryptedData.rollout needs encryptedData.enabled and a nodeLabel." }}
+{{- end }}
 {{- if and $encrypted (or (lt (int .Values.sandboxes.encryptedData.sizeGB) 64) (not $dataKeyPublic)) }}
 {{- fail "sandboxes.encryptedData needs sizeGB (at least 64) and a keyServicePublicKey (or kuraVolumesCSI.keyServicePublicKey)." }}
 {{- end }}
@@ -161,12 +185,16 @@ with new configuration (a Pod's environment cannot change).
 {{- $daemonOnlyPorts := list }}
 {{- if not .Values.sandboxes.networkPolicy.guestServerAccess }}
 {{- $daemonOnlyPorts = append $daemonOnlyPorts (.Values.server.service.targetPort | default 8080) }}
+{{- if $internalTLS }}
+{{- $daemonOnlyPorts = append $daemonOnlyPorts (int .Values.server.internalTLS.port) }}
+{{- end }}
 {{- end }}
 {{- if .Values.sandboxes.networkPolicy.archiveStoreEgress }}
 {{- $daemonOnlyPorts = append $daemonOnlyPorts 3900 }}
 {{- end }}
 {{- if .Values.sandboxes.networkPolicy.rustfsNamespace }}
 {{- $daemonOnlyPorts = append $daemonOnlyPorts 9000 }}
+{{- $daemonOnlyPorts = append $daemonOnlyPorts 19443 }}
 {{- end }}
 {{- if $checkoutAgent }}
 {{- $daemonOnlyPorts = append $daemonOnlyPorts 8090 }}
@@ -175,7 +203,7 @@ with new configuration (a Pod's environment cannot change).
 {{- $daemonOnlyPorts = append $daemonOnlyPorts (int .Values.sandboxes.encryptedData.kubeAPIServerPort) }}
 {{- end }}
 {{- $config := dict
-  "SERVER_URL" $serverURL
+  "SERVER_URL" (include "tuist.serverInternalURL" .)
   "TEMPLATE_NAME" (.Values.sandboxes.templateName | toString)
   "PREBUILD_SHAPES" (.Values.sandboxes.prebuildShapes | toString)
   "ALLOWED_SHAPES" (.Values.sandboxes.allowedShapes | toString)
@@ -188,6 +216,12 @@ with new configuration (a Pod's environment cannot change).
   "GUESTS_REACH_SERVER" (.Values.sandboxes.networkPolicy.guestServerAccess | default false | toString)
   "JAILER_ENABLED" (.Values.sandboxes.jailer | toString)
   "LOG_LEVEL" (.Values.sandboxes.logLevel | toString) }}
+{{- if $encrypted }}
+{{- /* The encrypted volume is its own filesystem, sparse on /data, so the
+daemon also reports /data, which the kubelet evicts on and which the server's
+placement line reads (Tuist.Sandboxes.Capacity). */}}
+{{- $_ := set $config "HOST_DATA_DIR" "/host/data" }}
+{{- end }}
 {{- if $checkoutAgent }}
 {{- $_ := set $config "CHECKOUT_AGENT_URL" (printf "http://%s.%s.svc.cluster.local:8090" $checkoutAgentName $checkoutAgentNamespace) }}
 {{- if .Values.sandboxes.checkoutWorkspacesGiB }}
@@ -205,6 +239,37 @@ with new configuration (a Pod's environment cannot change).
 running daemons alone. */}}
 {{- if .Values.sandboxes.toolsDrive }}
 {{- $_ := set $config "TOOLS_DRIVE" "true" }}
+{{- if .Values.sandboxes.toolsPmem }}
+{{- $_ := set $config "TOOLS_PMEM" "true" }}
+{{- end }}
+{{- end }}
+{{- /* The ci and android templates installed by sandboxd on the nodes that
+run them, instead of by the installer DaemonSet on every node. */}}
+{{- $installable := list }}
+{{- if and .Values.sandboxes.ciTemplate.enabled .Values.sandboxes.ciTemplate.onDemand }}
+{{- $installable = append $installable (printf "ci:%s:%v" .Values.sandboxes.ciTemplate.tagSuffix .Values.sandboxes.ciTemplate.rootfsGiB) }}
+{{- end }}
+{{- if .Values.sandboxes.androidTemplate.enabled }}
+{{- $installable = append $installable (printf "android:%s:%v" .Values.sandboxes.androidTemplate.tagSuffix .Values.sandboxes.androidTemplate.rootfsGiB) }}
+{{- end }}
+{{- if $installable }}
+{{- $_ := set $config "TEMPLATE_IMAGE_REPOSITORY" (.Values.sandboxes.templateImage.repository | toString) }}
+{{- $_ := set $config "INSTALLABLE_TEMPLATES" (join "," $installable) }}
+{{- end }}
+{{- if .Values.sandboxes.uffdResumes }}
+{{- $_ := set $config "UFFD_RESUMES" "true" }}
+{{- end }}
+{{- /* Converted account images (accountImages) installed on demand from
+their artifact. Only when on, so environments without them keep their config
+checksum and running daemons. */}}
+{{- if .Values.accountImages.enabled }}
+{{- $_ := set $config "ACCOUNT_IMAGES" "true" }}
+{{- end }}
+{{- /* With vmm the CA travels in the same ConfigMap as SERVER_URL, so a daemon
+restarted in place reads both or neither: a new volume would only reach
+replaced Pods. */}}
+{{- if $internalTLS }}
+{{- $_ := set $config "SSL_CERT_DIR" (ternary "/etc/ssl/certs:/etc/pki/tls/certs:/etc/sandboxd" (include "tuist.internalCACertDirs" .) $vmm) }}
 {{- end }}
 {{- $configData := "" }}
 {{- range $key, $value := $config }}
@@ -222,6 +287,23 @@ metadata:
 data:
   config.env: |
     {{- $configData | nindent 4 }}
+  {{- /* The digests of the on-demand templates' images, which sandboxd rereads
+  (internal/template, ImageDigests). Kept out of config.env, whose hash
+  restarts the daemons: these change with every template tag. */}}
+  {{- $installableDigests := "" }}
+  {{- if and .Values.sandboxes.ciTemplate.enabled .Values.sandboxes.ciTemplate.onDemand $templateDigests.ci }}
+  {{- $installableDigests = printf "%s%s%s %s\n" $installableDigests $templateTag .Values.sandboxes.ciTemplate.tagSuffix $templateDigests.ci }}
+  {{- end }}
+  {{- if and .Values.sandboxes.androidTemplate.enabled $templateDigests.android }}
+  {{- $installableDigests = printf "%s%s%s %s\n" $installableDigests $templateTag .Values.sandboxes.androidTemplate.tagSuffix $templateDigests.android }}
+  {{- end }}
+  {{- with $installableDigests }}
+  template-digests: |
+    {{- . | nindent 4 }}
+  {{- end }}
+  {{- if $internalTLS }}
+  server-ca.crt: {{ get (include "tuist.internalTLSData" . | fromJson) "ca.crt" | quote }}
+  {{- end }}
 ---
 {{- end }}
 {{- if include "tuist.rendersRunnerNodeDaemonSets" . }}
@@ -308,6 +390,16 @@ spec:
       tolerations:
         - key: tuist.dev/reserved-for
           operator: Exists
+        - key: tuist.dev/floor-for
+          operator: Exists
+        # The cache-volumes agent taints a host low on /data. The server stops
+        # placing sandboxes there and archives its paused ones, which needs the
+        # daemon. Without this, a Pod replaced while the host was held (a
+        # deploy, 2026-12-11 on xnmp9) left its sandboxes unreachable until
+        # the disk freed up, which nothing could do without the daemon.
+        - key: tuist.dev/disk-guard
+          operator: Exists
+          effect: NoSchedule
       {{- with .Values.sandboxes.tolerations }}
         {{- toYaml . | nindent 8 }}
       {{- end }}
@@ -321,15 +413,23 @@ spec:
         # first start and reopens it after a reboot. The mount propagates to
         # the host, so the daemon's hostPath below lands on it.
         - name: data-key
-          # vmm's tag, so a daemon upgrade leaves the Pod spec unchanged.
-          image: "{{ .Values.sandboxes.image.repository }}:{{ $vmmImageTag }}"
+          # Its own tag, not vmm's: sandboxd-upgrade.sh leaves running Pods
+          # alone when only init containers change, so moving this never
+          # moves vmm or restarts a sandbox. It runs on the Pod's next start.
+          image: "{{ .Values.sandboxes.image.repository }}:{{ $dataKeyImageVersion }}"
           imagePullPolicy: {{ .Values.sandboxes.image.pullPolicy }}
-          command:
-            - /usr/local/bin/sandbox-data-key
-            - /usr/local/bin/provision-sandbox-filesystem
-            - /data/sandboxes
-            - {{ .Values.sandboxes.encryptedData.sizeGB | quote }}
+          # With encryptedData.nodeLabel set, only nodes labeled
+          # <nodeLabel>=true create the volume; a node that already has one
+          # always reopens it, so it never falls back to plaintext.
+          command: [/usr/local/bin/sandbox-data-key, /usr/local/bin/provision-sandbox-filesystem, /data/sandboxes]
+          args: [{{ .Values.sandboxes.encryptedData.sizeGB | quote }}]
           env:
+            - name: NODE_LABEL
+              value: {{ .Values.sandboxes.encryptedData.nodeLabel | quote }}
+            {{- if .Values.sandboxes.encryptedData.rollout.enabled }}
+            - name: CLEAR_PLAINTEXT_CACHES
+              value: "1"
+            {{- end }}
             - name: TUIST_URL
               value: {{ $serverURL | quote }}
             - name: KEY_SERVICE_PUBLIC_KEY
@@ -369,7 +469,7 @@ spec:
         # grants keep their daemon image, and with it their running sandboxes.
         - name: cache-image-dir
           # vmm's tag, so a daemon upgrade leaves the Pod spec unchanged.
-          image: "{{ .Values.sandboxes.image.repository }}:{{ $vmmImageTag }}"
+          image: "{{ .Values.sandboxes.image.repository }}:{{ $vmmImageVersion }}"
           imagePullPolicy: {{ .Values.sandboxes.image.pullPolicy }}
           command: ["mkdir", "-p", "-m", "0700", "/data/sandboxes/cache-images"]
           volumeMounts:
@@ -378,7 +478,7 @@ spec:
       {{- end }}
       containers:
         - name: sandboxd
-          image: "{{ .Values.sandboxes.image.repository }}:{{ $imageTag }}"
+          image: "{{ .Values.sandboxes.image.repository }}:{{ $imageVersion }}"
           imagePullPolicy: {{ .Values.sandboxes.image.pullPolicy }}
           env:
             - name: NODE_NAME
@@ -403,6 +503,16 @@ spec:
                   fieldPath: metadata.name
             - name: METRICS_ADDR
               value: "$(POD_IP):{{ .Values.sandboxes.metricsPort }}"
+            {{- if .Values.sandboxSsh.enabled }}
+            # `ssh tuist.run` terminals (GET /v1/pty with a server ticket).
+            - name: DIRECT_EXEC_ADDR
+              value: "$(POD_IP):{{ .Values.sandboxSsh.ptyPort }}"
+            {{- end }}
+            {{- if .Values.sandboxes.portRelay.enabled }}
+            # Forwarded guest ports (open_port tickets).
+            - name: PORT_RELAY_ADDR
+              value: "$(POD_IP):{{ .Values.sandboxes.portRelay.port }}"
+            {{- end }}
             {{- if .Values.sandboxes.admin.enabled }}
             - name: ADMIN_ADDR
               value: "$(POD_IP):{{ .Values.sandboxes.admin.port }}"
@@ -421,6 +531,10 @@ spec:
             {{- else }}
             - name: SERVER_URL
               value: {{ $config.SERVER_URL | quote }}
+            {{- if $internalTLS }}
+            - name: SSL_CERT_DIR
+              value: {{ $config.SSL_CERT_DIR | quote }}
+            {{- end }}
             - name: TOKEN_PATH
               value: /var/run/secrets/tuist/token
             - name: DATA_DIR
@@ -455,6 +569,10 @@ spec:
               value: {{ $config.CPU_CEILING_MILLI | quote }}
             - name: DISK_BUDGET_GIB
               value: {{ $config.DISK_BUDGET_GIB | quote }}
+            {{- if $config.HOST_DATA_DIR }}
+            - name: HOST_DATA_DIR
+              value: {{ $config.HOST_DATA_DIR | quote }}
+            {{- end }}
             # The guests reach the Tuist API through its public URL; the
             # in-cluster server (SERVER_URL's Service and its Pods' port) and
             # the archive store are the daemon's alone.
@@ -491,8 +609,26 @@ spec:
             - name: TOOLS_DRIVE
               value: {{ $config.TOOLS_DRIVE | quote }}
             {{- end }}
+            {{- if $config.UFFD_RESUMES }}
+            - name: UFFD_RESUMES
+              value: {{ $config.UFFD_RESUMES | quote }}
+            {{- end }}
+            {{- if $config.TOOLS_PMEM }}
+            - name: TOOLS_PMEM
+              value: {{ $config.TOOLS_PMEM | quote }}
+            {{- end }}
             - name: METRICS_ADDR
               value: "$(POD_IP):{{ .Values.sandboxes.metricsPort }}"
+            {{- if .Values.sandboxSsh.enabled }}
+            # `ssh tuist.run` terminals (GET /v1/pty with a server ticket).
+            - name: DIRECT_EXEC_ADDR
+              value: "$(POD_IP):{{ .Values.sandboxSsh.ptyPort }}"
+            {{- end }}
+            {{- if .Values.sandboxes.portRelay.enabled }}
+            # Forwarded guest ports (open_port tickets).
+            - name: PORT_RELAY_ADDR
+              value: "$(POD_IP):{{ .Values.sandboxes.portRelay.port }}"
+            {{- end }}
             {{- if .Values.sandboxes.admin.enabled }}
             - name: ADMIN_ADDR
               value: "$(POD_IP):{{ .Values.sandboxes.admin.port }}"
@@ -530,6 +666,14 @@ spec:
           ports:
             - name: metrics
               containerPort: {{ .Values.sandboxes.metricsPort }}
+            {{- if .Values.sandboxSsh.enabled }}
+            - name: direct-exec
+              containerPort: {{ .Values.sandboxSsh.ptyPort }}
+            {{- end }}
+            {{- if .Values.sandboxes.portRelay.enabled }}
+            - name: port-relay
+              containerPort: {{ .Values.sandboxes.portRelay.port }}
+            {{- end }}
             {{- if .Values.sandboxes.admin.enabled }}
             - name: admin
               containerPort: {{ .Values.sandboxes.admin.port }}
@@ -548,6 +692,12 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /data/sandboxes
+            {{- if $encrypted }}
+            # Only statfs'd, for HOST_DATA_DIR.
+            - name: host-data
+              mountPath: /host/data
+              readOnly: true
+            {{- end }}
             - name: kvm
               mountPath: /dev/kvm
             - name: tun
@@ -566,6 +716,8 @@ spec:
               mountPath: /etc/podinfo
               readOnly: true
             {{- end }}
+            {{- else if $internalTLS }}
+            {{- include "tuist.internalCAVolumeMount" . | nindent 12 }}
             {{- end }}
         {{- if $vmm }}
         # Spawns the daemon's Firecracker VMs, which sit in this container's
@@ -575,7 +727,7 @@ spec:
         # namespaces and lazy-disk mounts without propagating any mount to
         # the host. See infra/sandboxd/AGENTS.md, "Process model".
         - name: vmm
-          image: "{{ .Values.sandboxes.image.repository }}:{{ $vmmImageTag }}"
+          image: "{{ .Values.sandboxes.image.repository }}:{{ $vmmImageVersion }}"
           imagePullPolicy: {{ .Values.sandboxes.image.pullPolicy }}
           command: ["/usr/local/bin/vmm"]
           env:
@@ -611,6 +763,9 @@ spec:
               readOnly: true
         {{- end }}
       volumes:
+        {{- if and $internalTLS (not $vmm) }}
+        {{- include "tuist.internalCAVolume" . | nindent 8 }}
+        {{- end }}
         - name: data
           hostPath:
             path: /data/sandboxes
@@ -727,6 +882,8 @@ spec:
       tolerations:
         - key: tuist.dev/reserved-for
           operator: Exists
+        - key: tuist.dev/floor-for
+          operator: Exists
       {{- with .Values.sandboxes.tolerations }}
         {{- toYaml . | nindent 8 }}
       {{- end }}
@@ -735,13 +892,23 @@ spec:
         # Seeds nothing until the daemon Pod has opened the node's encrypted
         # /data/sandboxes: a template written before would sit in plaintext
         # under the mount, and the volume refuses a non-empty directory.
+        # With encryptedData.nodeLabel set, a plaintext directory that
+        # holds anything is a node that stays unencrypted (the daemon Pod
+        # leaves .unencrypted on a new one), so this waits only on an empty
+        # one: a node emptied to opt in, until its volume is mounted,
+        # whichever Pod starts first.
         - name: wait-for-encrypted-data
-          image: "{{ .Values.sandboxes.image.repository }}:{{ $vmmImageTag }}"
+          image: "{{ .Values.sandboxes.image.repository }}:{{ $dataKeyImageVersion }}"
           imagePullPolicy: {{ .Values.sandboxes.image.pullPolicy }}
           command:
             - /bin/sh
             - -c
-            - until [ "$(findmnt -n -o SOURCE --mountpoint /data/sandboxes)" = /dev/mapper/tuist-sandboxes ]; do sleep 2; done
+            - |
+              until { [ -n "$NODE_LABEL" ] && [ -n "$(find /data/sandboxes -mindepth 1 -maxdepth 1 -print 2>/dev/null | head -n1)" ]; } ||
+                [ "$(findmnt -n -o SOURCE --mountpoint /data/sandboxes)" = /dev/mapper/tuist-sandboxes ]; do sleep 2; done
+          env:
+            - name: NODE_LABEL
+              value: {{ .Values.sandboxes.encryptedData.nodeLabel | quote }}
           resources:
             requests: {cpu: 1m, memory: 8Mi}
             limits: {memory: 32Mi}
@@ -752,7 +919,7 @@ spec:
               mountPropagation: HostToContainer
         {{- end }}
         - name: template
-          image: "{{ .Values.sandboxes.templateImage.repository }}:{{ $templateTag }}"
+          image: "{{ .Values.sandboxes.templateImage.repository }}:{{ $templateVersion }}"
           imagePullPolicy: {{ .Values.sandboxes.templateImage.pullPolicy }}
           env:
             - name: TEMPLATE_TAG
@@ -766,12 +933,12 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /host
-        {{- if .Values.sandboxes.ciTemplate.enabled }}
+        {{- if and .Values.sandboxes.ciTemplate.enabled (not .Values.sandboxes.ciTemplate.onDemand) }}
         # The CI-parity template, installed under its own name with the same
         # tag. The daemon serves it to creates that name it and prunes its
         # older tags itself; the default template stays what creates get.
         - name: ci-template
-          image: "{{ .Values.sandboxes.templateImage.repository }}:{{ $templateTag }}{{ .Values.sandboxes.ciTemplate.tagSuffix }}"
+          image: "{{ .Values.sandboxes.templateImage.repository }}:{{ $templateTag }}{{ .Values.sandboxes.ciTemplate.tagSuffix }}{{ with $templateDigests.ci }}@{{ . }}{{ end }}"
           imagePullPolicy: {{ .Values.sandboxes.templateImage.pullPolicy }}
           env:
             - name: TEMPLATE_TAG
@@ -790,7 +957,7 @@ spec:
         # Keeps the Pod, and with it the installed version, until the next
         # template upgrade replaces it.
         - name: installed
-          image: "{{ .Values.sandboxes.templateImage.repository }}:{{ $templateTag }}"
+          image: "{{ .Values.sandboxes.templateImage.repository }}:{{ $templateVersion }}"
           imagePullPolicy: {{ .Values.sandboxes.templateImage.pullPolicy }}
           command: ["/bin/sh", "-c", "trap 'exit 0' TERM; while :; do sleep 3600 & wait $!; done"]
           resources:
@@ -846,6 +1013,37 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
   name: {{ include "tuist.componentName" (dict "root" . "component" "sandboxd-data-key") }}
+{{- if .Values.sandboxes.encryptedData.nodeLabel }}
+---
+# The data-key init container reads its node's encryptedData.nodeLabel.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "tuist.componentName" (dict "root" . "component" "sandboxd-data-key") }}
+  labels:
+    {{- include "tuist.labels" . | nindent 4 }}
+    app.kubernetes.io/component: sandboxes
+rules:
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "tuist.componentName" (dict "root" . "component" "sandboxd-data-key") }}
+  labels:
+    {{- include "tuist.labels" . | nindent 4 }}
+    app.kubernetes.io/component: sandboxes
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ $namespace | quote }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "tuist.componentName" (dict "root" . "component" "sandboxd-data-key") }}
+{{- end }}
 ---
 # The sandboxd identity may mint only short-lived tokens bound to its own Pod
 # for one node-key request, as Kura CSI's (kura-volumes-csi-admission.yaml).
@@ -972,6 +1170,48 @@ spec:
       ports:
         - protocol: TCP
           port: {{ .Values.sandboxes.metricsPort }}
+    {{- if .Values.sandboxSsh.enabled }}
+    # The `ssh tuist.run` gateway, to the direct endpoint only.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Release.Namespace }}
+          podSelector:
+            matchLabels:
+              {{- include "tuist.componentLabels" (dict "root" . "component" "sandbox-ssh") | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.sandboxSsh.ptyPort }}
+    {{- end }}
+    {{- if .Values.sandboxes.portRelay.enabled }}
+    # Port forwards: the server, the HTTPS ports gateway and the SSH gateway, to the relay only.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Release.Namespace }}
+          podSelector:
+            matchLabels:
+              {{- include "tuist.componentLabels" (dict "root" . "component" "server") | nindent 14 }}
+        {{- if .Values.sandboxPorts.enabled }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Release.Namespace }}
+          podSelector:
+            matchLabels:
+              {{- include "tuist.componentLabels" (dict "root" . "component" "sandbox-ports") | nindent 14 }}
+        {{- end }}
+        {{- if .Values.sandboxSsh.enabled }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Release.Namespace }}
+          podSelector:
+            matchLabels:
+              {{- include "tuist.componentLabels" (dict "root" . "component" "sandbox-ssh") | nindent 14 }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.sandboxes.portRelay.port }}
+    {{- end }}
     {{- if .Values.sandboxes.admin.enabled }}
     # Bring-up only: validation Jobs in this namespace labelled as admin
     # clients may drive the daemon directly.
@@ -1003,6 +1243,10 @@ spec:
       ports:
         - protocol: TCP
           port: {{ .Values.server.service.targetPort | default 8080 }}
+        {{- if $internalTLS }}
+        - protocol: TCP
+          port: {{ .Values.server.internalTLS.port }}
+        {{- end }}
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0
@@ -1056,7 +1300,8 @@ spec:
           port: 3900
     {{- end }}
     {{- with .Values.sandboxes.networkPolicy.rustfsNamespace }}
-    # The daemon's archive uploads and restores on the RustFS store.
+    # The daemon's archive uploads and restores on the RustFS store, over
+    # plaintext 9000 or the TLS listener on 19443.
     - to:
         - namespaceSelector:
             matchLabels:
@@ -1068,6 +1313,8 @@ spec:
       ports:
         - protocol: TCP
           port: 9000
+        - protocol: TCP
+          port: 19443
     {{- end }}
 {{- end }}
 {{- end }}

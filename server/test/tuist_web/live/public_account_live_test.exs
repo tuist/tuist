@@ -115,7 +115,7 @@ defmodule TuistWeb.PublicAccountLiveTest do
       stub(Environment, :public_project_rate_limit_bucket_size, fn -> 120 end)
 
       expect(RateLimit, :hit, fn key, _opts ->
-        assert key == "dashboard:GET:/:account_handle/runners:ip:127.0.0.1"
+        assert key == "dashboard:GET:/:account_handle/runners:ip:#{TuistWeb.RemoteIp.get(conn)}"
         {:allow, 1}
       end)
 

@@ -40,10 +40,14 @@ defmodule Tuist.MCP.Components.Tools.SelectiveTestingToolsTest do
                %{"name" => "test_load()", "reason" => "impacted", "matched_path" => "Sources/Search.swift"},
                %{"name" => "test_new()", "reason" => "no_evidence", "matched_path" => nil}
              ],
-             "pagination_metadata" => %{"total_count" => 2}
+             "pagination_metadata" => %{"total_count" => 2},
+             # The card's totals, from the whole run rather than the page or filter.
+             "summary" => %{"selected" => 2, "fallback_reason" => nil, "dashboard_url" => dashboard_url}
            } = conn |> ListSelectiveTestingTests.call(%{"test_run_id" => test_run.id}) |> structured()
 
-    assert %{"tests" => [%{"name" => "test_new()"}]} =
+    assert dashboard_url =~ "/tests/test-runs/#{test_run.id}?tab=test-optimizations"
+
+    assert %{"tests" => [%{"name" => "test_new()"}], "summary" => %{"selected" => 2}} =
              conn
              |> ListSelectiveTestingTests.call(%{"test_run_id" => test_run.id, "reason" => "no_evidence"})
              |> structured()

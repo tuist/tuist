@@ -53,7 +53,7 @@ defmodule Condukt.MCP.Transport.StreamableHttp do
   @impl true
   def handle_call({:send, envelope, extra}, _from, state) do
     stateless = get_in(envelope, ["params", "_meta", "io.modelcontextprotocol/protocolVersion"]) == "2026-07-28"
-    state = if stateless, do: %{state | stateless: true, session_id: nil}, else: state
+    state = %{state | stateless: stateless, session_id: if(!stateless, do: state.session_id)}
 
     case request_headers(state, envelope, extra) do
       {:ok, headers} ->
@@ -312,6 +312,16 @@ defmodule Condukt.MCP.Transport.StreamableHttp do
   defp json_response(parent, ref, %{"method" => "initialize"} = envelope, 400, body, _),
     do: forward_json(body, parent, ref, envelope["id"], true)
 
+  defp json_response(parent, ref, %{"method" => "server/discover"} = envelope, 400, body, true) do
+    case forward_json(body, parent, ref, envelope["id"], true) do
+      :ok ->
+        :ok
+
+      {:error, :invalid_http_response} ->
+        if jsonrpc_object?(body), do: {:error, :invalid_http_response}, else: {:error, {:http_status, 400}}
+    end
+  end
+
   defp json_response(parent, ref, envelope, status, body, true) when status in 400..499 and status not in [401, 403],
     do: forward_json(body, parent, ref, envelope["id"], true)
 
@@ -332,6 +342,16 @@ defmodule Condukt.MCP.Transport.StreamableHttp do
       _ -> {:error, :invalid_http_response}
     end
   end
+
+  defp jsonrpc_object?(body) when is_binary(body) do
+    case JSON.decode(body) do
+      {:ok, %{"jsonrpc" => _}} -> true
+      _ -> false
+    end
+  end
+
+  defp jsonrpc_object?(%{"jsonrpc" => _}), do: true
+  defp jsonrpc_object?(_), do: false
 
   defp valid_error?({:error, %{"code" => code, "message" => message}}), do: is_integer(code) and is_binary(message)
   defp valid_error?(_), do: false

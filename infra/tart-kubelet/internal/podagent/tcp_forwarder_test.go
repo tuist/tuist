@@ -6,6 +6,7 @@ import (
 	"net"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestTCPForwarderRelaysBytes(t *testing.T) {
@@ -94,5 +95,47 @@ func TestTCPForwarderRejectsSourcesOutsideAllowedCIDR(t *testing.T) {
 	case <-accepted:
 		t.Fatal("upstream accepted a connection despite source CIDR rejection")
 	default:
+	}
+}
+
+// A VNC viewer that disconnects leaves Tart's VNC server idle with its side
+// open. Stop must still return so the next session can open a new relay.
+func TestTCPForwarderStopsWhenUpstreamNeverClosesAfterClientLeft(t *testing.T) {
+	upstream, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer upstream.Close()
+	release := make(chan struct{})
+	defer close(release)
+	go func() {
+		conn, err := upstream.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		<-release
+	}()
+
+	fw, err := NewTCPForwarder("127.0.0.1:0", func() (string, error) { return upstream.Addr().String(), nil }, TCPForwarderOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := net.Dial("tcp", fw.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	_ = client.Close()
+
+	stopped := make(chan struct{})
+	go func() {
+		fw.Stop()
+		close(stopped)
+	}()
+	select {
+	case <-stopped:
+	case <-time.After(upstreamDrainTimeout + 3*time.Second):
+		t.Fatal("Stop is still waiting on an upstream that never closes")
 	}
 }

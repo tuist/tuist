@@ -13,12 +13,18 @@ defmodule Tuist.MCP.Components.Tools.PreviewSerializer do
   alias Tuist.AppBuilds
   alias Tuist.AppBuilds.Preview
   alias Tuist.Environment
+  alias Tuist.MCP.Authorization
   alias Tuist.MCP.Formatter
   alias Tuist.Storage
 
   @download_url_expires_in 3600
 
   def download_url_expires_in, do: @download_url_expires_in
+
+  @doc "Whether the caller may read the previews of the project's remote builds."
+  def remote_builds_readable?(conn, project) do
+    Authorization.authorize_request(conn.assigns, :read, project, :remote_build_preview)
+  end
 
   def supported_platform_values do
     Preview
@@ -219,7 +225,7 @@ defmodule Tuist.MCP.Components.Tools.ListPreviews do
         },
         "project_handle" => %{
           "type" => "string",
-          "description" => "The project handle."
+          "description" => "Project segment of the dashboard path /{account_handle}/{project_handle}."
         },
         "display_name" => %{
           "type" => "string",
@@ -272,9 +278,9 @@ defmodule Tuist.MCP.Components.Tools.ListPreviews do
   @impl EMCP.Tool
   def description,
     do:
-      "List previews (shareable app builds) for a project. Each preview includes temporary download URLs for its builds, valid for #{div(PreviewSerializer.download_url_expires_in(), 60)} minutes. The account_handle and project_handle can be extracted from a Tuist dashboard URL: #{Tuist.Environment.app_url()}/{account_handle}/{project_handle}."
+      "List previews (shareable app builds) for a project. Each preview includes temporary download URLs for its builds, valid for #{div(PreviewSerializer.download_url_expires_in(), 60)} minutes. To show the user an install card for a preview, call get_preview with its id."
 
-  def execute(_conn, args, project) do
+  def execute(conn, args, project) do
     with {:ok, supported_platforms} <- PreviewSerializer.cast_supported_platforms(Map.get(args, "supported_platforms")) do
       {previews, meta} =
         AppBuilds.list_previews(
@@ -287,6 +293,7 @@ defmodule Tuist.MCP.Components.Tools.ListPreviews do
           },
           distinct: distinct(args),
           supported_platforms: supported_platforms,
+          remote_builds: PreviewSerializer.remote_builds_readable?(conn, project),
           preload: [:app_builds, :created_by_account]
         )
 
@@ -343,6 +350,7 @@ defmodule Tuist.MCP.Components.Tools.GetPreview do
 
   use Tuist.MCP.Tool,
     name: "get_preview",
+    ui_resource_uri: Tuist.MCP.Components.Resources.PreviewApp.uri(),
     title: "Get Preview",
     read_only_hint: true,
     schema: %{
@@ -365,7 +373,7 @@ defmodule Tuist.MCP.Components.Tools.GetPreview do
   @impl EMCP.Tool
   def description,
     do:
-      "Get detailed information about a specific preview, including temporary download URLs for its builds, valid for #{div(PreviewSerializer.download_url_expires_in(), 60)} minutes. The preview_id can also be a Tuist dashboard URL, e.g. #{Tuist.Environment.app_url()}/{account}/{project}/previews/{id}."
+      "Get detailed information about a specific preview, including temporary download URLs for its builds, valid for #{div(PreviewSerializer.download_url_expires_in(), 60)} minutes. The preview_id can also be a Tuist dashboard URL, e.g. #{Tuist.Environment.app_url()}/{account}/{project}/previews/{id}. In clients that support MCP Apps, the result also renders as an install card with a QR code, so call it when the user wants to install or try a build on a device. You cannot tell whether the client showed the card, so also give the user the preview's url."
 
   def execute(conn, %{"preview_id" => preview_id}) do
     preview_id = MCPTool.resource_id(preview_id)
@@ -377,8 +385,13 @@ defmodule Tuist.MCP.Components.Tools.GetPreview do
              :read,
              :preview,
              "Preview not found: #{preview_id}"
-           ) do
+           ),
+         true <-
+           not AppBuilds.remote_build_preview?(preview) or PreviewSerializer.remote_builds_readable?(conn, project) do
       {:ok, PreviewSerializer.serialize(preview, project)}
+    else
+      false -> {:error, "Preview not found: #{preview_id}"}
+      error -> error
     end
   end
 
@@ -392,6 +405,7 @@ defmodule Tuist.MCP.Components.Tools.GetLatestPreview do
 
   use Tuist.MCP.Tool,
     name: "get_latest_preview",
+    ui_resource_uri: Tuist.MCP.Components.Resources.PreviewApp.uri(),
     title: "Get Latest Preview",
     read_only_hint: true,
     authorize: [action: :read, category: :preview],
@@ -404,7 +418,7 @@ defmodule Tuist.MCP.Components.Tools.GetLatestPreview do
         },
         "project_handle" => %{
           "type" => "string",
-          "description" => "The project handle."
+          "description" => "Project segment of the dashboard path /{account_handle}/{project_handle}."
         },
         "binary_id" => %{
           "type" => "string",
@@ -433,11 +447,12 @@ defmodule Tuist.MCP.Components.Tools.GetLatestPreview do
   @impl EMCP.Tool
   def description,
     do:
-      "Given the binary ID and build version of a running app, get the latest preview on the same track (same bundle identifier and git branch). Returns null when no matching build is known. The account_handle and project_handle can be extracted from a Tuist dashboard URL: #{Tuist.Environment.app_url()}/{account_handle}/{project_handle}."
+      "Given the binary ID and build version of a running app, get the latest preview on the same track (same bundle identifier and git branch). Returns null when no matching build is known. In clients that support MCP Apps, the result also renders as an install card with a QR code; you cannot tell whether the client showed it, so also give the user the preview's url."
 
-  def execute(_conn, %{"binary_id" => binary_id, "build_version" => build_version}, project) do
+  def execute(conn, %{"binary_id" => binary_id, "build_version" => build_version}, project) do
     case AppBuilds.latest_preview_for_binary_id_and_build_version(binary_id, build_version, project,
-           preload: [:app_builds, :created_by_account]
+           preload: [:app_builds, :created_by_account],
+           remote_builds: PreviewSerializer.remote_builds_readable?(conn, project)
          ) do
       {:ok, preview} -> {:ok, %{preview: PreviewSerializer.serialize(preview, project)}}
       {:error, :not_found} -> {:ok, %{preview: nil}}

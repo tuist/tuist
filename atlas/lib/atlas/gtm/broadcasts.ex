@@ -1,6 +1,9 @@
 defmodule Atlas.GTM.Broadcasts do
   @moduledoc """
-  Builds immutable recipient snapshots and queues audience broadcasts.
+  Builds immutable recipient snapshots and sends audience broadcasts.
+
+  A broadcast waits as `awaiting_approval` until a second person approves it in the
+  dashboard. Its delivery job is created only then.
   """
 
   import Ecto.Query
@@ -10,9 +13,12 @@ defmodule Atlas.GTM.Broadcasts do
   alias Atlas.GTM.Audiences
   alias Atlas.GTM.Broadcast
   alias Atlas.GTM.Delivery
+  alias Atlas.GTM.Email
   alias Atlas.GTM.Subscriber
   alias Atlas.GTM.Workers.DeliverBroadcast
   alias Atlas.Repo
+  alias Atlas.Users
+  alias Atlas.Users.User
   alias Ecto.Multi
 
   @max_delivery_attempts 5
@@ -22,7 +28,7 @@ defmodule Atlas.GTM.Broadcasts do
     |> Repo.get(id)
     |> case do
       nil -> nil
-      broadcast -> Repo.preload(broadcast, [:audience, :sender, :deliveries])
+      broadcast -> Repo.preload(broadcast, [:audience, :sender, :decided_by, :deliveries])
     end
   end
 
@@ -32,7 +38,7 @@ defmodule Atlas.GTM.Broadcasts do
   def list_broadcasts(%Audience{id: audience_id}, opts \\ []) do
     from(broadcast in Broadcast,
       where: broadcast.audience_id == ^audience_id,
-      preload: [:sender]
+      preload: [:sender, :decided_by]
     )
     |> Audiences.paginate_association([desc: dynamic([b], b.inserted_at)], opts)
   end
@@ -51,50 +57,141 @@ defmodule Atlas.GTM.Broadcasts do
         stringify_keys(attrs)
       )
     )
+    |> validate_configured_address(:from_email)
+    |> validate_configured_address(:reply_to_email)
   end
 
+  defp validate_configured_address(changeset, field) do
+    allowed = Email.configured_addresses()
+
+    Ecto.Changeset.validate_inclusion(changeset, field, allowed, message: "must be #{Enum.join(allowed, " or ")}")
+  end
+
+  @doc """
+  Stores a broadcast and its recipients for a second person to decide on. Nothing is
+  sent until `approve_broadcast/2`.
+  """
   def queue_broadcast(%Audience{} = audience, attrs, sender \\ nil) when is_map(attrs) do
     recipients = Audiences.subscribed_recipients(audience)
-    changeset = change_broadcast(audience, attrs, sender)
+    {expected_emails, attrs} = Map.pop(attrs, "expected_recipient_emails")
+    changeset = audience |> change_broadcast(attrs, sender) |> Ecto.Changeset.put_change(:status, "awaiting_approval")
 
-    if recipients == [] do
-      {:error, Ecto.Changeset.add_error(changeset, :audience_id, "has no subscribed recipients")}
-    else
-      Multi.new()
-      |> Multi.insert(:broadcast, changeset)
-      |> Multi.run(:deliveries, fn repo, %{broadcast: broadcast} ->
-        insert_deliveries(repo, broadcast, audience, recipients)
-      end)
-      |> Multi.run(:job, fn repo, %{broadcast: broadcast} ->
-        %{"broadcast_id" => broadcast.id}
-        |> DeliverBroadcast.new()
-        |> Oban.insert(repo: repo)
-      end)
-      |> Repo.transaction()
-      |> case do
-        {:ok, %{broadcast: broadcast}} ->
-          broadcast = get_broadcast(broadcast.id)
+    cond do
+      recipients == [] ->
+        {:error, Ecto.Changeset.add_error(changeset, :audience_id, "has no subscribed recipients")}
 
-          Audit.record(
-            "gtm_broadcast.queued",
-            %{
-              target_type: "gtm_broadcast",
-              target_id: broadcast.id,
-              target_label: broadcast.subject,
-              metadata: %{audience_id: audience.id, recipients_count: broadcast.recipients_count}
-            },
-            actor: sender
-          )
+      # A caller that had the recipients approved sends to those or to nobody.
+      is_list(expected_emails) and Enum.map(recipients, & &1.email) != expected_emails ->
+        {:error, :recipients_changed}
 
-          {:ok, broadcast}
+      true ->
+        Multi.new()
+        |> Multi.insert(:broadcast, changeset)
+        |> Multi.run(:deliveries, fn repo, %{broadcast: broadcast} ->
+          insert_deliveries(repo, broadcast, audience, recipients)
+        end)
+        |> Repo.transaction()
+        |> case do
+          {:ok, %{broadcast: broadcast}} ->
+            broadcast = get_broadcast(broadcast.id)
 
-        {:error, :broadcast, failed_changeset, _changes} ->
-          {:error, failed_changeset}
+            Audit.record(
+              "gtm_broadcast.approval_requested",
+              %{
+                target_type: "gtm_broadcast",
+                target_id: broadcast.id,
+                target_label: broadcast.subject,
+                metadata: %{audience_id: audience.id, recipients_count: broadcast.recipients_count}
+              },
+              actor: sender
+            )
 
-        {:error, _operation, reason, _changes} ->
-          {:error, reason}
-      end
+            {:ok, broadcast}
+
+          {:error, :broadcast, failed_changeset, _changes} ->
+            {:error, failed_changeset}
+
+          {:error, _operation, reason, _changes} ->
+            {:error, reason}
+        end
     end
+  end
+
+  @doc """
+  Broadcasts waiting for a second person, oldest first. With `:audience_id`, only that
+  audience's, each with the recipients that person must judge.
+  """
+  def list_waiting_broadcasts(opts \\ []) do
+    query =
+      from(broadcast in Broadcast,
+        where: broadcast.status == "awaiting_approval",
+        order_by: [asc: broadcast.inserted_at],
+        preload: [:audience, :sender]
+      )
+
+    case opts[:audience_id] do
+      nil ->
+        query
+
+      audience_id ->
+        query
+        |> where(audience_id: ^audience_id)
+        |> preload(deliveries: ^from(d in Delivery, order_by: d.recipient_email))
+    end
+    |> Repo.all()
+  end
+
+  @doc """
+  Whether `user` may send a waiting broadcast: anyone with `gtm:write` except its sender.
+  One whose sender is unknown cannot be sent, since nobody can be shown to be the second person.
+  """
+  def can_approve?(%Broadcast{sender_id: sender_id} = broadcast, %User{id: user_id} = user) when is_binary(sender_id),
+    do: sender_id != user_id and can_reject?(broadcast, user)
+
+  def can_approve?(_broadcast, _user), do: false
+
+  @doc "Whether `user` may close a waiting broadcast. Its sender may, to withdraw a mistake."
+  def can_reject?(%Broadcast{status: "awaiting_approval"}, %User{} = user), do: Users.has_scope?(user, "gtm:write")
+  def can_reject?(_broadcast, _user), do: false
+
+  @doc "Sends a waiting broadcast to the recipients it was stored with."
+  def approve_broadcast(%Broadcast{} = broadcast, %User{} = user),
+    do: decide(broadcast, user, "pending", &can_approve?/2)
+
+  @doc "Closes a waiting broadcast without sending it."
+  def reject_broadcast(%Broadcast{} = broadcast, %User{} = user),
+    do: decide(broadcast, user, "rejected", &can_reject?/2)
+
+  defp decide(%Broadcast{id: id}, user, status, allowed?) do
+    Repo.transaction(fn ->
+      # Locked, so two people deciding at once cannot both succeed.
+      broadcast = Repo.one(from(b in Broadcast, where: b.id == ^id, lock: "FOR UPDATE"))
+      if !allowed?.(broadcast, user), do: Repo.rollback(:not_allowed)
+
+      broadcast =
+        broadcast
+        |> Ecto.Changeset.change(status: status, decided_by_id: user.id, decided_at: timestamp())
+        |> Repo.update!()
+
+      if status == "pending", do: %{"broadcast_id" => id} |> DeliverBroadcast.new() |> Oban.insert!()
+
+      Audit.record(
+        if(status == "pending", do: "gtm_broadcast.approved", else: "gtm_broadcast.rejected"),
+        %{
+          target_type: "gtm_broadcast",
+          target_id: id,
+          target_label: broadcast.subject,
+          metadata: %{
+            audience_id: broadcast.audience_id,
+            sender_id: broadcast.sender_id,
+            recipients_count: broadcast.recipients_count
+          }
+        },
+        actor: user
+      )
+
+      get_broadcast(id)
+    end)
   end
 
   @doc """

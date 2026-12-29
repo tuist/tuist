@@ -1,9 +1,9 @@
 defmodule Atlas.Product.Workers.AnnounceReleaseOnIssues do
   @moduledoc """
   When a GitHub release is published in a repository connected to Atlas, walks
-  the pull requests referenced by the release body, then the issues referenced
-  by those pull requests, and posts a comment on each referenced issue linking
-  back to the release.
+  the pull requests referenced by the release body, then the issues those pull
+  requests closed when they were merged, and posts a comment on each of those
+  issues linking back to the release.
 
   The comment is intentionally short and idempotent: if an existing comment on
   the issue already contains the release URL, the worker skips it. Combined with
@@ -20,7 +20,29 @@ defmodule Atlas.Product.Workers.AnnounceReleaseOnIssues do
   require Logger
 
   @issue_ref_re ~r/(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s*#(\d+)/i
-  @pr_ref_re ~r/#(\d+)/
+  # ` (#N)` at the end of a line, or the link git-cliff turns it into,
+  # ` ([#N](https://github.com/owner/repo/pull/N))`, whose two numbers must match.
+  @pr_ref_re ~r{\((?:#(\d+)|\[#(\d+)\]\(https://github\.com/[^/\s()]+/[^/\s()]+/pull/\2\))\)\h*\r?$}m
+  @max_issue_refs_per_pr 50
+
+  @closed_events_query """
+  query($owner: String!, $repo: String!, $number: Int!) {
+    repository(owner: $owner, name: $repo) {
+      issue(number: $number) {
+        timelineItems(itemTypes: [CLOSED_EVENT], last: 10) {
+          nodes {
+            ... on ClosedEvent {
+              closer {
+                __typename
+                ... on PullRequest { number repository { nameWithOwner } }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  """
 
   @impl true
   def perform(%Oban.Job{args: args}) do
@@ -61,13 +83,16 @@ defmodule Atlas.Product.Workers.AnnounceReleaseOnIssues do
   end
 
   @doc """
-  Extracts pull request numbers referenced in a release body. Auto-generated
-  release notes list PRs as `#NNN` links.
+  Extracts the pull requests merged into a release. The notes list each
+  squash-merge commit's subject, which GitHub ends with the merged pull
+  request's ` (#NNN)`, which git-cliff links to the pull request. Only that
+  trailing number counts: the rest of the line is the pull request's title,
+  which its author controls, and a revert names the pull request it undoes.
   """
   def pr_numbers(body) when is_binary(body) do
     @pr_ref_re
     |> Regex.scan(body, capture: :all_but_first)
-    |> Enum.map(fn [n] -> String.to_integer(n) end)
+    |> Enum.map(fn groups -> groups |> Enum.find(&(&1 != "")) |> String.to_integer() end)
     |> Enum.uniq()
   end
 
@@ -83,19 +108,60 @@ defmodule Atlas.Product.Workers.AnnounceReleaseOnIssues do
           |> Regex.scan(body, capture: :all_but_first)
           |> Enum.map(fn [n] -> String.to_integer(n) end)
           |> Enum.uniq()
+          |> Enum.take(@max_issue_refs_per_pr)
 
-        Enum.filter(candidates, &issue?(client, owner, repo, &1))
+        Enum.filter(candidates, &closed_by_pr?(client, owner, repo, &1, pr_number))
 
       _ ->
         []
     end
   end
 
-  defp issue?(client, owner, repo, number) do
-    case Req.get(client, url: "/repos/#{owner}/#{repo}/issues/#{number}") do
-      {:ok, %{status: 200, body: %{"pull_request" => _}}} -> false
-      {:ok, %{status: 200, body: %{"number" => ^number}}} -> true
-      _ -> false
+  # The pull request author can edit its body at any time, including after the
+  # merge, so the body only nominates issues. GitHub records the pull request as
+  # the closer only when merging it closed the issue, which nobody can forge.
+  defp closed_by_pr?(client, owner, repo, number, pr_number) do
+    # The query has no side effects, so transient failures can be retried even
+    # though it is a POST.
+    case Req.post(client,
+           url: "/graphql",
+           retry: :transient,
+           json: %{
+             "query" => @closed_events_query,
+             "variables" => %{"owner" => owner, "repo" => repo, "number" => number}
+           }
+         ) do
+      {:ok,
+       %{status: 200, body: %{"data" => %{"repository" => %{"issue" => %{"timelineItems" => %{"nodes" => nodes}}}}}}}
+      when is_list(nodes) ->
+        repository = String.downcase("#{owner}/#{repo}")
+
+        Enum.any?(nodes, fn
+          %{
+            "closer" => %{
+              "__typename" => "PullRequest",
+              "number" => ^pr_number,
+              "repository" => %{"nameWithOwner" => name}
+            }
+          }
+          when is_binary(name) ->
+            String.downcase(name) == repository
+
+          _ ->
+            false
+        end)
+
+      # The number belongs to a pull request, not an issue.
+      {:ok, %{status: 200, body: %{"data" => %{"repository" => %{"issue" => nil}}}}} ->
+        false
+
+      {:ok, %{status: status}} ->
+        Logger.warning("Could not check who closed #{owner}/#{repo}##{number}: GitHub returned #{status}")
+        false
+
+      {:error, _reason} ->
+        Logger.warning("Could not check who closed #{owner}/#{repo}##{number}: request failed")
+        false
     end
   end
 

@@ -28,14 +28,13 @@
 
     /* The hover background fades in over the resting one, under the label
        and icons, as on Button: a gradient can't animate into another, a
-       layer's opacity can. It starts 1px down so the top highlight, an inset
-       shadow painted under it, stays visible. */
+       layer's opacity can. */
     position: relative;
     isolation: isolate;
 
     &::before {
       position: absolute;
-      inset: 1px 0 0;
+      inset: 0;
       z-index: -1;
       opacity: 0;
       transition: opacity 150ms var(--noora-ease-hover);

@@ -1,154 +1,128 @@
-## This file is a PO Template file.
-##
-## "msgid"s here are often extracted from source code.
-## Add new messages manually only if they're dynamic
-## messages that can't be statically extracted.
-##
-## Run "mix gettext.extract" to bring this file up to
-## date. Leave "msgstr"s empty as changing them here has no
-## effect: edit them in PO (.po) files instead.
+#  This file is a PO Template file.
 #
+#  "msgid"s here are often extracted from source code.
+#  Add new messages manually only if they're dynamic
+#  messages that can't be statically extracted.
+#
+#  Run "mix gettext.extract" to bring this file up to
+#  date. Leave "msgstr"s empty as changing them here has no
+#  effect: edit them in PO (.po) files instead.
 msgid ""
-msgstr "Language: tr\nMIME-Version: 1.0\nContent-Type: text/plain; charset=UTF-8\nContent-Transfer-Encoding: 8bit\nPlural-Forms: nplurals=2; plural=(n>1);\n"
+msgstr ""
+"Language: tr\n"
+"Plural-Forms: nplurals=2; plural=(n>1);\n"
 
-#: lib/tuist_web/live/docs_live.ex:469
-#: lib/tuist_web/live/docs_live.ex:817
+#: lib/tuist_web/live/docs_live.ex:486 lib/tuist_web/live/docs_live.ex:857
 #, elixir-autogen, elixir-format
 msgid "Artifacts"
-msgstr "Yapılar"
+msgstr "Artefaktlar"
 
-#: lib/tuist_web/live/docs_live.ex:438
-#: lib/tuist_web/live/docs_live.ex:807
+#: lib/tuist_web/live/docs_live.ex:455 lib/tuist_web/live/docs_live.ex:847
 #, elixir-autogen, elixir-format
 msgid "Automatically detect flaky tests that fail without code changes and save time spent investigating false failures."
-msgstr "Kod değişiklikleri olmadan başarısız olan kararsız testleri otomatik olarak tespit edin ve hatalı başarısızlıkları araştırmak için harcanan zamandan tasarruf edin."
+msgstr "Kod değişiklikleri olmadan başarısız olan kararsız testleri otomatik olarak algılayın ve yanlış başarısızlıkları araştırmak için harcanan zamandan tasarruf edin."
 
-#: lib/tuist_web/docs/layouts.ex:58
-#: lib/tuist_web/docs/layouts/root.html.heex:200
+#: lib/tuist_web/docs/layouts.ex:58 lib/tuist_web/docs/layouts/root.html.heex:200
 #, elixir-autogen, elixir-format
 msgid "Bluesky"
 msgstr "Bluesky"
 
-#: lib/tuist_web/live/docs_live.ex:352
-#: lib/tuist_web/live/docs_live.ex:776
+#: lib/tuist_web/live/docs_live.ex:369 lib/tuist_web/live/docs_live.ex:816
 #, elixir-autogen, elixir-format
 msgid "Builds"
 msgstr "Derlemeler"
 
-#: lib/tuist_web/live/docs_live.ex:367
-#: lib/tuist_web/live/docs_live.ex:783
+#: lib/tuist_web/live/docs_live.ex:384 lib/tuist_web/live/docs_live.ex:823
 #, elixir-autogen, elixir-format
 msgid "Cache"
 msgstr "Önbellek"
 
-#: lib/tuist_web/live/docs_live.ex:589
-#: lib/tuist_web/live/docs_live.ex:855
+#: lib/tuist_web/live/docs_live.ex:620 lib/tuist_web/live/docs_live.ex:901
 #, elixir-autogen, elixir-format
 msgid "Chat with the Tuist community in real-time."
-msgstr "Tuist topluluğuyla gerçek zamanlı sohbet edin."
+msgstr "Tuist topluluğuyla gerçek zamanlı olarak sohbet edin."
 
-#: lib/tuist_web/live/docs_live.ex:559
-#: lib/tuist_web/live/docs_live.ex:848
+#: lib/tuist_web/live/docs_live.ex:590 lib/tuist_web/live/docs_live.ex:893
 #, elixir-autogen, elixir-format
 msgid "Connect with thousands of developers who are shipping better apps with Tuist. Get help, share wins, and shape the future of app development tooling."
-msgstr "Tuist ile daha iyi uygulamalar yayınlayan binlerce geliştiriciyle bağlantı kurun. Yardım alın, başarılarınızı paylaşın ve uygulama geliştirme araçlarının geleceğini şekillendirin."
+msgstr "Tuist ile daha iyi uygulamalar geliştiren binlerce geliştiriciyle bağlantı kurun. Yardım alın, başarılarınızı paylaşın ve uygulama geliştirme araçlarının geleceğini şekillendirin."
 
-#: lib/tuist_web/live/docs_live.ex:577
-#: lib/tuist_web/live/docs_live.ex:854
+#: lib/tuist_web/live/docs_live.ex:608 lib/tuist_web/live/docs_live.ex:899
 #, elixir-autogen, elixir-format
 msgid "Contribute or report issues to our open source repository."
-msgstr "Açık kaynak depomuza katkıda bulunun veya sorun bildirin."
+msgstr "Açık kaynak depomuza katkıda bulunun veya sorunları bildirin."
 
-#: lib/tuist_web/docs/components/page_layout.html.heex:74
-#: lib/tuist_web/docs/components/page_layout.html.heex:77
-#: lib/tuist_web/docs/components/page_layout.html.heex:84
-#: lib/tuist_web/docs/components/toc.html.heex:6
-#: lib/tuist_web/docs/components/toc.html.heex:9
-#: lib/tuist_web/docs/components/toc.html.heex:15
+#: lib/tuist_web/docs/components/page_layout.html.heex:74 lib/tuist_web/docs/components/page_layout.html.heex:77 lib/tuist_web/docs/components/page_layout.html.heex:84 lib/tuist_web/docs/components/toc.html.heex:6 lib/tuist_web/docs/components/toc.html.heex:9 lib/tuist_web/docs/components/toc.html.heex:15
 #, elixir-autogen, elixir-format
 msgid "Copy page"
 msgstr "Sayfayı kopyala"
 
-#: lib/tuist_web/docs/components/page_layout.html.heex:85
-#: lib/tuist_web/docs/components/toc.html.heex:16
+#: lib/tuist_web/docs/components/page_layout.html.heex:85 lib/tuist_web/docs/components/toc.html.heex:16
 #, elixir-autogen, elixir-format
 msgid "Copy page as markdown for LLMs"
-msgstr "LLM'ler için sayfayı Markdown olarak kopyala"
+msgstr "Sayfayı LLM'ler için markdown olarak kopyala"
 
 #: lib/tuist_web/docs/components/page_layout.html.heex:35
 #, elixir-autogen, elixir-format
 msgid "Documentation navigation"
-msgstr "Belgeleme gezinmesi"
+msgstr "Belgelendirme gezinmesi"
 
-#: lib/tuist_web/live/docs_live.ex:302
+#: lib/tuist_web/live/docs_live.ex:319
 #, elixir-autogen, elixir-format
 msgid "Explore dashboard"
 msgstr "Panoyu keşfet"
 
-#: lib/tuist_web/live/docs_live.ex:434
-#: lib/tuist_web/live/docs_live.ex:806
+#: lib/tuist_web/live/docs_live.ex:451 lib/tuist_web/live/docs_live.ex:846
 #, elixir-autogen, elixir-format
 msgid "Flakiness"
 msgstr "Kararsızlık"
 
-#: lib/tuist_web/live/docs_live.ex:654
-#: lib/tuist_web/live/docs_live.ex:865
+#: lib/tuist_web/live/docs_live.ex:685 lib/tuist_web/live/docs_live.ex:911
 #, elixir-autogen, elixir-format
 msgid "Follow Tuist on LinkedIn for news and updates."
 msgstr "Haberler ve güncellemeler için Tuist'i LinkedIn'de takip edin."
 
-#: lib/tuist_web/live/docs_live.ex:630
-#: lib/tuist_web/live/docs_live.ex:861
+#: lib/tuist_web/live/docs_live.ex:661 lib/tuist_web/live/docs_live.ex:907
 #, elixir-autogen, elixir-format
 msgid "Follow us on Bluesky to stay up to date with our work."
 msgstr "Çalışmalarımızdan haberdar olmak için bizi Bluesky'de takip edin."
 
-#: lib/tuist_web/live/docs_live.ex:642
-#: lib/tuist_web/live/docs_live.ex:863
+#: lib/tuist_web/live/docs_live.ex:673 lib/tuist_web/live/docs_live.ex:909
 #, elixir-autogen, elixir-format
 msgid "Follow us on Mastodon to stay up to date with our work."
 msgstr "Çalışmalarımızdan haberdar olmak için bizi Mastodon'da takip edin."
 
-#: lib/tuist_web/docs/layouts.ex:47
-#: lib/tuist_web/docs/layouts/root.html.heex:173
+#: lib/tuist_web/docs/layouts.ex:47 lib/tuist_web/docs/layouts/root.html.heex:173
 #, elixir-autogen, elixir-format
 msgid "GitHub"
 msgstr "GitHub"
 
-#: lib/tuist_web/docs/layouts.ex:34
-#: lib/tuist_web/docs/layouts/root.html.heex:120
+#: lib/tuist_web/docs/layouts.ex:34 lib/tuist_web/docs/layouts/root.html.heex:120
 #, elixir-autogen, elixir-format
 msgid "Guides"
 msgstr "Kılavuzlar"
 
-#: lib/tuist_web/live/docs_live.ex:385
-#: lib/tuist_web/live/docs_live.ex:452
-#: lib/tuist_web/live/docs_live.ex:788
-#: lib/tuist_web/live/docs_live.ex:811
+#: lib/tuist_web/live/docs_live.ex:402 lib/tuist_web/live/docs_live.ex:469 lib/tuist_web/live/docs_live.ex:828 lib/tuist_web/live/docs_live.ex:851
 #, elixir-autogen, elixir-format
 msgid "Insights"
 msgstr "İçgörüler"
 
-#: lib/tuist_web/live/docs_live.ex:530
-#: lib/tuist_web/live/docs_live.ex:746
+#: lib/tuist_web/live/docs_live.ex:561 lib/tuist_web/live/docs_live.ex:786
 #, elixir-autogen, elixir-format
 msgid "Learn from real implementations and get inspired by what's possible when your toolchain just works."
 msgstr "Gerçek uygulamalardan öğrenin ve araç zinciriniz sorunsuz çalıştığında nelerin mümkün olabileceğinden ilham alın."
 
-#: lib/tuist_web/live/docs_live.ex:618
-#: lib/tuist_web/live/docs_live.ex:859
+#: lib/tuist_web/live/docs_live.ex:649 lib/tuist_web/live/docs_live.ex:905
 #, elixir-autogen, elixir-format
 msgid "Learn from videos from the Tuist team and the community."
-msgstr "Tuist ekibinden ve topluluktan videolarla öğrenin."
+msgstr "Tuist ekibi ve topluluk tarafından hazırlanan videolardan öğrenin."
 
-#: lib/tuist_web/docs/layouts/root.html.heex:111
-#: lib/tuist_web/docs/layouts/root.html.heex:278
+#: lib/tuist_web/docs/layouts/root.html.heex:111 lib/tuist_web/docs/layouts/root.html.heex:278
 #, elixir-autogen, elixir-format
 msgid "Main navigation"
 msgstr "Ana gezinme"
 
-#: lib/tuist_web/docs/layouts.ex:52
-#: lib/tuist_web/docs/layouts/root.html.heex:182
+#: lib/tuist_web/docs/layouts.ex:52 lib/tuist_web/docs/layouts/root.html.heex:182
 #, elixir-autogen, elixir-format
 msgid "Mastodon"
 msgstr "Mastodon"
@@ -158,14 +132,12 @@ msgstr "Mastodon"
 msgid "Menu"
 msgstr "Menü"
 
-#: lib/tuist_web/docs/components/toc.html.heex:39
-#: lib/tuist_web/docs/layouts/root.html.heex:377
+#: lib/tuist_web/docs/components/toc.html.heex:37 lib/tuist_web/docs/layouts/root.html.heex:377
 #, elixir-autogen, elixir-format
 msgid "On this page"
 msgstr "Bu sayfada"
 
-#: lib/tuist_web/live/docs_live.ex:557
-#: lib/tuist_web/live/docs_live.ex:846
+#: lib/tuist_web/live/docs_live.ex:588 lib/tuist_web/live/docs_live.ex:891
 #, elixir-autogen, elixir-format
 msgid "Open source and community"
 msgstr "Açık kaynak ve topluluk"
@@ -175,20 +147,17 @@ msgstr "Açık kaynak ve topluluk"
 msgid "Page navigation"
 msgstr "Sayfa gezinmesi"
 
-#: lib/tuist_web/live/docs_live.ex:480
-#: lib/tuist_web/live/docs_live.ex:824
+#: lib/tuist_web/live/docs_live.ex:497 lib/tuist_web/live/docs_live.ex:864
 #, elixir-autogen, elixir-format
 msgid "Previews"
-msgstr "Önizlemeler"
+msgstr "Previews"
 
-#: lib/tuist_web/docs/layouts.ex:37
-#: lib/tuist_web/docs/layouts/root.html.heex:136
+#: lib/tuist_web/docs/layouts.ex:37 lib/tuist_web/docs/layouts/root.html.heex:136
 #, elixir-autogen, elixir-format
 msgid "References"
 msgstr "Referanslar"
 
-#: lib/tuist_web/docs/layouts.ex:40
-#: lib/tuist_web/docs/layouts/root.html.heex:142
+#: lib/tuist_web/docs/layouts.ex:40 lib/tuist_web/docs/layouts/root.html.heex:142
 #, elixir-autogen, elixir-format
 msgid "Resources"
 msgstr "Kaynaklar"
@@ -203,20 +172,17 @@ msgstr "Başa dön"
 msgid "Search"
 msgstr "Ara"
 
-#: lib/tuist_web/live/docs_live.ex:528
-#: lib/tuist_web/live/docs_live.ex:744
+#: lib/tuist_web/live/docs_live.ex:559 lib/tuist_web/live/docs_live.ex:784
 #, elixir-autogen, elixir-format
 msgid "See Tuist in action"
-msgstr "Tuist'i çalışırken görün"
+msgstr "Tuist'ı çalışırken görün"
 
-#: lib/tuist_web/live/docs_live.ex:416
-#: lib/tuist_web/live/docs_live.ex:801
+#: lib/tuist_web/live/docs_live.ex:433 lib/tuist_web/live/docs_live.ex:841
 #, elixir-autogen, elixir-format
 msgid "Selection"
 msgstr "Seçim"
 
-#: lib/tuist_web/live/docs_live.ex:602
-#: lib/tuist_web/live/docs_live.ex:857
+#: lib/tuist_web/live/docs_live.ex:633 lib/tuist_web/live/docs_live.ex:903
 #, elixir-autogen, elixir-format
 msgid "Share your ideas, report issues, and discuss with other community members."
 msgstr "Fikirlerinizi paylaşın, sorunları bildirin ve diğer topluluk üyeleriyle tartışın."
@@ -226,44 +192,27 @@ msgstr "Fikirlerinizi paylaşın, sorunları bildirin ve diğer topluluk üyeler
 msgid "Skip to content"
 msgstr "İçeriğe atla"
 
-#: lib/tuist_web/docs/layouts.ex:56
-#: lib/tuist_web/docs/layouts/root.html.heex:191
-#, elixir-autogen, elixir-format
-msgid "Slack"
-msgstr "Slack"
-
-#: lib/tuist_web/docs/components/page_layout.html.heex:12
-#: lib/tuist_web/docs/components/toc.html.heex:1
+#: lib/tuist_web/docs/components/page_layout.html.heex:12 lib/tuist_web/docs/components/toc.html.heex:1
 #, elixir-autogen, elixir-format
 msgid "Table of contents"
 msgstr "İçindekiler"
 
-#: lib/tuist_web/live/docs_live.ex:402
-#: lib/tuist_web/live/docs_live.ex:794
+#: lib/tuist_web/live/docs_live.ex:419 lib/tuist_web/live/docs_live.ex:834
 #, elixir-autogen, elixir-format
 msgid "Tests"
 msgstr "Testler"
 
-#: lib/tuist_web/live/docs_live.ex:616
-#: lib/tuist_web/live/docs_live.ex:858
-#, elixir-autogen, elixir-format
-msgid "Videos"
-msgstr "Videolar"
-
-#: lib/tuist_web/docs/components/page_layout.html.heex:93
-#: lib/tuist_web/docs/components/toc.html.heex:24
+#: lib/tuist_web/docs/components/page_layout.html.heex:92 lib/tuist_web/docs/components/toc.html.heex:23
 #, elixir-autogen, elixir-format
 msgid "View as Markdown"
 msgstr "Markdown olarak görüntüle"
 
-#: lib/tuist_web/docs/components/page_layout.html.heex:94
-#: lib/tuist_web/docs/components/toc.html.heex:25
+#: lib/tuist_web/docs/components/page_layout.html.heex:93 lib/tuist_web/docs/components/toc.html.heex:24
 #, elixir-autogen, elixir-format
 msgid "View this page as plain text"
 msgstr "Bu sayfayı düz metin olarak görüntüle"
 
-#: lib/tuist_web/docs/layouts.ex:35
-#: lib/tuist_web/docs/layouts/root.html.heex:130
+#: lib/tuist_web/docs/layouts.ex:35 lib/tuist_web/docs/layouts/root.html.heex:130
 #, elixir-autogen, elixir-format
 msgid "CLI"
 msgstr "CLI"
@@ -293,103 +242,90 @@ msgstr "Ara..."
 msgid "Select"
 msgstr "Seç"
 
-#: lib/tuist_web/live/docs_live.ex:700
+#: lib/tuist_web/live/docs_live.ex:731
 #, elixir-autogen, elixir-format
 msgid "Edit this page"
 msgstr "Bu sayfayı düzenle"
 
-#: lib/tuist_web/live/docs_live.ex:710
+#: lib/tuist_web/live/docs_live.ex:741
 #, elixir-autogen, elixir-format
 msgid "Last updated on %{date}"
-msgstr "Son güncelleme: %{date}"
+msgstr "Son güncellenme tarihi: %{date}"
 
-#: lib/tuist_web/live/docs_live.ex:688
+#: lib/tuist_web/live/docs_live.ex:719
 #, elixir-autogen, elixir-format
 msgid "View"
 msgstr "Görüntüle"
 
-#: lib/tuist_web/live/docs_live.ex:690
+#: lib/tuist_web/live/docs_live.ex:721
 #, elixir-autogen, elixir-format
 msgid "as Markdown"
 msgstr "Markdown olarak"
 
-#: lib/tuist_web/docs/layouts/root.html.heex:217
-#: lib/tuist_web/docs/layouts/root.html.heex:239
-#: lib/tuist_web/docs/layouts/root.html.heex:293
+#: lib/tuist_web/docs/layouts/root.html.heex:217 lib/tuist_web/docs/layouts/root.html.heex:239 lib/tuist_web/docs/layouts/root.html.heex:293
 #, elixir-autogen, elixir-format
 msgid "Log in"
-msgstr "Giriş yap"
+msgstr "Oturum aç"
 
-#: lib/tuist_web/docs/components/page_layout.html.heex:78
-#: lib/tuist_web/docs/components/toc.html.heex:10
+#: lib/tuist_web/docs/components/page_layout.html.heex:78 lib/tuist_web/docs/components/toc.html.heex:10
 #, elixir-autogen, elixir-format
 msgid "Copied"
 msgstr "Kopyalandı"
 
-#: lib/tuist_web/docs/layouts/root.html.heex:214
-#: lib/tuist_web/docs/layouts/root.html.heex:235
+#: lib/tuist_web/docs/layouts/root.html.heex:214 lib/tuist_web/docs/layouts/root.html.heex:235
 #, elixir-autogen, elixir-format
 msgid "Toggle theme"
 msgstr "Temayı değiştir"
 
-#: lib/tuist_web/live/docs_live.ex:341
-#: lib/tuist_web/live/docs_live.ex:769
+#: lib/tuist_web/live/docs_live.ex:358 lib/tuist_web/live/docs_live.ex:809
 #, elixir-autogen, elixir-format
 msgid "Explore Tuist's capabilities"
-msgstr "Tuist'in yeteneklerini keşfet"
+msgstr "Tuist'in yeteneklerini keşfedin"
 
-#: lib/tuist_web/live/docs_live.ex:766
+#: lib/tuist_web/live/docs_live.ex:806
 #, elixir-autogen, elixir-format
 msgid "Install Tuist"
-msgstr "Tuist'i yükle"
+msgstr "Tuist'i yükleyin"
 
-#: lib/tuist_web/live/docs_live.ex:471
-#: lib/tuist_web/live/docs_live.ex:819
+#: lib/tuist_web/live/docs_live.ex:488 lib/tuist_web/live/docs_live.ex:859
 #, elixir-autogen, elixir-format
 msgid "Move from a successful build to useful feedback with shareable previews and bundle-size insights."
-msgstr "Paylaşılabilir ön izlemeler ve paket boyutu içgörüleriyle başarılı bir derlemeden anlamlı geri bildirimlere geçin."
+msgstr "Başarılı bir derlemeden, paylaşılabilir önizlemeler ve paket boyutu içgörüleri sayesinde faydalı geri bildirimlere geçin."
 
-#: lib/tuist_web/live/docs_live.ex:238
-#: lib/tuist_web/live/docs_live.ex:759
+#: lib/tuist_web/live/docs_live.ex:255 lib/tuist_web/live/docs_live.ex:799
 #, elixir-autogen, elixir-format
 msgid "One platform for faster build toolchains"
 msgstr "Daha hızlı derleme araç zincirleri için tek platform"
 
-#: lib/tuist_web/live/docs_live.ex:420
-#: lib/tuist_web/live/docs_live.ex:802
+#: lib/tuist_web/live/docs_live.ex:437 lib/tuist_web/live/docs_live.ex:842
 #, elixir-autogen, elixir-format
 msgid "Run only impacted tests by detecting changes since your last successful run, both locally and in continuous integration."
-msgstr "Son başarılı çalıştırmanızdan bu yana yapılan değişiklikleri algılayarak yalnızca etkilenen testleri yerel ortamda ve sürekli entegrasyonda çalıştırın."
+msgstr "Hem yerel olarak hem de sürekli entegrasyonda, son başarılı çalıştırmanızdan bu yana yapılan değişiklikleri algılayarak yalnızca etkilenen testleri çalıştırın."
 
-#: lib/tuist_web/live/docs_live.ex:404
-#: lib/tuist_web/live/docs_live.ex:796
+#: lib/tuist_web/live/docs_live.ex:421 lib/tuist_web/live/docs_live.ex:836
 #, elixir-autogen, elixir-format
 msgid "Run the tests that matter, detect flaky behavior, and understand test performance locally and in continuous integration."
-msgstr "Önemli testleri çalıştırın, kararsız davranışları tespit edin ve test performansını yerel ortamda ve sürekli entegrasyonda anlayın."
+msgstr "Önemli olan testleri çalıştırın, kararsız davranışları algılayın ve test performansını hem yerel ortamda hem de sürekli entegrasyonda inceleyin."
 
-#: lib/tuist_web/live/docs_live.ex:354
-#: lib/tuist_web/live/docs_live.ex:778
+#: lib/tuist_web/live/docs_live.ex:371 lib/tuist_web/live/docs_live.ex:818
 #, elixir-autogen, elixir-format
 msgid "Share build work across developer machines, continuous integration, runners, and coding agents, then use insights to find regressions."
-msgstr "Derleme işini geliştirici makineleri, sürekli entegrasyon, çalıştırıcılar ve kodlama ajanları arasında paylaşın; ardından gerilemeleri bulmak için içgörülerden yararlanın."
+msgstr "Derleme işini geliştirici makineleri, sürekli entegrasyon, çalıştırıcılar ve kodlama ajanları arasında paylaşın, ardından gerilemeleri bulmak için içgörülerden yararlanın."
 
-#: lib/tuist_web/live/docs_live.ex:484
-#: lib/tuist_web/live/docs_live.ex:825
+#: lib/tuist_web/live/docs_live.ex:501 lib/tuist_web/live/docs_live.ex:865
 #, elixir-autogen, elixir-format
 msgid "Share your app with a link so others can run it on their device or simulator without TestFlight setup."
-msgstr "Uygulamanızı bir bağlantıyla paylaşın, böylece diğerleri TestFlight kurulumu yapmadan uygulamanızı kendi cihazlarında veya simülatörlerinde çalıştırabilir."
+msgstr "Uygulamanızı bir bağlantıyla paylaşın, böylece diğerleri TestFlight kurulumu olmadan cihazlarında veya simülatörlerinde çalıştırabilir."
 
-#: lib/tuist_web/live/docs_live.ex:343
-#: lib/tuist_web/live/docs_live.ex:771
+#: lib/tuist_web/live/docs_live.ex:360 lib/tuist_web/live/docs_live.ex:811
 #, elixir-autogen, elixir-format
 msgid "Speed up builds, improve test reliability, understand performance, and run workflows on infrastructure designed for your toolchain."
-msgstr "Derlemeleri hızlandırın, test güvenilirliğini artırın, performansı anlayın ve araç zincirinize özel olarak tasarlanmış altyapıda iş akışlarını çalıştırın."
+msgstr "Derlemeleri hızlandırın, test güvenilirliğini artırın, performansı analiz edin ve iş akışlarını araç zinciriniz için tasarlanmış altyapıda çalıştırın."
 
-#: lib/tuist_web/live/docs_live.ex:389
-#: lib/tuist_web/live/docs_live.ex:789
+#: lib/tuist_web/live/docs_live.ex:406 lib/tuist_web/live/docs_live.ex:829
 #, elixir-autogen, elixir-format
 msgid "Understand build performance across local and continuous integration environments before slowdowns affect your team."
-msgstr "Yavaşlamalar ekibinizi etkilemeden önce, yerel ve sürekli entegrasyon ortamlarındaki derleme performansını anlayın."
+msgstr "Yavaşlamalar ekibinizi etkilemeden önce yerel ve sürekli entegrasyon ortamlarında derleme performansını analiz edin."
 
 #: lib/tuist_web/docs/layouts/root.html.heex:310
 #, elixir-autogen, elixir-format
@@ -399,84 +335,77 @@ msgstr "Menüyü kapat"
 #: lib/tuist_web/docs/layouts/root.html.heex:317
 #, elixir-autogen, elixir-format
 msgid "Documentation sections"
-msgstr "Dokümantasyon bölümleri"
+msgstr "Belgelendirme bölümleri"
 
 #: lib/tuist_web/docs/layouts/root.html.heex:265
 #, elixir-autogen, elixir-format
 msgid "Open menu"
 msgstr "Menüyü aç"
 
-#: lib/tuist_web/live/docs_live.ex:666
+#: lib/tuist_web/live/docs_live.ex:697
 #, elixir-autogen, elixir-format
 msgid "Follow us on X to stay up to date with our work."
-msgstr "Çalışmalarımızdan haberdar olmak için X'te bizi takip edin."
+msgstr "Çalışmalarımızdan haberdar olmak için bizi X'te takip edin."
 
-#: lib/tuist_web/live/docs_live.ex:281
+#: lib/tuist_web/live/docs_live.ex:298
 #, elixir-autogen, elixir-format
 msgid "Copy command"
 msgstr "Komutu kopyala"
 
-#: lib/tuist_web/live/docs_live.ex:767
+#: lib/tuist_web/live/docs_live.ex:807
 #, elixir-autogen, elixir-format
 msgid "Get started"
 msgstr "Başlayın"
 
-#: lib/tuist_web/live/docs_live.ex:257
-#: lib/tuist_web/live/docs_live.ex:260
+#: lib/tuist_web/live/docs_live.ex:274 lib/tuist_web/live/docs_live.ex:277
 #, elixir-autogen, elixir-format
 msgid "Install Tuist CLI"
-msgstr "Tuist CLI'ı yükle"
+msgstr "Tuist CLI'yi yükleyin"
 
-#: lib/tuist_web/live/docs_live.ex:206
+#: lib/tuist_web/live/docs_live.ex:222
 #, elixir-autogen, elixir-format
 msgid "Supported for:"
-msgstr "Desteklenenler:"
+msgstr "Desteklenen:"
 
-#: lib/tuist_web/live/docs_live.ex:295
+#: lib/tuist_web/live/docs_live.ex:312
 #, elixir-autogen, elixir-format
 msgid "install specific version of tuist"
-msgstr "tuist'in belirli bir sürümünü yükle"
+msgstr "Tuist'in belirli bir sürümünü yükle"
 
-#: lib/tuist_web/live/docs_live.ex:293
+#: lib/tuist_web/live/docs_live.ex:310
 #, elixir-autogen, elixir-format
 msgid "or follow the instructions to"
 msgstr "veya talimatları izleyerek"
 
-#: lib/tuist_web/live/docs_live.ex:497
-#: lib/tuist_web/live/docs_live.ex:830
+#: lib/tuist_web/live/docs_live.ex:514 lib/tuist_web/live/docs_live.ex:870
 #, elixir-autogen, elixir-format
 msgid "Compute"
-msgstr "Hesaplama"
+msgstr "İşlem"
 
-#: lib/tuist_web/live/docs_live.ex:511
-#: lib/tuist_web/live/docs_live.ex:837
+#: lib/tuist_web/live/docs_live.ex:528 lib/tuist_web/live/docs_live.ex:877
 #, elixir-autogen, elixir-format
 msgid "Runners"
-msgstr "Çalıştırıcılar"
+msgstr "Runner'lar"
 
-#: lib/tuist_web/live/docs_live.ex:499
-#: lib/tuist_web/live/docs_live.ex:832
+#: lib/tuist_web/live/docs_live.ex:516 lib/tuist_web/live/docs_live.ex:872
 #, elixir-autogen, elixir-format
 msgid "Run workflows on managed compute with cache infrastructure colocated for the best performance."
-msgstr "En iyi performans için önbellek altyapısıyla birlikte konumlandırılmış yönetilen hesaplama kaynaklarında iş akışlarını çalıştırın."
+msgstr "İş akışlarını, en iyi performans için önbellek altyapısının birlikte barındırıldığı yönetilen işlem kaynaklarında çalıştırın."
 
-#: lib/tuist_web/live/docs_live.ex:515
-#: lib/tuist_web/live/docs_live.ex:838
+#: lib/tuist_web/live/docs_live.ex:532 lib/tuist_web/live/docs_live.ex:878
 #, elixir-autogen, elixir-format
 msgid "Run continuous integration workflows on managed macOS and Linux runners, with cache infrastructure colocated next to compute for the best results and shared with your developer machines."
-msgstr "En iyi sonuçlar için önbellek altyapısının hesaplama kaynaklarının yanında konumlandırıldığı ve geliştirici makinelerinizle paylaşıldığı, yönetilen macOS ve Linux çalıştırıcılarda sürekli entegrasyon iş akışlarını çalıştırın."
+msgstr "Sürekli entegrasyon iş akışlarını, en iyi sonuçlar için işlem kaynaklarının yanında barındırılan ve geliştirici makinelerinizle paylaşılan önbellek altyapısına sahip yönetilen macOS ve Linux runner'larında çalıştırın."
 
-#: lib/tuist_web/docs/components/page_layout.html.heex:40
-#: lib/tuist_web/docs/components/page_layout.html.heex:50
+#: lib/tuist_web/docs/components/page_layout.html.heex:40 lib/tuist_web/docs/components/page_layout.html.heex:50
 #, elixir-autogen, elixir-format
 msgid "Overview"
 msgstr "Genel Bakış"
 
-#: lib/tuist_web/live/docs_live.ex:456
-#: lib/tuist_web/live/docs_live.ex:812
+#: lib/tuist_web/live/docs_live.ex:473 lib/tuist_web/live/docs_live.ex:852
 #, elixir-autogen, elixir-format
 msgid "Track test performance, catch slow tests early, and investigate continuous integration failures through reported results and test history."
-msgstr "Test performansını izleyin, yavaş testleri erken yakalayın ve bildirilen sonuçlar ile test geçmişi üzerinden sürekli entegrasyon hatalarını araştırın."
+msgstr "Test performansını izleyin, yavaş testleri erken yakalayın ve raporlanan sonuçlar ile test geçmişi aracılığıyla sürekli entegrasyon hatalarını araştırın."
 
 #: lib/tuist_web/docs/release_status.ex:258
 #, elixir-autogen, elixir-format
@@ -486,7 +415,7 @@ msgstr "Canary"
 #: lib/tuist_web/docs/release_status.ex:282
 #, elixir-autogen, elixir-format
 msgid "Cancelled"
-msgstr "İptal edildi"
+msgstr "İptal Edildi"
 
 #: lib/tuist_web/docs/release_status.ex:47
 #, elixir-autogen, elixir-format
@@ -501,15 +430,14 @@ msgstr "Başarısız"
 #: lib/tuist_web/docs/release_status.ex:74
 #, elixir-autogen, elixir-format
 msgid "GitHub could not be refreshed. These are the last successfully checked versions; the calendar may be outdated."
-msgstr "GitHub yenilenemedi. Bunlar son başarıyla kontrol edilen sürümlerdir; takvim güncel olmayabilir."
+msgstr "GitHub yenilenemedi. Bunlar en son başarıyla kontrol edilen sürümlerdir; takvim güncel olmayabilir."
 
 #: lib/tuist_web/docs/release_status.ex:279
 #, elixir-autogen, elixir-format
 msgid "In progress"
 msgstr "Devam ediyor"
 
-#: lib/tuist_web/docs/release_status.ex:113
-#: lib/tuist_web/docs/release_status.ex:204
+#: lib/tuist_web/docs/release_status.ex:113 lib/tuist_web/docs/release_status.ex:204
 #, elixir-autogen, elixir-format
 msgid "Last checked"
 msgstr "Son kontrol"
@@ -517,7 +445,7 @@ msgstr "Son kontrol"
 #: lib/tuist_web/docs/release_status.ex:163
 #, elixir-autogen, elixir-format
 msgid "Latest promotion:"
-msgstr "Son promosyon:"
+msgstr "Son terfi:"
 
 #: lib/tuist_web/docs/release_status.ex:34
 #, elixir-autogen, elixir-format
@@ -537,15 +465,14 @@ msgstr "Kullanılamıyor"
 #: lib/tuist_web/docs/release_status.ex:283
 #, elixir-autogen, elixir-format
 msgid "Not completed successfully"
-msgstr "Başarıyla tamamlanmadı"
+msgstr "Başarılı bir şekilde tamamlanmadı"
 
 #: lib/tuist_web/docs/release_status.ex:272
 #, elixir-autogen, elixir-format
 msgid "Outdated data"
-msgstr "Eski veriler"
+msgstr "Güncel olmayan veriler"
 
-#: lib/tuist_web/docs/release_status.ex:101
-#: lib/tuist_web/docs/release_status.ex:229
+#: lib/tuist_web/docs/release_status.ex:101 lib/tuist_web/docs/release_status.ex:229
 #, elixir-autogen, elixir-format
 msgid "Published"
 msgstr "Yayınlandı"
@@ -553,38 +480,37 @@ msgstr "Yayınlandı"
 #: lib/tuist_web/docs/release_status.ex:24
 #, elixir-autogen, elixir-format
 msgid "Published versions come from GitHub. Future windows are scheduled, not guaranteed."
-msgstr "Yayınlanan sürümler GitHub'dan gelir. Gelecekteki zaman pencereleri planlanır, garanti edilmez."
+msgstr "Yayınlanan sürümler GitHub'dan gelir. Gelecek pencereler planlanır, garanti edilmez."
 
-#: lib/tuist_web/docs/release_status.ex:257
-#: lib/tuist_web/docs/release_status.ex:261
+#: lib/tuist_web/docs/release_status.ex:257 lib/tuist_web/docs/release_status.ex:261
 #, elixir-autogen, elixir-format
 msgid "Release candidate"
-msgstr "Sürüm adayı"
+msgstr "Yayın adayı"
 
 #: lib/tuist_web/docs/release_status.ex:88
 #, elixir-autogen, elixir-format
 msgid "Release data is unavailable. No release dates or versions have been inferred."
-msgstr "Sürüm verileri mevcut değil. Herhangi bir sürüm tarihi veya sürümü çıkarılamadı."
+msgstr "Yayın verileri kullanılamıyor. Herhangi bir yayın tarihi veya sürümü çıkarılamadı."
 
 #: lib/tuist_web/docs/release_status.ex:42
 #, elixir-autogen, elixir-format
 msgid "Release status is unavailable. Check GitHub for the latest releases."
-msgstr "Sürüm durumu mevcut değil. En son sürümler için GitHub'ı kontrol edin."
+msgstr "Yayın durumu kullanılamıyor. En son yayınlar için GitHub'ı kontrol edin."
 
 #: lib/tuist_web/docs/release_status.ex:173
 #, elixir-autogen, elixir-format
 msgid "Scheduled"
-msgstr "Zamanlandı"
+msgstr "Planlandı"
 
 #: lib/tuist_web/docs/release_status.ex:256
 #, elixir-autogen, elixir-format
 msgid "Stable · recommended"
-msgstr "Kararlı · önerilen"
+msgstr "Kararlı · önerilir"
 
 #: lib/tuist_web/docs/release_status.ex:280
 #, elixir-autogen, elixir-format
 msgid "Succeeded"
-msgstr "Başarılı oldu"
+msgstr "Başarılı"
 
 #: lib/tuist_web/docs/release_status.ex:180
 #, elixir-autogen, elixir-format
@@ -594,12 +520,12 @@ msgstr "Hedef: %{version} kararlı"
 #: lib/tuist_web/docs/release_status.ex:195
 #, elixir-autogen, elixir-format
 msgid "The release schedule could not be verified. Check the workflow for upcoming releases."
-msgstr "Sürüm takvimi doğrulanamadı. Yaklaşan sürümler için iş akışını kontrol edin."
+msgstr "Yayın programı doğrulanamadı. Yaklaşan yayınlar için iş akışını kontrol edin."
 
 #: lib/tuist_web/docs/release_status.ex:28
 #, elixir-autogen, elixir-format
 msgid "Times shown in"
-msgstr "Gösterilen zamanlar"
+msgstr "Gösterilen saat dilimi:"
 
 #: lib/tuist_web/docs/release_status.ex:252
 #, elixir-autogen, elixir-format
@@ -636,8 +562,7 @@ msgstr "Sürüm iş akışını görüntüle"
 msgid "View releases on GitHub"
 msgstr "GitHub'daki sürümleri görüntüle"
 
-#: lib/tuist_web/docs/release_status.ex:176
-#: lib/tuist_web/docs/release_status.ex:232
+#: lib/tuist_web/docs/release_status.ex:176 lib/tuist_web/docs/release_status.ex:232
 #, elixir-autogen, elixir-format
 msgid "Release"
 msgstr "Sürüm"
@@ -645,7 +570,7 @@ msgstr "Sürüm"
 #: lib/tuist_web/docs/release_status.ex:189
 #, elixir-autogen, elixir-format
 msgid "Stable releases require a ready candidate. A successful release creates the next candidate."
-msgstr "Kararlı sürümler için hazır bir aday gerekir. Başarılı bir sürüm, sonraki adayı oluşturur."
+msgstr "Kararlı sürümler hazır bir aday gerektirir. Başarılı bir sürüm, bir sonraki adayı oluşturur."
 
 #: lib/tuist_web/docs/release_status.ex:183
 #, elixir-autogen, elixir-format
@@ -655,7 +580,7 @@ msgstr "Onaylanacak sürüm"
 #: lib/tuist_web/docs/release_status.ex:154
 #, elixir-autogen, elixir-format
 msgid "Full release history on GitHub"
-msgstr "GitHub'da tam sürüm geçmişi"
+msgstr "GitHub'daki tam sürüm geçmişi"
 
 #: lib/tuist_web/docs/release_status.ex:120
 #, elixir-autogen, elixir-format
@@ -665,7 +590,7 @@ msgstr "Son iki hafta"
 #: lib/tuist_web/docs/release_status.ex:139
 #, elixir-autogen, elixir-format
 msgid "No releases found in this snapshot for the last two weeks."
-msgstr "Son iki haftada bu anlık görüntüde sürüm bulunamadı."
+msgstr "Bu anlık görüntüde son iki haftaya ait herhangi bir sürüm bulunamadı."
 
 #: lib/tuist_web/docs/release_status.ex:119
 #, elixir-autogen, elixir-format
@@ -680,7 +605,7 @@ msgstr "Yama"
 #: lib/tuist_web/docs/release_status.ex:147
 #, elixir-autogen, elixir-format
 msgid "Patch releases include on-demand fixes and backports; they do not have a weekly schedule. Canary updates are shown above, not in the calendar."
-msgstr "Yama sürümleri, talep üzerine yapılan düzeltmeleri ve geri aktarımları içerir; haftalık bir takvime sahip değildir. Canary güncellemeleri yukarıda gösterilir, takvimde yer almaz."
+msgstr "Yama sürümleri isteğe bağlı düzeltmeleri ve geri taşımaları içerir; haftalık bir programları yoktur. Canary güncellemeleri takvimde değil, yukarıda gösterilir."
 
 #: lib/tuist_web/docs/release_status.ex:123
 #, elixir-autogen, elixir-format
@@ -690,12 +615,12 @@ msgstr "Sürüm geçmişi yüklenemedi. Geçmiş sürümleri GitHub'da görünt�
 #: lib/tuist_web/docs/release_status.ex:127
 #, elixir-autogen, elixir-format
 msgid "Show earlier releases"
-msgstr "Daha önceki sürümleri göster"
+msgstr "Daha eski sürümleri göster"
 
 #: lib/tuist_web/docs/release_status.ex:144
 #, elixir-autogen, elixir-format
 msgid "Showing a recent snapshot, not the full release history."
-msgstr "Tam sürüm geçmişini değil, yakın tarihli bir anlık görüntüyü gösteriyorsunuz."
+msgstr "Tam sürüm geçmişi değil, yakın bir anlık görüntü gösteriliyor."
 
 #: lib/tuist_web/docs/release_status.ex:260
 #, elixir-autogen, elixir-format
@@ -717,14 +642,27 @@ msgstr "Yayınlanan sürümler GitHub'dan gelir."
 msgid "View release calendar"
 msgstr "Sürüm takvimini görüntüle"
 
-#: lib/tuist_web/live/docs_live.ex:240
-#: lib/tuist_web/live/docs_live.ex:761
+#: lib/tuist_web/live/docs_live.ex:257 lib/tuist_web/live/docs_live.ex:801
 #, elixir-autogen, elixir-format
 msgid "Code is being produced faster and at greater volume than ever. Tuist plugs into the build systems you already use, on Xcode, Gradle, Bazel, Elixir, Rust, and Struo projects, providing the infrastructure that lets software integration and delivery keep pace."
-msgstr "Kod, her zamankinden daha hızlı ve daha büyük hacimlerde üretiliyor. Tuist, Xcode, Gradle, Bazel, Elixir, Rust ve Struo projelerinde zaten kullandığınız derleme sistemlerine entegre olur ve yazılım entegrasyonu ile dağıtımının hızına yetişmesini sağlayan altyapıyı sunar."
+msgstr "Kod her zamankinden daha hızlı ve daha yüksek hacimde üretiliyor. Tuist, zaten kullandığınız Xcode, Gradle, Bazel, Elixir, Rust ve Struo projelerindeki derleme sistemlerine entegre olur ve yazılım entegrasyonu ile dağıtımının ayak uydurmasını sağlayan altyapıyı sunar."
 
-#: lib/tuist_web/live/docs_live.ex:371
-#: lib/tuist_web/live/docs_live.ex:784
+#: lib/tuist_web/live/docs_live.ex:388 lib/tuist_web/live/docs_live.ex:824
 #, elixir-autogen, elixir-format
 msgid "Share Xcode, Gradle, Bazel, Rust, and Struo build artifacts and audited Elixir dependency bundles across machines and CI. Rust caching is experimental."
-msgstr "Xcode, Gradle, Bazel, Rust ve Struo derleme yapıtlarını ve denetlenmiş Elixir bağımlılık paketlerini makineler ve CI arasında paylaşın. Rust önbelleğe alma deneysel bir özelliktir."
+msgstr "Xcode, Gradle, Bazel, Rust ve Struo derleme çıktılarını ve denetlenmiş Elixir bağımlılık paketlerini makineler ve CI arasında paylaşın. Rust önbelleğe alma deneyseldir."
+
+#: lib/tuist_web/live/docs_live.ex:543 lib/tuist_web/live/docs_live.ex:882
+#, elixir-autogen, elixir-format
+msgid "Sandboxes"
+msgstr "Sandboxlar"
+
+#: lib/tuist_web/live/docs_live.ex:547 lib/tuist_web/live/docs_live.ex:883
+#, elixir-autogen, elixir-format
+msgid "Run coding agents in Linux or macOS sandboxes that keep your files, tools, and build products when paused."
+msgstr "Kodlama ajanlarını, duraklatıldığında dosyalarınızı, araçlarınızı ve derleme çıktılarınızı koruyan Linux veya macOS korumalı alanlarında çalıştırın."
+
+#: lib/tuist_web/docs/layouts.ex:56 lib/tuist_web/docs/layouts/root.html.heex:191
+#, elixir-autogen, elixir-format
+msgid "Discord"
+msgstr "Discord"

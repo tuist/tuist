@@ -12,6 +12,7 @@ defmodule Tuist.Runners.ClaimsTest do
   alias Tuist.Runners.ConcurrencyLimit
   alias Tuist.Runners.JobCompletion
   alias Tuist.Runners.PodDispatch
+  alias Tuist.Runners.Workers.StaleClaimsWorker
   alias Tuist.Runners.WorkflowJob
   alias Tuist.Runners.WorkflowJobs
 
@@ -949,7 +950,7 @@ defmodule Tuist.Runners.ClaimsTest do
       {:ok, _} = Claims.attempt(7005, account.id, "fleet-a", "pod-1", @linux_resources)
       :ok = mark_running!(7005, "runner-crash")
 
-      Mimic.stub(WorkflowJobs, :requeue_by_handle, fn _id, _handle ->
+      Mimic.stub(WorkflowJobs, :requeue_by_handle, fn _id, _handle, _reason ->
         raise "lifecycle write failed"
       end)
 
@@ -1346,6 +1347,27 @@ defmodule Tuist.Runners.ClaimsTest do
     end
 
     defp lifecycle_row!(workflow_job_id), do: Repo.get!(WorkflowJob, workflow_job_id)
+
+    test "the stale sweep releases only claims still waiting for mint at deletion" do
+      account = pro_account_fixture()
+
+      for id <- [7550, 7551] do
+        :ok = WorkflowJobs.upsert_queued(lifecycle_attrs(account, id))
+        {:ok, _} = Claims.attempt(id, account.id, "fleet-a", "pod-#{id}", @linux_resources)
+      end
+
+      candidates = Claims.list_stale(DateTime.add(DateTime.utc_now(), 60))
+
+      expect(Claims, :list_stale, fn _ ->
+        :ok = mark_running!(7550, "late-runner")
+        candidates
+      end)
+
+      assert :ok = StaleClaimsWorker.perform(%Oban.Job{})
+      assert lifecycle_row!(7550).status == "running"
+      assert lifecycle_row!(7551).status == "queued"
+      assert Claims.counts_per_account() == %{account.id => 1}
+    end
 
     test "attempt/5 transitions the lifecycle row queued → claimed in the claim transaction" do
       account = pro_account_fixture()

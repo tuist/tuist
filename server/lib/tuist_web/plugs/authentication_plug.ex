@@ -62,18 +62,21 @@ defmodule TuistWeb.AuthenticationPlug do
   # token instead of a Tuist credential: an Amp orb's ID token minted for this
   # instance's origin (`Bearer ${amp:id-token}`) or a Claude Code session token.
   # It resolves through the same connections as the OIDC exchange and reads the
-  # connected account's projects; the `mcp` preset holds no write scope. Runs
+  # connected account's projects; the `mcp` preset holds no write scope, and the
+  # only write it adds is starting remote builds, which the CLI in the same
+  # sandbox can already do with the exchanged token. Runs
   # after `:load_authenticated_subject`, so Tuist credentials keep precedence.
   def call(conn, :load_agent_identity) do
     with false <- TuistWeb.Authentication.authenticated?(conn),
          token when is_binary(token) <- TuistWeb.Authentication.get_authorization_token_from_conn(conn),
          {:ok, identity} <- OIDC.agent_claims(token, instance_origin()) do
       case agent_account(identity) do
-        {:ok, account} ->
+        {:ok, account, connection} ->
           assign(conn, :current_subject, %AuthenticatedAccount{
             account: account,
-            scopes: [AccountToken.mcp_scope()],
-            all_projects: true
+            scopes: [AccountToken.mcp_scope(), "account:remote_builds:write"],
+            all_projects: true,
+            connection: connection
           })
 
         error ->
@@ -123,11 +126,8 @@ defmodule TuistWeb.AuthenticationPlug do
     conn = assign(conn, :auth_freshness, if(bounded, do: :bounded, else: :strict))
 
     case resolve_subject(conn, token, bounded) do
-      %{subject: subject, expires_at: expires_at} ->
-        # When the presented credential expires (Unix seconds, nil for one
-        # that does not), so what it mints never outlives it
-        # (`CacheController.token/2`).
-        conn |> assign(:credential_expires_at, expires_at) |> put_subject(subject)
+      %{subject: subject} = snapshot ->
+        put_snapshot(conn, snapshot, Tuist.Authentication.resource_allowed?(subject, conn.request_path))
 
       {:error, _reason} ->
         raise ServiceUnavailableError, "Authentication temporarily unavailable."
@@ -135,6 +135,15 @@ defmodule TuistWeb.AuthenticationPlug do
       nil ->
         conn
     end
+  end
+
+  # A token bound to another resource leaves the request unauthenticated.
+  defp put_snapshot(conn, _snapshot, false), do: conn
+
+  defp put_snapshot(conn, %{subject: subject, expires_at: expires_at}, true) do
+    # When the presented credential expires (Unix seconds, nil for one that
+    # does not), so what it mints never outlives it (`CacheController.token/2`).
+    conn |> assign(:credential_expires_at, expires_at) |> put_subject(subject)
   end
 
   defp put_subject(conn, subject) do
@@ -245,13 +254,17 @@ defmodule TuistWeb.AuthenticationPlug do
 
   defp put_claimed_agent_user(conn, _subject), do: conn
 
-  defp agent_account(%{amp_workspace_id: workspace_id, amp_project_id: project_id}) when is_binary(workspace_id),
-    do: Accounts.amp_workspace_account(workspace_id, project_id, nil)
+  defp agent_account(%{amp_workspace_id: workspace_id, amp_project_id: project_id}) when is_binary(workspace_id) do
+    with {:ok, account, id} <- Accounts.amp_workspace_account(workspace_id, project_id, nil),
+         do: {:ok, account, {:amp_workspace_connection, id}}
+  end
 
   defp agent_account(%{amp_workspace_id: nil}), do: {:error, :amp_workspace_not_connected}
 
-  defp agent_account(%{claude_code_environment_id: environment_id}),
-    do: Sandboxes.claude_code_environment_account(environment_id)
+  defp agent_account(%{claude_code_environment_id: environment_id}) do
+    with {:ok, account, id} <- Sandboxes.claude_code_environment_account(environment_id),
+         do: {:ok, account, {:agent_environment, id}}
+  end
 
   defp agent_identity_error({:error, :amp_workspace_not_connected}),
     do:

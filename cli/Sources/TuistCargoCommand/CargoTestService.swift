@@ -172,20 +172,30 @@ struct CargoTestService {
     /// Runs Cargo twice through Tuist's test runner (`CargoTestRunner`). The first pass builds and registers every
     /// test binary and every crate's doctests, which the scheduler runs at once; the
     /// second prints the results as Cargo would, in its order, stopping where it would stop and exiting as it would.
-    /// A build failure ends the first pass, and with it the run.
-    func executeInPasses(_ context: CargoExecutionContext, session: URL, output: CargoTestOutput) async -> Error? {
+    /// A build failure ends the first pass, and with it the run. Also returns when the scheduler started its first
+    /// test process.
+    func executeInPasses(
+        _ context: CargoExecutionContext, session: URL, output: CargoTestOutput
+    ) async -> (error: Error?, testsStarted: Date?) {
         let plan = context.environment[CargoTestRunner.planVariable].flatMap { FileManager.default.contents(atPath: $0) }
             .flatMap { try? JSONDecoder().decode(CargoTestRunner.Plan.self, from: $0) }
         let failFast = !context.arguments.prefix(while: { $0 != "--" }).contains("--no-fail-fast")
         let server = CargoTestScheduler.Server(session: session, plan: plan, failFast: failFast)
-        defer { server.stop() }
+        let error = await executePasses(context, session: session, output: output, server: server)
+        server.stop()
+        return (error, server.testsStarted)
+    }
+
+    private func executePasses(
+        _ context: CargoExecutionContext, session: URL, output: CargoTestOutput, server: CargoTestScheduler.Server
+    ) async -> Error? {
         func pass(_ name: String, _ gate: CargoTestPass) async -> Error? {
             var environment = context.environment
             environment[CargoTestRunner.passVariable] = name
             defer { gate.finish() }
             do {
                 try await runner.runWithOutputHandler(
-                    arguments: ["/usr/bin/env", context.executable] + context.arguments,
+                    arguments: CargoProcess.command(context.executable, environment: context.environment) + context.arguments,
                     environment: environment, workingDirectory: context.directory,
                     onIncompleteOutput: { output.discard() },
                     onOutput: { gate.receive($0) }
@@ -237,12 +247,15 @@ struct CargoTestService {
     func execute(_ context: CargoExecutionContext, completed: (CargoTestResult) -> Void) async throws {
         let output = CargoTestOutput()
         var executionError: Error?
+        var testsStarted: Date?
         if let session = context.environment[CargoTestRunner.sessionVariable] {
-            executionError = await executeInPasses(context, session: URL(fileURLWithPath: session), output: output)
+            (executionError, testsStarted) = await executeInPasses(
+                context, session: URL(fileURLWithPath: session), output: output
+            )
         } else {
             do {
                 try await runner.runWithOutputHandler(
-                    arguments: ["/usr/bin/env", context.executable] + context.arguments,
+                    arguments: CargoProcess.command(context.executable, environment: context.environment) + context.arguments,
                     environment: context.environment, workingDirectory: context.directory,
                     onIncompleteOutput: { output.discard() },
                     onOutput: { output.receive($0) }
@@ -266,6 +279,9 @@ struct CargoTestService {
                 ) } ?? [],
                 directory: context.directory.pathString
             )
+            if let testsStarted {
+                report = report?.ran(for: finished.timeIntervalSince(testsStarted))
+            }
         }
         let buildFinished = captured.build.completion(
             succeeded: executionError == nil && captured.bounded && captured.stdout.isEmpty

@@ -254,6 +254,47 @@ defmodule Tuist.GitHub.ClientTest do
       assert comments == {:error, "Unexpected status code: 403. Body: \"\""}
     end
 
+    test "tells rate limits apart from other 403s by GitHub's rate-limit headers and message" do
+      get_comments = fn response ->
+        stub(Req, :get, fn _ -> {:ok, response} end)
+
+        Client.get_comments(%{
+          repository_full_handle: "tuist/tuist",
+          issue_id: 1,
+          installation: %{installation_id: "installation-id"}
+        })
+      end
+
+      # A missing permission: GitHub still reports how many requests remain.
+      assert {:error, "Unexpected status code: 403" <> _} =
+               [status: 403, body: %{"message" => "Resource not accessible by integration"}]
+               |> Req.Response.new()
+               |> Req.Response.put_header("x-ratelimit-remaining", "4999")
+               |> get_comments.()
+
+      # Primary limit, told only by the exhausted header.
+      assert {:error, "Rate limit exceeded: status 403" <> _} =
+               [status: 403, body: %{"message" => "Forbidden"}]
+               |> Req.Response.new()
+               |> Req.Response.put_header("x-ratelimit-remaining", "0")
+               |> get_comments.()
+
+      # Secondary limit, told by retry-after.
+      assert {:error, "Rate limit exceeded: status 403" <> _} =
+               [status: 403, body: ""]
+               |> Req.Response.new()
+               |> Req.Response.put_header("retry-after", "60")
+               |> get_comments.()
+
+      # Secondary limit without headers, told by its message.
+      assert {:error, "Rate limit exceeded: status 403" <> _} =
+               get_comments.(
+                 Req.Response.new(status: 403, body: %{"message" => "You have exceeded a secondary rate limit."})
+               )
+
+      assert {:error, "Rate limit exceeded: status 429" <> _} = get_comments.(Req.Response.new(status: 429, body: ""))
+    end
+
     test "returns error when getting token fails" do
       # Given
       stub(App, :get_installation_token, fn _installation_id, _opts ->
@@ -316,6 +357,38 @@ defmodule Tuist.GitHub.ClientTest do
 
       assert Client.list_workflow_run_jobs(%{installation_id: "installation-id"}, "tuist/tuist", 42) ==
                {:error, :malformed}
+    end
+  end
+
+  describe "list_active_workflow_run_ids/2" do
+    test "collects every page of the queued, in progress and waiting runs" do
+      stub(Req, :get, fn opts ->
+        %URI{path: "/repos/tuist/tuist/actions/runs", query: query} = URI.parse(opts[:url])
+
+        ids =
+          case URI.decode_query(query) do
+            %{"status" => "queued", "page" => "1"} -> Enum.to_list(1..100)
+            %{"status" => "queued", "page" => "2"} -> [101]
+            %{"status" => "in_progress", "page" => "1"} -> [101, 200]
+            %{"status" => "waiting", "page" => "1"} -> [300]
+          end
+
+        {:ok, %Req.Response{status: 200, body: %{"workflow_runs" => Enum.map(ids, &%{"id" => &1})}}}
+      end)
+
+      assert Client.list_active_workflow_run_ids(%{installation_id: "installation-id"}, "tuist/tuist") ==
+               {:ok, MapSet.new(Enum.to_list(1..101) ++ [200, 300])}
+    end
+
+    test "fails when one status cannot be listed, so a partial list is never taken as complete" do
+      stub(Req, :get, fn opts ->
+        if opts[:url] =~ "status=in_progress",
+          do: {:ok, %Req.Response{status: 502, body: ""}},
+          else: {:ok, %Req.Response{status: 200, body: %{"workflow_runs" => [%{"id" => 1}]}}}
+      end)
+
+      assert {:error, _reason} =
+               Client.list_active_workflow_run_ids(%{installation_id: "installation-id"}, "tuist/tuist")
     end
   end
 
@@ -512,6 +585,33 @@ defmodule Tuist.GitHub.ClientTest do
 
       # Then
       assert response == :ok
+    end
+  end
+
+  describe "put_pull_request_artifact/1" do
+    test "writes the HTML under the artifact's name" do
+      expect(Req, :put, fn opts ->
+        assert opts[:headers] == @default_headers
+        # GitHub reads an omitted type as Markdown and refuses to change it later.
+        assert opts[:json] == %{type: "embedded_html", body: "<p>Report</p>"}
+        # Over HTTP/2, Finch fails bodies larger than the flow-control window.
+        assert opts[:connect_options] == [protocols: [:http1]]
+        refute Keyword.has_key?(opts, :finch)
+
+        assert opts[:url] ==
+                 "https://api.github.com/repos/tuist/tuist/pulls/7/artifacts/Tuist%20run%20report%20-%20tuist.ios"
+
+        {:ok, %Req.Response{status: 200, body: %{"number" => 1}}}
+      end)
+
+      assert {:ok, %{"number" => 1}} =
+               Client.put_pull_request_artifact(%{
+                 repository_full_handle: "tuist/tuist",
+                 pull_request_number: 7,
+                 name: "Tuist run report - tuist.ios",
+                 html: "<p>Report</p>",
+                 installation: %{installation_id: "installation-id"}
+               })
     end
   end
 

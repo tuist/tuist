@@ -1,7 +1,9 @@
 import Foundation
+import TestCoverageAttribution
 import Testing
 @testable import TuistCargoCommand
 
+@Suite(.coverageAttribution)
 struct CargoTestRunnerTests {
     @Test func takesOnlyTheHarnessOptionsItReplicates() {
         let options = CargoTestRunner.options(["glob", "--skip", "regex", "--exact", "--test-threads=3", "--color", "never"])

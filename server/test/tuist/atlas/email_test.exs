@@ -188,7 +188,7 @@ defmodule Tuist.Atlas.EmailTest do
       expect(Req, :post, fn url, opts ->
         assert url == "https://atlas.tuist.dev/api/email/contacts/update"
         assert opts[:json]["email"] == email
-        assert opts[:json]["mailingLists"]["tuist-digest"] == true
+        assert opts[:json]["mailingLists"]["email-digest"] == true
         {:ok, %{status: 200}}
       end)
 

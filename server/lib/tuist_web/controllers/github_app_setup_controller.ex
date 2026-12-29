@@ -21,7 +21,7 @@ defmodule TuistWeb.GitHubAppSetupController do
     with {:ok, installation_id} <- extract_installation_id(params),
          {:ok, %{account_id: account_id, client_url: client_url}} <- extract_state(params),
          {:ok, account} <- Accounts.get_account_by_id(account_id),
-         :ok <- Authorization.authorize(:account_update, Authentication.current_user(conn), account) do
+         :ok <- Authorization.authorize(:account_integrations_update, Authentication.current_user(conn), account) do
       if client_url == VCS.default_client_url() do
         start_authorization(conn, installation_id, account.id)
       else
@@ -51,7 +51,7 @@ defmodule TuistWeb.GitHubAppSetupController do
 
         account_id ->
           with {:ok, account} <- Accounts.get_account_by_id(account_id),
-               :ok <- Authorization.authorize(:account_update, user, account) do
+               :ok <- Authorization.authorize(:account_integrations_update, user, account) do
             complete_setup(conn, account, VCS.default_client_url(), installation_id)
           else
             _ -> invalid_request!()

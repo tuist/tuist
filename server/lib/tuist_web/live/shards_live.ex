@@ -34,6 +34,7 @@ defmodule TuistWeb.ShardsLive do
           id: "status",
           field: :status,
           display_name: dgettext("dashboard_tests", "Status"),
+          searchable: false,
           type: :option,
           options: ["success", "failure", "in_progress"],
           options_display_names: %{

@@ -6,6 +6,7 @@ defmodule TuistWeb.API.TestsControllerMixTest do
   alias Tuist.Tests.Test
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
+  alias TuistTestSupport.TestReports
   alias TuistWeb.Authentication
 
   describe "POST /api/:account_handle/:project_handle/tests" do
@@ -22,7 +23,8 @@ defmodule TuistWeb.API.TestsControllerMixTest do
       user: user,
       project: project
     } do
-      expect(Tests, :get_test, fn _id, _opts -> {:error, :not_found} end)
+      TestReports.stub_storage()
+      expect(Tests, :get_test, fn _id -> {:error, :not_found} end)
 
       expect(Tests, :create_test, fn attrs ->
         assert attrs.build_system == "mix"
@@ -64,7 +66,8 @@ defmodule TuistWeb.API.TestsControllerMixTest do
           }
         )
 
-      assert %{"type" => "test", "id" => _id} = json_response(conn, 200)
+      assert %{"type" => "test", "id" => _id} = json_response(conn, :ok)
+      TestReports.write_all()
     end
   end
 end

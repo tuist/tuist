@@ -63,7 +63,7 @@ defmodule Atlas.Automations.DomainRegistryTest do
         assert module.name() == entry["source_tool"]
         assert entry["input_schema"] == Map.put(module.input_schema(), "additionalProperties", false)
         assert entry["output_schema"] == module.output_schema()
-        assert Server.workflow_tool_scopes(module) -- entry["permissions"] == []
+        assert Server.workflow_tool_scopes(module) -- entry["permissions"] == undeclared_scopes(entry)
       else
         assert entry == local[entry["name"]]
       end
@@ -111,4 +111,11 @@ defmodule Atlas.Automations.DomainRegistryTest do
     assert [] = ContractCompatibility.errors(previous, %{"operations" => [entry, Map.put(changed, "version", 2)]})
     assert [_] = ContractCompatibility.errors(previous, %{"operations" => [entry, entry]})
   end
+
+  # Scopes these tools already checked themselves when their contracts were frozen without them.
+  defp undeclared_scopes(%{"source_tool" => tool}) when tool in ~w(list_email_outbox get_sent_email),
+    do: ["support:read"]
+
+  defp undeclared_scopes(%{"domain" => "insurance", "effect" => effect}), do: ["assets:#{effect}"]
+  defp undeclared_scopes(_entry), do: []
 end

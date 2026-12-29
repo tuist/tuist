@@ -1,0 +1,1742 @@
+#simulator {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noora-spacing-7);
+
+  & > [data-part="back-button"] {
+    align-self: flex-start;
+  }
+
+  & > [data-part="header"] {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: var(--noora-spacing-4);
+
+    & > [data-part="actions"] {
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--noora-spacing-4);
+    }
+  }
+
+  & > [data-part="header"] > [data-part="title"] {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--noora-spacing-4);
+
+    & > h1 {
+      margin: 0;
+      color: var(--noora-surface-label-primary);
+      font: var(--noora-font-weight-medium) var(--noora-font-heading-large);
+    }
+  }
+
+  & [data-part="install-filters"] {
+    display: flex;
+    align-items: flex-end;
+    gap: var(--noora-spacing-5);
+    /* The profile modal's spacing: a clear gap below the header's divider. */
+    padding: var(--noora-spacing-7) var(--noora-spacing-4) var(--noora-spacing-4);
+
+    & > .noora-dropdown {
+      flex: none;
+      min-width: 220px;
+    }
+
+    & > [data-part="install-search"] {
+      flex: 1;
+      min-width: 0;
+    }
+  }
+
+  & [data-part="install-previews"] {
+    display: flex;
+    flex-direction: column;
+    padding: 0 var(--noora-spacing-4) var(--noora-spacing-4);
+    max-height: 60vh;
+    overflow-y: auto;
+
+    & > [data-part="install-empty"] {
+      margin: 0;
+      color: var(--noora-surface-label-secondary);
+      font: var(--noora-font-weight-regular) var(--noora-font-body-medium);
+    }
+
+    & > [data-part="install-list"] {
+      display: flex;
+      flex-direction: column;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+
+    /* Rows as the iOS app lists previews: icon, name and track, the first
+       line of the notes, then where the build came from, with Run beside. */
+    & [data-part="install-item"] {
+      display: flex;
+      align-items: center;
+      gap: var(--noora-spacing-6);
+      border-block-end: 1px solid var(--noora-surface-border-primary);
+      padding: var(--noora-spacing-5) 0;
+
+      & > .noora-button {
+        flex: none;
+      }
+    }
+
+    & > [data-part="install-list"] > li:last-child > [data-part="install-item"] {
+      border-block-end: none;
+    }
+
+    & [data-part="install-more"] {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      gap: var(--noora-spacing-3);
+      padding: var(--noora-spacing-5) 0;
+      color: var(--noora-surface-label-secondary);
+      font: var(--noora-font-weight-regular) var(--noora-font-body-small);
+
+      & > [data-part="spinner"] {
+        animation: simulator-spin 0.9s linear infinite;
+        border: 2px solid color-mix(in srgb, var(--noora-surface-label-secondary) 25%, transparent);
+        border-top-color: var(--noora-surface-label-secondary);
+        border-radius: 50%;
+        width: 14px;
+        height: 14px;
+      }
+    }
+
+    & [data-part="install-icon"] {
+      flex: none;
+      --size: 44px;
+      border-radius: var(--tuist-app-icon-radius);
+      width: var(--size);
+      height: var(--size);
+    }
+
+    & [data-part="install-meta"] {
+      display: flex;
+      flex: 1;
+      flex-direction: column;
+      gap: var(--noora-spacing-2);
+      min-width: 0;
+    }
+
+    & [data-part="install-title"] {
+      display: flex;
+      align-items: center;
+      gap: var(--noora-spacing-3);
+      min-width: 0;
+    }
+
+    & [data-part="install-name"] {
+      overflow: hidden;
+      color: var(--noora-surface-label-primary);
+      font: var(--noora-font-weight-medium) var(--noora-font-body-medium);
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    & [data-part="install-track"] {
+      flex: none;
+      border-radius: var(--noora-radius-2);
+      background: var(--noora-surface-background-tertiary);
+      padding: 0 var(--noora-spacing-3);
+      color: var(--noora-surface-label-secondary);
+      font: var(--noora-font-weight-medium) var(--noora-font-body-xsmall);
+    }
+
+    & [data-part="install-notes"] {
+      overflow: hidden;
+      color: var(--noora-surface-label-secondary);
+      font: var(--noora-font-weight-regular) var(--noora-font-body-small);
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    & [data-part="install-details"] {
+      display: flex;
+      column-gap: var(--noora-spacing-5);
+      row-gap: var(--noora-spacing-1);
+      flex-wrap: wrap;
+      color: var(--noora-surface-label-tertiary);
+      font: var(--noora-font-weight-regular) var(--noora-font-body-xsmall);
+    }
+
+    & [data-part="install-detail"] {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--noora-spacing-1);
+      white-space: nowrap;
+
+      & > svg {
+        width: 12px;
+        height: 12px;
+      }
+    }
+  }
+
+  /* The device takes the room it needs; the panel keeps a readable width
+     beside it and moves below on narrower screens. */
+  & > [data-part="workspace"] {
+    /* The SimulatorPanel hook overrides it with the width the divider was dragged to. */
+    --simulator-panel-width: 380px;
+
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) var(--simulator-panel-width);
+    align-items: start;
+    gap: var(--noora-spacing-6);
+
+    @media (width <= 1100px) {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    /* Hidden on the Logs tab, where the stream keeps running. */
+    &[hidden] {
+      display: none;
+    }
+  }
+
+  & [data-part="panel"] {
+    display: flex;
+    position: relative;
+    flex-direction: column;
+    gap: var(--noora-spacing-6);
+    min-width: 0;
+  }
+
+  /* Fills the gap between the device and the panel, and draws its line only
+     while it is used. */
+  & [data-part="panel-divider"] {
+    position: absolute;
+    cursor: col-resize;
+    inset-block: 0;
+    inset-inline-start: calc(-1 * var(--noora-spacing-6));
+    outline: none;
+    width: var(--noora-spacing-6);
+    touch-action: none;
+    user-select: none;
+
+    &::after {
+      position: absolute;
+      inset-block: 0;
+      inset-inline-start: calc(50% - 1px);
+      background: transparent;
+      width: 2px;
+      content: "";
+    }
+
+    &:hover::after,
+    &:focus-visible::after,
+    &[data-dragging]::after {
+      background: var(--noora-chart-primary);
+    }
+
+    @media (width <= 1100px) {
+      display: none;
+    }
+  }
+
+  /* Status pill in the card header, driven by the hook. */
+  & [data-part="connection"] {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--noora-spacing-3);
+    margin-inline-end: var(--noora-spacing-2);
+    border-radius: 999px;
+    background: var(--noora-surface-background-secondary);
+    padding: var(--noora-spacing-2) var(--noora-spacing-4);
+    color: var(--noora-surface-label-secondary);
+    font: var(--noora-font-weight-medium) var(--noora-font-body-small);
+    white-space: nowrap;
+
+    & > [data-part="dot"] {
+      border-radius: 50%;
+      background: var(--noora-surface-label-tertiary);
+      width: 8px;
+      height: 8px;
+    }
+
+    &[data-state="streaming"] {
+      color: var(--noora-surface-label-primary);
+
+      & > [data-part="dot"] {
+        animation: simulator-pulse 2s ease-in-out infinite;
+        background: var(--noora-green-500);
+      }
+    }
+
+    &[data-state="connecting"] > [data-part="dot"],
+    &[data-state="pausing"] > [data-part="dot"],
+    &[data-state="reconnecting"] > [data-part="dot"] {
+      background: var(--noora-yellow-500);
+    }
+
+    &[data-state="failed"] > [data-part="dot"] {
+      background: var(--noora-red-500);
+    }
+  }
+
+  /* The stage: a tinted, dotted surface the device sits on, like a desk. */
+  & [data-part="stage-section"] {
+    display: flex;
+    flex-direction: column;
+    gap: var(--noora-spacing-5);
+  }
+
+  /* The device, with its gesture hints as a caption underneath. */
+  & [data-part="stage"] {
+    display: flex;
+    position: relative;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    /* Clears the device's drop shadow before the hints. */
+    gap: var(--noora-spacing-11);
+    /* A device on its side is as wide as the stage allows. */
+    container-type: inline-size;
+    border-radius: var(--noora-radius-4);
+    background-image: radial-gradient(
+      color-mix(in srgb, var(--noora-surface-label-tertiary) 35%, transparent) 1px,
+      transparent 1px
+    );
+    background-size: 16px 16px;
+    background-color: var(--noora-surface-background-secondary);
+    padding: var(--noora-spacing-8) var(--noora-spacing-6) var(--noora-spacing-6);
+    overflow: hidden;
+  }
+
+  /* A preview launching floats over the stage, leaving the device usable. */
+  & [data-part="device-anchor"] {
+    position: relative;
+  }
+
+  /* Centered on the device and overlapping its top edge, as the toolbar
+     beside it would otherwise push it off center. */
+  & [data-part="launching"] {
+    display: flex;
+    position: absolute;
+    top: calc(-1 * var(--noora-spacing-5));
+    left: 50%;
+    align-items: center;
+    gap: var(--noora-spacing-5);
+    translate: -50% 0;
+    z-index: 2;
+    animation: simulator-launching-in 0.25s ease-out;
+    box-shadow:
+      var(--noora-border-small-default),
+      0 8px 24px rgb(0 0 0 / 18%);
+    border-radius: var(--noora-radius-4);
+    background: var(--noora-surface-background-primary);
+    padding: var(--noora-spacing-5) var(--noora-spacing-7) var(--noora-spacing-5) var(--noora-spacing-6);
+    overflow: hidden;
+    white-space: nowrap;
+
+    & > [data-part="spinner"] {
+      flex: none;
+      animation: simulator-spin 0.9s linear infinite;
+      border: 2px solid color-mix(in srgb, var(--noora-surface-label-primary) 20%, transparent);
+      border-top-color: var(--noora-surface-label-primary);
+      border-radius: 50%;
+      width: 18px;
+      height: 18px;
+    }
+
+    & > [data-part="launching-text"] {
+      display: flex;
+      flex-direction: column;
+    }
+
+    & [data-part="launching-title"] {
+      color: var(--noora-surface-label-primary);
+      font: var(--noora-font-weight-medium) var(--noora-font-body-medium);
+    }
+
+    & [data-part="launching-detail"] {
+      color: var(--noora-surface-label-secondary);
+      font: var(--noora-font-weight-regular) var(--noora-font-body-small);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* A bar along the bottom edge: the download's share, else indeterminate. */
+    & > [data-part="launching-progress"] {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      animation: simulator-launching-progress 1.4s ease-in-out infinite;
+      background: var(--noora-surface-label-brand);
+      width: 40%;
+      height: 2px;
+
+      &[data-determinate="true"] {
+        animation: none;
+        transition: width 0.5s linear;
+      }
+    }
+  }
+
+  /* Holds the room the turned device takes; the hook sizes it when the device
+     lies on its side, and the device then turns about the frame's center. */
+  & [data-part="frame"] {
+    position: relative;
+
+    &[data-sideways="true"] > [data-part="device"] {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      translate: -50% -50%;
+      --screen-h: min(
+        calc(var(--stage-h) * var(--simulator-hw) / (1 + 2 * var(--bezel-x) * var(--simulator-hw))),
+        calc((100cqw - 32px - var(--toolbar-w)) / (1 + 2 * var(--bezel-y)))
+      );
+    }
+  }
+
+  /* The device with its toolbar on its left, beside it as Genymotion,
+     BrowserStack and the Android Studio emulator place theirs. */
+  & [data-part="device-row"] {
+    display: flex;
+    align-items: center;
+    gap: var(--noora-spacing-7);
+  }
+
+  & [data-part="device-toolbar"] {
+    display: flex;
+    flex-direction: column;
+    gap: var(--noora-spacing-6);
+
+    & > [data-part="toolbar-group"] {
+      display: flex;
+      flex-direction: column;
+      gap: var(--noora-spacing-3);
+    }
+  }
+
+  /* The reload arrow turns clockwise; mirrored, it rotates left. */
+  & [data-simulator-action="rotate"][data-direction="left"] svg {
+    scale: -1 1;
+  }
+
+  & [data-part="shortcuts"] {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: var(--noora-spacing-4) var(--noora-spacing-7);
+    color: var(--noora-surface-label-tertiary);
+    font: var(--noora-font-weight-regular) var(--noora-font-body-small);
+
+    & > span {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--noora-spacing-3);
+    }
+  }
+
+  /* The device: a dark body around the screen, shaped like the device it
+     represents (`TuistWeb.SimulatorLive.DeviceFrame` sets its bezels, corner
+     radii, camera cutout and side buttons as fractions of the screen's
+     height). The screen keeps the stream's aspect ratio, which the hook sets
+     once the first frame arrives. `--screen-h` is the screen's height: as
+     tall as the stage allows with its bezels, and narrow enough that the whole device fits
+     its width. */
+  & [data-part="device"] {
+    --toolbar-w: 64px;
+    --simulator-aspect: 1206 / 2622;
+    --simulator-hw: 2.1741;
+    --simulator-rotation: 0deg;
+    --bezel-x: 0.017;
+    --bezel-y: 0.017;
+    --screen-radius: 0.071;
+    --body-radius: 0.088;
+    /* Leaves room for the page header, the tabs, the card's toolbar and the
+       hints, so the whole device fits in the window. */
+    --stage-h: clamp(480px, calc(100vh - 400px), 880px);
+    --screen-h: min(
+      calc(var(--stage-h) / (1 + 2 * var(--bezel-y))),
+      calc((100cqw - 32px - var(--toolbar-w)) * var(--simulator-hw) / (1 + 2 * var(--bezel-x) * var(--simulator-hw)))
+    );
+    position: relative;
+    rotate: var(--simulator-rotation);
+    transition: rotate 0.35s ease;
+    box-sizing: content-box;
+    outline: none;
+    box-shadow:
+      inset 0 0 0 1.5px #48484a,
+      inset 0 0 0 4px #1c1c1e,
+      0 1px 2px rgb(0 0 0 / 30%),
+      0 24px 48px -24px rgb(0 0 0 / 50%);
+    border-radius: calc(var(--body-radius) * var(--screen-h));
+    background: linear-gradient(145deg, #3a3a3c, #1c1c1e 40%, #111113);
+    padding: calc(var(--bezel-y) * var(--screen-h)) calc(var(--bezel-x) * var(--screen-h));
+    aspect-ratio: var(--simulator-aspect);
+    height: var(--screen-h);
+    touch-action: none;
+    direction: ltr;
+    user-select: none;
+
+    /* Only when tabbed to: the hook marks focus it gives the device on a click. */
+    &:focus-visible:not([data-pointer-focus]) {
+      outline: var(--noora-focus-ring-width) solid var(--noora-focus-ring-color);
+      outline-offset: 4px;
+    }
+
+    /* Pixels have a matte aluminium frame around the glass. */
+    &[data-frame="pixel"],
+    &[data-frame="android-tablet"] {
+      box-shadow:
+        inset 0 0 0 2px #5a5d63,
+        inset 0 0 0 4px #202124,
+        0 1px 2px rgb(0 0 0 / 30%),
+        0 30px 60px -20px rgb(0 0 0 / 50%);
+      background: linear-gradient(160deg, #2f3134, #1b1c1e 45%, #121314);
+    }
+
+    & > [data-part="side-button"] {
+      position: absolute;
+      background: linear-gradient(90deg, #2c2c2e, #48484a);
+      pointer-events: none;
+
+      &[data-side="right"] {
+        top: var(--side-button-start);
+        inset-inline-start: 100%;
+        border-radius: 0 3px 3px 0;
+        width: 3px;
+        height: var(--side-button-length);
+      }
+
+      &[data-side="left"] {
+        top: var(--side-button-start);
+        inset-inline-end: 100%;
+        border-radius: 3px 0 0 3px;
+        background: linear-gradient(270deg, #2c2c2e, #48484a);
+        width: 3px;
+        height: var(--side-button-length);
+      }
+
+      &[data-side="top"] {
+        bottom: 100%;
+        inset-inline-start: var(--side-button-start);
+        border-radius: 3px 3px 0 0;
+        background: linear-gradient(0deg, #2c2c2e, #48484a);
+        width: var(--side-button-length);
+        height: 3px;
+      }
+    }
+
+    /* The camera cutout over the screen: Dynamic Island, notch or punch hole. */
+    & > [data-part="cutout"] {
+      position: absolute;
+      top: calc((var(--bezel-y) + var(--cutout-top)) * var(--screen-h));
+      left: 50%;
+      translate: -50% 0;
+      z-index: 1;
+      background: #000;
+      width: calc(var(--cutout-width) * var(--screen-h));
+      height: calc(var(--cutout-height) * var(--screen-h));
+      pointer-events: none;
+
+      &[data-kind="island"],
+      &[data-kind="hole"] {
+        border-radius: 999px;
+      }
+
+      &[data-kind="hole"] {
+        box-shadow: 0 0 0 1px #1a1a1a;
+      }
+
+      &[data-kind="notch"] {
+        border-radius: 0 0 calc(0.6 * var(--cutout-height) * var(--screen-h))
+          calc(0.6 * var(--cutout-height) * var(--screen-h));
+      }
+    }
+
+    & > [data-part="home-button"] {
+      position: absolute;
+      bottom: calc(var(--bezel-y) * var(--screen-h) / 2);
+      left: 50%;
+      translate: -50% 50%;
+      box-shadow: inset 0 0 0 1.5px #48484a;
+      border-radius: 50%;
+      width: calc(0.1 * var(--screen-h));
+      height: calc(0.1 * var(--screen-h));
+      pointer-events: none;
+    }
+
+    & > [data-part="screen"] {
+      display: block;
+      cursor: pointer;
+      border-radius: calc(var(--screen-radius) * var(--screen-h));
+      background: #000;
+      width: 100%;
+      height: 100%;
+    }
+
+    & > [data-part="status"] {
+      display: flex;
+      position: absolute;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      gap: var(--noora-spacing-4);
+      inset: calc(var(--bezel-y) * var(--screen-h)) calc(var(--bezel-x) * var(--screen-h));
+      border-radius: calc(var(--screen-radius) * var(--screen-h));
+      padding-inline: var(--noora-spacing-8);
+      pointer-events: none;
+      color: #d1d1d6;
+      font: var(--noora-font-weight-regular) var(--noora-font-body-medium);
+      text-align: center;
+
+      & > [data-part="spinner"] {
+        animation: simulator-spin 0.9s linear infinite;
+        border: 3px solid rgb(255 255 255 / 20%);
+        border-top-color: #fff;
+        border-radius: 50%;
+        width: 28px;
+        height: 28px;
+      }
+    }
+
+    &[data-state="streaming"] > [data-part="status"] {
+      display: none;
+    }
+
+    /* Dims the last frame so the status reads over it. */
+    &[data-state="reconnecting"] > [data-part="status"],
+    &[data-state="pausing"] > [data-part="status"],
+    &[data-state="paused"] > [data-part="status"],
+    &[data-state="failed"] > [data-part="status"] {
+      backdrop-filter: blur(4px);
+      background: rgb(0 0 0 / 60%);
+    }
+
+    &[data-state="paused"] > [data-part="status"] > [data-part="spinner"],
+    &[data-state="failed"] > [data-part="status"] > [data-part="spinner"] {
+      display: none;
+    }
+  }
+
+  /* Full screen shows the device as large as the viewport allows. Keep
+     `:fullscreen` unprefixed on its own: grouping `:-webkit-full-screen` into
+     the same selector list makes Firefox drop the entire rule. */
+  & #simulator-card:fullscreen {
+    display: flex;
+    flex-direction: column;
+    gap: var(--noora-spacing-3);
+    box-sizing: border-box;
+    box-shadow: none;
+    border-radius: 0;
+    background: var(--noora-surface-background-primary);
+    padding: var(--noora-spacing-3);
+    width: 100vw;
+    max-width: none;
+    height: 100vh;
+
+    & > [data-part="header"] {
+      flex-shrink: 0;
+      padding: var(--noora-spacing-2) var(--noora-spacing-3) 0;
+    }
+
+    & > [data-part="stage-section"] {
+      flex: 1;
+      gap: var(--noora-spacing-3);
+      box-shadow: none;
+      border-radius: 0;
+      padding: var(--noora-spacing-3);
+      min-height: 0;
+    }
+
+    & [data-part="stage"] {
+      flex: 1;
+      container-type: size;
+      padding: var(--noora-spacing-6);
+      min-height: 0;
+    }
+
+    & [data-part="device"] {
+      --stage-h: 100cqh;
+    }
+
+    & [data-part="shortcuts"] {
+      display: none;
+    }
+  }
+
+  /* The simulator's details sit in one row under its name, wrapping on
+     narrow screens, so the panel beside the device holds the activity. */
+  & [data-part="details"] {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--noora-spacing-5) var(--noora-spacing-9);
+    margin: 0;
+
+    & > div {
+      display: flex;
+      flex-direction: column;
+      gap: var(--noora-spacing-2);
+      min-width: 0;
+    }
+
+    & dt {
+      color: var(--noora-surface-label-secondary);
+      font: var(--noora-font-weight-medium) var(--noora-font-body-small);
+    }
+
+    & dd {
+      margin: 0;
+      overflow: hidden;
+      color: var(--noora-surface-label-primary);
+      font: var(--noora-font-weight-regular) var(--noora-font-body-medium);
+      text-overflow: ellipsis;
+      white-space: nowrap;
+
+      & a {
+        color: var(--noora-surface-label-primary);
+        text-decoration: underline;
+      }
+    }
+  }
+
+  /* The activity timeline: newest first, each entry an icon on a rail, what
+     happened, then who, from where and when. Beside the device it ends where
+     the device card does; the SimulatorFeed hook marks the entries that
+     don't fit, which "Show more" reveals. */
+  & [data-part="activity-empty"] {
+    margin: 0;
+    color: var(--noora-surface-label-secondary);
+    font: var(--noora-font-weight-regular) var(--noora-font-body-small);
+  }
+
+  & [data-part="activity"] {
+    display: flex;
+    flex-direction: column;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+
+    &:empty {
+      display: none;
+    }
+  }
+
+  & [data-part="activity-item"][data-clipped="true"],
+  & [data-part="net-row"][data-clipped="true"] {
+    display: none;
+  }
+
+  /* The rail ends at the last entry that shows. */
+  & [data-part="activity-item"]:has(+ [data-clipped="true"])::before {
+    display: none;
+  }
+
+  /* When entries are cut, the card reaches the device card's bottom edge and
+     the space left under the last whole entry goes above "Show more". With
+     few entries it keeps its own height. The network requests do the same. */
+  & [data-part="panel"]:has(> .noora-card:not([hidden]) [data-clipped="true"]) {
+    align-self: stretch;
+
+    & > .noora-card:not([hidden]) {
+      flex: 1;
+    }
+
+    & [data-part="activity-section"],
+    & [data-part="net-section"] {
+      display: flex;
+      flex: 1;
+      flex-direction: column;
+    }
+
+    & [data-part="feed-more"] {
+      margin-block-start: auto;
+    }
+  }
+
+  & [data-part="feed-more"] {
+    display: flex;
+    justify-content: center;
+
+    &:not(:has(button:not([hidden]))) {
+      display: none;
+    }
+  }
+
+  & [data-part="activity-item"] {
+    display: flex;
+    position: relative;
+    gap: var(--noora-spacing-4);
+    padding-block: var(--noora-spacing-3);
+
+    /* The rail joining an entry's icon to the next one's. */
+    &:not(:last-child)::before {
+      position: absolute;
+      inset-block: calc(var(--noora-spacing-3) + 28px) 0;
+      inset-inline-start: 13px;
+      background: var(--noora-surface-border-primary);
+      width: 2px;
+      content: "";
+    }
+  }
+
+  & [data-part="activity-icon"] {
+    display: inline-flex;
+    flex: none;
+    justify-content: center;
+    align-items: center;
+    border-radius: 999px;
+    background: var(--noora-surface-background-secondary);
+    width: 28px;
+    height: 28px;
+    color: var(--noora-surface-label-secondary);
+
+    & svg {
+      width: 16px;
+      height: 16px;
+    }
+  }
+
+  & [data-part="activity-item"][data-failed="true"] [data-part="activity-icon"] {
+    color: var(--noora-red-500);
+  }
+
+  & [data-part="activity-body"] {
+    display: flex;
+    flex-direction: column;
+    gap: var(--noora-spacing-2);
+    min-width: 0;
+  }
+
+  & [data-part="activity-title"] {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--noora-spacing-3);
+    color: var(--noora-surface-label-primary);
+    font: var(--noora-font-weight-medium) var(--noora-font-body-medium);
+    overflow-wrap: anywhere;
+  }
+
+  & [data-part="activity-meta"] {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--noora-spacing-3);
+    color: var(--noora-surface-label-secondary);
+    font: var(--noora-font-weight-regular) var(--noora-font-body-small);
+  }
+
+  /* The Artifacts tab: a grid of small tiles, each a preview above its
+     kind, age, size and download, with Load more below the newest page. */
+  & [data-part="artifacts-panel"] {
+    container-type: inline-size;
+  }
+
+  /* Column counts divide the page size (24, `@artifacts_page` in
+     `TuistWeb.SimulatorLive`), so each page ends on a full row. */
+  & [data-part="artifacts"] {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: var(--noora-spacing-6);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+
+    @container (width < 960px) {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+
+    @container (width < 680px) {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    @container (width < 480px) {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  & [data-part="artifacts-more"] {
+    display: flex;
+    justify-content: center;
+    margin-block-start: var(--noora-spacing-7);
+  }
+
+  & [data-part="artifact"] {
+    display: flex;
+    flex-direction: column;
+    gap: var(--noora-spacing-4);
+    min-width: 0;
+
+    & [data-part="preview"] {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      border-radius: var(--noora-radius-4);
+      background: var(--noora-surface-background-secondary);
+      aspect-ratio: 9 / 16;
+      width: 100%;
+      overflow: hidden;
+
+      & img {
+        width: 100%;
+        height: 100%;
+        object-fit: contain;
+      }
+    }
+
+    & video[data-part="preview"] {
+      object-fit: contain;
+    }
+
+    /* Kind and age on the first row, size and Download on the second,
+       so every card lines up the same way. */
+    & [data-part="meta"] {
+      display: flex;
+      flex-direction: column;
+      gap: var(--noora-spacing-3);
+      color: var(--noora-surface-label-secondary);
+      font: var(--noora-font-weight-regular) var(--noora-font-body-small);
+
+      & [data-part="row"] {
+        display: flex;
+        align-items: center;
+        gap: var(--noora-spacing-3);
+      }
+
+      & [data-part="download"] {
+        margin-inline-start: auto;
+      }
+    }
+  }
+
+  /* The Logs tab follows the runner job's log: a toolbar above a recessed
+     viewport with a time column and a message column per line. */
+  & [data-part="logs-section"] {
+    display: flex;
+    flex-direction: column;
+    gap: var(--noora-spacing-5);
+  }
+
+  /* Two rows: the app picker with the log's buttons at the end, then search
+     with the status beside it. The tools' box is left out of the layout so
+     its children wrap as part of these rows. */
+  & [data-part="logs-toolbar"] {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--noora-spacing-4) var(--noora-spacing-5);
+  }
+
+  & [data-part="logs-picker"] {
+    display: flex;
+    align-items: center;
+    gap: var(--noora-spacing-4);
+    min-width: 0;
+
+    & > .noora-dropdown {
+      width: 260px;
+      max-width: 100%;
+
+      & [data-part="trigger"] {
+        width: 100%;
+      }
+
+      & [data-part="label-wrapper"] {
+        min-width: 0;
+      }
+
+      & [data-part="label"] {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+    }
+  }
+
+  & [data-part="logs-form"] {
+    display: flex;
+    align-items: center;
+    gap: var(--noora-spacing-4);
+
+    & > :first-child {
+      width: 220px;
+      min-width: 0;
+    }
+  }
+
+  & [data-part="logs-tools"] {
+    display: contents;
+
+    & > .noora-text-input {
+      /* Wide enough that it never shares the picker's row. */
+      flex: 1 1 60%;
+      order: 3;
+      min-width: 200px;
+    }
+
+    & > [data-part="logs-timestamps"] {
+      order: 1;
+      margin-inline-start: auto;
+    }
+
+    & > [data-part="logs-controls"] {
+      order: 2;
+    }
+
+    & > [data-part="logs-status"] {
+      order: 4;
+    }
+
+    &[data-show-timestamps="true"] [data-part="timestamps-off"],
+    &[data-show-timestamps="false"] [data-part="timestamps-on"] {
+      display: none;
+    }
+
+    /* Stop shows a pause icon while following; otherwise it reads Follow. */
+    &[data-state="following"] [data-part="toggle-follow"],
+    &:not([data-state="following"]) [data-part="toggle-stop"] {
+      display: none;
+    }
+
+    & [data-part="timestamps-on"],
+    & [data-part="timestamps-off"],
+    & [data-part="toggle-stop"],
+    & [data-part="toggle-follow"] {
+      display: contents;
+    }
+  }
+
+  & [data-part="logs-status"] {
+    flex: 0 1 auto;
+    margin: 0;
+    min-width: 0;
+    color: var(--noora-surface-label-secondary);
+    font: var(--noora-font-weight-regular) var(--noora-font-body-small);
+    overflow-wrap: anywhere;
+  }
+
+  & [data-part="logs-tools"][data-state="following"] [data-part="logs-status"]::before {
+    display: inline-block;
+    vertical-align: middle;
+    animation: simulator-pulse 2s ease-in-out infinite;
+    margin-inline-end: var(--noora-spacing-3);
+    border-radius: 50%;
+    background: var(--noora-green-500);
+    width: 8px;
+    height: 8px;
+    content: "";
+  }
+
+  & [data-part="logs-tools"][data-state="failed"] [data-part="logs-status"] {
+    color: var(--noora-red-500);
+  }
+
+  & [data-part="logs-controls"]:not([hidden]) {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: var(--noora-spacing-4);
+  }
+
+  & [data-part="log-viewport"] {
+    display: flex;
+    flex-direction: column;
+    border-radius: var(--noora-radius-4);
+    background: var(--noora-surface-background-secondary);
+    padding: var(--noora-spacing-5) var(--noora-spacing-7);
+    /* The Logs tab gives the log the rest of the window. */
+    height: max(360px, calc(100vh - 400px));
+    overflow: auto;
+    overscroll-behavior-y: contain;
+    direction: ltr;
+    unicode-bidi: isolate;
+  }
+
+  & [data-part="log-empty"] {
+    margin: 0;
+    padding: var(--noora-spacing-4);
+    color: var(--noora-surface-label-secondary);
+    font: var(--noora-font-weight-regular) var(--noora-font-body-medium);
+  }
+
+  & [data-part="log-stream"] {
+    display: flex;
+    flex-direction: column;
+  }
+
+  & [data-show-timestamps="false"] [data-part="log-ts"] {
+    display: none;
+  }
+
+  & [data-part="log-line"] {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--noora-spacing-5);
+    line-height: 1.45;
+
+    &[hidden] {
+      display: none;
+    }
+
+    & > [data-part="log-ts"] {
+      flex-shrink: 0;
+      color: var(--noora-surface-label-secondary);
+      font: var(--noora-font-weight-regular) var(--noora-font-code-medium);
+      line-height: inherit;
+    }
+
+    & > [data-part="log-message"] {
+      flex: 1;
+      min-width: 0;
+      color: var(--noora-surface-label-primary);
+      font: var(--noora-font-weight-regular) var(--noora-font-code-medium);
+      line-height: inherit;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    &[data-annotation="error"] {
+      background: var(--noora-badge-light-fill-destructive-background);
+    }
+
+    &[data-annotation="warning"] {
+      background: var(--noora-badge-light-fill-warning-background);
+    }
+  }
+}
+
+@keyframes simulator-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes simulator-launching-in {
+  from {
+    translate: -50% -12px;
+    opacity: 0;
+  }
+}
+
+@keyframes simulator-launching-progress {
+  from {
+    left: -40%;
+  }
+  to {
+    left: 100%;
+  }
+}
+
+@keyframes simulator-pulse {
+  50% {
+    opacity: 0.4;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #simulator [data-part="spinner"],
+  #simulator [data-part="launching"],
+  #simulator [data-part="launching-progress"],
+  #simulator [data-part="dot"],
+  #simulator [data-part="logs-status"]::before {
+    animation: none !important;
+  }
+
+  #simulator [data-part="device"] {
+    transition: none;
+  }
+}
+
+/* Wide enough for a preview's details to sit beside its Run button. */
+#simulator-install-modal > [data-part="positioner"] > [data-part="content"] {
+  /* No footer: leaves room under the list's closing divider. */
+  padding-block-end: var(--noora-spacing-6);
+  width: min(720px, 92vw);
+  max-width: 720px;
+}
+
+/* The panel's Activity and Network tabs, the Network card and the rail the
+   panel collapses to. */
+#simulator {
+  & [data-part="panel-tabs"] {
+    display: flex;
+    align-items: center;
+    gap: var(--noora-spacing-3);
+
+    & > .noora-tab-menu-horizontal {
+      flex: 1;
+      min-width: 0;
+    }
+  }
+
+  & #simulator-activity-card[hidden] {
+    display: none;
+  }
+
+  /* The panel gives its column to the device and leaves the rail. */
+  & > [data-part="workspace"] > [data-part="panel-rail"] {
+    display: none;
+  }
+
+  & > [data-part="workspace"][data-collapsed] {
+    grid-template-columns: minmax(0, 1fr) auto;
+
+    & > [data-part="panel"] {
+      display: none;
+    }
+
+    & > [data-part="panel-rail"] {
+      display: flex;
+    }
+  }
+
+  & [data-part="panel-rail"] {
+    flex-direction: column;
+    align-items: center;
+    gap: var(--noora-spacing-2);
+    box-shadow: inset 0 0 0 1px var(--noora-surface-border-primary);
+    border-radius: var(--noora-radius-4);
+    background: var(--noora-surface-background-primary);
+    padding: var(--noora-spacing-3);
+
+    & > button {
+      display: inline-flex;
+      position: relative;
+      justify-content: center;
+      align-items: center;
+      cursor: pointer;
+      border: 0;
+      border-radius: var(--noora-radius-3);
+      background: transparent;
+      width: 32px;
+      height: 32px;
+      color: var(--noora-surface-label-secondary);
+
+      &:hover {
+        background: var(--noora-surface-background-secondary);
+      }
+
+      & svg {
+        width: 18px;
+        height: 18px;
+      }
+    }
+
+    & [data-part="rail-divider"] {
+      background: var(--noora-surface-border-primary);
+      width: 20px;
+      height: 1px;
+    }
+
+    & [data-part="rail-badge"] {
+      position: absolute;
+      top: 1px;
+      right: 0;
+      border-radius: 999px;
+      background: var(--noora-red-500);
+      padding: 0 3px;
+      min-width: 14px;
+      height: 14px;
+      color: white;
+      font: 600 9px/14px system-ui;
+    }
+  }
+
+  & #simulator-network-card {
+    & [data-part="connection"][data-state="paused"] > [data-part="dot"] {
+      background: var(--noora-yellow-500);
+    }
+  }
+
+  & [data-part="net-section"] {
+    display: flex;
+    flex-direction: column;
+    gap: var(--noora-spacing-4);
+  }
+
+  & [data-part="net-toggle"] {
+    display: flex;
+    align-items: center;
+    gap: var(--noora-spacing-3);
+
+    & [data-part="trigger"] {
+      display: inline-flex;
+      cursor: help;
+      border: 0;
+      background: transparent;
+      padding: 0;
+      color: var(--noora-surface-label-secondary);
+
+      & svg {
+        width: 16px;
+        height: 16px;
+      }
+    }
+  }
+
+  & [data-part="net-empty"] {
+    margin: 0;
+    color: var(--noora-surface-label-secondary);
+    font: var(--noora-font-weight-regular) var(--noora-font-body-small);
+  }
+
+  /* Where the list ends, once there is nothing more to show. */
+  & [data-part="net-limit"] {
+    margin: 0;
+    color: var(--noora-surface-label-tertiary);
+    font: var(--noora-font-weight-regular) var(--noora-font-body-xsmall);
+    text-align: center;
+
+    [data-part="feed-more"]:has(button:not([hidden])) + & {
+      display: none;
+    }
+  }
+
+  & [data-part="net-search"] {
+    display: flex;
+    align-items: center;
+    gap: var(--noora-spacing-3);
+    box-shadow: inset 0 0 0 1px var(--noora-surface-border-primary);
+    border-radius: var(--noora-radius-3);
+    background: var(--noora-surface-background-primary);
+    padding: 6px 10px;
+    color: var(--noora-surface-label-secondary);
+
+    & svg {
+      flex: none;
+      width: 16px;
+      height: 16px;
+    }
+
+    & input {
+      flex: 1;
+      outline: 0;
+      border: 0;
+      background: transparent;
+      min-width: 0;
+      color: var(--noora-surface-label-primary);
+      font: var(--noora-font-weight-regular) var(--noora-font-body-medium);
+    }
+  }
+
+  & [data-part="net-chips"] {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--noora-spacing-2);
+  }
+
+  & [data-part="net-chip"] {
+    cursor: pointer;
+    border: 0;
+    border-radius: 999px;
+    background: var(--noora-surface-background-secondary);
+    padding: 2px 10px;
+    color: var(--noora-surface-label-secondary);
+    font: var(--noora-font-weight-medium) var(--noora-font-body-small);
+
+    & span {
+      opacity: 0.7;
+      margin-inline-start: 4px;
+    }
+
+    &[data-selected] {
+      background: var(--noora-surface-label-primary);
+      color: var(--noora-surface-background-primary);
+    }
+  }
+
+  & [data-part="net-waterfall"] {
+    position: relative;
+    cursor: crosshair;
+    outline: none;
+    padding-top: 18px;
+    touch-action: none;
+    user-select: none;
+  }
+
+  & [data-part="net-wf-lanes"] {
+    position: relative;
+    border-radius: 6px;
+    background: var(--noora-surface-background-secondary);
+  }
+
+  & [data-part="net-wf-bar"] {
+    position: absolute;
+    transition: opacity 100ms;
+    border-radius: 3px;
+    background: var(--noora-purple-500);
+
+    /* Hovering a request in the list picks out its bar. */
+    [data-highlighting] > &:not([data-highlighted]) {
+      opacity: 0.15;
+    }
+
+    &[data-highlighted] {
+      z-index: 2;
+      box-shadow: 0 0 0 1px var(--noora-surface-label-primary);
+      min-width: 4px;
+    }
+
+    &[data-kind="img"] {
+      background: var(--noora-blue-500);
+    }
+
+    &[data-kind="doc"] {
+      background: var(--noora-green-500);
+    }
+
+    &[data-kind="failed"] {
+      /* Over the bars sharing its lane, so a burst can't hide a failure. */
+      z-index: 1;
+      background: var(--noora-red-500);
+    }
+
+    &[data-kind="pending"] {
+      background: repeating-linear-gradient(90deg, var(--noora-surface-label-tertiary) 0 4px, transparent 4px 7px);
+    }
+  }
+
+  & [data-part="net-wf-mark"] {
+    position: absolute;
+    top: 18px;
+    bottom: 16px;
+    z-index: 1;
+    border-left: 1px dashed var(--noora-surface-label-tertiary);
+    pointer-events: none;
+  }
+
+  /* The focus preview and the hover cursor follow the build timeline's. */
+  & [data-part="net-wf-selection"] {
+    position: absolute;
+    top: 0;
+    bottom: 16px;
+    z-index: 2;
+    box-sizing: border-box;
+    border-inline: 1px solid var(--noora-chart-primary);
+    background: color-mix(in srgb, var(--noora-chart-primary) 16%, transparent);
+    pointer-events: none;
+  }
+
+  & [data-part="net-wf-duration"] {
+    position: absolute;
+    top: 0;
+    left: 50%;
+    transform: translateX(-50%);
+    border: 1px solid var(--noora-surface-border-primary);
+    border-radius: var(--noora-radius-3);
+    background: var(--noora-surface-background-primary);
+    padding: 0 var(--noora-spacing-3);
+    color: var(--noora-surface-label-primary);
+    font: var(--noora-font-weight-medium) var(--noora-font-body-xsmall);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  & [data-part="net-wf-cursor"] {
+    position: absolute;
+    z-index: 3;
+    inset: 0;
+    pointer-events: none;
+  }
+
+  & [data-part="net-wf-cursor-line"] {
+    position: absolute;
+    top: 16px;
+    bottom: 16px;
+    border-left: 1px dashed var(--noora-chart-primary);
+  }
+
+  & [data-part="net-wf-cursor-time"] {
+    position: absolute;
+    top: 0;
+    box-sizing: border-box;
+    border-radius: var(--noora-radius-3);
+    background: var(--noora-chart-primary);
+    padding: 0 var(--noora-spacing-3);
+    max-width: 100%;
+    overflow: hidden;
+    color: var(--noora-neutral-light-50);
+    font: var(--noora-font-weight-medium) var(--noora-font-body-xsmall);
+    font-variant-numeric: tabular-nums;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  & [data-part="net-range-tag"] {
+    font-variant-numeric: tabular-nums;
+  }
+
+  & [data-part="net-wf-axis"] {
+    display: flex;
+    justify-content: space-between;
+    margin-top: 2px;
+    color: var(--noora-surface-label-secondary);
+    font: var(--noora-font-weight-regular) 10px/14px system-ui;
+  }
+
+  & [data-part="net-list"] {
+    display: flex;
+    flex-direction: column;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  & [data-part="net-row"] {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    cursor: pointer;
+    margin-inline: calc(-1 * var(--noora-spacing-3));
+    border-radius: 6px;
+    border-block-end: 1px solid var(--noora-surface-border-primary);
+    padding: var(--noora-spacing-3);
+
+    &:hover {
+      background: var(--noora-surface-background-secondary);
+    }
+
+    &[data-failed] [data-part="net-path"] {
+      color: var(--noora-red-500);
+    }
+  }
+
+  & [data-part="net-row-main"] {
+    display: flex;
+    align-items: center;
+    gap: var(--noora-spacing-3);
+    min-width: 0;
+
+    /* A long error leaves room for the path and keeps the row to its two lines. */
+    & > .noora-badge {
+      flex: none;
+      box-sizing: border-box;
+      max-width: 55%;
+
+      & > span {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+    }
+  }
+
+  & [data-part="net-method"] {
+    flex: none;
+    min-width: 34px;
+    color: var(--noora-surface-label-secondary);
+    font:
+      600 11px/16px ui-monospace,
+      SFMono-Regular,
+      Menlo,
+      monospace;
+  }
+
+  & [data-part="net-path"] {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    color: var(--noora-surface-label-primary);
+    font:
+      12px/18px ui-monospace,
+      SFMono-Regular,
+      Menlo,
+      monospace;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  & [data-part="net-row-meta"] {
+    display: flex;
+    gap: var(--noora-spacing-3);
+    padding-inline-start: calc(34px + var(--noora-spacing-3));
+    color: var(--noora-surface-label-secondary);
+    font: var(--noora-font-weight-regular) var(--noora-font-body-small);
+
+    white-space: nowrap;
+
+    /* The host gives way first in a narrow panel. */
+    & > :first-child {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    & time {
+      margin-inline-start: auto;
+    }
+  }
+
+  & [data-part="net-pending"] {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--noora-surface-label-secondary);
+    font: var(--noora-font-weight-medium) var(--noora-font-body-small);
+
+    & [data-part="spinner"] {
+      animation: simulator-network-spin 1s linear infinite;
+      border: 2px solid var(--noora-surface-border-primary);
+      border-top-color: var(--noora-surface-label-secondary);
+      border-radius: 999px;
+      width: 10px;
+      height: 10px;
+    }
+  }
+
+  & [data-part="net-detail"] {
+    display: flex;
+    flex-direction: column;
+    gap: var(--noora-spacing-4);
+  }
+
+  & [data-part="net-detail-top"] {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--noora-spacing-3);
+  }
+
+  & [data-part="net-detail-title"] {
+    display: flex;
+    align-items: baseline;
+    gap: var(--noora-spacing-3);
+  }
+
+  & [data-part="net-url"] {
+    color: var(--noora-surface-label-primary);
+    font:
+      13px/19px ui-monospace,
+      SFMono-Regular,
+      Menlo,
+      monospace;
+    overflow-wrap: anywhere;
+  }
+
+  & [data-part="net-detail-badges"] {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--noora-spacing-2);
+  }
+
+  & [data-part="net-subhead"] {
+    margin: var(--noora-spacing-2) 0 0;
+    color: var(--noora-surface-label-primary);
+    font: var(--noora-font-weight-medium) var(--noora-font-body-small);
+  }
+
+  & [data-part="net-kv"] {
+    display: flex;
+    flex-direction: column;
+    gap: var(--noora-spacing-2);
+    margin: 0;
+
+    & > div {
+      display: grid;
+      grid-template-columns: minmax(0, 40%) minmax(0, 1fr);
+      gap: var(--noora-spacing-3);
+    }
+
+    & dt,
+    & dd {
+      margin: 0;
+      font:
+        12px/18px ui-monospace,
+        SFMono-Regular,
+        Menlo,
+        monospace;
+      overflow-wrap: anywhere;
+    }
+
+    & dt {
+      color: var(--noora-surface-label-secondary);
+    }
+
+    & dd {
+      color: var(--noora-surface-label-primary);
+    }
+  }
+
+  & [data-part="net-body"] {
+    margin: 0;
+    border-radius: 6px;
+    background: var(--noora-surface-background-secondary);
+    padding: var(--noora-spacing-3);
+    max-height: 480px;
+    overflow: auto;
+    color: var(--noora-surface-label-primary);
+    font:
+      12px/18px ui-monospace,
+      SFMono-Regular,
+      Menlo,
+      monospace;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  & [data-part="net-timing"] {
+    display: flex;
+    flex-direction: column;
+    gap: var(--noora-spacing-2);
+  }
+
+  & [data-part="net-timing-row"] {
+    display: grid;
+    grid-template-columns: 70px 1fr 56px;
+    align-items: center;
+    gap: var(--noora-spacing-3);
+    color: var(--noora-surface-label-secondary);
+    font: var(--noora-font-weight-regular) var(--noora-font-body-small);
+
+    & > span:last-child {
+      color: var(--noora-surface-label-primary);
+      text-align: end;
+    }
+  }
+
+  & [data-part="net-bar"] {
+    position: relative;
+    border-radius: 999px;
+    background: var(--noora-surface-background-secondary);
+    height: 8px;
+
+    & > span {
+      position: absolute;
+      inset-block: 0;
+      border-radius: 999px;
+      background: var(--noora-purple-500);
+    }
+  }
+
+  & [data-part="net-off-note"] {
+    display: flex;
+    align-items: center;
+    gap: var(--noora-spacing-3);
+    border-radius: 8px;
+    background: var(--noora-surface-background-secondary);
+    padding: var(--noora-spacing-4);
+    color: var(--noora-surface-label-secondary);
+    font: var(--noora-font-weight-regular) var(--noora-font-body-small);
+
+    & svg {
+      flex: none;
+      width: 16px;
+      height: 16px;
+    }
+
+    & strong {
+      color: var(--noora-surface-label-primary);
+      font-weight: 500;
+    }
+
+    & .noora-button {
+      flex: none;
+    }
+  }
+}
+
+@keyframes simulator-network-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

@@ -1,0 +1,73 @@
+name: Kura laws
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - kura/laws/**
+      - kura/crates/kura-core/src/artifact/range.rs
+      - kura/crates/kura-core/src/memory/pressure.rs
+      - kura/crates/kura-core/src/memory/reservation.rs
+      - kura/crates/kura-core/src/memory/reservation/charges.rs
+      - kura/crates/kura-core/src/store.rs
+      - kura/crates/kura-core/src/utils.rs
+      - kura/crates/kura-core/src/utils/backfill_cursor.rs
+      - kura/crates/kura-node/src/backfill/window.rs
+      - kura/crates/kura-node/src/backfill/window/policy.rs
+      - kura/crates/kura-reapi/src/service.rs
+      - kura/crates/kura-reapi/src/service/staging_plan.rs
+      - kura/src/accelerated_file_serving.rs
+      - kura/src/accelerated_file_serving/file_range.rs
+      - kura/rust-toolchain.toml
+      - .github/workflows/kura-laws.yml
+  pull_request:
+    paths:
+      - kura/laws/**
+      - kura/crates/kura-core/src/artifact/range.rs
+      - kura/crates/kura-core/src/memory/pressure.rs
+      - kura/crates/kura-core/src/memory/reservation.rs
+      - kura/crates/kura-core/src/memory/reservation/charges.rs
+      - kura/crates/kura-core/src/store.rs
+      - kura/crates/kura-core/src/utils.rs
+      - kura/crates/kura-core/src/utils/backfill_cursor.rs
+      - kura/crates/kura-node/src/backfill/window.rs
+      - kura/crates/kura-node/src/backfill/window/policy.rs
+      - kura/crates/kura-reapi/src/service.rs
+      - kura/crates/kura-reapi/src/service/staging_plan.rs
+      - kura/src/accelerated_file_serving.rs
+      - kura/src/accelerated_file_serving/file_range.rs
+      - kura/rust-toolchain.toml
+      - .github/workflows/kura-laws.yml
+
+permissions:
+  contents: read
+
+jobs:
+  laws:
+    name: Lean proofs
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install hax and Elan
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          mkdir -p kura-laws-bin
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/cryspen/hax/releases/download/cargo-hax-v0.4.2/cargo-hax-x86_64-unknown-linux-gnu.tar.zst \
+            -o hax.tar.zst
+          echo '64b15097c003919075c7e8cca845db0e29718c0683596b739677b159ceb138f4  hax.tar.zst' | sha256sum --check
+          tar --zstd -xf hax.tar.zst -C kura-laws-bin
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/leanprover/elan/releases/download/v4.5.0/elan-x86_64-unknown-linux-gnu.tar.gz \
+            -o elan.tar.gz
+          echo '797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4  elan.tar.gz' | sha256sum --check
+          tar -xzf elan.tar.gz
+          ./elan-init -y --no-modify-path --default-toolchain none
+          echo "$RUNNER_TEMP/kura-laws-bin" >> "$GITHUB_PATH"
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Extract production Rust and check the laws
+        run: bash kura/laws/check.sh

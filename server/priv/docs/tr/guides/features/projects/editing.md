@@ -2,36 +2,46 @@
 {
   "title": "Düzenleme",
   "titleTemplate": ":title · Projeler · Özellikler · Kılavuzlar · Tuist",
-  "description": "Tuist proje bildirimlerini Xcode otomatik tamamlama ve derleme doğrulama ile düzenleyin."
+  "description": "Tuist proje manifestlerini Xcode otomatik tamamlama ve derleme doğrulaması ile düzenleyin."
 }
 ---
 # Düzenleme {#editing}
 
-Değişikliklerin Xcode arayüzü üzerinden yapıldığı geleneksel Xcode projelerinden veya Swift Paketlerinden farklı olarak, Tuist ile yönetilen projeler **manifest dosyaları** içinde yer alan Swift koduyla tanımlanır. Swift Paketlerine ve `Package.swift` dosyasına aşinaysanız yaklaşım oldukça benzerdir.
+Geleneksel Xcode projelerinin veya Swift Paketlerinin aksine,
+değişiklikler Xcode arayüzü üzerinden yapılırken,
+Tuist tarafından yönetilen projeler, şu dosyalarda bulunan Swift kodu ile tanımlanır **manifest dosyaları**.
+Swift Paketlerine ve `Package.swift` dosyasına aşinaysanız,
+yaklaşım oldukça benzerdir.
 
-Bu dosyaları herhangi bir metin düzenleyiciyle düzenleyebilirsiniz, ancak bunun için Tuist’in sunduğu `tuist edit` akışını kullanmanızı öneririz. Bu akış, tüm manifest dosyalarını içeren bir Xcode projesi oluşturur ve bunları düzenlemenize ve derlemenize olanak tanır. Xcode kullandığınız için **kod tamamlama, sözdizimi vurgulama ve hata denetimi** gibi tüm avantajlardan yararlanırsınız.
+Bu dosyaları herhangi bir metin düzenleyici kullanarak düzenleyebilirsiniz,
+ancak bunun için Tuist tarafından sağlanan iş akışını kullanmanızı öneririz,
+`tuist edit`.
+Bu iş akışı, tüm manifest dosyalarını içeren bir Xcode projesi oluşturur ve bunları düzenlemenize ve derlemenize olanak tanır.
+Xcode kullanımı sayesinde,
+şu avantajların tümünden yararlanırsınız **kod tamamlama, sözdizimi vurgulama ve hata denetimi**.
 
-## Projeyi düzenle {#edit-the-project}
+## Projeyi düzenleme {#edit-the-project}
 
-Projenizi düzenlemek için bir Tuist proje dizininde veya alt dizininde aşağıdaki komutu çalıştırabilirsiniz:
+Projenizi düzenlemek için bir Tuist proje dizininde veya bir alt dizinde aşağıdaki komutu çalıştırabilirsiniz:
 
 ```bash
 tuist edit
 ```
 
-Komut, genel bir dizinde bir Xcode projesi oluşturur ve bunu Xcode’da açar. Proje, tüm manifest dosyalarınızın geçerli olduğundan emin olmak için derleyebileceğiniz bir `Manifests` dizini içerir.
+Bu komut, genel bir dizinde bir Xcode projesi oluşturur ve onu Xcode'da açar.
+Proje, tüm manifestlerinizin geçerli olduğundan emin olmak için derleyebileceğiniz bir `Manifests` dizini içerir.
 
 > [!NOTE]
 > **Glob ile çözümlenen manifestler**
 >
-> `tuist edit`, projenin kök dizininden (yani `Tuist.swift` dosyasını içeren dizinden) `**/{Manifest}.swift` glob desenini kullanarak dahil edilecek manifestleri çözümler. Projenin kökünde geçerli bir `Tuist.swift` bulunduğundan emin olun.
+> `tuist edit`, projenin kök dizininden (`Tuist.swift` dosyasını içeren dizin) `**/{Manifest}.swift` globunu kullanarak dahil edilecek manifestleri çözümler. Projenin kökünde geçerli bir `Tuist.swift` dosyası olduğundan emin olun.
 
 
-### Manifest dosyalarını yoksayma {#ignoring-manifest-files}
+### Manifest dosyalarını yok sayma {#ignoring-manifest-files}
 
-Projenizde, gerçek Tuist manifestleri olmayan alt dizinlerde manifest dosyalarıyla aynı ada sahip Swift dosyaları (örneğin `Project.swift`) varsa, bunları düzenleme projesinden hariç tutmak için projenizin kökünde bir `.tuistignore` dosyası oluşturabilirsiniz.
+Projeniz, gerçek Tuist manifesti olmayan alt dizinlerde manifest dosyalarıyla aynı ada sahip (örneğin, `Project.swift`) Swift dosyaları içeriyorsa, bunları düzenleme projesinden hariç tutmak için projenizin kökünde bir `.tuistignore` dosyası oluşturabilirsiniz.
 
-`.tuistignore` dosyası, hangi dosyaların yoksayılması gerektiğini belirtmek için glob desenlerini kullanır:
+`.tuistignore` dosyası, hangi dosyaların yok sayılması gerektiğini belirtmek için glob desenleri kullanır:
 
 ```gitignore
 # Ignore all Project.swift files in the Sources directory
@@ -41,10 +51,12 @@ Sources/**/Project.swift
 Tests/Fixtures/**/Workspace.swift
 ```
 
-Bu durum, özellikle test sabitleri veya örnek kodlar Tuist manifest dosyalarıyla aynı adlandırma kuralını kullandığında oldukça kullanışlıdır.
+Bu durum, Tuist manifest dosyalarıyla aynı adlandırma kuralını tesadüfen kullanan test sabitleri veya örnek kodlarınız olduğunda özellikle kullanışlıdır.
 
-## Düzenleme ve oluşturma akışı {#edit-and-generate-workflow}
+## Düzenleme ve oluşturma iş akışı {#edit-and-generate-workflow}
 
-Fark etmiş olabileceğiniz gibi, düzenleme işlemi oluşturulan Xcode projesinden yapılamaz. Bu, oluşturulan projenin Tuist’e bağımlı olmasını önlemek amacıyla tasarlanmıştır; böylece gelecekte Tuist’ten ayrılmanız gerekirse bunu çok az çabayla gerçekleştirebilirsiniz.
+Fark etmiş olabileceğiniz gibi, düzenleme işlemi oluşturulan Xcode projesinden yapılamaz.
+Bu, oluşturulan projenin Tuist'e bağımlı olmasını önlemek için tasarlanmıştır,
+bu da gelecekte Tuist'ten çok az çabayla geçiş yapabilmenizi sağlar.
 
-Bir proje üzerinde yinelemeli çalışırken, projeyi düzenlemek için bir Xcode projesi elde etmek üzere bir terminal oturumunda `tuist edit` çalıştırmanızı ve `tuist generate` çalıştırmak için başka bir terminal oturumu kullanmanızı öneririz.
+Bir proje üzerinde çalışırken, projeyi düzenlemek için bir Xcode projesi almak üzere bir terminal oturumundan `tuist edit` komutunu çalıştırmanızı ve `tuist generate` komutunu çalıştırmak için başka bir terminal oturumu kullanmanızı öneririz.

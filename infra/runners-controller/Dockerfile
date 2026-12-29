@@ -4,12 +4,10 @@
 # the chart's release namespace (one Deployment + leader election);
 # Pods + SAs it materializes land in tuist-runners.
 
-ARG ALPINE_VERSION=3.22
-
 FROM scratch AS certificate-trust
 COPY infra/certificate-trust/pem-store.sh infra/certificate-trust/policy.json /
 
-FROM --platform=$BUILDPLATFORM golang:1.26.10-alpine3.23 AS builder
+FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine3.24@sha256:331a6c8bb44067c328e5bf9b1dece056b1583432ece8f14fd160166c12fc98ef AS builder
 ENV GOTOOLCHAIN=local
 
 WORKDIR /src/runners-controller
@@ -30,12 +28,14 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 \
     go build -trimpath -ldflags="-s -w" -o /out/kvm-device-plugin ./cmd/kvm-device-plugin && \
     GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 \
-    go build -trimpath -ldflags="-s -w" -o /out/kvm-nri-plugin ./cmd/kvm-nri-plugin
+    go build -trimpath -ldflags="-s -w" -o /out/kvm-nri-plugin ./cmd/kvm-nri-plugin && \
+    GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 \
+    go build -trimpath -ldflags="-s -w" -o /out/kata-vcpu-pin ./cmd/kata-vcpu-pin
 
 
 # The git-lfs the checkout populator runs, pinned and verified before it is
 # installed: it runs as root on trees from customer repositories.
-FROM --platform=$BUILDPLATFORM alpine:${ALPINE_VERSION} AS git-lfs
+FROM --platform=$BUILDPLATFORM alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f AS git-lfs
 ARG TARGETARCH
 ARG GIT_LFS_VERSION=3.8.0
 RUN set -eu; \
@@ -55,10 +55,11 @@ RUN set -eu; \
     install -D -m 0755 "/tmp/git-lfs-${GIT_LFS_VERSION}/git-lfs" /out/git-lfs
 
 # The storage agent needs reflink copies, loop devices and ext4 formatting, and
-# git with the pinned git-lfs to build cached checkouts; keep those out of the
+# git with the pinned git-lfs to build cached checkouts, and dmsetup to read the
+# Kata thin pool's free space; keep those out of the
 # controller's distroless runtime.
-FROM debian:bookworm-slim AS cache-volumes
-RUN apt-get update && apt-get install -y --no-install-recommends coreutils util-linux mount e2fsprogs ca-certificates git \
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c AS cache-volumes
+RUN apt-get update && apt-get install -y --no-install-recommends coreutils util-linux mount e2fsprogs dmsetup ca-certificates git \
     && sed -i -e 's|^mozilla/emSign_ECC_Root_CA_-_G3.crt|!&|' -e 's|^mozilla/Comodo_AAA_Services_root.crt|!&|' /etc/ca-certificates.conf \
     && update-ca-certificates \
     && rm -rf /var/lib/apt/lists/*
@@ -77,6 +78,9 @@ COPY --from=builder /out/kvm-device-plugin /usr/local/bin/kvm-device-plugin
 # Run by the kvm-nri-plugin DaemonSet as root, which containerd's NRI socket
 # requires; see cmd/kvm-nri-plugin.
 COPY --from=builder /out/kvm-nri-plugin /usr/local/bin/kvm-nri-plugin
+# Run by the kata-vcpu-pin DaemonSet as root with CAP_SYS_NICE, to set the
+# affinity of the host's QEMU threads; see cmd/kata-vcpu-pin.
+COPY --from=builder /out/kata-vcpu-pin /usr/local/bin/kata-vcpu-pin
 
 USER nonroot:nonroot
 

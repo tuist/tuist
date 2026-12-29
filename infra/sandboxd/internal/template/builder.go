@@ -13,9 +13,9 @@ import (
 
 	"github.com/tuist/tuist/infra/sandboxd/internal/firecracker"
 	"github.com/tuist/tuist/infra/sandboxd/internal/network"
-	"github.com/tuist/tuist/infra/sandboxd/pkg/protocol"
 	"github.com/tuist/tuist/infra/sandboxd/internal/vm"
 	"github.com/tuist/tuist/infra/sandboxd/internal/vsock"
+	"github.com/tuist/tuist/infra/sandboxd/pkg/protocol"
 )
 
 const (
@@ -90,6 +90,17 @@ type Builder struct {
 	// initramfs and a tools drive (Template.HasTools) through them, so its
 	// guests run the binaries on the drive instead of the rootfs's.
 	ToolsDrive bool
+	// EmbeddedExecutor boots every shape snapshot with
+	// EmbeddedExecutorArg, so the guest agent runs a remote execution action
+	// in its own process (sandbox-image's remote-execution.md). Only
+	// remote-execution daemons set it: an agent in this mode serves one
+	// action and tunes its runtime for a VM destroyed after it.
+	EmbeddedExecutor bool
+	// ToolsPmem attaches that tools drive as a read-only virtio-pmem device
+	// instead of a block drive when the template's initramfs takes one
+	// (InitrdTakesPmem), so guests read the binaries through DAX from the
+	// host's shared pages and their memory snapshots never hold them.
+	ToolsPmem bool
 	// Cgroups, when set, spawns every build into its own capped cgroup and
 	// lets Prebuild skip a shape the container has no room for.
 	Cgroups BuildCgroups
@@ -252,6 +263,7 @@ func (b *Builder) build(ctx context.Context, t Template, shape Shape) (err error
 		return err
 	}
 	tools := b.ToolsDrive && t.HasTools()
+	toolsPmem := tools && b.ToolsPmem && InitrdTakesPmem(t.Initrd())
 	if tools {
 		if err := LinkTools(t, root); err != nil {
 			return err
@@ -341,6 +353,9 @@ func (b *Builder) build(ctx context.Context, t Template, shape Shape) (err error
 		}},
 		{"boot-source", func() error {
 			source := firecracker.BootSource{KernelImagePath: inst.GuestPath(firecracker.KernelPath), BootArgs: firecracker.BootArgs(b.DNS, TemplateHostname)}
+			if b.EmbeddedExecutor {
+				source.BootArgs += " " + EmbeddedExecutorArg
+			}
 			if tools {
 				source.InitrdPath = inst.GuestPath(firecracker.InitrdPath)
 			}
@@ -361,6 +376,9 @@ func (b *Builder) build(ctx context.Context, t Template, shape Shape) (err error
 		{"tools drive", func() error {
 			if !tools {
 				return nil
+			}
+			if toolsPmem {
+				return api.PutPmem(ctx, firecracker.ToolsPmem(inst.GuestPath(firecracker.ToolsPath)))
 			}
 			return api.PutDrive(ctx, firecracker.ToolsDrive(inst.GuestPath(firecracker.ToolsPath)))
 		}},
@@ -475,7 +493,8 @@ func (b *Builder) build(ctx context.Context, t Template, shape Shape) (err error
 	meta := Metadata{
 		Name: t.Name, Tag: t.Tag, Kernel: t.seedKernel(), VCPUs: shape.VCPUs, MemoryMB: shape.MemoryMB,
 		WorkspaceGB: workspaceGB, FirecrackerVersion: b.FirecrackerVersion, BuiltAt: time.Now().UTC(),
-		WorkspacePrepared: preparedWorkspace, CacheDrive: b.CacheDrive, Balloon: b.Balloon, ToolsDrive: tools,
+		WorkspacePrepared: preparedWorkspace, CacheDrive: b.CacheDrive, Balloon: b.Balloon, ToolsDrive: tools, ToolsPmem: toolsPmem,
+		EmbeddedExecutor: b.EmbeddedExecutor,
 	}
 	if err := writeJSON(filepath.Join(staging, MetadataFile), meta); err != nil {
 		return err

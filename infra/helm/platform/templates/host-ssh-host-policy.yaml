@@ -1,10 +1,13 @@
 {{- /*
 Only the kube-impersonator's orb SSH tunnel (in the Pomerium pods) and the
-CAPI provider may reach an OVH Linux node's sshd from a pod. tuist-ops signs
-tuist-diag certificates for `source-address 192.168.0.0/16`, the pod network,
-because the tunnel dials the node from there; without this policy a leaked
+CAPI provider may reach an OVH or Vultr Linux node's sshd from a pod (the
+provider reconciles both over SSH). tuist-ops signs tuist-diag certificates
+for `source-address 192.168.0.0/16`, the pod network, because the tunnel
+dials the node from there; without this policy a leaked
 key and certificate work from any pod, past the tunnel's grant check and its
-close at expiry.
+close at expiry. Backport OpenSSH hosts also exempt the whole pod network
+from sshd's per-source penalties, so this is what keeps a pod from guessing
+logins there unthrottled.
 
 A deny rule wins over every allow, so the deny names everyone else, as two
 selectors: a pod in any other namespace, and a pod in the provider's
@@ -20,8 +23,11 @@ metadata:
   name: host-ssh-from-tunnel-only
 spec:
   nodeSelector:
-    matchLabels:
-      {{- toYaml $p.nodeSelector | nindent 6 }}
+    matchExpressions:
+      - key: node.cluster.x-k8s.io/instance-type
+        operator: In
+        values:
+          {{- toYaml $p.instanceTypes | nindent 10 }}
   enableDefaultDeny:
     ingress: false
     egress: false

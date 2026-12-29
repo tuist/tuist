@@ -6,8 +6,10 @@ import SwiftyJSON
 import Testing
 import TuistSupport
 
+import TestCoverageAttribution
 @testable import TuistGenerator
 
+@Suite(.coverageAttribution)
 struct RegistryConfigurationGeneratorTests {
     private let subject = RegistryConfigurationGenerator()
 

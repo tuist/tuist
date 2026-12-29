@@ -2,46 +2,46 @@
 {
   "title": "Шардирование тестов",
   "titleTemplate": ":title · Возможности · Руководства · Tuist",
-  "description": "Распределите тесты между несколькими CI-раннерами, чтобы ускорить выполнение набора тестов с помощью шардирования тестов в Tuist."
+  "description": "Распределяйте тесты между несколькими раннерами CI, чтобы ускорить выполнение набора тестов с помощью шардирования тестов в Tuist."
 }
 ---
 # Шардирование тестов {#test-sharding}
 
-Современные CI-хосты предоставляют многоядерные среды, которые позволяют в той или иной степени параллелизовать тесты. Однако бывают ситуации, когда возможностей одного хоста недостаточно — например, когда вы ограничены количеством симуляторов, которые можно запустить одновременно, или когда ваш набор тестов просто перерастает возможности одной машины.
+Современные хосты CI предоставляют многоядерные среды, позволяющие в определенной степени параллелизовать тесты. Однако бывают ситуации, когда возможностей одного хоста недостаточно, например, когда вы ограничены количеством одновременно запускаемых симуляторов или когда ваш набор тестов просто перерастает одну машину.
 
-В таких случаях нужна система, которая распределяет тесты по нескольким CI-раннерам и собирает результаты в единое представление. Именно этим занимается шардирование тестов.
+В таких случаях нужна система, которая распределяет тесты между несколькими раннерами CI и агрегирует результаты в единое представление. Именно это и делает шардирование тестов.
 
-Tuist использует исторические данные о времени выполнения тестов, чтобы интеллектуально сбалансировать нагрузку между шардами с помощью [алгоритма упаковки в контейнеры](https://en.wikipedia.org/wiki/Bin_packing_problem), благодаря чему каждый раннер завершает работу примерно в одно и то же время. Результаты со всех шардов автоматически агрегируются в разделе <.localized_link href="/guides/features/test-insights">Test Insights</.localized_link>, предоставляя единое представление о вашем наборе тестов по всем шардам. Шардирование сокращает реальное время выполнения, но может увеличить машинное время; статьи [Медленные тесты](https://tuist.dev/solutions/slow-tests) и [Затраты на CI](https://tuist.dev/solutions/ci-costs) объясняют, как оценить оба фактора.
+Tuist использует исторические данные о времени выполнения тестов для интеллектуальной балансировки нагрузки между шардами с помощью [алгоритма bin-packing](https://en.wikipedia.org/wiki/Bin_packing_problem), чтобы каждый раннер завершал работу примерно в одно и то же время. Результаты со всех шардов автоматически агрегируются в <.localized_link href="/guides/features/test-insights">Test Insights</.localized_link>, предоставляя единое представление о наборе тестов по всем шардам. Шардирование сокращает реальное время выполнения, но может увеличить машинное время; [Медленные тесты](https://tuist.dev/solutions/slow-tests) и [расходы на CI](https://tuist.dev/solutions/ci-costs) рассказывают, как найти баланс между ними.
 
 <.home_cards>
   <.home_card
     title="Xcode"
-    details="Распределяйте тесты Xcode по параллельным CI-раннерам."
+    details="Shard Xcode tests across parallel CI runners."
     link="/guides/features/test-sharding/xcode"
 />
   <.home_card
-    title="Генерируемые проекты"
-    details="Распределяйте тесты в генерируемых проектах Tuist по параллельным CI-раннерам."
+    title="Generated projects"
+    details="Shard tests in Tuist generated projects across parallel CI runners."
     link="/guides/features/test-sharding/generated-xcode-project"
 />
   <.home_card
     title="Gradle"
-    details="Распределяйте тесты Gradle по параллельным CI-раннерам."
+    details="Shard Gradle tests across parallel CI runners."
     link="/guides/features/test-sharding/gradle"
 />
   <.home_card
     title="Elixir"
-    details="Распределяйте тесты вашего проекта на Elixir по параллельным CI-раннерам."
+    details="Shard the tests of your Elixir project across parallel CI runners."
     link="/guides/features/test-sharding/elixir"
 />
   <.home_card
     title="Rust"
-    details="Распределяйте цели тестирования Cargo по параллельным CI-воркерам."
+    details="Distribute Cargo test targets across parallel CI workers."
     link="/guides/features/test-sharding/rust"
 />
   <.home_card
     title="Struo"
-    details="Распределяйте обнаруженные пакеты тестов Struo по CI-воркерам с использованием облачного плана и объединёнными результатами."
+    details="Distribute discovered Struo test batches across CI workers with a hosted plan and combined results."
     link="/guides/features/test-sharding/struo"
 />
 </.home_cards>

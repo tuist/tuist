@@ -7,9 +7,10 @@
     import TuistEnvironment
     import TuistTestSupport
 
+    import TestCoverageAttribution
     @testable import TuistHTTP
 
-    @Suite
+    @Suite(.coverageAttribution)
     struct CACertificateLoaderTests {
         private static let caPEM = """
         -----BEGIN CERTIFICATE-----

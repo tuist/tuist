@@ -1,0 +1,29 @@
+{
+  "$schema": "https://bedirhangull.github.io/rex-plugin-registry/plugin.schema.json",
+  "id": "tuist-rex",
+  "name": "Tuist",
+  "description": "Tuist Mac and Linux sandboxes, and a live, touchable iOS simulator, in a Rex pane beside your agent.",
+  "type": "integration",
+  "repository": "https://github.com/tuist/tuist",
+  "path": "rex",
+  "author": {
+    "name": "Tuist",
+    "github": "tuist"
+  },
+  "license": "MIT",
+  "tags": [
+    "ios",
+    "simulator",
+    "sandboxes",
+    "agents",
+    "xcode"
+  ],
+  "platforms": [
+    "macos",
+    "linux"
+  ],
+  "minRexVersion": "1.0.0",
+  "install": {
+    "command": "curl -fsSL https://raw.githubusercontent.com/tuist/tuist/main/rex/install.sh | sh"
+  }
+}

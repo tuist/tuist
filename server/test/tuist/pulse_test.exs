@@ -24,6 +24,20 @@ defmodule Tuist.PulseTest do
     %{user: user, account: organization.account, organization: organization, config: config}
   end
 
+  test "queries reach Pulse over TLS, verified against its CA, once the CA is configured", ctx do
+    %{cert: ca} = :public_key.pkix_test_root_cert(~c"pulse-ca", [])
+    config = Keyword.merge(ctx.config, base_url: "http://pulse.internal:4000/", cacerts: [ca])
+    stub(Environment, :pulse_config, fn -> config end)
+
+    expect(Req, :request, fn request ->
+      assert URI.to_string(request.url) == "https://pulse.internal:4000/v1/prometheus/api/v1/query"
+      assert request.options.connect_options == [timeout: 10_000, transport_opts: [verify: :verify_peer, cacerts: [ca]]]
+      response(metric_body([]))
+    end)
+
+    assert {:ok, _} = Pulse.query(ctx.user, ctx.account, "metrics", %{})
+  end
+
   test "logs use readonly SQL rows in the configured database", ctx do
     expect(Req, :request, 3, fn request ->
       assert request.url.path == "/v1/sql"
@@ -118,7 +132,8 @@ defmodule Tuist.PulseTest do
     end
   end
 
-  test "personal accounts remain forbidden even when configured", %{user: user, config: config} do
+  test "personal accounts remain forbidden even when configured", %{config: config} do
+    user = AccountsFixtures.personal_user_fixture()
     stub(Environment, :pulse_config, fn -> Keyword.put(config, :account_id, user.account.id) end)
     reject(Req, :request, 1)
     assert Pulse.available?(user.account)
@@ -780,8 +795,9 @@ defmodule Tuist.PulseTest do
       Accounts.remove_user_from_organization(outsider, ctx.organization)
       assert {:error, :forbidden} = Pulse.analytics(outsider, ctx.account, "metrics", %{})
 
-      stub(Environment, :pulse_config, fn -> Keyword.put(ctx.config, :account_id, ctx.user.account.id) end)
-      assert {:error, :forbidden} = Pulse.analytics(ctx.user, ctx.user.account, "metrics", %{})
+      personal = AccountsFixtures.personal_user_fixture()
+      stub(Environment, :pulse_config, fn -> Keyword.put(ctx.config, :account_id, personal.account.id) end)
+      assert {:error, :forbidden} = Pulse.analytics(personal, personal.account, "metrics", %{})
     end
 
     test "accepts only string range, never caller queries or upstream configuration", ctx do

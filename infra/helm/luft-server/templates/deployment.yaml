@@ -30,6 +30,17 @@ spec:
       {{- end }}
     spec:
       automountServiceAccountToken: false
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      {{- if gt (int .Values.replicaCount) 1 }}
+      # Soft, so a rollout or a short node pool never blocks scheduling.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "luft-server.selectorLabels" . | nindent 14 }}
+      {{- end }}
       securityContext:
         seccompProfile:
           type: RuntimeDefault
@@ -70,6 +81,21 @@ spec:
               value: {{ .Values.publicUrl | quote }}
             - name: TUIST_URL
               value: {{ .Values.tuistUrl | quote }}
+            {{- with .Values.git.endpoint }}
+            - name: LUFT_GIT_ENDPOINT
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if .Values.credentialEncryption.legacyFallback }}
+            # Reads credentials still under SECRET_KEY_BASE until they are
+            # re-encrypted; turn off once reencrypt_stored/0 reports none left.
+            - name: CREDENTIAL_ENCRYPTION_LEGACY_FALLBACK
+              value: "true"
+            {{- end }}
+            {{- if .Values.credentialEncryption.dataLegacyFallback }}
+            # The same for notification tokens, thread content and journals.
+            - name: DATA_ENCRYPTION_LEGACY_FALLBACK
+              value: "true"
+            {{- end }}
             {{- if .Values.cluster.enabled }}
             - name: DNS_CLUSTER_QUERY
               value: {{ printf "%s-headless.%s.svc" (include "luft-server.fullname" .) .Release.Namespace | quote }}
@@ -89,6 +115,11 @@ spec:
                 secretKeyRef:
                   name: {{ include "luft-server.pgClusterName" . }}-app
                   key: uri
+            {{- if .Values.postgresql.clientTLS }}
+            # TLS to the database, verified against CNPG's CA (runtime.exs).
+            - name: DATABASE_SSL_CA_CERT_FILE
+              value: /var/run/secrets/postgresql-ca/ca.crt
+            {{- end }}
           envFrom:
             - secretRef:
                 name: {{ include "luft-server.secretName" . }}
@@ -105,3 +136,19 @@ spec:
             periodSeconds: 30
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
+          {{- if .Values.postgresql.clientTLS }}
+          volumeMounts:
+            - name: postgresql-ca
+              mountPath: /var/run/secrets/postgresql-ca
+              readOnly: true
+          {{- end }}
+      {{- if .Values.postgresql.clientTLS }}
+      volumes:
+        # Only ca.crt from CNPG's `<cluster>-ca` Secret, never ca.key.
+        - name: postgresql-ca
+          secret:
+            secretName: {{ include "luft-server.pgClusterName" . }}-ca
+            items:
+              - key: ca.crt
+                path: ca.crt
+      {{- end }}

@@ -9,6 +9,9 @@ defmodule Tuist.Push.Workers.DeliveryWorker do
 
   use Oban.Worker, queue: :push, max_attempts: 5
 
+  alias Tuist.AppBuilds.Preview
+  alias Tuist.Notifications
+  alias Tuist.Notifications.Events.PreviewPublished
   alias Tuist.Push
   alias Tuist.Push.APNs
   alias Tuist.Push.FCM
@@ -18,22 +21,34 @@ defmodule Tuist.Push.Workers.DeliveryWorker do
   require Logger
 
   @impl Oban.Worker
-  def perform(%Oban.Job{args: %{"oauth_grant_id" => grant, "registration_id" => id} = args}) do
-    # Generic delegated dispatch is fenced to the sign-in that accepted it.
-    # A queued job cannot follow a device rebound to another session.
-    case Repo.get(Installation, id) do
-      %Installation{app: "luft", retired_at: nil, oauth_grant_id: ^grant} = installation ->
-        if Push.grant_active?("luft", grant, installation.user_id),
-          do: deliver(installation, args["payload"]),
-          else: :ok
+  def perform(%Oban.Job{args: %{"oauth_grant_id" => _, "registration_id" => id} = args}) do
+    deliver(active_device(id, "luft", args, "oauth_grant_id"), args["payload"])
+  end
 
-      _ ->
-        :ok
+  def perform(%Oban.Job{args: %{"registration_id" => id, "payload" => %{"preview_id" => preview_id} = payload} = args}) do
+    with %Installation{} = device <- active_device(id, "tuist", args, "preview_grant_id"),
+         %Preview{} = preview <- Preview |> Repo.get(preview_id) |> Repo.preload(project: :account),
+         [{_, actions}] <- Notifications.recipients(PreviewPublished, preview.project, preview, device.user_id),
+         true <- "push" in actions do
+      deliver(device, payload)
+    else
+      _ -> :ok
     end
   end
 
   def perform(%Oban.Job{args: %{"registration_id" => registration_id, "payload" => payload}}) do
     deliver(Repo.get(Installation, registration_id), payload)
+  end
+
+  # Preview jobs queued before the grant was recorded still need a live sign-in.
+  defp active_device(id, app, args, key) do
+    with %Installation{app: ^app, retired_at: nil, oauth_grant_id: grant} = device <- Repo.get(Installation, id),
+         true <- Map.get(args, key, grant) == grant,
+         true <- Push.grant_active?(app, grant, device.user_id) do
+      device
+    else
+      _ -> nil
+    end
   end
 
   defp deliver(installation, payload) do

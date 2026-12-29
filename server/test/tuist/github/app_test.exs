@@ -144,10 +144,20 @@ defmodule Tuist.GitHub.AppTest do
       end)
 
       # When
-      result = App.get_installation_token(installation_id, api_url: ghes_api_url)
+      result = App.get_installation_token(installation_id, api_url: ghes_api_url, credentials: @creds)
 
       # Then
       assert {:ok, %{token: ^token}} = result
+    end
+
+    test "never signs a request to another host with Tuist's github.com App" do
+      reject(&Req.post/1)
+
+      assert {:error, "GitHub App is not configured"} =
+               App.get_installation_token("12345", api_url: "https://github.example.com/api/v3")
+
+      assert {:error, "GitHub App is not configured"} = App.get_jwt(api_url: "https://github.example.com/api/v3")
+      assert {:ok, _jwt} = App.get_jwt(api_url: "https://api.github.com")
     end
 
     test "uses a persisted API override for installation tokens and their cache key" do
@@ -163,6 +173,7 @@ defmodule Tuist.GitHub.AppTest do
                  App,
                  "installation_token",
                  "installation:#{installation.id}",
+                 fingerprint(@creds.private_key),
                  installation.api_url,
                  installation.installation_id
                ]
@@ -209,6 +220,24 @@ defmodule Tuist.GitHub.AppTest do
       refute first_key == second_key
     end
 
+    test "stops serving tokens minted with a private key once the key is rotated" do
+      installation = %GitHubAppInstallation{id: "row", installation_id: "123", client_url: "https://github.com"}
+
+      expect(KeyValueStore, :get_or_update, 2, fn key, _opts, _fetch ->
+        send(self(), {:token_key, key})
+        {:ok, %{token: "token"}}
+      end)
+
+      assert {:ok, _} = App.get_installation_token(installation, credentials: @creds)
+
+      assert {:ok, _} =
+               App.get_installation_token(installation, credentials: %{@creds | private_key: "rotated key"})
+
+      assert_received {:token_key, old_key}
+      assert_received {:token_key, new_key}
+      refute old_key == new_key
+    end
+
     test "rejects a persisted API override that resolves to a private IP" do
       installation = %GitHubAppInstallation{
         installation_id: "12345",
@@ -228,10 +257,65 @@ defmodule Tuist.GitHub.AppTest do
 
       stub(SSRFGuard, :pin, fn _url -> {:error, :private_ip_resolved} end)
 
-      result = App.get_installation_token(installation_id, api_url: ghes_api_url)
+      result = App.get_installation_token(installation_id, api_url: ghes_api_url, credentials: @creds)
 
       assert {:error, message} = result
       assert message =~ "SSRF"
+    end
+  end
+
+  describe "verify_credentials/2" do
+    test "accepts credentials GitHub authenticates as the same App" do
+      expect(Req, :request, fn opts ->
+        assert opts[:method] == :get
+        assert opts[:url] == "https://api.github.com/app"
+        assert {"Authorization", "Bearer jwt"} in opts[:headers]
+        {:ok, %Req.Response{status: 200, body: %{"id" => 1, "slug" => "tuist"}}}
+      end)
+
+      assert {:ok, %{"slug" => "tuist"}} =
+               App.verify_credentials(%{@creds | app_id: "1"}, "https://api.github.com")
+    end
+
+    test "rejects a key that authenticates as a different App" do
+      expect(Req, :request, fn _ -> {:ok, %Req.Response{status: 200, body: %{"id" => 2}}} end)
+
+      assert {:error, :app_mismatch} = App.verify_credentials(%{@creds | app_id: "1"}, "https://api.github.com")
+    end
+
+    test "rejects a key GitHub does not accept" do
+      expect(Req, :request, fn _ -> {:ok, %Req.Response{status: 401, body: %{}}} end)
+
+      assert {:error, :unauthorized} = App.verify_credentials(@creds, "https://api.github.com")
+    end
+  end
+
+  describe "update_webhook_secret/3" do
+    test "sets the secret on the App's webhook configuration through the pinned GHES host" do
+      expect(SSRFGuard, :pin, fn "https://ghes.example.com/api/v3/app/hook/config" ->
+        {:ok, "https://198.51.100.10/api/v3/app/hook/config", "ghes.example.com"}
+      end)
+
+      expect(SSRFGuard, :connect_options, fn "ghes.example.com" -> [hostname: "ghes.example.com"] end)
+
+      expect(Req, :request, fn opts ->
+        assert opts[:method] == :patch
+        assert opts[:url] == "https://198.51.100.10/api/v3/app/hook/config"
+        assert opts[:json] == %{secret: "new-secret"}
+        assert opts[:redirect] == false
+        assert opts[:retry] == false
+        assert opts[:receive_timeout] == 5_000
+        {:ok, %Req.Response{status: 200, body: %{}}}
+      end)
+
+      assert :ok = App.update_webhook_secret(@creds, "https://ghes.example.com/api/v3", "new-secret")
+    end
+
+    test "returns an error when GitHub rejects the change" do
+      expect(Req, :request, fn _ -> {:ok, %Req.Response{status: 404, body: %{}}} end)
+
+      assert {:error, {:unexpected_status, 404}} =
+               App.update_webhook_secret(@creds, "https://api.github.com", "new-secret")
     end
   end
 
@@ -261,5 +345,9 @@ defmodule Tuist.GitHub.AppTest do
       assert {:error, message} = App.get_jwt()
       assert message =~ "GitHub App is not configured"
     end
+  end
+
+  defp fingerprint(private_key) do
+    :sha256 |> :crypto.hash(private_key) |> binary_part(0, 12) |> Base.encode16(case: :lower)
   end
 end

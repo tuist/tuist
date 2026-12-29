@@ -268,6 +268,66 @@ func TestCheckoutPullRequestMergeMasterEndToEnd(t *testing.T) {
 	}
 }
 
+// Starts a real checkout master from a job that skips LFS, as actions/checkout
+// does by default, so its export carries no LFS objects. The master leaves the
+// LFS files out of its tree, and what actions/checkout runs first restores them
+// as each job asks: pointers without LFS, content with it.
+func TestCheckoutMasterWithoutLFSEndToEnd(t *testing.T) {
+	if os.Getenv("TUIST_CHECKOUT_E2E") == "" {
+		t.Skip("set TUIST_CHECKOUT_E2E=1 to build a real checkout master")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	c := e2eCheckouts(t)
+	if err := c.Prepare(ctx); err != nil {
+		t.Fatal(err)
+	}
+	env := e2eGuestEnv(c)
+	// git-lfs installs its hooks where core.hooksPath points, which a guest's
+	// git leaves at .git/hooks; the shared guest env empties it, the tree.
+	for i, variable := range env {
+		if variable == "GIT_CONFIG_VALUE_0=" {
+			env[i] = "GIT_CONFIG_VALUE_0=" + t.TempDir()
+		}
+	}
+	skipLFS := append(append([]string(nil), env...), "GIT_LFS_SKIP_SMUDGE=1")
+	gitIn, gitSkipping := e2eGit(t, env), e2eGit(t, skipLFS)
+
+	guest := filepath.Join(t.TempDir(), "guest")
+	gitSkipping(filepath.Dir(guest), "clone", "-q", "--depth", "1", e2eRepository, guest)
+	head := strings.TrimSpace(gitIn(guest, "rev-parse", "HEAD"))
+	task := checkoutTestTask()
+	task.CloneURL, task.Commit, task.Export, task.UID = e2eRepository, head, c.Incoming("job"), e2eUID
+	exportFromGuest(t, guest, task.Export, env, "")
+	if err := c.build(ctx, task, true, nil, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	image := filepath.Join("public", "chia-seeds.jpg")
+	workspace := mountBranch(t, c)
+	if _, err := os.Stat(filepath.Join(workspace, image)); !os.IsNotExist(err) {
+		t.Fatal("the master serves an LFS file whose object it lacks")
+	}
+	gitSkipping(workspace, "clean", "-ffdx")
+	gitSkipping(workspace, "reset", "--hard", "HEAD")
+	if data, err := os.ReadFile(filepath.Join(workspace, image)); err != nil || !strings.HasPrefix(string(data), "version https://git-lfs") {
+		t.Fatal("a job that skips LFS did not get the pointer a fresh clone gives it")
+	}
+	if status := gitSkipping(workspace, "status", "--porcelain"); status != "" {
+		t.Fatalf("the checkout is not clean:\n%s", status)
+	}
+
+	workspace = mountBranch(t, c)
+	gitIn(workspace, "clean", "-ffdx")
+	gitIn(workspace, "reset", "--hard", "HEAD")
+	if data, err := os.ReadFile(filepath.Join(workspace, image)); err != nil || len(data) < 1024 || strings.HasPrefix(string(data), "version https://git-lfs") {
+		t.Fatal("a job that fetches LFS did not get the content")
+	}
+	if status := gitIn(workspace, "status", "--porcelain"); status != "" {
+		t.Fatalf("the checkout is not clean:\n%s", status)
+	}
+}
+
 const e2eRepository = "https://github.com/jimthoburn/github-lfs-example"
 
 // e2eGuestEnv is a guest's git: git-lfs configured, but none of the host's hook isolation.

@@ -12,9 +12,11 @@ import TuistEnvironmentTesting
 import TuistLoader
 import XcodeGraph
 
+import TestCoverageAttribution
 @testable import TuistKit
 @testable import TuistTesting
 
+@Suite(.coverageAttribution)
 struct StaticXCFrameworkModuleMapGraphMapperPlatformConditionTests {
     private let subject: StaticXCFrameworkModuleMapGraphMapper
     private let manifestFilesLocator = MockManifestFilesLocating()

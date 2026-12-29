@@ -297,6 +297,10 @@ fn internal_routes() -> Router<SharedState> {
             post(retire_public_connections),
         )
         .route(
+            "/_internal/connections/retire-demoted",
+            post(retire_demoted_connections),
+        )
+        .route(
             "/_internal/migration/prepare",
             post(crate::migration::prepare),
         )
@@ -1305,6 +1309,10 @@ async fn reject_draining_public_requests(
     }
 
     let mutation = is_write_method(req.method());
+    let retirement = req
+        .extensions()
+        .get::<crate::runtime::ConnectionRetirement>()
+        .cloned();
     let mut response = next.run(req).await;
     if mutation
         && response.status().is_success()
@@ -1313,7 +1321,11 @@ async fn reject_draining_public_requests(
         return draining_response(version);
     }
 
-    if (state.runtime.is_draining() || state.runtime.retiring_connections()) && is_http1(version) {
+    if (state.runtime.is_draining()
+        || state.runtime.retiring_connections()
+        || retirement.is_some_and(|retirement| retirement.retired()))
+        && is_http1(version)
+    {
         response.headers_mut().insert(
             axum::http::header::CONNECTION,
             HeaderValue::from_static("close"),
@@ -1921,6 +1933,34 @@ async fn retire_public_connections(
     .into_response()
 }
 
+#[derive(serde::Deserialize)]
+struct RetireDemotedConnectionsRequest {
+    incarnation: String,
+    demotion: String,
+}
+
+// Internal mTLS surface only. The kura-controller calls it on a primary it
+// moved the client Services off, so clients that connected before the move
+// reconnect to the new primary instead of reading this replica until their
+// connection ages out.
+async fn retire_demoted_connections(
+    State(state): State<SharedState>,
+    Json(request): Json<RetireDemotedConnectionsRequest>,
+) -> Response {
+    if request.incarnation != state.runtime.connection_incarnation() {
+        return error_response(StatusCode::CONFLICT, "runtime incarnation changed");
+    }
+    if request.demotion.is_empty() || request.demotion.len() > 128 {
+        return error_response(StatusCode::BAD_REQUEST, "invalid demotion");
+    }
+    Json(serde_json::json!({
+        "incarnation": state.runtime.connection_incarnation(),
+        "demotion": request.demotion,
+        "remaining_connections": state.runtime.retire_demoted_connections(&request.demotion),
+    }))
+    .into_response()
+}
+
 async fn rollout_status(State(state): State<SharedState>) -> impl IntoResponse {
     let status = state.rollout_status_report().await;
     // `backfill_initial_cycle` is the catch-up gate contract consumers
@@ -1951,6 +1991,9 @@ async fn rollout_status(State(state): State<SharedState>) -> impl IntoResponse {
         // it set, so the kura-controller switches the gateway's gRPC on it.
         "gateway_grpc_port": state.config.gateway_grpc_port,
         "connection_incarnation": state.runtime.connection_incarnation(),
+        // The kura-controller retires a demoted primary's connections only on
+        // a release that serves /_internal/connections/retire-demoted.
+        "demoted_connection_retirement": true,
     }))
 }
 
@@ -2707,6 +2750,14 @@ async fn clean_namespace(
     Query(params): Query<HashMap<String, String>>,
     State(state): State<SharedState>,
 ) -> Response {
+    if state.auth.is_none() && !state.open_on_purpose {
+        return error_response(
+            StatusCode::FORBIDDEN,
+            "Cleaning the remote cache is not allowed: this cache node does not check who is \
+             asking. Set KURA_AUTH_TUIST_URL on the node to require a Tuist token, or \
+             KURA_AUTH_ENABLED=false to let anyone who can reach it clean the cache.",
+        );
+    }
     let namespace = match NamespaceQuery::from_params(&params) {
         Ok(namespace) => namespace,
         Err(message) => return error_response(StatusCode::BAD_REQUEST, message),
@@ -6068,6 +6119,66 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_demoted_primary_closes_only_the_connections_open_at_its_demotion() {
+        let context = test_context(|_| {}).await;
+        let runtime = &context.state.runtime;
+        let retire = |demotion: &str| {
+            Request::builder()
+                .method("POST")
+                .uri("/_internal/connections/retire-demoted")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    serde_json::json!({"incarnation": runtime.connection_incarnation(), "demotion": demotion})
+                        .to_string(),
+                ))
+                .unwrap()
+        };
+        let response = public_router(context.state.clone())
+            .oneshot(retire("first"))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+        let before = runtime.public_connection();
+        let response = internal_router(context.state.clone())
+            .oneshot(retire("first"))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(body["demotion"], "first");
+        assert_eq!(body["remaining_connections"], 1);
+        let after = runtime.public_connection();
+
+        // HTTP/1 closes the retired connection after its response and keeps
+        // later ones alive; the status advertises the endpoint.
+        for (lease, close) in [(&before, true), (&after, false)] {
+            let mut request = Request::builder()
+                .uri("/status/rollout")
+                .body(Body::empty())
+                .unwrap();
+            request
+                .extensions_mut()
+                .insert(crate::runtime::ConnectionRetirement(lease.retirement()));
+            let response = public_router(context.state.clone())
+                .oneshot(request)
+                .await
+                .unwrap();
+            assert_eq!(
+                response
+                    .headers()
+                    .get(axum::http::header::CONNECTION)
+                    .is_some(),
+                close
+            );
+            let body: Value = serde_json::from_str(&response_text(response).await).unwrap();
+            assert_eq!(body["demoted_connection_retirement"], true);
+        }
+        assert!(!runtime.retiring_connections());
+    }
+
+    #[tokio::test]
     async fn public_router_does_not_serve_internal_routes() {
         let context = test_context(|_| {}).await;
 
@@ -7863,6 +7974,7 @@ mod tests {
                 "cache_grants": { "project": {
                     "read": ["test-tenant/app-a"],
                     "write": ["test-tenant/app-a"],
+                    "clean": true,
                 } },
                 "exp": 4_102_444_800_u64,
             }),
@@ -8133,6 +8245,12 @@ mod tests {
                 .artifact_exists(ArtifactProducer::Xcode, "app-a", &blob_key("own"))
                 .await
                 .expect("inspect app-a")
+        );
+        // The refusal of anonymous cleans is for nodes without authorization.
+        assert!(!context.state.open_on_purpose);
+        assert_eq!(
+            send_status("DELETE", format!("/api/cache/clean?{own}")).await,
+            StatusCode::NO_CONTENT
         );
         assert!(
             store
@@ -9964,7 +10082,10 @@ mod tests {
 
     #[tokio::test]
     async fn clean_namespace_removes_existing_artifacts() {
-        let context = test_context(|_| {}).await;
+        let mut context = test_context(|_| {}).await;
+        Arc::get_mut(&mut context.state)
+            .expect("the only reference to the state")
+            .open_on_purpose = true;
         context
             .state
             .store
@@ -10006,8 +10127,46 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn clean_namespace_removes_existing_tenant_scoped_artifacts() {
+    async fn a_node_without_authorization_refuses_to_clean() {
         let context = test_context(|_| {}).await;
+        let app = router(context.state.clone());
+        let status = |method: &'static str, uri: &'static str| {
+            let request = Request::builder()
+                .method(method)
+                .uri(uri)
+                .body(Body::from("xcode-binary"))
+                .expect("failed to build request");
+            async {
+                app.clone()
+                    .oneshot(request)
+                    .await
+                    .expect("request failed")
+                    .status()
+            }
+        };
+        let artifact = "/api/cache/cas/artifact-1?tenant_id=acme&namespace_id=ios";
+        let account_artifact = "/api/cache/cas/artifact-1?tenant_id=acme";
+
+        for uri in [artifact, account_artifact] {
+            assert_eq!(status("POST", uri).await, StatusCode::NO_CONTENT);
+        }
+        for uri in [
+            "/api/cache/clean?tenant_id=acme&namespace_id=ios",
+            "/api/cache/clean?tenant_id=acme",
+        ] {
+            assert_eq!(status("DELETE", uri).await, StatusCode::FORBIDDEN, "{uri}");
+        }
+        for uri in [artifact, account_artifact] {
+            assert_eq!(status("GET", uri).await, StatusCode::OK, "{uri}");
+        }
+    }
+
+    #[tokio::test]
+    async fn clean_namespace_removes_existing_tenant_scoped_artifacts() {
+        let mut context = test_context(|_| {}).await;
+        Arc::get_mut(&mut context.state)
+            .expect("the only reference to the state")
+            .open_on_purpose = true;
         context
             .state
             .store

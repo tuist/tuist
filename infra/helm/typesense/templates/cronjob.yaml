@@ -51,6 +51,10 @@ spec:
               envFrom:
                 - secretRef:
                     name: {{ include "typesense.runtimeSecretName" . }}
+                {{- if .Values.runtimeSecrets.externalSecret.enabled }}
+                - secretRef:
+                    name: {{ include "typesense.githubAppSecretName" . }}
+                {{- end }}
               resources:
                 {{- toYaml .Values.indexers.resources | nindent 16 }}
               volumeMounts:

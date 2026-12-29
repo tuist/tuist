@@ -62,7 +62,7 @@ defmodule TuistWeb.API.OrganizationsControllerTest do
         |> json_response(200)
 
       assert Enum.sort(Enum.map(response["organizations"], & &1["name"])) ==
-               Enum.sort([organization.account.name, other_organization.account.name])
+               Enum.sort([user.account.name, organization.account.name, other_organization.account.name])
 
       {:ok, restricted_token, _} =
         Tuist.Guardian.encode_and_sign(
@@ -71,27 +71,28 @@ defmodule TuistWeb.API.OrganizationsControllerTest do
           token_type: "access_token"
         )
 
-      assert build_conn()
-             |> put_req_header("authorization", "Bearer #{restricted_token}")
-             |> get(~p"/api/organizations")
-             |> json_response(200) == %{"organizations" => []}
+      own_organization_only = fn token ->
+        assert %{"organizations" => [%{"name" => name}]} =
+                 build_conn()
+                 |> put_req_header("authorization", "Bearer #{token}")
+                 |> get(~p"/api/organizations")
+                 |> json_response(200)
 
-      Accounts.remove_user_from_organization(user, organization)
-      Accounts.remove_user_from_organization(user, other_organization)
+        assert name == user.account.name
+      end
 
-      assert build_conn()
-             |> put_req_header("authorization", "Bearer #{token}")
-             |> get(~p"/api/organizations")
-             |> json_response(200) == %{"organizations" => []}
+      own_organization_only.(restricted_token)
+
+      Accounts.remove_user_from_organization(user, organization, may_change_admins: true)
+      Accounts.remove_user_from_organization(user, other_organization, may_change_admins: true)
+
+      own_organization_only.(token)
 
       Accounts.add_user_to_organization(user, organization, role: :viewer)
       grant = Boruta.AccessTokensAdapter.get_by(value: token)
       {:ok, _} = Boruta.AccessTokensAdapter.revoke(grant)
 
-      assert build_conn()
-             |> put_req_header("authorization", "Bearer #{token}")
-             |> get(~p"/api/organizations")
-             |> json_response(200) == %{"organizations" => []}
+      own_organization_only.(token)
     end
 
     test "account tokens do not discover their creator's other organizations", %{user: user} do
@@ -114,8 +115,7 @@ defmodule TuistWeb.API.OrganizationsControllerTest do
           |> get(~p"/api/organizations")
           |> json_response(200)
 
-        assert Enum.map(response["organizations"], & &1["name"]) ==
-                 if(account.id == user.account.id, do: [], else: [organization.account.name])
+        assert Enum.map(response["organizations"], & &1["name"]) == [account.name]
       end
     end
 
@@ -152,14 +152,22 @@ defmodule TuistWeb.API.OrganizationsControllerTest do
                  "name" => "tuist-org-3",
                  "plan" => "air"
                }
-             ] == Enum.sort_by(response["organizations"], & &1["name"])
+             ] ==
+               response["organizations"]
+               |> Enum.reject(&(&1["id"] == user.account.organization_id))
+               |> Enum.sort_by(& &1["name"])
     end
 
-    test "returns empty list when user does not belong to any organization", %{
-      conn: conn,
-      user: user
-    } do
+    test "returns the user's own account, which is an organization", %{conn: conn, user: user} do
+      conn = conn |> Authentication.put_current_user(user) |> get(~p"/api/organizations")
+
+      assert [%{"id" => id, "name" => name}] = json_response(conn, :ok)["organizations"]
+      assert {id, name} == {user.account.organization_id, user.account.name}
+    end
+
+    test "returns empty list when user does not belong to any organization", %{conn: conn} do
       # Given
+      user = AccountsFixtures.personal_user_fixture()
       conn = Authentication.put_current_user(conn, user)
 
       # When
@@ -201,10 +209,10 @@ defmodule TuistWeb.API.OrganizationsControllerTest do
     end
 
     test "returns empty list when authenticated with a project token of a personal account", %{
-      conn: conn,
-      user: user
+      conn: conn
     } do
       # Given
+      user = AccountsFixtures.personal_user_fixture()
       project = ProjectsFixtures.project_fixture(account: user.account, preload: [:account])
       conn = Authentication.put_current_project(conn, project)
 
@@ -223,7 +231,8 @@ defmodule TuistWeb.API.OrganizationsControllerTest do
       @owner owner
       @credential credential
 
-      test "returns only the owning organization for #{@owner} #{@credential}", %{conn: conn, user: user} do
+      test "returns only the owning organization for #{@owner} #{@credential}", %{conn: conn} do
+        user = AccountsFixtures.personal_user_fixture()
         organization = AccountsFixtures.organization_fixture()
         Accounts.add_user_to_organization(user, organization)
         other_organization = AccountsFixtures.organization_fixture()
@@ -342,6 +351,32 @@ defmodule TuistWeb.API.OrganizationsControllerTest do
       response = json_response(conn, :ok)
 
       assert Enum.find(response["members"], &(&1["id"] == viewer.id))["role"] == "viewer"
+    end
+
+    test "leaves the token out of Admin invitations for members who can't make someone an admin", %{
+      conn: conn,
+      user: user
+    } do
+      admin = AccountsFixtures.user_fixture()
+      organization = AccountsFixtures.organization_fixture(creator: admin)
+      opts = %{inviter: admin, to: organization, url: &"/#{&1}"}
+      {:ok, for_admin} = Accounts.invite_user_to_organization("admin@example.com", opts, role: :admin)
+      {:ok, for_user} = Accounts.invite_user_to_organization("user@example.com", opts, role: :user)
+      Accounts.add_user_to_organization(user, organization, role: :user)
+      role = organization |> Accounts.organization_roles() |> Enum.find(&(&1.preset == :user))
+      {:ok, _} = Accounts.update_organization_role(role, %{permissions: ["account:invitations:read" | role.permissions]})
+
+      tokens = fn user ->
+        conn
+        |> Authentication.put_current_user(user)
+        |> get(~p"/api/organizations/#{organization.account.name}")
+        |> json_response(:ok)
+        |> Map.fetch!("invitations")
+        |> Map.new(&{&1["role"], &1["token"]})
+      end
+
+      assert tokens.(user) == %{"admin" => "", "user" => for_user.token}
+      assert tokens.(admin) == %{"admin" => for_admin.token, "user" => for_user.token}
     end
 
     test "does not return invitations to an organization member without invitation read access", %{conn: conn, user: user} do
@@ -762,6 +797,17 @@ defmodule TuistWeb.API.OrganizationsControllerTest do
       assert json_response(conn, :ok)["sso_provider"] == nil
     end
 
+    test "only the person can change SSO on the organization that is their own account", %{conn: conn, user: user} do
+      owner = AccountsFixtures.user_fixture(preload: [:account])
+      {:ok, organization} = Accounts.get_organization_by_id(owner.account.organization_id)
+      Accounts.add_user_to_organization(user, organization, role: :admin)
+      conn = put_req_header(conn, "content-type", "application/json")
+      path = ~p"/api/organizations/#{owner.account.name}"
+
+      assert conn |> Authentication.put_current_user(user) |> put(path, sso_provider: "none") |> json_response(:forbidden)
+      assert conn |> Authentication.put_current_user(owner) |> put(path, sso_provider: "none") |> json_response(:ok)
+    end
+
     test "instance trust does not bypass ordinary organization authorization", %{conn: conn, user: user} do
       AccountsFixtures.organization_fixture(name: "tuist-org")
       stub(Environment, :sso_require_login_domain_verification?, fn -> false end)
@@ -773,6 +819,26 @@ defmodule TuistWeb.API.OrganizationsControllerTest do
         |> put(~p"/api/organizations/tuist-org", sso_provider: "none")
 
       assert json_response(conn, :forbidden)
+    end
+
+    test "doesn't let a member allowed to manage organization settings change sign-on", %{conn: conn, user: user} do
+      organization =
+        AccountsFixtures.organization_fixture(sso_provider: :google, sso_organization_id: unique_sso_domain())
+
+      Accounts.add_user_to_organization(user, organization, role: :user)
+      role = organization |> Accounts.organization_roles() |> Enum.find(&(&1.preset == :user))
+
+      {:ok, _} =
+        Accounts.update_organization_role(role, %{permissions: ["account:organization:write" | role.permissions]})
+
+      conn =
+        conn
+        |> Authentication.put_current_user(user)
+        |> put_req_header("content-type", "application/json")
+        |> put(~p"/api/organizations/#{organization.account.name}", sso_provider: "none")
+
+      assert json_response(conn, :forbidden)
+      assert {:ok, %{sso_provider: :google}} = Accounts.get_organization_by_id(organization.id)
     end
 
     test "allows an ordinary organization administrator to configure Google under instance trust", %{conn: conn} do
@@ -898,12 +964,7 @@ defmodule TuistWeb.API.OrganizationsControllerTest do
       okta_domain = "#{System.unique_integer([:positive])}.okta.com"
       user = Accounts.find_or_create_user_from_oauth2(google_oauth_identity(domain))
 
-      {:ok, _identity} =
-        Accounts.link_oauth_identity_to_user(user, %{
-          provider: :okta,
-          id_in_provider: UUIDv7.generate(),
-          provider_organization_id: okta_domain
-        })
+      AccountsFixtures.oauth2_identity_fixture(user: user, provider: :okta, provider_organization_id: okta_domain)
 
       conn = Authentication.put_current_user(conn, user)
 
@@ -1096,6 +1157,19 @@ defmodule TuistWeb.API.OrganizationsControllerTest do
   end
 
   describe "DELETE /api/organizations/:organization_name/members/:user_name" do
+    test "refuses to remove the organization's last admin", %{conn: conn, user: user} do
+      # Given
+      conn = Authentication.put_current_user(conn, user)
+      organization = AccountsFixtures.organization_fixture(name: "tuist-org", creator: user)
+
+      # When
+      conn = delete(conn, ~p"/api/organizations/tuist-org/members/#{user.account.name}")
+
+      # Then
+      assert json_response(conn, :bad_request)["message"] =~ "at least one admin"
+      assert Accounts.organization_admin?(user, organization)
+    end
+
     test "removes a member from an organization", %{conn: conn, user: user} do
       # Given
       conn = Authentication.put_current_user(conn, user)
@@ -1130,18 +1204,19 @@ defmodule TuistWeb.API.OrganizationsControllerTest do
       assert response == %{}
     end
 
-    test "removes a member with a google hosted domain", %{conn: conn, user: user} do
+    test "removes a member with a google hosted domain and keeps their account", %{conn: conn, user: user} do
       # Given
       conn = Authentication.put_current_user(conn, user)
       domain = unique_sso_domain()
 
-      AccountsFixtures.organization_fixture(
-        name: "tuist-org",
-        creator: user,
-        sso_provider: :google,
-        sso_organization_id: domain,
-        sso_automatic_enrollment: true
-      )
+      organization =
+        AccountsFixtures.organization_fixture(
+          name: "tuist-org",
+          creator: user,
+          sso_provider: :google,
+          sso_organization_id: domain,
+          sso_automatic_enrollment: true
+        )
 
       member = Accounts.find_or_create_user_from_oauth2(google_oauth_identity(domain, "tuist-member"))
       member_account = Accounts.get_account_from_user(member)
@@ -1152,7 +1227,47 @@ defmodule TuistWeb.API.OrganizationsControllerTest do
       # Then
       response = json_response(conn, :no_content)
       assert response == %{}
-      assert Accounts.get_user_by_id(member.id) == nil
+      assert Accounts.get_user_by_id(member.id)
+      refute Accounts.belongs_to_organization?(member, organization)
+    end
+
+    test "keeps the accounts a Google SSO claim enrolled when removing them" do
+      # Given: accounts in the Workspace domain that existed before anyone claimed it
+      domain = unique_sso_domain()
+      org_admin = Accounts.find_or_create_user_from_oauth2(google_oauth_identity(domain, "org-admin"))
+      victim_organization = AccountsFixtures.organization_fixture(creator: org_admin)
+      project_owner = Accounts.find_or_create_user_from_oauth2(google_oauth_identity(domain, "project-owner"))
+      ProjectsFixtures.project_fixture(account_id: Accounts.get_account_from_user(project_owner).id)
+      new_user = Accounts.find_or_create_user_from_oauth2(google_oauth_identity(domain, "new-user"))
+
+      # And: another identity in the domain claims it for a new organization
+      claimant = Accounts.find_or_create_user_from_oauth2(google_oauth_identity(domain, "claimant"))
+      AccountsFixtures.organization_fixture(name: "claimed-org", creator: claimant)
+
+      build_conn()
+      |> Authentication.put_current_user(claimant)
+      |> put_req_header("content-type", "application/json")
+      |> put(~p"/api/organizations/claimed-org", sso_provider: "google", sso_organization_id: domain)
+      |> json_response(:ok)
+
+      claimed_organization = Accounts.get_organization_by_handle("claimed-org")
+
+      for victim <- [org_admin, project_owner, new_user] do
+        assert Accounts.belongs_to_organization?(victim, claimed_organization)
+        handle = Accounts.get_account_from_user(victim).name
+
+        # When
+        build_conn()
+        |> Authentication.put_current_user(claimant)
+        |> delete(~p"/api/organizations/claimed-org/members/#{handle}")
+        |> json_response(:no_content)
+
+        # Then
+        assert Accounts.get_user_by_id(victim.id)
+        refute Accounts.belongs_to_organization?(victim, claimed_organization)
+      end
+
+      assert Accounts.organization_admin?(org_admin, victim_organization)
     end
 
     test "returns :forbidden when user is not an admin of an organization", %{
@@ -1205,7 +1320,80 @@ defmodule TuistWeb.API.OrganizationsControllerTest do
     end
   end
 
+  describe "a member allowed to manage members" do
+    setup %{conn: conn, user: user} do
+      creator = AccountsFixtures.user_fixture()
+      organization = AccountsFixtures.organization_fixture(creator: creator)
+      admin = AccountsFixtures.user_fixture()
+      member = AccountsFixtures.user_fixture()
+      Accounts.add_user_to_organization(admin, organization, role: :admin)
+      Accounts.add_user_to_organization(member, organization, role: :user)
+      Accounts.add_user_to_organization(user, organization, role: :user)
+      role = organization |> Accounts.organization_roles() |> Enum.find(&(&1.preset == :user))
+      {:ok, _} = Accounts.update_organization_role(role, %{permissions: ["account:members:write" | role.permissions]})
+
+      %{
+        conn: put_req_header(conn, "content-type", "application/json"),
+        creator: creator,
+        organization: organization,
+        admin: admin,
+        member: member,
+        path: &~p"/api/organizations/#{organization.account.name}/members/#{&1.account.name}"
+      }
+    end
+
+    test "can't demote an admin", %{conn: conn, user: user, organization: organization, admin: admin, path: path} do
+      conn = conn |> Authentication.put_current_user(user) |> put(path.(admin), role: "viewer")
+
+      assert Accounts.get_user_role_in_organization(admin, organization).name == "admin"
+      assert json_response(conn, :forbidden)
+    end
+
+    test "can't remove an admin", %{conn: conn, user: user, organization: organization, admin: admin, path: path} do
+      conn = conn |> Authentication.put_current_user(user) |> delete(path.(admin))
+
+      assert Accounts.get_user_role_in_organization(admin, organization).name == "admin"
+      assert json_response(conn, :forbidden)
+    end
+
+    test "can remove other members", %{conn: conn, user: user, organization: organization, member: member, path: path} do
+      conn = conn |> Authentication.put_current_user(user) |> delete(path.(member))
+
+      assert json_response(conn, :no_content)
+      refute Accounts.get_user_role_in_organization(member, organization)
+    end
+
+    test "is managed by admins, who can also demote and remove each other", context do
+      %{conn: conn, creator: creator, organization: organization, admin: admin, path: path} = context
+      conn = Authentication.put_current_user(conn, creator)
+
+      assert %{"role" => "user"} = conn |> put(path.(admin), role: "user") |> json_response(:ok)
+      {:ok, _} = Accounts.update_user_role_in_organization(admin, organization, :admin)
+      assert conn |> delete(path.(admin)) |> json_response(:no_content)
+      refute Accounts.get_user_role_in_organization(admin, organization)
+    end
+  end
+
   describe "PUT /api/organizations/{organization_name}/members/{user_name}" do
+    test "refuses to demote the organization's last admin", %{conn: conn, user: user} do
+      # Given
+      conn = Authentication.put_current_user(conn, user)
+      organization = AccountsFixtures.organization_fixture(name: "tuist-org", creator: user)
+
+      # When
+      conn =
+        conn
+        |> put_req_header("content-type", "application/json")
+        |> put(~p"/api/organizations/tuist-org/members/#{user.account.name}", role: "user")
+
+      # Then
+      assert json_response(conn, :bad_request) == %{
+               "message" => "The organization needs at least one admin. Make another member an admin first."
+             }
+
+      assert Accounts.organization_admin?(user, organization)
+    end
+
     test "updates a member to an admin role", %{conn: conn, user: user} do
       # Given
       conn = Authentication.put_current_user(conn, user)
@@ -1324,6 +1512,19 @@ defmodule TuistWeb.API.OrganizationsControllerTest do
 
       assert response["message"] ==
                "The authenticated subject is not authorized to perform this action"
+    end
+
+    test "lets a member allowed to manage members change roles, but not make anyone an admin", %{conn: conn, user: user} do
+      organization = AccountsFixtures.organization_fixture()
+      Accounts.add_user_to_organization(user, organization, role: :user)
+      role = organization |> Accounts.organization_roles() |> Enum.find(&(&1.preset == :user))
+      {:ok, _} = Accounts.update_organization_role(role, %{permissions: ["account:members:write" | role.permissions]})
+      path = ~p"/api/organizations/#{organization.account.name}/members/#{user.account.name}"
+      conn = conn |> Authentication.put_current_user(user) |> put_req_header("content-type", "application/json")
+
+      assert conn |> put(path, role: "admin") |> json_response(:forbidden)
+      assert Accounts.get_user_role_in_organization(user, organization).name == "user"
+      assert %{"role" => "viewer"} = conn |> put(path, role: "viewer") |> json_response(:ok)
     end
 
     test "returns :not_found when organization does not exist", %{conn: conn, user: user} do

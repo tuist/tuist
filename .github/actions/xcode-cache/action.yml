@@ -8,11 +8,16 @@ inputs:
     description: Cache volume capacity, a whole number of GB from 1gb to 100gb, such as 50gb. New volumes start at 30gb when omitted.
     required: false
     default: ""
+  key:
+    description: Keeps this cache on its own volume, such as rider, for jobs that build different apps of one repository. Up to 64 letters, digits, '.', '_' or '-'. Jobs without a key share one volume.
+    required: false
+    default: ""
 runs:
   using: composite
   steps:
     - shell: bash
       env:
         TUIST_RUNNER_CACHE_SIZE: ${{ inputs.size }}
+        TUIST_RUNNER_CACHE_KEY: ${{ inputs.key }}
         TUIST_ACTION_PATH: ${{ github.action_path }}
       run: bash "$TUIST_ACTION_PATH/activate.sh" xcode

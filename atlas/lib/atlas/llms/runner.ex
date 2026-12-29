@@ -14,6 +14,7 @@ defmodule Atlas.LLMs.Runner do
   alias Atlas.LLMs.Connections
   alias Atlas.LLMs.LocalTransport
   alias Atlas.LLMs.PersonalTransport
+  alias Atlas.LLMs.PlugAdapter
   alias Atlas.Users.User
 
   @doc """
@@ -53,7 +54,7 @@ defmodule Atlas.LLMs.Runner do
       model: ReqLLM.model!(%{id: "atlas-default", provider: :openai}),
       api_key: "local",
       base_url: "http://atlas-local",
-      llm_request_options: [req_http_options: [plug: {LocalTransport, []}]]
+      llm_request_options: [req_http_options: PlugAdapter.http_options({LocalTransport, []})]
     ]
     |> maybe_put(:timeout, operation_timeout(llm))
     |> Keyword.put(:retry, false)
@@ -77,7 +78,7 @@ defmodule Atlas.LLMs.Runner do
       model: ReqLLM.model!(%{id: "atlas-#{role}", provider: :openai}),
       api_key: "local",
       base_url: "http://atlas-local",
-      llm_request_options: [req_http_options: [plug: {LocalTransport, role: role}]]
+      llm_request_options: [req_http_options: PlugAdapter.http_options({LocalTransport, role: role})]
     ]
     |> maybe_put(:timeout, Keyword.get(opts, :timeout))
     |> Keyword.put(:retry, false)
@@ -99,7 +100,8 @@ defmodule Atlas.LLMs.Runner do
   def orbit_client_opts(%User{id: user_id}, opts \\ []) do
     profile_client_opts(:orbit, opts)
     |> Keyword.put(:llm_request_options,
-      req_http_options: [plug: {PersonalTransport, user_id: user_id, model: Keyword.get(opts, :model)}]
+      req_http_options:
+        PlugAdapter.http_options({PersonalTransport, user_id: user_id, model: Keyword.get(opts, :model)})
     )
   end
 

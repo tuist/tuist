@@ -18,6 +18,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -45,6 +46,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
+	"sigs.k8s.io/yaml"
 
 	infrav1 "github.com/tuist/tuist/infra/cluster-api-provider-tuist/api/v1alpha1"
 	"github.com/tuist/tuist/infra/cluster-api-provider-tuist/controllers/linux"
@@ -92,6 +94,8 @@ func main() {
 		tartReleasesDir              string
 		tartVersion                  string
 		tailscaleBinariesPath        string
+		tailscaleReleasesDir         string
+		tailscaleVersion             string
 		nodeExporterBinaryPath       string
 		hostSensorsBinaryPath        string
 		logShipperBinaryPath         string
@@ -140,6 +144,8 @@ func main() {
 		linuxNodeCertificates        bool
 		ovhPoolPrepInterval          time.Duration
 		linuxRolloutMaxDraining      int
+		kataExtraEnableAnnotations   string
+		kataAVIC                     string
 	)
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "Prometheus metrics endpoint")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "Liveness/readiness probe endpoint")
@@ -192,6 +198,16 @@ func main() {
 			"install-system-daemon` — the open-source variant per Tailscale's "+
 			"own headless-server docs. Empty disables the Tailscale bootstrap "+
 			"step; kubelet then falls back to the public interface as NodeIP.")
+	flag.StringVar(&tailscaleReleasesDir, "tailscale-releases-dir",
+		envOrDefault("CAPI_TAILSCALE_RELEASES_DIR", "/opt/tailscale/releases"),
+		"Directory of the darwin/arm64 Tailscale tarballs baked into this image, one per version as "+
+			"<version>/tailscale-darwin-arm64.tar.gz. The Dockerfile's TAILSCALE_VERSION and TAILSCALE_NEXT_VERSION pin them.")
+	flag.StringVar(&tailscaleVersion, "tailscale-version",
+		envOrDefault("CAPI_TAILSCALE_VERSION", ""),
+		"Tailscale release every Mac mini runs, one of the releases in --tailscale-releases-dir. Empty runs "+
+			"--tailscale-binaries-path, the image's default. A Machine annotated tuist.dev/tailscale-version runs that "+
+			"release instead. Changing it upgrades or rolls back Tailscale in place through the host-config drift loop. "+
+			"Ignored when --tailscale-binaries-path is empty.")
 	flag.StringVar(&nodeExporterBinaryPath, "node-exporter-binary-path",
 		envOrDefault("CAPI_NODE_EXPORTER_BINARY_PATH", ""),
 		"Local path of the darwin/arm64 node_exporter binary baked into this "+
@@ -340,6 +356,13 @@ func main() {
 		"The rack Linux fleet whose Secrets the RackLinuxHost controller publishes installs with: <fleet>-ssh, <fleet>-boot and <fleet>-console.")
 	flag.StringVar(&rackLinuxInstallServerURL, "rack-linux-install-server-url", "",
 		"The rack boot server's HTTP address as a netbooting host reaches it. Empty, or no --rack-linux-fleet-name, publishes no installs.")
+	var rackLinuxTailscaleVersion string
+	flag.StringVar(&rackLinuxTailscaleVersion, "rack-linux-tailscale-version",
+		envOrDefault("CAPI_RACK_LINUX_TAILSCALE_VERSION", ""),
+		"Tailscale release every rack Linux node runs, such as 1.106.4, installed from pkgs.tailscale.com and held. "+
+			"A machine annotated tuist.dev/tailscale-version runs that release instead. Empty leaves each node's package as "+
+			"its install put it.")
+	rackLinuxTailscaleAllowedVersions := parseCommaList(envOrDefault("CAPI_RACK_LINUX_TAILSCALE_ALLOWED_VERSIONS", ""))
 	var rackLinuxInternetBootServerURL string
 	flag.StringVar(&rackLinuxInternetBootServerURL, "rack-linux-internet-boot-server-url", "",
 		"The boot server preinstalled rack hosts reach over the internet before their site has one. Set, the first edge of a site is published an install once its TPM is pinned.")
@@ -363,6 +386,22 @@ func main() {
 			rackLinuxAMTProducts = append(rackLinuxAMTProducts, v)
 			return nil
 		})
+	var rackEdgeNetdevBudgetSites []string
+	flag.Func("rack-edge-netdev-budget-site",
+		"A rack site whose edges run twice the kernel's softirq budget (net.core.netdev_budget 600, netdev_budget_usecs 4000). "+
+			"Repeatable. Adding a site restarts networkd, resolved, containerd and the kubelet on its edges, one edge at a time.",
+		func(v string) error {
+			rackEdgeNetdevBudgetSites = append(rackEdgeNetdevBudgetSites, v)
+			return nil
+		})
+	var rackStoreRingSites []string
+	flag.Func("rack-store-ring-site",
+		"A rack site whose storage nodes run their Broadcom N225P rings at 2047 descriptors instead of the driver's 511. "+
+			"Repeatable. Adding a site restarts containerd and the kubelet on its storage nodes and resets their N225P ports for a moment.",
+		func(v string) error {
+			rackStoreRingSites = append(rackStoreRingSites, v)
+			return nil
+		})
 	var rackLinuxAMTAddressRange, rackLinuxAMTGateway string
 	flag.StringVar(&rackLinuxAMTAddressRange, "rack-linux-amt-address-range", "",
 		"The CIDR the RackLinuxHost controller gives activated AMT static addresses from, for hosts without spec.amt.address. "+
@@ -374,6 +413,9 @@ func main() {
 		"The CAPI Cluster the RackLinuxHost controller makes each rack Linux host a Machine of. Empty makes none.")
 	flag.StringVar(&rackLinuxBootstrapSecretName, "rack-linux-bootstrap-secret-name", "",
 		"The Secret each rack Linux Machine names as its bootstrap data; the host joins itself, so it only has to exist.")
+	var openSSHNobleDir string
+	flag.StringVar(&openSSHNobleDir, "openssh-noble-dir", "/opt/openssh-noble",
+		"The noble OpenSSH backport the image carries (VERSION and three .deb files), installed on OVH and Vultr hosts whose Machine is annotated tuist.dev/openssh=backport.")
 	var rackNodeBinaryPath string
 	flag.StringVar(&rackNodeBinaryPath, "rack-node-binary", "/opt/rack-node/rack-node-linux-amd64",
 		"The rack-node binary (linux/amd64) the operator runs on a rack Linux host over SSH to join it.")
@@ -403,10 +445,36 @@ func main() {
 	flag.StringVar(&rackHostImageMirrorsRaw, "rackhost-image-mirrors", "",
 		"Comma-separated <upstream>=<endpoint> entries naming the rack's VM image caches, which a rack Mac host's tart-kubelet tries "+
 			"in order before the upstream when it pulls a golden base (--image-mirror). Rack hosts only. Flows from the chart's rackFleet.imageCache.")
+	var scalewayImageMirrorsRaw string
+	flag.StringVar(&scalewayImageMirrorsRaw, "scaleway-image-mirrors", "",
+		"Comma-separated <upstream>=<endpoint> entries a rented (Scaleway) Mac host's tart-kubelet tries in order before the upstream "+
+			"when it pulls a golden base (--image-mirror), such as the env's VM image registry. Scaleway hosts only. "+
+			"Flows from the chart's macosFleet.imageMirrors.")
+	var imageMirrorOnly bool
+	flag.BoolVar(&imageMirrorOnly, "image-mirror-only", false,
+		"Keep every Mac host's tart-kubelet from pulling an image from a registry its image mirrors serve (tart-kubelet --image-mirror-only), "+
+			"so ghcr.io's private Xcode packages are only ever pulled through the rack caches and VM image registries. "+
+			"Hosts without mirrors are unaffected. Flows from the chart's macosFleet.imageMirrorOnly.")
 	var rackHostImageMirrorHostsRaw string
 	flag.StringVar(&rackHostImageMirrorHostsRaw, "rackhost-image-mirror-hosts", "",
 		"Comma-separated RackHost names that get --rackhost-image-mirrors, or * for every rack host. Empty routes none. "+
 			"Flows from the chart's rackFleet.imageCache.routeHosts.")
+	rackHostSiteImageMirrors := map[string][]string{}
+	flag.Func("rackhost-site-image-mirror",
+		"<site>=<upstream>=<endpoint>: a VM image cache only rack hosts at <site> reach, such as one at a machines address. "+
+			"Those of the --rackhost-image-mirror-hosts it names try their site's, in flag order, before --rackhost-image-mirrors. "+
+			"Repeatable. Flows from the chart's rackFleet.imageCache.nodes[].site.",
+		func(v string) error {
+			site, mirror, ok := strings.Cut(v, "=")
+			if !ok || site == "" {
+				return fmt.Errorf("want <site>=<upstream>=<endpoint>, got %q", v)
+			}
+			if err := bootstrap.ValidateImageMirror(mirror); err != nil {
+				return err
+			}
+			rackHostSiteImageMirrors[site] = append(rackHostSiteImageMirrors[site], mirror)
+			return nil
+		})
 	rackHostActionsCacheStores := map[string]string{}
 	flag.Func("rackhost-actions-cache-store",
 		"<site>=<url>: the store holding the GitHub Actions cache entries of rack hosts at <site>. Each such host's tart-kubelet "+
@@ -418,6 +486,25 @@ func main() {
 				return fmt.Errorf("want <site>=https://..., got %q", v)
 			}
 			rackHostActionsCacheStores[site] = store
+			return nil
+		})
+	var rackHostMetricsJobRepairHostsRaw string
+	flag.StringVar(&rackHostMetricsJobRepairHostsRaw, "rackhost-metrics-job-repair-hosts", "",
+		"Comma-separated RackHost names whose node_exporter is re-signed after install and whose refused host sensors job is re-registered. Empty names none. "+
+			"Flows from the chart's rackFleet.metricsJobRepairHosts.")
+	rackHostVMNetworkGuards := map[string]string{}
+	flag.Func("rackhost-vm-network-guard",
+		"<host>=<off|observe|enforce>: how the tart-kubelet of RackHost <host>, or * for every host not named, pins its VMs to their "+
+			"addresses (--vm-network-guard). Repeatable. Flows from the chart's rackFleet.vmNetworkGuard.",
+		func(v string) error {
+			host, mode, ok := strings.Cut(v, "=")
+			if !ok || host == "" || !slices.Contains([]string{"off", "observe", "enforce"}, mode) {
+				return fmt.Errorf("want <host>=<off|observe|enforce>, got %q", v)
+			}
+			if mode == "off" {
+				mode = ""
+			}
+			rackHostVMNetworkGuards[host] = mode
 			return nil
 		})
 	var rackEnv string
@@ -557,6 +644,15 @@ func main() {
 		"How many Kata runner boxes the in-place host rollouts (a kubelet config re-push, "+
 			"the devmapper rootfs conversion) may cordon and drain at once, across the cluster.")
 
+	flag.StringVar(&kataExtraEnableAnnotations, "kata-extra-enable-annotations", "",
+		"Comma-separated Kata hypervisor annotations (such as default_memory) Kata "+
+			"runner Pods may set, added to the nested-virtualization drop-in's list. Empty by default.")
+
+	flag.StringVar(&kataAVIC, "kata-avic", "",
+		"AVIC on the Kata runner hosts' kvm_amd: on or off reloads it on each host that differs, "+
+			"drained in the rollout slots --linux-rollout-max-draining bounds; empty reloads nothing "+
+			"and gives slots back, which pauses a rollout.")
+
 	opts := zap.Options{Development: false}
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
@@ -567,6 +663,13 @@ func main() {
 	for _, mirror := range rackHostImageMirrors {
 		if err := bootstrap.ValidateImageMirror(mirror); err != nil {
 			setupLog.Error(err, "parse --rackhost-image-mirrors")
+			os.Exit(1)
+		}
+	}
+	scalewayImageMirrors := parseCommaList(scalewayImageMirrorsRaw)
+	for _, mirror := range scalewayImageMirrors {
+		if err := bootstrap.ValidateImageMirror(mirror); err != nil {
+			setupLog.Error(err, "parse --scaleway-image-mirrors")
 			os.Exit(1)
 		}
 	}
@@ -613,6 +716,36 @@ func main() {
 			os.Exit(1)
 		}
 		setupLog.Info("loaded tailscale binaries", "path", tailscaleBinariesPath, "bytes", len(tailscaleBinaries), "sha", sha256Hex(tailscaleBinaries))
+	}
+	if rackLinuxTailscaleVersion != "" && !linux.ValidTailscaleVersion(rackLinuxTailscaleVersion) {
+		setupLog.Error(fmt.Errorf("not a version"), "--rack-linux-tailscale-version is not a Tailscale release", "version", rackLinuxTailscaleVersion)
+		os.Exit(1)
+	}
+	for _, v := range rackLinuxTailscaleAllowedVersions {
+		if !linux.ValidTailscaleVersion(v) {
+			setupLog.Error(fmt.Errorf("not a version"), "CAPI_RACK_LINUX_TAILSCALE_ALLOWED_VERSIONS lists something that is not a Tailscale release", "version", v)
+			os.Exit(1)
+		}
+	}
+	tailscaleReleases, err := bootstrap.LoadTailscaleReleases(tailscaleReleasesDir)
+	if err != nil {
+		setupLog.Error(err, "read tailscale releases", "dir", tailscaleReleasesDir)
+		os.Exit(1)
+	}
+	for version, tarball := range tailscaleReleases {
+		setupLog.Info("loaded tailscale release", "version", version, "bytes", len(tarball), "sha", sha256Hex(tarball))
+	}
+	// The fleet's release replaces the default tarball only when the chart
+	// wired the tailnet in: a version alone must not turn Tailscale on.
+	if tailscaleVersion != "" && len(tailscaleBinaries) > 0 {
+		tarball, ok := tailscaleReleases[tailscaleVersion]
+		if !ok {
+			setupLog.Error(fmt.Errorf("no such release"), "--tailscale-version names no Tailscale release in this image",
+				"version", tailscaleVersion, "dir", tailscaleReleasesDir)
+			os.Exit(1)
+		}
+		tailscaleBinaries = tarball
+		setupLog.Info("fleet runs tailscale release", "version", tailscaleVersion, "sha", sha256Hex(tailscaleBinaries))
 	}
 	var nodeExporterBinary []byte
 	if nodeExporterBinaryPath != "" {
@@ -690,6 +823,7 @@ func main() {
 		VMClusterDNSIP:            vmClusterDNSIP,
 		VMCachePNCIDR:             vmCachePNCIDR,
 		SSHIngressAllowCIDRs:      parseCommaList(sshIngressAllowRaw),
+		ImageMirrorOnly:           imageMirrorOnly,
 		HostSSHCAPublicKey:        hostSSHCAPublicKey,
 		HostCPU:                   tartKubeletHostCPU,
 		HostMemoryMB:              tartKubeletHostMemory,
@@ -836,6 +970,11 @@ func main() {
 		os.Exit(1)
 	}
 
+	// The rented hosts' own copy, with their image mirrors: the rack and lease
+	// reconcilers set theirs per host from the shared config, which has none.
+	scalewayFleetConfig := fleetConfig
+	scalewayFleetConfig.ImageMirrors = scalewayImageMirrors
+
 	if err := (&macos.ScalewayAppleSiliconMachineReconciler{
 		APIReader:                     mgr.GetAPIReader(),
 		ProcessorDeploymentName:       fleetSpreadDeployment,
@@ -846,8 +985,9 @@ func main() {
 		Recorder:                      mgr.GetEventRecorderFor("scalewayapplesiliconmachine-controller"),
 		Kubeconfig:                    kubeconfigBuilder,
 		TartKubeletBinarySHA:          binarySHA,
-		FleetConfig:                   fleetConfig,
+		FleetConfig:                   scalewayFleetConfig,
 		TartReleases:                  tartReleases,
+		TailscaleReleases:             tailscaleReleases,
 		DefaultGuestCapacity:          tartKubeletGuestCapacity,
 		VMCachePNName:                 vmCachePNName,
 		VPC:                           vpcClient,
@@ -971,10 +1111,14 @@ func main() {
 		// target both and one operator image roll both.
 		FleetConfig:                   fleetConfig,
 		TartReleases:                  tartReleases,
+		TailscaleReleases:             tailscaleReleases,
 		VMCacheGatewayCIDRs:           parseCommaList(rackHostVMCacheGatewayCIDRsRaw),
 		ImageMirrors:                  rackHostImageMirrors,
 		ImageMirrorHosts:              parseCommaList(rackHostImageMirrorHostsRaw),
+		SiteImageMirrors:              rackHostSiteImageMirrors,
 		ActionsCacheStores:            rackHostActionsCacheStores,
+		MetricsJobRepairHosts:         parseCommaList(rackHostMetricsJobRepairHostsRaw),
+		VMNetworkGuards:               rackHostVMNetworkGuards,
 		DefaultGuestCapacity:          tartKubeletGuestCapacity,
 		TartKubeletBinarySHA:          binarySHA,
 		TartKubeletMaxUpdateAttempts:  int32(tartKubeletMaxUpdateAttempts),
@@ -1013,8 +1157,10 @@ func main() {
 			Hosts:                         parseCommaList(rackLeaseHostsRaw),
 			FleetConfig:                   fleetConfig,
 			TartReleases:                  tartReleases,
+			TailscaleReleases:             tailscaleReleases,
 			VMCacheGatewayCIDRs:           parseCommaList(rackHostVMCacheGatewayCIDRsRaw),
 			ImageMirrors:                  rackHostImageMirrors,
+			VMNetworkGuards:               rackHostVMNetworkGuards,
 			DefaultGuestCapacity:          tartKubeletGuestCapacity,
 			TartKubeletBinarySHA:          binarySHA,
 			TartKubeletMaxUpdateAttempts:  int32(tartKubeletMaxUpdateAttempts),
@@ -1048,6 +1194,18 @@ func main() {
 		rackMachines = &linux.RackMachines{ClusterName: rackLinuxClusterName, BootstrapSecret: rackLinuxBootstrapSecretName}
 	}
 	rackNodeBinary := readRackNodeBinary(rackNodeBinaryPath, rackLinuxFleetName)
+	openSSHBackport, err := linux.LoadOpenSSHBackport(openSSHNobleDir)
+	if err != nil {
+		// Not fatal: tuist.dev/openssh=backport is then ignored, and =stock still works.
+		setupLog.Error(err, "load the OpenSSH backport; hosts annotated tuist.dev/openssh=backport keep their OpenSSH", "dir", openSSHNobleDir)
+		openSSHBackport = nil
+	} else {
+		exempt := append(clusterPodSubnets(mgr.GetAPIReader()), parseCommaList(sshIngressAllowRaw)...)
+		if err := openSSHBackport.SetOpenSSHPenaltyExempt(exempt); err != nil {
+			setupLog.Error(err, "OpenSSH backport hosts get no penalty exemptions")
+		}
+		setupLog.Info("carrying an OpenSSH backport", "version", openSSHBackport.Version, "penaltyExempt", openSSHBackport.PenaltyExempt)
+	}
 	if err := (&linux.RackLinuxHostReconciler{
 		Client:             mgr.GetClient(),
 		APIReader:          mgr.GetAPIReader(),
@@ -1057,6 +1215,7 @@ func main() {
 		Install:            rackInstall,
 		Machines:           rackMachines,
 		AMT:                rackAMT,
+		BMCRootKeySecret:   types.NamespacedName{Namespace: secretsNamespace, Name: rackCardRootSecret},
 		CredentialsManager: credsManager,
 		EgressNamespace:    egressNamespace,
 		EgressProxyGroup:   egressProxyGroup,
@@ -1073,20 +1232,24 @@ func main() {
 	}
 
 	if err := (&linux.RackLinuxMachineReconciler{
-		Client:              mgr.GetClient(),
-		APIReader:           mgr.GetAPIReader(),
-		Scheme:              mgr.GetScheme(),
-		Recorder:            mgr.GetEventRecorderFor("racklinuxmachine-controller"),
-		CredentialsManager:  credsManager,
-		FleetName:           rackLinuxFleetName,
-		APIServerURL:        apiServerURL,
-		KubernetesMinor:     "v1.34",
-		ControlPlaneVersion: controlPlaneVersion(restConfig),
-		EgressNamespace:     egressNamespace,
-		EgressProxyGroup:    egressProxyGroup,
-		EgressProxyTags:     egressProxyTags,
-		AMTProducts:         rackLinuxAMTProducts,
-		NodeBinary:          rackNodeBinary,
+		Client:                   mgr.GetClient(),
+		APIReader:                mgr.GetAPIReader(),
+		Scheme:                   mgr.GetScheme(),
+		Recorder:                 mgr.GetEventRecorderFor("racklinuxmachine-controller"),
+		CredentialsManager:       credsManager,
+		FleetName:                rackLinuxFleetName,
+		APIServerURL:             apiServerURL,
+		KubernetesMinor:          "v1.34",
+		ControlPlaneVersion:      controlPlaneVersion(restConfig),
+		TailscaleVersion:         rackLinuxTailscaleVersion,
+		AllowedTailscaleVersions: rackLinuxTailscaleAllowedVersions,
+		EgressNamespace:          egressNamespace,
+		EgressProxyGroup:         egressProxyGroup,
+		EgressProxyTags:          egressProxyTags,
+		AMTProducts:              rackLinuxAMTProducts,
+		EdgeNetdevBudgetSites:    rackEdgeNetdevBudgetSites,
+		StoreRingSites:           rackStoreRingSites,
+		NodeBinary:               rackNodeBinary,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "setup RackLinuxMachineReconciler")
 		os.Exit(1)
@@ -1129,9 +1292,12 @@ func main() {
 			RunnerEgressConfigName:   ovhRunnerEgressConfig,
 			RunnerEgressNamespace:    secretsNamespace,
 			HostSSHCAPublicKey:       hostSSHCAPublicKey,
+			OpenSSHBackport:          openSSHBackport,
 			// Shared by the kubelet config re-push and the devmapper
 			// conversion (rolloutSlotsTaken).
 			KataBlockRootfsMaxConverting: linuxRolloutMaxDraining,
+			KataExtraEnableAnnotations:   parseCommaList(kataExtraEnableAnnotations),
+			KataAVIC:                     kataAVIC,
 		}).SetupWithManager(mgr); err != nil {
 			setupLog.Error(err, "setup OVHDedicatedMachineReconciler")
 			os.Exit(1)
@@ -1182,6 +1348,7 @@ func main() {
 			DefaultRegion:            "scl",
 			PrivateNetworkConfigName: vultrPrivateNetworkConfig,
 			PrivateNetworkNamespace:  secretsNamespace,
+			OpenSSHBackport:          openSSHBackport,
 		}).SetupWithManager(mgr); err != nil {
 			setupLog.Error(err, "setup VultrMachineReconciler")
 			os.Exit(1)
@@ -1415,6 +1582,27 @@ func controlPlaneVersion(cfg *rest.Config) func(context.Context) (string, error)
 // readRackNodeBinary reads the rack-node binary a rack Linux fleet joins its
 // hosts with. Without a fleet, or without the binary, it is nil, and a join
 // reports that it has none.
+// clusterPodSubnets reads the pod subnet kubeadm set the cluster up with
+// (kube-system/kubeadm-config, networking.podSubnet; comma-separated when
+// dual-stack). Nil when it cannot be read.
+func clusterPodSubnets(reader client.Reader) []string {
+	cm := &corev1.ConfigMap{}
+	if err := reader.Get(context.Background(), types.NamespacedName{Namespace: "kube-system", Name: "kubeadm-config"}, cm); err != nil {
+		setupLog.Error(err, "read the cluster's pod subnet; OpenSSH backport hosts do not exempt it from penalties")
+		return nil
+	}
+	var config struct {
+		Networking struct {
+			PodSubnet string `json:"podSubnet"`
+		} `json:"networking"`
+	}
+	if err := yaml.Unmarshal([]byte(cm.Data["ClusterConfiguration"]), &config); err != nil || config.Networking.PodSubnet == "" {
+		setupLog.Error(err, "kubeadm-config has no networking.podSubnet; OpenSSH backport hosts do not exempt it from penalties")
+		return nil
+	}
+	return parseCommaList(config.Networking.PodSubnet)
+}
+
 func readRackNodeBinary(path, fleet string) []byte {
 	if fleet == "" || path == "" {
 		return nil

@@ -49,21 +49,22 @@ func TestDesiredKubeletConfigHash(t *testing.T) {
 	}
 }
 
-func TestDesiredKubeletConfigHashImageGCPolicy(t *testing.T) {
-	// Fingerprints from before runner-specific image GC, using the literal CA
-	// below. Existing Kata nodes must drift; non-Kata nodes must not restart.
+func TestDesiredKubeletConfigHashIsPinned(t *testing.T) {
+	// A changed fingerprint re-pushes every node it covers: a kubelet restart
+	// on each, and a drain on Kata boxes. These are the fingerprints since the
+	// no-passwords sshd drop-in, using the literal CA below; a change that moves
+	// one must mean to re-push those nodes.
 	for _, tc := range []struct {
 		kata, certificates bool
-		before             string
+		want               string
 	}{
-		{false, false, "f3e6984c5a664b48bdb8c058d83c4f7bade93ec634b6a0463c4189a981d57e69"},
-		{false, true, "1e8e9780af9c9364364183f44b9accd17a5af3706a8217581272828bdd31d62d"},
-		{true, false, "fd86d21b4eff7e325892d14c780ad4fa4d38c5c2051070f7a659814fa53e12c8"},
-		{true, true, "714b4648902e08777d8e28ecae3203ab89da8a79f88ff13f071da0f351ba8f86"},
+		{false, false, "30fcb48eaa826c704dcc81cb038d3d60e932d5a5f1572b820f5eb5d34ff30f48"},
+		{false, true, "f43a6b20721c8f3611ec30adf0fd7ae916ad125b75ec6ff4854975b95b5d8591"},
+		{true, false, "9476b478a64b37b8f07ecc2df012e76950d1c262a417f9ad9171f3f852468856"},
+		{true, true, "1dc194631daf571817242fbebca8b1e1714beb0044ac6eef414ad03d8e1d782e"},
 	} {
-		got := desiredKubeletConfigHash([]byte("image-gc-test-ca"), "v1.36", tc.kata, tc.certificates)
-		if (got != tc.before) != tc.kata {
-			t.Errorf("kata=%v certificates=%v: hash=%s before=%s; only Kata hosts should drift", tc.kata, tc.certificates, got, tc.before)
+		if got := desiredKubeletConfigHash([]byte("image-gc-test-ca"), "v1.36", tc.kata, tc.certificates); got != tc.want {
+			t.Errorf("kata=%v certificates=%v: hash=%s, want %s", tc.kata, tc.certificates, got, tc.want)
 		}
 	}
 }
@@ -432,6 +433,7 @@ func TestRenderKubeletConfigRepushScript_InstallsSSHStartLimitDropIns(t *testing
 	})
 	for _, want := range []string{
 		sshStartLimitDropIns("sudo ", writeFileFunc("sudo ")),
+		sshNoPasswordsDropIn("sudo ", writeFileFunc("sudo ")),
 		"sudo systemctl daemon-reload",
 	} {
 		if !strings.Contains(s, want) {
@@ -441,8 +443,13 @@ func TestRenderKubeletConfigRepushScript_InstallsSSHStartLimitDropIns(t *testing
 	if strings.Index(s, sshSocketDropInPath) > strings.Index(s, "systemctl daemon-reload") {
 		t.Fatalf("expected the drop-ins written before the daemon-reload that loads them, got:\n%s", s)
 	}
-	// The re-push runs over the very SSH session these units serve.
-	for _, banned := range []string{"restart ssh", "stop ssh", "reload ssh", "daemon-reexec"} {
+	// The re-push runs over the very SSH session these units serve. A reload
+	// keeps that session, and the drop-in's only runs once sshd -t accepts the
+	// config, so it is the one sshd signal allowed.
+	if strings.Count(s, "reload ssh") != 1 || strings.Index(s, "sshd -t") > strings.Index(s, "reload ssh.service") {
+		t.Fatalf("expected one sshd reload, after sshd -t, got:\n%s", s)
+	}
+	for _, banned := range []string{"restart ssh", "stop ssh", "daemon-reexec"} {
 		if strings.Contains(s, banned) {
 			t.Fatalf("re-push must not run %q under its own SSH session, got:\n%s", banned, s)
 		}
@@ -557,6 +564,8 @@ fi
 	}
 	write("bin/systemctl", "#!/bin/bash\n"+issue)
 	write("bin/sysctl", "#!/bin/bash\n")
+	// sshd -t is silent on a valid config; only -T prints it.
+	write("bin/sshd", "#!/bin/bash\n[ \"$1\" != -T ] || printf 'passwordauthentication no\\nkbdinteractiveauthentication no\\n'\n")
 
 	script := renderKubeletConfigRepushScript(linuxCloudInitOptions{NodeName: "node-a", NodeCertificates: true,
 		BootstrapKubeconfigYAML: "bootstrap\n", ClusterCAPEM: []byte("ca\n"), K8sMinor: "v1.36", BootstrapUser: "root"})
@@ -565,6 +574,7 @@ fi
 		script = strings.ReplaceAll(script, "'"+d, "'"+root+d)
 	}
 	script = strings.ReplaceAll(script, "seq 1 60", "seq 1 1")
+	script = strings.ReplaceAll(script, "/usr/sbin/sshd", bin+"/sshd")
 	script = strings.ReplaceAll(script, "/proc/sys/kernel/io_uring_disabled", root+"/no-such-file")
 	cmd := exec.Command("bash", "-c", script)
 	cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"))

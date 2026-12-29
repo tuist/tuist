@@ -23,7 +23,7 @@ Improve the project first, then its execution environment. A larger machine make
 | 4. Contain flaky tests | Retries and blocked merges | [Flaky-test detection and quarantine](/marketing-markdown/solutions/flaky-tests) | Gradle test insights; mute or skip quarantine through the plugin |
 | 5. Run on faster machines | Time spent on small, shared hardware and software emulation | [Tuist Runners](/marketing-markdown/runners) | GitHub Actions organization, GitLab CI, Buildkite, or Bitrise |
 
-Tuist does not offer selective testing for Gradle today: every shard and every run executes the tests assigned to it. Sharding spreads the work across machines and can increase total machine-minutes because each shard pays its own setup; the build cache is what reduces total work.
+Early-access [Gradle coverage selection](/en/docs-markdown/guides/features/selective-testing/gradle) can reduce test execution with account enablement, uploaded coverage, JUnit Platform tests, Git, and regular full-test baselines. Until enabled, every test runs; Isolated Projects and configuration-on-demand disable selection. Sharding spreads the remaining work across machines and can increase total machine-minutes because each shard pays its own setup. The build cache reduces repeated task execution; coverage selection reduces test execution where supported.
 
 ## How Tuist addresses it
 

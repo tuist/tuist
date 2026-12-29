@@ -47,7 +47,7 @@ echo 'ok: unrelated changes do not release'
 setup providers
 git tag cache-volume@1.0.0
 index=0
-for path in .github/actions/cache-volume/action.yml ci/cache-volume/buildkite/plugin.yml ci/cache-volume/gitlab/cache-volume.yml; do
+for path in .github/actions/cache-volume/action.yml ci/cache-volume/buildkite/plugin.yml ci/cache-volume/gitlab/cache-volume.yml ci/cache-volume/bitrise/step.yml; do
   index=$((index + 1))
   commit 'fix(server): update integration' "$path"
   check next-version "cache-volume@1.0.$index"

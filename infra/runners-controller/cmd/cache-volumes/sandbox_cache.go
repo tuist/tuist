@@ -26,6 +26,9 @@ import (
 // would to a job, and the sandboxCacheGeneration header names the generation
 // it lent. sandboxd names its copies by generation and lists the ones it has
 // in held, so the agent answers 204 instead of streaming a copy it already has.
+// The copy never leaves the node, so a sandboxd that sets uncompressed gets it
+// without zstd (cachevolumes.WriteUncompressedImage), which would otherwise take
+// most of the copy's time while a create waits for it.
 
 const (
 	sandboxCacheDir        = ".sandbox-cache"
@@ -44,6 +47,8 @@ type sandboxCacheRequest struct {
 	PodName string            `json:"pod_name"`
 	Grant   sandboxCacheGrant `json:"grant"`
 	Held    []int64           `json:"held,omitempty"`
+	// Uncompressed is unset by a sandboxd that reads only zstd archives.
+	Uncompressed bool `json:"uncompressed,omitempty"`
 }
 
 // serveSandboxCacheImage answers 200 with the master as a sparse archive, 204
@@ -85,7 +90,7 @@ func (a *agent) serveSandboxCacheImage(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), sandboxSeedBudget)
 	defer cancel()
 	done := a.observe.With(cachevolumes.SubjectOf(cachevolumes.Slot{Identity: identity})).Start("sandbox_cache_image", "local")
-	streaming, err := a.streamSandboxCacheImage(ctx, w, identity, input.Held)
+	streaming, err := a.streamSandboxCacheImage(ctx, w, identity, input.Held, input.Uncompressed)
 	done(err)
 	switch {
 	case err == nil:
@@ -107,7 +112,7 @@ func (a *agent) serveSandboxCacheImage(w http.ResponseWriter, r *http.Request) {
 // streamSandboxCacheImage clones the master beside the masters, so a later
 // eviction cannot pull it from under the stream, and writes the clone. It
 // reports whether the response had started.
-func (a *agent) streamSandboxCacheImage(ctx context.Context, w http.ResponseWriter, identity cachevolumes.Identity, held []int64) (bool, error) {
+func (a *agent) streamSandboxCacheImage(ctx context.Context, w http.ResponseWriter, identity cachevolumes.Identity, held []int64, uncompressed bool) (bool, error) {
 	parent := filepath.Join(a.root, sandboxCacheDir)
 	if err := os.MkdirAll(parent, 0o700); err != nil {
 		return false, err
@@ -136,6 +141,9 @@ func (a *agent) streamSandboxCacheImage(ctx context.Context, w http.ResponseWrit
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(sandboxSeedBudget))
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.WriteHeader(http.StatusOK)
+	if uncompressed {
+		return true, cachevolumes.WriteUncompressedImage(w, image)
+	}
 	return true, cachevolumes.WriteImage(w, image)
 }
 

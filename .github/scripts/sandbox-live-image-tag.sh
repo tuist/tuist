@@ -22,9 +22,10 @@ else
     echo "Cannot preserve the live $container image: missing image or unexpected repository. Supply its image tag for a first install." >&2
     exit 1
   fi
+  # With the digest the deploy verified, when it pinned one.
   tag=${current_image#"$prefix"}
 fi
-if [[ ! "$tag" =~ ^sha-[0-9a-f]{12,40}$ ]]; then
+if [[ ! "$tag" =~ ^sha-[0-9a-f]{12,40}(@sha256:[0-9a-f]{64})?$ ]]; then
   echo "The $container image must use an immutable sha-<git-sha> tag" >&2
   exit 1
 fi

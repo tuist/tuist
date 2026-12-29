@@ -1,6 +1,6 @@
 defmodule Once.Events.V1.AckDisposition do
   @moduledoc false
-  use Protobuf, enum: true, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, enum: true, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :ACK_DISPOSITION_UNSPECIFIED, 0
   field :ACK_DISPOSITION_ACCEPTED, 1
@@ -11,7 +11,7 @@ end
 
 defmodule Once.Events.V1.RunFinalization do
   @moduledoc false
-  use Protobuf, enum: true, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, enum: true, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :RUN_FINALIZATION_UNSPECIFIED, 0
   field :RUN_FINALIZATION_ACTIVE, 1
@@ -23,16 +23,25 @@ end
 
 defmodule Once.Events.V1.HashAlgorithm do
   @moduledoc false
-  use Protobuf, enum: true, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, enum: true, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :HASH_ALGORITHM_UNSPECIFIED, 0
   field :HASH_ALGORITHM_BLAKE3, 1
   field :HASH_ALGORITHM_SHA256, 2
 end
 
+defmodule Once.Events.V1.InventoryState do
+  @moduledoc false
+  use Protobuf, enum: true, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
+
+  field :INVENTORY_STATE_UNSPECIFIED, 0
+  field :INVENTORY_STATE_COMPLETE, 1
+  field :INVENTORY_STATE_INCOMPLETE, 2
+end
+
 defmodule Once.Events.V1.RunResult do
   @moduledoc false
-  use Protobuf, enum: true, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, enum: true, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :RUN_RESULT_UNSPECIFIED, 0
   field :RUN_RESULT_SUCCEEDED, 1
@@ -44,7 +53,7 @@ end
 
 defmodule Once.Events.V1.Phase do
   @moduledoc false
-  use Protobuf, enum: true, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, enum: true, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :PHASE_UNSPECIFIED, 0
   field :PHASE_QUEUED, 1
@@ -57,7 +66,7 @@ end
 
 defmodule Once.Events.V1.WaitReason do
   @moduledoc false
-  use Protobuf, enum: true, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, enum: true, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :WAIT_REASON_UNSPECIFIED, 0
   field :WAIT_REASON_DEPENDENCY_WAIT, 1
@@ -69,7 +78,7 @@ end
 
 defmodule Once.Events.V1.TargetResult do
   @moduledoc false
-  use Protobuf, enum: true, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, enum: true, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :TARGET_RESULT_UNSPECIFIED, 0
   field :TARGET_RESULT_SUCCEEDED, 1
@@ -82,7 +91,7 @@ end
 
 defmodule Once.Events.V1.SourceFileStatus do
   @moduledoc false
-  use Protobuf, enum: true, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, enum: true, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :SOURCE_FILE_STATUS_UNSPECIFIED, 0
   field :SOURCE_FILE_STATUS_COMMITTED, 1
@@ -92,7 +101,7 @@ end
 
 defmodule Once.Events.V1.TestCaseResult do
   @moduledoc false
-  use Protobuf, enum: true, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, enum: true, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :TEST_CASE_RESULT_UNSPECIFIED, 0
   field :TEST_CASE_RESULT_PASSED, 1
@@ -106,7 +115,7 @@ end
 
 defmodule Once.Events.V1.Stream do
   @moduledoc false
-  use Protobuf, enum: true, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, enum: true, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :STREAM_UNSPECIFIED, 0
   field :STREAM_STDOUT, 1
@@ -115,7 +124,7 @@ end
 
 defmodule Once.Events.V1.CacheOutcome do
   @moduledoc false
-  use Protobuf, enum: true, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, enum: true, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :CACHE_OUTCOME_UNSPECIFIED, 0
   field :CACHE_OUTCOME_HIT, 1
@@ -126,7 +135,7 @@ end
 
 defmodule Once.Events.V1.MissReasonKind do
   @moduledoc false
-  use Protobuf, enum: true, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, enum: true, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :MISS_REASON_KIND_UNSPECIFIED, 0
   field :MISS_REASON_KIND_FIRST_SEEN, 1
@@ -140,7 +149,7 @@ end
 
 defmodule Once.Events.V1.MissAnalysisStatus do
   @moduledoc false
-  use Protobuf, enum: true, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, enum: true, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :MISS_ANALYSIS_STATUS_UNSPECIFIED, 0
   field :MISS_ANALYSIS_STATUS_COMPLETE, 1
@@ -151,7 +160,7 @@ end
 
 defmodule Once.Events.V1.Severity do
   @moduledoc false
-  use Protobuf, enum: true, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, enum: true, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :SEVERITY_UNSPECIFIED, 0
   field :SEVERITY_NOTE, 1
@@ -161,7 +170,7 @@ end
 
 defmodule Once.Events.V1.ResourceScope do
   @moduledoc false
-  use Protobuf, enum: true, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, enum: true, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :RESOURCE_SCOPE_UNSPECIFIED, 0
   field :RESOURCE_SCOPE_HOST, 1
@@ -172,26 +181,26 @@ end
 
 defmodule Once.Events.V1.GetServerCapabilitiesRequest do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 end
 
 defmodule Once.Events.V1.GetRunAckRequest do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :run_id, 1, type: :string, json_name: "runId"
 end
 
 defmodule Once.Events.V1.GetArgvHashKeyRequest do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :project_id, 1, type: :string, json_name: "projectId"
 end
 
 defmodule Once.Events.V1.ServerCapabilities do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :supported_protocol_versions, 1,
     repeated: true,
@@ -211,11 +220,13 @@ defmodule Once.Events.V1.ServerCapabilities do
   field :safe_literal_allowlist_version, 11,
     type: :string,
     json_name: "safeLiteralAllowlistVersion"
+
+  field :supported_features, 13, repeated: true, type: :string, json_name: "supportedFeatures"
 end
 
 defmodule Once.Events.V1.ArgvHashKey do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :key_id, 1, type: :string, json_name: "keyId"
   field :key_bytes, 2, type: :bytes, json_name: "keyBytes"
@@ -225,7 +236,7 @@ end
 
 defmodule Once.Events.V1.RunEventBatch do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :run_id, 1, type: :string, json_name: "runId"
   field :batch_id, 2, type: :string, json_name: "batchId"
@@ -242,7 +253,7 @@ end
 
 defmodule Once.Events.V1.GapAdvance do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :first_dropped_seq, 1, type: :uint64, json_name: "firstDroppedSeq"
   field :last_dropped_seq, 2, type: :uint64, json_name: "lastDroppedSeq"
@@ -251,7 +262,7 @@ end
 
 defmodule Once.Events.V1.BatchAck do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :run_id, 1, type: :string, json_name: "runId"
   field :batch_id, 2, type: :string, json_name: "batchId"
@@ -267,7 +278,7 @@ end
 
 defmodule Once.Events.V1.RunEventAck do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :run_id, 1, type: :string, json_name: "runId"
   field :acked_seq, 2, type: :uint64, json_name: "ackedSeq"
@@ -279,7 +290,7 @@ end
 
 defmodule Once.Events.V1.ContentRef do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :hash_algorithm, 1,
     type: Once.Events.V1.HashAlgorithm,
@@ -294,7 +305,7 @@ end
 
 defmodule Once.Events.V1.RunEvent do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   oneof(:payload, 0)
 
@@ -319,6 +330,16 @@ defmodule Once.Events.V1.RunEvent do
   field :target_instance, 21,
     type: Once.Events.V1.TargetInstance,
     json_name: "targetInstance",
+    oneof: 0
+
+  field :dependency_inventory_chunk, 22,
+    type: Once.Events.V1.DependencyInventoryChunk,
+    json_name: "dependencyInventoryChunk",
+    oneof: 0
+
+  field :dependency_inventory_completed, 23,
+    type: Once.Events.V1.DependencyInventoryCompleted,
+    json_name: "dependencyInventoryCompleted",
     oneof: 0
 
   field :target_queued, 30, type: Once.Events.V1.TargetQueued, json_name: "targetQueued", oneof: 0
@@ -428,9 +449,67 @@ defmodule Once.Events.V1.RunEvent do
     oneof: 0
 end
 
+defmodule Once.Events.V1.DependencyInventoryChunk do
+  @moduledoc false
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
+
+  field :scope_id, 1, type: :string, json_name: "scopeId"
+  field :chunk_index, 2, type: :uint32, json_name: "chunkIndex"
+  field :dependencies, 3, repeated: true, type: Once.Events.V1.ResolvedDependency
+end
+
+defmodule Once.Events.V1.ResolvedDependency do
+  @moduledoc false
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
+
+  field :namespace, 1, type: :string
+  field :name, 2, type: :string
+  field :version, 3, type: :string
+  field :source_id, 4, type: :bytes, json_name: "sourceId"
+  field :revision, 5, type: :string
+  field :osv, 6, type: Once.Events.V1.OsvCoordinate
+  field :declared_license, 7, type: Once.Events.V1.DeclaredLicense, json_name: "declaredLicense"
+end
+
+defmodule Once.Events.V1.DeclaredLicense do
+  @moduledoc false
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
+
+  field :declaration, 1, type: :string
+  field :provenance, 2, type: :string
+end
+
+defmodule Once.Events.V1.OsvCoordinate do
+  @moduledoc false
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
+
+  field :ecosystem, 1, type: :string
+  field :name, 2, type: :string
+  field :version, 3, type: :string
+end
+
+defmodule Once.Events.V1.DependencyInventoryCoverage do
+  @moduledoc false
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
+
+  field :resolver_id, 1, type: :string, json_name: "resolverId"
+  field :resolver_family, 2, type: :string, json_name: "resolverFamily"
+end
+
+defmodule Once.Events.V1.DependencyInventoryCompleted do
+  @moduledoc false
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
+
+  field :scope_id, 1, type: :string, json_name: "scopeId"
+  field :chunk_count, 2, type: :uint32, json_name: "chunkCount"
+  field :dependency_count, 3, type: :uint64, json_name: "dependencyCount"
+  field :state, 4, type: Once.Events.V1.InventoryState, enum: true
+  field :coverage, 5, repeated: true, type: Once.Events.V1.DependencyInventoryCoverage
+end
+
 defmodule Once.Events.V1.RunStarted do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :once_version, 1, type: :string, json_name: "onceVersion"
   field :protocol_version, 2, type: :string, json_name: "protocolVersion"
@@ -461,7 +540,7 @@ end
 
 defmodule Once.Events.V1.TestRunContext do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :external_group_id, 1, type: :string, json_name: "externalGroupId"
   field :partition_index, 2, type: :uint32, json_name: "partitionIndex"
@@ -471,7 +550,7 @@ end
 
 defmodule Once.Events.V1.ArgvToken do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   oneof(:token, 0)
 
@@ -483,7 +562,7 @@ end
 
 defmodule Once.Events.V1.NamedValue do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :key, 1, type: :string
   field :value_shape_hash, 2, type: :string, json_name: "valueShapeHash"
@@ -491,7 +570,7 @@ end
 
 defmodule Once.Events.V1.EffectiveLimits do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :max_batch_bytes, 1, type: :uint32, json_name: "maxBatchBytes"
   field :max_event_bytes, 2, type: :uint32, json_name: "maxEventBytes"
@@ -503,14 +582,14 @@ end
 
 defmodule Once.Events.V1.RunFinalizing do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :declared_drain_ms, 1, type: :int64, json_name: "declaredDrainMs"
 end
 
 defmodule Once.Events.V1.RunCompleted do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :result, 1, type: Once.Events.V1.RunResult, enum: true
   field :cancellation_reason, 2, type: :string, json_name: "cancellationReason"
@@ -521,7 +600,7 @@ end
 
 defmodule Once.Events.V1.RunTotals.TargetsByResultEntry do
   @moduledoc false
-  use Protobuf, map: true, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, map: true, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :key, 1, type: :string
   field :value, 2, type: :uint32
@@ -529,7 +608,7 @@ end
 
 defmodule Once.Events.V1.RunTotals.CasesByResultEntry do
   @moduledoc false
-  use Protobuf, map: true, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, map: true, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :key, 1, type: :string
   field :value, 2, type: :uint32
@@ -537,7 +616,7 @@ end
 
 defmodule Once.Events.V1.RunTotals do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :targets_by_result, 1,
     repeated: true,
@@ -559,12 +638,12 @@ end
 
 defmodule Once.Events.V1.RunHeartbeat do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 end
 
 defmodule Once.Events.V1.GraphCompiled.KindHistogramEntry do
   @moduledoc false
-  use Protobuf, map: true, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, map: true, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :key, 1, type: :string
   field :value, 2, type: :uint32
@@ -572,7 +651,7 @@ end
 
 defmodule Once.Events.V1.GraphCompiled do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :graph_digest, 1, type: Once.Events.V1.ContentRef, json_name: "graphDigest"
   field :target_count, 2, type: :uint32, json_name: "targetCount"
@@ -588,7 +667,7 @@ end
 
 defmodule Once.Events.V1.TargetInstance do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :target_instance_id, 1, type: :string, json_name: "targetInstanceId"
   field :target_id, 2, type: :string, json_name: "targetId"
@@ -600,7 +679,7 @@ end
 
 defmodule Once.Events.V1.TargetQueued do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   alias Once.Events.V1.ContentRef
 
@@ -616,7 +695,7 @@ end
 
 defmodule Once.Events.V1.TargetStarted do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :target_execution_id, 1, type: :string, json_name: "targetExecutionId"
   field :worker_class, 2, type: :string, json_name: "workerClass"
@@ -624,7 +703,7 @@ end
 
 defmodule Once.Events.V1.TargetPhase do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :target_execution_id, 1, type: :string, json_name: "targetExecutionId"
   field :phase, 2, type: Once.Events.V1.Phase, enum: true
@@ -632,7 +711,7 @@ end
 
 defmodule Once.Events.V1.TargetWait do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :target_execution_id, 1, type: :string, json_name: "targetExecutionId"
   field :reason, 2, type: Once.Events.V1.WaitReason, enum: true
@@ -642,7 +721,7 @@ end
 
 defmodule Once.Events.V1.TargetCompleted do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :target_execution_id, 1, type: :string, json_name: "targetExecutionId"
   field :result, 2, type: Once.Events.V1.TargetResult, enum: true
@@ -654,7 +733,7 @@ end
 
 defmodule Once.Events.V1.TargetCancelled do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :target_execution_id, 1, type: :string, json_name: "targetExecutionId"
   field :reason, 2, type: :string
@@ -662,7 +741,7 @@ end
 
 defmodule Once.Events.V1.TargetRetried do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :previous_target_execution_id, 1, type: :string, json_name: "previousTargetExecutionId"
   field :new_target_execution_id, 2, type: :string, json_name: "newTargetExecutionId"
@@ -672,7 +751,7 @@ end
 
 defmodule Once.Events.V1.ActionPresentation do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :package, 1, type: Once.Events.V1.ActionPackage
   field :platforms, 2, repeated: true, type: Once.Events.V1.ActionPlatform
@@ -681,7 +760,7 @@ end
 
 defmodule Once.Events.V1.ActionPackage do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :ecosystem, 1, type: :string
   field :name, 2, type: :string
@@ -693,7 +772,7 @@ end
 
 defmodule Once.Events.V1.ActionPlatform do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :scheme, 1, type: :string
   field :id, 2, type: :string
@@ -703,7 +782,7 @@ end
 
 defmodule Once.Events.V1.ActionContext do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :key, 1, type: :string
   field :value, 2, type: :string
@@ -712,7 +791,7 @@ end
 
 defmodule Once.Events.V1.ActionCompleted do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :target_execution_id, 1, type: :string, json_name: "targetExecutionId"
   field :capability, 2, type: :string
@@ -743,7 +822,7 @@ end
 
 defmodule Once.Events.V1.ActionHistoryKey do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :namespace, 1, type: :string
   field :key, 2, type: :string
@@ -751,7 +830,7 @@ end
 
 defmodule Once.Events.V1.ActionAttemptStarted do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :target_execution_id, 1, type: :string, json_name: "targetExecutionId"
   field :capability, 2, type: :string
@@ -762,7 +841,7 @@ end
 
 defmodule Once.Events.V1.ActionAttemptCompleted do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :target_execution_id, 1, type: :string, json_name: "targetExecutionId"
   field :capability, 2, type: :string
@@ -776,7 +855,7 @@ end
 
 defmodule Once.Events.V1.TargetPhaseCompleted do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :target_execution_id, 1, type: :string, json_name: "targetExecutionId"
   field :phase, 2, type: :string
@@ -787,7 +866,7 @@ end
 
 defmodule Once.Events.V1.TestSuiteStarted do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :target_execution_id, 1, type: :string, json_name: "targetExecutionId"
   field :suite_id, 2, type: :string, json_name: "suiteId"
@@ -800,7 +879,7 @@ end
 
 defmodule Once.Events.V1.TestSuiteCompleted do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :target_execution_id, 1, type: :string, json_name: "targetExecutionId"
   field :suite_id, 2, type: :string, json_name: "suiteId"
@@ -810,7 +889,7 @@ end
 
 defmodule Once.Events.V1.TestTotals do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :passed, 1, type: :uint32
   field :failed, 2, type: :uint32
@@ -825,7 +904,7 @@ end
 
 defmodule Once.Events.V1.TestCaseStarted do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :test_case_execution_id, 1, type: :string, json_name: "testCaseExecutionId"
   field :target_execution_id, 2, type: :string, json_name: "targetExecutionId"
@@ -840,7 +919,7 @@ end
 
 defmodule Once.Events.V1.TestCaseCompleted do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :test_case_execution_id, 1, type: :string, json_name: "testCaseExecutionId"
   field :result, 2, type: Once.Events.V1.TestCaseResult, enum: true
@@ -860,7 +939,7 @@ end
 
 defmodule Once.Events.V1.TestCaseRetried do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :previous_test_case_execution_id, 1,
     type: :string,
@@ -873,7 +952,7 @@ end
 
 defmodule Once.Events.V1.TestFailure do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :message, 1, type: :string
   field :expected, 2, type: :string
@@ -883,7 +962,7 @@ end
 
 defmodule Once.Events.V1.LogChunk do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :scope, 1, type: Once.Events.V1.LogScope
   field :stream, 2, type: Once.Events.V1.Stream, enum: true
@@ -893,7 +972,7 @@ end
 
 defmodule Once.Events.V1.LogTruncated do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :scope, 1, type: Once.Events.V1.LogScope
   field :stream, 2, type: Once.Events.V1.Stream, enum: true
@@ -903,7 +982,7 @@ end
 
 defmodule Once.Events.V1.LogScope do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   oneof(:scope, 0)
 
@@ -914,12 +993,12 @@ end
 
 defmodule Once.Events.V1.RunScope do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 end
 
 defmodule Once.Events.V1.CacheProbe do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :cache_decision_id, 1, type: :string, json_name: "cacheDecisionId"
   field :target_execution_id, 2, type: :string, json_name: "targetExecutionId"
@@ -933,7 +1012,7 @@ end
 
 defmodule Once.Events.V1.CacheMissReason do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   alias Once.Events.V1.MissReasonKind
 
@@ -967,7 +1046,7 @@ end
 
 defmodule Once.Events.V1.BaselineResolution do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   oneof(:kind, 0)
 
@@ -988,7 +1067,7 @@ end
 
 defmodule Once.Events.V1.BaselineReference do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :previous_run_id, 1, type: :string, json_name: "previousRunId"
   field :previous_target_instance_id, 2, type: :string, json_name: "previousTargetInstanceId"
@@ -1003,26 +1082,26 @@ end
 
 defmodule Once.Events.V1.BaselineNoneAvailable do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 end
 
 defmodule Once.Events.V1.BaselineNotAttempted do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :skip_reason, 1, type: :string, json_name: "skipReason"
 end
 
 defmodule Once.Events.V1.BaselineUnavailable do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :failure_reason, 1, type: :string, json_name: "failureReason"
 end
 
 defmodule Once.Events.V1.CacheUpload do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :cache_decision_id, 1, type: :string, json_name: "cacheDecisionId"
   field :target_execution_id, 2, type: :string, json_name: "targetExecutionId"
@@ -1035,7 +1114,7 @@ end
 
 defmodule Once.Events.V1.CacheDownload do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :cache_decision_id, 1, type: :string, json_name: "cacheDecisionId"
   field :target_execution_id, 2, type: :string, json_name: "targetExecutionId"
@@ -1048,7 +1127,7 @@ end
 
 defmodule Once.Events.V1.CacheStoreReused do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :cache_decision_id, 1, type: :string, json_name: "cacheDecisionId"
   field :target_execution_id, 2, type: :string, json_name: "targetExecutionId"
@@ -1060,7 +1139,7 @@ end
 
 defmodule Once.Events.V1.ArtifactPublished do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :target_execution_id, 1, type: :string, json_name: "targetExecutionId"
   field :kind, 2, type: :string
@@ -1070,7 +1149,7 @@ end
 
 defmodule Once.Events.V1.DiagnosticEmitted do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   alias Once.Events.V1.Location
 
@@ -1087,7 +1166,7 @@ end
 
 defmodule Once.Events.V1.Location do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :file, 1, type: :string
   field :start_line, 2, type: :uint32, json_name: "startLine"
@@ -1098,7 +1177,7 @@ end
 
 defmodule Once.Events.V1.SystemSampled do
   @moduledoc false
-  use Protobuf, protoc_gen_elixir_version: "0.17.0", syntax: :proto3
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
 
   field :at_epoch_ms, 1, type: :int64, json_name: "atEpochMs"
   field :cpu_percent, 2, type: :float, json_name: "cpuPercent"
@@ -1113,7 +1192,7 @@ end
 defmodule Once.Events.V1.RunEventService.Service do
   @moduledoc false
 
-  use GRPC.Service, name: "once.events.v1.RunEventService", protoc_gen_elixir_version: "0.17.0"
+  use GRPC.Service, name: "once.events.v1.RunEventService", protoc_gen_elixir_version: "0.17.1"
 
   rpc(
     :GetServerCapabilities,

@@ -63,7 +63,7 @@ defmodule TuistWeb.CoverageCommitsLiveTest do
            ]
   end
 
-  test "lists a commit only dirty CI runs measured as incomplete", %{
+  test "lists a commit only dirty CI runs measured with their coverage", %{
     conn: conn,
     organization: organization,
     project: project
@@ -74,7 +74,7 @@ defmodule TuistWeb.CoverageCommitsLiveTest do
     {:ok, lv, _html} = live(conn, ~p"/#{organization.account.name}/#{project.name}/tests/coverage/commits")
 
     assert rows(lv) == [
-             ["ddddddd", "main", "0.0%", "In Progress"],
+             ["ddddddd", "main", "100.0%", "In Progress"],
              ["aaaaaaa", "main", "50.0%", "In Progress"]
            ]
   end

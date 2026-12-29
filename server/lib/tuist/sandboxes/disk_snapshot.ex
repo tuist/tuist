@@ -21,7 +21,24 @@ defmodule Tuist.Sandboxes.DiskSnapshot do
   `platform` is the OS of the sandbox it was saved from. A macOS host keeps
   its snapshots as stopped Tart VMs whose overlay holds only what the guest
   wrote, measured as `disk_bytes`; they are archived and copied like Linux
-  ones, but only onto hosts running the image they were saved from.
+  ones, but only onto hosts running the image they were saved from. A
+  Linux snapshot's `disk_bytes` is the blocks its source's rootfs and
+  workspace allocated when the save measured them, which it reserves on
+  its node instead of its ceiling (`DiskSnapshots.save/2`).
+
+  A user snapshot is one an account took of its own sandbox through the API
+  (`Tuist.Sandboxes.snapshot/3`): it has an `expires_at`, which neither Amp's
+  nor Claude Code's have, an optional `name`, the source's `guest_grant`, which
+  a sandbox created from it inherits, and its creator. Nothing supersedes it,
+  and it is deleted at its expiry or by its account, not after a spell unused.
+
+  A Linux snapshot can also keep its source's memory image (`memory_mb`
+  set, `DiskSnapshots.save_user/3` with `memory: true`): a sandbox of its
+  shape (`vcpus`, `memory_mb`) created from it on its node restores that
+  memory, so the source's processes keep running in it, instead of cold
+  booting the disks. `memory_bytes` is what the image allocates there, and
+  `disk_bytes` counts it too. Its archive and copies on other nodes hold
+  the disks only.
 
   Once ready, a Linux copy is also uploaded to object storage (the `archive_*`
   fields, like a sandbox archive's) so any node can create a sandbox from
@@ -33,6 +50,7 @@ defmodule Tuist.Sandboxes.DiskSnapshot do
   import Ecto.Changeset
 
   alias Tuist.Accounts.Account
+  alias Tuist.Accounts.User
   alias Tuist.Sandboxes.AgentEnvironment
   alias Tuist.Sandboxes.Sandbox
 
@@ -60,6 +78,10 @@ defmodule Tuist.Sandboxes.DiskSnapshot do
     field :archive_sha256, :string
     # `%{"key_version" => v, "id" => id}` of a sealed archive (`Archives`).
     field :archive_seal, :map
+    # `%{"tail_offset" => o, "tail_sha256" => s}` of an archive whose disks
+    # are chunked ahead of its disk stream (`"lazy_disks" => true`) or whose
+    # memory image is (`"compat"`, the nodes that restore it warm; `Archives`).
+    field :archive_tail, :map
     field :archived_at, :utc_datetime
     field :archive_attempted_at, :utc_datetime
     field :repository, :string
@@ -69,10 +91,24 @@ defmodule Tuist.Sandboxes.DiskSnapshot do
     # The commit of the repository's default branch a macOS repository
     # snapshot's build cloned, as GitHub reported it when the build began.
     field :commit_sha, :string
+    # User snapshots (`Tuist.Sandboxes.snapshot/3`).
+    field :expires_at, :utc_datetime
+    field :name, :string
+    field :guest_grant, :map
+    # The source sandbox's egress policy, which sandboxes created from it take.
+    field :egress, :map
+    # The named policy that `egress` came from, if any (`EgressPolicies`).
+    field :egress_policy_id, Ecto.UUID
+    field :created_by_account_token_id, Ecto.UUID
+    # Snapshots with memory (`vcpus` and `memory_mb` fix their shape).
+    field :vcpus, :integer
+    field :memory_mb, :integer
+    field :memory_bytes, :integer
 
     belongs_to :account, Account
     belongs_to :source_sandbox, Sandbox, type: :binary_id
     belongs_to :agent_environment, AgentEnvironment
+    belongs_to :created_by_user, User
 
     timestamps(type: :utc_datetime)
   end
@@ -94,21 +130,37 @@ defmodule Tuist.Sandboxes.DiskSnapshot do
       :repository,
       :setup_sha256,
       :platform,
-      :commit_sha
+      :disk_bytes,
+      :commit_sha,
+      :expires_at,
+      :name,
+      :guest_grant,
+      :egress,
+      :egress_policy_id,
+      :created_by_user_id,
+      :created_by_account_token_id,
+      :vcpus,
+      :memory_mb
     ])
     |> validate_required([:account_id, :node_name, :template, :workspace_gb, :last_used_at])
     |> validate_key()
   end
 
   # Amp names its snapshots; a Claude Code snapshot is named by its
-  # environment, repository and setup script instead.
+  # environment, repository and setup script instead, and a user snapshot by
+  # its id alone.
   defp validate_key(changeset) do
-    if get_field(changeset, :agent_environment_id) do
-      validate_required(changeset, [:repository, :setup_sha256])
-    else
-      changeset
-      |> validate_required([:amp_snapshot_id])
-      |> validate_length(:amp_snapshot_id, min: 1, max: 255)
+    cond do
+      get_field(changeset, :expires_at) ->
+        validate_length(changeset, :name, max: 255)
+
+      get_field(changeset, :agent_environment_id) ->
+        validate_required(changeset, [:repository, :setup_sha256])
+
+      true ->
+        changeset
+        |> validate_required([:amp_snapshot_id])
+        |> validate_length(:amp_snapshot_id, min: 1, max: 255)
     end
   end
 
@@ -150,8 +202,13 @@ defmodule Tuist.Sandboxes.DiskSnapshot do
       :archive_bytes,
       :archive_sha256,
       :archive_seal,
+      :archive_tail,
       :archived_at,
-      :archive_attempted_at
+      :archive_attempted_at,
+      :memory_bytes
     ])
   end
+
+  @doc "Whether the snapshot keeps its source's memory image."
+  def memory?(%__MODULE__{memory_mb: memory_mb}), do: is_integer(memory_mb)
 end

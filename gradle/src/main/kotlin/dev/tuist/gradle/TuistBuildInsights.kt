@@ -182,6 +182,7 @@ abstract class TuistBuildInsightsService :
     val buildId: String = UUID.randomUUID().toString()
 
     private val executionTelemetry = BuildExecutionTelemetry(rootDir = parameters.projectDir.asFile.get().path)
+    private val dependencies = ResolvedDependencies()
     private val configurationOperations = ConcurrentLinkedQueue<ConfigurationOperationReportEntry>()
     private val artifactTransforms = ConcurrentLinkedQueue<ArtifactTransformReportEntry>()
     private val buildStartTime = Time.currentTimeMillis()
@@ -208,6 +209,7 @@ abstract class TuistBuildInsightsService :
             recordConfigurationOperation(buildOperation.details, finishEvent)
             recordConfigurationCacheMetadata(finishEvent.result, finishEvent)
             recordArtifactTransform(buildOperation.details, finishEvent)
+            dependencies.record(buildOperation.details, finishEvent.result)
         } catch (error: LinkageError) {
             logger.debug("Tuist: Build operation is unavailable on this Gradle version", error)
         } catch (error: Exception) {
@@ -445,6 +447,9 @@ abstract class TuistBuildInsightsService :
                 } finally {
                     connection.disconnect()
                 }
+            }.also { accepted ->
+                // Outside the report retry loop: inventory is optional and must never replay the report.
+                if (accepted != null) dependencies.publish(httpClients, config, accepted.id)
             }
         }
 

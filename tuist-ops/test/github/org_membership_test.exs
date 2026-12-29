@@ -23,6 +23,55 @@ defmodule TuistOps.GitHub.OrgMembershipTest do
     assert {:ok, %{state: "active", role: "member"}} = OrgMembership.membership("octocat")
   end
 
+  test "membership/1 returns the account's numeric id" do
+    stub(Req, :get, fn _url, _opts ->
+      {:ok,
+       %Req.Response{
+         status: 200,
+         body: %{"state" => "active", "role" => "admin", "user" => %{"id" => 583_231}}
+       }}
+    end)
+
+    assert {:ok, %{role: "admin", user_id: 583_231}} = OrgMembership.membership("octocat")
+  end
+
+  test "admin_login/1 finds an owner by id across pages" do
+    other_owners = for id <- 1..100, do: %{"id" => id, "login" => "owner-#{id}"}
+
+    stub(Req, :get, fn "https://api.github.com/orgs/tuist/members", opts ->
+      assert opts[:params][:role] == "admin"
+      assert opts[:params][:per_page] == 100
+
+      body =
+        case opts[:params][:page] do
+          1 -> other_owners
+          2 -> [%{"id" => 583_231, "login" => "octocat-renamed"}]
+        end
+
+      {:ok, %Req.Response{status: 200, body: body}}
+    end)
+
+    assert {:ok, "octocat-renamed"} = OrgMembership.admin_login(583_231)
+    assert {:error, :not_admin} = OrgMembership.admin_login(4242)
+  end
+
+  test "admin_login/1 surfaces GitHub errors instead of reporting no owner" do
+    stub(Req, :get, fn _url, _opts -> {:ok, %Req.Response{status: 403, body: %{}}} end)
+
+    assert {:error, {:github_status, 403, _}} = OrgMembership.admin_login(583_231)
+  end
+
+  test "login_for_user_id/1 resolves the current login and maps a missing account" do
+    expect(Req, :get, fn "https://api.github.com/user/583231", _opts ->
+      {:ok, %Req.Response{status: 200, body: %{"id" => 583_231, "login" => "octocat-renamed"}}}
+    end)
+
+    assert {:ok, "octocat-renamed"} = OrgMembership.login_for_user_id(583_231)
+
+    stub(Req, :get, fn _url, _opts -> {:ok, %Req.Response{status: 404, body: %{}}} end)
+    assert {:error, :not_found} = OrgMembership.login_for_user_id(583_231)
+  end
+
   test "membership/1 maps 404 to :not_member" do
     stub(Req, :get, fn _url, _opts -> {:ok, %Req.Response{status: 404, body: %{}}} end)
 

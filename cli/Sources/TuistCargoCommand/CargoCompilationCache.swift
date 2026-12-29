@@ -1,5 +1,12 @@
 import Foundation
 import TuistREAPI
+#if canImport(Darwin)
+    import Darwin
+#elseif canImport(Glibc)
+    import Glibc
+#elseif canImport(Musl)
+    import Musl
+#endif
 
 protocol CargoCacheAction {
     var cacheVersion: String { get }
@@ -473,9 +480,17 @@ struct CargoCompilationCache { // swiftlint:disable:this type_body_length
             if file.path.hasSuffix(".d") {
                 guard let restored = invocation.restoredOutput(try Data(contentsOf: temporary)) else { return false }
                 try restored.write(to: temporary)
+            } else {
+                // Cargo compares outputs with their dependencies. A copy preserves the blob's older retention time.
+                guard CargoBlobStore.touch(temporary.path) else { return false }
             }
-            if file
-                .isExecutable { try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: temporary.path) }
+            #if !os(Windows)
+                if file
+                    .isExecutable
+                {
+                    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: temporary.path)
+                }
+            #endif
         }
         try Task.checkCancellation()
         guard try invocation.fingerprint() == invocation.key else { return false }

@@ -1100,6 +1100,98 @@ defmodule TuistWeb.AnalyticsControllerTest do
       )
     end
 
+    test "does not store or show the secrets on a reported command line", %{conn: conn, user: user} do
+      account = Accounts.get_account_from_user(user)
+      project = ProjectsFixtures.project_fixture(account_id: account.id, visibility: :public)
+
+      commands = [
+        {"auth", ["auth", "login", "--email", "a@tuist.dev", "--password", "S3CRET one"], ""},
+        {"sandbox", ["sandbox", "exec", "id", "--env", "NPM_TOKEN=S3CRET", "--", "curl", "-H", "S3CRET"], ""},
+        {"xcodebuild", ["xcodebuild", "build", "-scheme", "App", "API_KEY=S3CRET"],
+         "The command '/usr/bin/xcrun xcodebuild build -scheme App API_KEY=S3CRET' terminated with the code 65:\nS3CRET"}
+      ]
+
+      ids =
+        for {name, arguments, error_message} <- commands do
+          conn
+          |> Authentication.put_current_user(user)
+          |> put_req_header("content-type", "application/json")
+          |> post("/api/analytics?project_id=#{account.name}/#{project.name}", %{
+            name: name,
+            command_arguments: arguments,
+            error_message: error_message,
+            status: if(error_message == "", do: "success", else: "failure"),
+            duration: 100,
+            tuist_version: "4.200.0",
+            swift_version: "5.0",
+            macos_version: "10.15",
+            params: %{},
+            is_ci: false,
+            client_id: "client-id"
+          })
+          |> json_response(:ok)
+          |> Map.fetch!("id")
+        end
+
+      Buffer.flush()
+
+      stored =
+        ClickHouseRepo.all(
+          from(e in CommandEvents.Event,
+            where: e.project_id == ^project.id,
+            select: {e.command_arguments, e.error_message}
+          )
+        )
+
+      assert length(stored) == 3
+      refute inspect(stored) =~ "S3CRET"
+      assert Enum.any?(stored, fn {arguments, _} -> arguments =~ "xcodebuild build -scheme App API_KEY=" end)
+
+      for id <- ids do
+        page = build_conn() |> get("/#{account.name}/#{project.name}/runs/#{id}") |> html_response(200)
+        refute page =~ "S3CRET"
+      end
+    end
+
+    test "keeps a run's plausible date and replaces any other with the time it was received", %{conn: conn, user: user} do
+      account = Accounts.get_account_from_user(user)
+      project = ProjectsFixtures.project_fixture(account_id: account.id)
+      now = DateTime.utc_now(:second)
+
+      report = fn ran_at ->
+        id =
+          conn
+          |> Authentication.put_current_user(user)
+          |> put_req_header("content-type", "application/json")
+          |> post("/api/analytics?project_id=#{account.name}/#{project.name}", %{
+            name: "generate",
+            command_arguments: ["generate"],
+            duration: 100,
+            tuist_version: "4.200.0",
+            swift_version: "5.0",
+            macos_version: "10.15",
+            is_ci: false,
+            client_id: "client-id",
+            ran_at: ran_at
+          })
+          |> json_response(:ok)
+          |> Map.fetch!("id")
+
+        ClickHouseRepo.one!(from(e in CommandEvents.Event, where: e.id == ^id, select: e.ran_at))
+      end
+
+      for offset_in_days <- [-364, -30, 0] do
+        ran_at = DateTime.add(now, offset_in_days, :day)
+        stored = ran_at |> DateTime.to_iso8601() |> report.()
+        assert NaiveDateTime.diff(stored, DateTime.to_naive(ran_at)) == 0
+      end
+
+      for ran_at <- [DateTime.add(now, -366, :day), DateTime.add(now, 2, :day), ~U[1970-01-01 00:00:00Z]] do
+        stored = ran_at |> DateTime.to_iso8601() |> report.()
+        assert NaiveDateTime.diff(stored, DateTime.to_naive(now)) in 0..60
+      end
+    end
+
     test "strips credentials from the remote URL before enqueuing the VCS comment", %{conn: conn, user: user} do
       test_pid = self()
 
@@ -2120,6 +2212,203 @@ defmodule TuistWeb.AnalyticsControllerTest do
       # Then
       response = json_response(conn, :no_content)
       assert response == %{}
+    end
+  end
+
+  describe "run artifact object keys" do
+    setup %{conn: conn, user: user} do
+      account = Accounts.get_account_from_user(user)
+      project = Repo.preload(ProjectsFixtures.project_fixture(account_id: account.id), :account)
+      run_id = CommandEventsFixtures.command_event_fixture(project_id: project.id).id
+      test_pid = self()
+
+      stub(Storage, :multipart_start, fn key, _account ->
+        send(test_pid, {:key, key})
+        {:ok, "upload-id"}
+      end)
+
+      stub(Storage, :multipart_generate_url, fn key, _upload_id, _part_number, _account, _opts ->
+        send(test_pid, {:key, key})
+        "https://url.com"
+      end)
+
+      stub(Storage, :multipart_complete_upload, fn key, _upload_id, _parts, _account ->
+        send(test_pid, {:key, key})
+        :ok
+      end)
+
+      stub(Storage, :multipart_abort, fn key, upload_id, _account ->
+        send(test_pid, {:aborted, key, upload_id})
+        # The archive is stored whether or not the parts could be dropped.
+        {:error, :timeout}
+      end)
+
+      upload_with_id = fn base_path, run_id, action, artifact, upload_id ->
+        body =
+          case action do
+            "start" ->
+              artifact
+
+            "generate-url" ->
+              %{command_event_artifact: artifact, multipart_upload_part: %{part_number: 1, upload_id: upload_id}}
+
+            "complete" ->
+              %{
+                command_event_artifact: artifact,
+                multipart_upload_parts: %{parts: [%{part_number: 1, etag: "etag1"}], upload_id: upload_id}
+              }
+          end
+
+        conn =
+          if base_path == "/api",
+            do: Authentication.put_current_project(conn, project),
+            else: Authentication.put_current_user(conn, user)
+
+        conn
+        |> put_req_header("content-type", "application/json")
+        |> post("#{base_path}/runs/#{URI.encode_www_form(run_id)}/#{action}", body)
+      end
+
+      upload = fn base_path, run_id, action, artifact ->
+        upload_with_id.(base_path, run_id, action, artifact, "upload-id")
+      end
+
+      project_path = "/api/projects/#{account.name}/#{project.name}"
+
+      %{
+        upload: upload,
+        upload_with_id: upload_with_id,
+        project: project,
+        run_id: run_id,
+        project_path: project_path,
+        key_prefix: "#{account.name}/#{project.name}/runs"
+      }
+    end
+
+    for action <- ["start", "generate-url", "complete"] do
+      test "#{action} refuses a result bundle object name that is not a single key segment", %{
+        upload: upload,
+        run_id: run_id,
+        project_path: project_path
+      } do
+        artifacts =
+          [%{type: "result_bundle_object"}] ++
+            for name <- ["../../../../victim/app/runs/1/invocation_record", "nested/id", "..", ""] do
+              %{type: "result_bundle_object", name: name}
+            end
+
+        for base_path <- ["/api", project_path], artifact <- artifacts do
+          conn = upload.(base_path, run_id, unquote(action), artifact)
+          assert json_response(conn, :bad_request)["message"] =~ "single path segments"
+        end
+
+        refute_received {:key, _key}
+      end
+
+      test "#{action} refuses a run id that is not a single key segment", %{upload: upload, project_path: project_path} do
+        for run_id <- ["../../../victim/app/runs/1", "..", <<255>>], type <- ["result_bundle", "session"] do
+          conn = upload.(project_path, run_id, unquote(action), %{type: type})
+          assert json_response(conn, :bad_request)["message"] =~ "single path segments"
+        end
+
+        refute_received {:key, _key}
+      end
+
+      test "#{action} accepts the object ids of a result bundle", %{
+        upload: upload,
+        run_id: run_id,
+        project_path: project_path,
+        key_prefix: key_prefix
+      } do
+        name = "0~vZ3-_kq8Yw=="
+
+        for base_path <- ["/api", project_path] do
+          conn = upload.(base_path, run_id, unquote(action), %{type: "result_bundle_object", name: name})
+          assert conn.status in [200, 204]
+          key = "#{key_prefix}/#{run_id}/#{name}.json"
+          assert_received {:key, ^key}
+        end
+      end
+    end
+
+    for action <- ["generate-url", "complete"], stored <- [true, false] do
+      test "#{action} refuses an empty upload id when the archive is #{if stored, do: "stored", else: "missing"}", %{
+        upload_with_id: upload_with_id,
+        run_id: run_id,
+        project_path: project_path
+      } do
+        stub(Storage, :object_exists?, fn _key, _account -> unquote(stored) end)
+
+        for base_path <- ["/api", project_path], upload_id <- ["", " "] do
+          conn = upload_with_id.(base_path, run_id, unquote(action), %{type: "session"}, upload_id)
+          assert json_response(conn, :bad_request)["message"] =~ "upload id"
+        end
+
+        refute_received {:key, _key}
+        refute_received {:aborted, _key, _upload_id}
+      end
+    end
+
+    for {type, file} <- [
+          {"result_bundle", "result_bundle.zip"},
+          {"stress_result_bundle", "stress_result_bundle.zip"},
+          {"session", "session.zip"}
+        ] do
+      # CLIs older than 4.179.2 start over when the answer to a completion was lost, so
+      # the client has to see the same answers as the first time.
+      test "uploading a stored #{type} again succeeds and leaves it as it is", %{
+        upload: upload,
+        project: project,
+        run_id: run_id,
+        project_path: project_path,
+        key_prefix: key_prefix
+      } do
+        other_run_id = CommandEventsFixtures.command_event_fixture(project_id: project.id).id
+        # `tuist test` uploads the bundle and then the session under one run.
+        other_type = if unquote(type) == "session", do: "result_bundle", else: "session"
+        stored_key = "#{key_prefix}/#{run_id}/#{unquote(file)}"
+        stub(Storage, :object_exists?, fn key, _account -> key == stored_key end)
+
+        for base_path <- ["/api", project_path] do
+          # Every request of an upload uses the same key, since S3 ties the upload to it.
+          for action <- ["start", "generate-url"] do
+            assert json_response(upload.(base_path, run_id, action, %{type: unquote(type)}), :ok)
+            assert_received {:key, ^stored_key}
+          end
+
+          assert response(upload.(base_path, run_id, "complete", %{type: unquote(type)}), :no_content)
+          assert_received {:aborted, ^stored_key, "upload-id"}
+          refute_received {:key, _key}
+
+          for {run_id, type, file} <- [
+                {other_run_id, unquote(type), unquote(file)},
+                {run_id, other_type, "#{other_type}.zip"}
+              ] do
+            assert response(upload.(base_path, run_id, "complete", %{type: type}), :no_content)
+            key = "#{key_prefix}/#{run_id}/#{file}"
+            assert_received {:key, ^key}
+            refute_received {:aborted, _key, _upload_id}
+          end
+        end
+      end
+
+      test "Azure part URLs can't write a stored #{type}", %{
+        upload: upload,
+        run_id: run_id,
+        project_path: project_path,
+        key_prefix: key_prefix
+      } do
+        stub(Environment, :object_storage_provider, fn -> :azure_blob end)
+        key = "#{key_prefix}/#{run_id}/#{unquote(file)}"
+
+        assert json_response(upload.(project_path, run_id, "generate-url", %{type: unquote(type)}), :ok)
+        assert_received {:key, ^key}
+
+        stub(Storage, :object_exists?, fn checked_key, _account -> checked_key == key end)
+        assert json_response(upload.(project_path, run_id, "generate-url", %{type: unquote(type)}), :ok)
+        discarded_key = "#{key_prefix}/#{run_id}/discarded/#{unquote(file)}"
+        assert_received {:key, ^discarded_key}
+      end
     end
   end
 

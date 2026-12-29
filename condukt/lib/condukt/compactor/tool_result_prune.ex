@@ -10,8 +10,16 @@ defmodule Condukt.Compactor.ToolResultPrune do
 
   ## Options
 
-  - `:keep_recent` - number of trailing tool results to leave intact
+  - `:keep_recent` - the most trailing tool results to leave intact
     (default: `5`).
+  - `:batch` - how many tool results to elide at once when they leave the
+    recent window (default and maximum: `:keep_recent`). Between batches, between
+    `keep_recent - batch + 1` and `keep_recent` results stay intact and the
+    history before them does not change, so providers that cache a repeated
+    prompt prefix keep serving it from cache. Eliding one result per request
+    would change the history mid-way on every request and miss that cache
+    each time. `0` elides every result outside the recent window as soon as
+    it leaves it.
   - `:max_size` - tool result payloads larger than this many bytes are elided
     when they fall outside the recent window (default: `4096`).
 
@@ -30,6 +38,7 @@ defmodule Condukt.Compactor.ToolResultPrune do
   @behaviour Condukt.Compactor
 
   alias Condukt.Message
+  alias Condukt.Session.Translate
 
   @default_keep_recent 5
   @default_max_size 4096
@@ -39,8 +48,9 @@ defmodule Condukt.Compactor.ToolResultPrune do
     keep_recent = if opts[:context_overflow], do: 0, else: Keyword.get(opts, :keep_recent, @default_keep_recent)
     max_size = Keyword.get(opts, :max_size, @default_max_size)
 
+    batch = min(Keyword.get(opts, :batch, keep_recent), keep_recent)
     total = Enum.count(messages, &(&1.role == :tool_result))
-    threshold = max(0, total - keep_recent)
+    threshold = elided_count(max(0, total - keep_recent), batch)
 
     {result, _} =
       Enum.map_reduce(messages, 0, fn
@@ -55,6 +65,12 @@ defmodule Condukt.Compactor.ToolResultPrune do
     {:ok, result}
   end
 
+  # Rounds the results past the recent window up to whole batches, so the
+  # elided prefix grows only once every `batch` tool results. A batch is at
+  # most `keep_recent`, so the newest result always stays intact.
+  defp elided_count(over, 0), do: over
+  defp elided_count(over, batch), do: div(over + batch - 1, batch) * batch
+
   defp elide(%Message{content: content} = msg, max_size) when is_binary(content) do
     if byte_size(content) > max_size do
       %{msg | content: "<elided: #{byte_size(content)} bytes>"}
@@ -63,8 +79,10 @@ defmodule Condukt.Compactor.ToolResultPrune do
     end
   end
 
+  # Measures the text the model is sent, so a non-JSON result such as a
+  # tool's `{:error, reason}` is sized as it is translated.
   defp elide(%Message{content: content} = msg, max_size) do
-    encoded = JSON.encode!(content)
+    encoded = Translate.encode_tool_result(content)
 
     if byte_size(encoded) > max_size do
       %{msg | content: "<elided: #{byte_size(encoded)} bytes>"}

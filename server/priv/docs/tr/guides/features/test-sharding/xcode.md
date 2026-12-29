@@ -5,29 +5,29 @@
   "description": "Tuist Test Parçalama ile Xcode testlerini birden fazla CI çalıştırıcısına dağıtın."
 }
 ---
-# Xcode test sharding {#xcode-test-sharding}
+# Xcode test parçalama {#xcode-test-sharding}
 
 > [!IMPORTANT]
 > **Gereksinimler**
 >
-> - <.localized_link href="/guides/features/test-insights/xcode">Xcode test insights</.localized_link> yapılandırılmış olmalıdır. Sharding, shard'ları dengelemek için son 30 güne ait test zamanlama verilerini kullanır; içgörüler olmadan her shard, suite bilinmiyormuş gibi çalışır.
+> - <.localized_link href="/guides/features/test-insights/xcode">Xcode test içgörüleri</.localized_link> yapılandırılmış olmalı. Parçalama, parçaları dengelemek için son 30 günün test içgörü sürelerini kullanır ve içgörüler olmadan her parça, test paketi bilinmiyormuş gibi çalışır.
 
-Xcode projeleri için test sharding, bir shard planı oluşturmak üzere `tuist xcodebuild build-for-testing` ve her shard'ı yürütmek üzere `tuist xcodebuild test` komutlarını kullanır.
+Xcode projeleri için test parçalama, bir parça planı oluşturmak için `tuist xcodebuild build-for-testing` ve her parçayı yürütmek için `tuist xcodebuild test` kullanır.
 
 ## Nasıl çalışır {#how-it-works}
 
-Test sharding iki aşamalı bir iş akışı izler:
+Test parçalama iki aşamalı bir iş akışını izler:
 
-1. **Oluşturma aşaması:** Tuist, derlenen `.xctestrun` dosyasından test modüllerini okur ve sunucuda bir **shard planı** oluşturur. Sunucu, her shard'ın yaklaşık olarak aynı sürede tamamlanmasını sağlamak için son 30 güne ait geçmiş test zamanlama verilerini kullanarak testleri shard'lara dağıtır. Oluşturma aşaması, CI sisteminizin paralel runner'lar başlatmak için kullandığı bir **shard matrisi** çıktısı verir.
-2. **Test aşaması:** Her sürekli entegrasyon runner'ı bir **shard indeksi** ve tam **shard planı tanımlayıcısını** alır, ardından o planın test seçimini yürütür.
+1. **Derleme aşaması:** Tuist, derlenen `.xctestrun` dosyasından test modüllerini okur ve bir **parça planı** sunucuda oluşturur. Sunucu, her parçanın aşağı yukarı aynı sürede tamamlanması için testleri parçalar arasında dağıtmak üzere son 30 günün geçmiş test süre verilerini kullanır. Derleme aşaması bir **parça matrisi** üretir ve CI sisteminiz bunu paralel çalıştırıcıları başlatmak için kullanır.
+2. **Test aşaması:** Her sürekli entegrasyon çalıştırıcısı bir **parça indeksi** ve tam **parça planı tanımlayıcısını**, alır ve ardından o planın test seçimini yürütür.
 
-Suite granülerliği ile sunucu, mevcut `.xctestrun` içindeki her modül için dalınızda yapılan son CI çalışmaları tarafından bildirilen suite'leri kullanır; dal geçmişi olmayan modüller için projenin varsayılan dalına geri döner. Birden fazla çalışmayı birleştirmek, parçalı veya seçici bir çalışmanın en son raporda dışladığı suite'leri korur.
+Test suite granularity'si kullanıldığında sunucu, mevcut `.xctestrun` içindeki her modül için branch'inizdeki son CI çalıştırmalarının bildirdiği test suite'lerini kullanır; branch geçmişi olmayan modüller için ise projenin varsayılan branch'ine döner. Birden fazla çalıştırmayı birleştirmek, parçalanmış veya seçici bir çalıştırmanın en son raporda hariç tuttuğu test suite'lerinin korunmasını sağlar. Sunucu, her test suite'inin süresini sırasıyla branch'inizdeki son 30 günlük CI çalıştırmalarından, varsayılan branch'teki çalıştırmalardan ve her iki branch'te de hiç çalıştırılmamış bir test suite'i için tüm branch'lerdeki çalıştırmalardan tahmin eder; böylece bir test suite'ini bölen veya hızlandıran bir branch, ilk çalıştırmasından sonra kendi zamanlamalarına göre planlanır.
 
-`--shard-granularity suite` kullanıldığında, Tuist bilinen suite'leri istenen shard sayısı arasında dengeler ve son shard'ı yakalayıcı (catch-all) olarak kullanır. Örneğin, `--shard-total 5` `0` ile `4` arasında shard indeksleri üretir; yakalayıcı olarak shard indeksi `4` kullanılır. Normal shard'lar, atanmış suite'leri için `-only-testing` ile çalışır. Son shard, `-only-testing` olmadan çalışır ve önceki shard'lara atanmış her suite için `-skip-testing` parametresini iletir; böylece planlanan suite'lerin yanı sıra yeni eklenen suite'leri veya geçmiş envanterde eksik olan suite'leri de çalıştırır. Modül granülerliğinin yakalayıcıya ihtiyacı yoktur çünkü `.xctestrun` dosyası modül listesini sağlar.
+`--shard-granularity suite` kullanıldığında, Tuist bilinen paketleri istenen parça sayısına göre dengeler ve son parçayı genel yakalayıcı olarak kullanır. Örneğin, `--shard-total 5`, `0` ile `4` arasında parça indeksleri üretir ve `4` parça indeksi genel yakalayıcı olarak kullanılır. Normal parçalar, atandıkları paketler için `-only-testing` ile çalışır. Son parça `-only-testing` olmadan çalışır ve daha önceki parçalara atanan her paket için `-skip-testing` parametresini geçirir, böylece planlanan paketlerinin yanı sıra yeni eklenen paketleri veya geçmiş envanterde eksik olan paketleri çalıştırır. Modül ayrıntı düzeyi genel yakalayıcıya ihtiyaç duymaz çünkü `.xctestrun` dosyası modül listesini sağlar.
 
-## Oluşturma aşaması {#build-phase}
+## Derleme aşaması {#build-phase}
 
-Testlerinizi derleyin ve bir shard planı oluşturun:
+Testlerinizi derleyin ve bir parça planı oluşturun:
 
 ```sh
 tuist xcodebuild build-for-testing \
@@ -38,15 +38,15 @@ tuist xcodebuild build-for-testing \
 
 Bu komut:
 1. Testlerinizi `xcodebuild build-for-testing` ile derler
-2. Geçmiş zamanlama verilerini kullanarak Tuist sunucusunda bir shard planı oluşturur
-3. `.xctestproducts` paketini yükler veya shard runner'ların kullanımı için bir shard arşivi yazar
-4. CI sisteminiz için bir shard matrisi çıktısı verir
+2. Geçmiş süre verilerini kullanarak Tuist sunucusunda bir parça planı oluşturur
+3. `.xctestproducts` paketini yükler veya parça çalıştırıcılarının kullanımı için bir parça arşivi yazar
+4. CI sisteminiz için bir parça matrisi üretir
 
 <!-- @snippet: ./_xcode-build-options -->
 
 ## Test aşaması {#test-phase}
 
-Her shard runner, kendisine atanan testleri yürütür:
+Her parça çalıştırıcısı kendisine atanan testleri yürütür:
 
 ```sh
 tuist xcodebuild test \
@@ -62,7 +62,7 @@ tuist xcodebuild test \
 
 ### GitHub Actions {#github-actions}
 
-Shard'ları paralel olarak çalıştırmak için bir matris stratejisi kullanın:
+Parçaları paralel olarak çalıştırmak için bir matris stratejisi kullanın:
 
 ```yaml
 name: Tests
@@ -107,7 +107,7 @@ jobs:
 
 ### GitLab CI {#gitlab-ci}
 
-Tuist, bir [alt pipeline](https://docs.gitlab.com/ci/pipelines/downstream_pipelines/#parent-child-pipelines) olarak tetikleyeceğiniz bir `.tuist-shard-child-pipeline.yml` oluşturur. Oluşturulan shard job'larının genişleteceği bir `.tuist-shard` şablon job'u tanımlayın:
+Tuist, bir `.tuist-shard-child-pipeline.yml` oluşturur ve bunu bir [alt pipeline](https://docs.gitlab.com/ci/pipelines/downstream_pipelines/#parent-child-pipelines). Oluşturulan parça işlerinin genişlettiği bir `.tuist-shard` şablon işi tanımlayın:
 
 ```yaml
 # .gitlab-ci.yml
@@ -153,7 +153,7 @@ test-shards:
 
 ### CircleCI {#circleci}
 
-Tuist, [süreklilik orb'u](https://circleci.com/developer/orbs/orb/circleci/continuation) için parametreler içeren bir `.tuist-shard-continuation.json` oluşturur. `shard-plan-id` parametresi, devam eden yapılandırmanızda bildirilmelidir:
+Tuist, şunun için parametreler içeren bir `.tuist-shard-continuation.json` oluşturur [devam orbu](https://circleci.com/developer/orbs/orb/circleci/continuation). `shard-plan-id` parametresi devam yapılandırmanızda tanımlanmalıdır:
 
 ```yaml
 # .circleci/config.yml
@@ -232,7 +232,7 @@ workflows:
 
 ### Buildkite {#buildkite}
 
-Tuist, shard başına bir adım içeren bir `.tuist-shard-pipeline.yml` oluşturur. Bunu `buildkite-agent pipeline upload` ile yükleyin:
+Tuist, her shard için bir adım içeren bir `.tuist-shard-pipeline.yml` oluşturur. Bunu `buildkite-agent pipeline upload` komutuyla yükleyin:
 
 ```yaml
 # pipeline.yml
@@ -249,7 +249,7 @@ steps:
       queue: macos
 ```
 
-Oluşturulan her adımda ortamında `TUIST_SHARD_INDEX` ve `TUIST_SHARD_PLAN_ID` ayarlanır. Paylaşılan bir betik kullanarak her shard adımına test komutunu ekleyin:
+Oluşturulan her adımın ortamında `TUIST_SHARD_INDEX` ve `TUIST_SHARD_PLAN_ID` ayarlanır. Paylaşılan bir komut dosyası kullanarak her shard adımına test komutunu ekleyin:
 
 ```bash
 # .buildkite/shard-step.sh
@@ -262,7 +262,7 @@ tuist xcodebuild test \
 
 ### Codemagic {#codemagic}
 
-Codemagic dinamik matris job'larını desteklemez, bu nedenle shard başına ayrı bir iş akışı tanımlayın. Tuist, derleme iş akışı içinde kullanılmak üzere `TUIST_SHARD_MATRIX` ve `TUIST_SHARD_COUNT` değerlerini `CM_ENV` dosyasına yazar. Codemagic'in `CM_ENV` kapsamı iş akışı düzeyindedir, bu nedenle tam shard planı tanımlayıcısı iş akışı sınırlarını aşmaz; test iş akışları referans tabanlı shard aramasına geri döner:
+Codemagic dinamik matris işlerini desteklemez, bu nedenle her shard için ayrı bir iş akışı tanımlayın. Tuist, derleme iş akışında kullanılmak üzere `TUIST_SHARD_MATRIX` ve `TUIST_SHARD_COUNT` değerlerini `CM_ENV` dosyasına yazar. Codemagic'in `CM_ENV` değeri iş akışı kapsamındadır, bu nedenle tam shard plan tanımlayıcısı iş akışı sınırlarını aşmaz; test iş akışları referans tabanlı shard aramasına geri döner:
 
 ```yaml
 # codemagic.yaml
@@ -331,7 +331,7 @@ workflows:
 
 ### Bitrise {#bitrise}
 
-Bitrise'te Tuist, `BITRISE_DEPLOY_DIR` konumuna (`shard_plan_id` dahil) `.tuist-shard-matrix.json` yazar ve bunu aşağı akış pipeline aşamaları için bir derleme artefaktı olarak kullanılabilir hale getirir. Her test iş akışı, test komutunun ortamına ulaşması için indirilen artefaktan plan kimliğini `envman` kullanarak çıkarır:
+Bitrise'ta Tuist, `.tuist-shard-matrix.json` dosyasını (`shard_plan_id` dahil) `BITRISE_DEPLOY_DIR` dizinine yazar ve bunu aşağı akış ardışık düzen aşamaları için bir derleme yapısı olarak kullanılabilir hale getirir. Her test iş akışı, test komutunun ortamına aktarılması için `envman` kullanarak indirilen yapıdan plan kimliğini çıkarır:
 
 ```yaml
 # bitrise.yml
@@ -405,17 +405,17 @@ workflows:
 ```
 
 > [!TIP]
-> Bitrise, çalışma zamanında dinamik paralel job oluşturmayı desteklemez. Pipeline aşamalarınızda sabit sayıda shard iş akışı tanımlayın; bir aşama içindeki iş akışları otomatik olarak paralel çalışır.
+> Bitrise, çalışma zamanında dinamik paralel iş oluşturmayı desteklemez. Ardışık düzen aşamalarınızda sabit bir sayıda shard iş akışı tanımlayın — bir aşamadaki iş akışları otomatik olarak paralel çalışır.
 
 ## Paylaşılan birimler {#shared-volumes}
 
-Varsayılan olarak, oluşturma aşaması `.xctestproducts` paketini uzak depolamaya yükler ve her shard runner bunu indirir. CI sağlayıcınız **paylaşılan birimleri** (job'lar arasında monte edilen kalıcı depolama) destekliyorsa, test ürünlerini paylaşılan bir dosya sistemi üzerinden geçirerek bu yükleme/indirme işlemini tamamen atlayabilirsiniz.
+Varsayılan olarak, derleme aşaması `.xctestproducts` paketini uzak depolamaya yükler ve her shard çalıştırıcısı bunu indir. CI sağlayıcınız **paylaşılan birimleri** (işler arasında bağlanan kalıcı depolama) destekliyorsa, test ürünlerini paylaşılan bir dosya sistemi üzerinden geçirerek bu yükleme/indirme işlemini tamamen atlayabilirsiniz.
 
-Bu, özellikle büyük test paketleri için shard başlangıç süresini önemli ölçüde azaltabilir.
+Bu, özellikle büyük test paketleri için shard başlangıç süresini önemli ölçüde kısaltabilir.
 
 Paylaşılan birimleri kullanmak için:
 
-1. **Oluşturma aşamasında**, paylaşılan birime işaret eden `-testProductsPath` parametresini iletin ve uzak yüklemeyi atlamak için `--shard-skip-upload` ekleyin:
+1. Şurada: **derleme aşamasında**, paylaşılan bir birimi işaret eden `-testProductsPath` parametresini iletin ve uzak yüklemeyi atlamak için `--shard-skip-upload` ekleyin:
 
 ```sh
 tuist xcodebuild build-for-testing \
@@ -426,7 +426,7 @@ tuist xcodebuild build-for-testing \
   -testProductsPath /path/to/shared/volume/$UNIQUE_ID/MyScheme.xctestproducts
 ```
 
-2. **Test aşamasında**, Tuist'in test ürünlerini indirmek yerine yerel olarak okuması için aynı `-testProductsPath` parametresini iletin:
+2. Şurada: **test aşaması**, aynı `-testProductsPath` parametresini iletin, böylece Tuist test ürünlerini indirmek yerine yerel olarak okur:
 
 ```sh
 tuist xcodebuild test \
@@ -436,17 +436,17 @@ tuist xcodebuild test \
 ```
 
 > [!IMPORTANT]
-> Eşzamanlı çalıştırmalar arasında çakışmaları önlemek için her iş akışı çalıştırmasında benzersiz bir yol kullanın (örneğin, CI çalıştırma kimliğini ekleyin). Birimde eski verilerin birikmesini önlemek için shardlama tamamlandıktan sonra test ürünlerini de temizlemelisiniz.
+> Eşzamanlı çalıştırmalar arasındaki çakışmaları önlemek için her iş akışı çalıştırması için benzersiz bir yol kullanın (örn. CI çalıştırma kimliğini ekleyin). Birimde eski verilerin birikmesini önlemek için shard işlemi tamamlandıktan sonra test ürünlerini de temizlemelisiniz.
 
 | Bayrak | Ortam değişkeni | Açıklama |
 |------|---------------------|-------------|
-| `--shard-skip-upload` | `TUIST_TEST_SHARD_SKIP_UPLOAD` | Test ürünleri paketinin uzak depolamaya yüklenmesini atla |
+| `--shard-skip-upload` | `TUIST_TEST_SHARD_SKIP_UPLOAD` | Test ürünleri paketini uzak depolamaya yüklemeyi atla |
 
-## Kendi yönettiğiniz artefaktlar {#self-managed-artifacts}
+## Kendi yönettiğiniz yapılar {#self-managed-artifacts}
 
-CI sağlayıcınızda zaten artefakt yükleme ve indirme adımları varsa, aktarımı CI'nızın halletmesine izin verirken arşivleme ve çıkarma işlemlerini Tuist'in yapmasını sağlayabilirsiniz.
+CI sağlayıcınızda zaten yapı yükleme ve indirme adımları varsa, Tuist'in arşivlemeyi ve çıkarmayı yönetmesine izin verebilir, taşıma işlemini CI'ınıza bırakabilirsiniz.
 
-1. **Oluşturma aşamasında**, Tuist'in test ürünlerini yüklemek yerine optimize edilmiş shard arşivini yerel olarak yazması için `--shard-archive-path` parametresini iletin:
+1. Şurada: **derleme aşamasında**, test ürünlerini yüklemek yerine Tuist'in optimize edilmiş shard arşivini yerel olarak yazması için `--shard-archive-path` parametresini iletin:
 
 ```sh
 tuist xcodebuild build-for-testing \
@@ -456,9 +456,9 @@ tuist xcodebuild build-for-testing \
   --shard-archive-path /tmp/shards/${UNIQUE_ID}/bundle.aar
 ```
 
-2. Bu arşivi CI sisteminizin yerel artefakt adımını kullanarak yükleyin.
+2. Bu arşivi CI'ınızın yerel yapı adımı kullanarak yükleyin.
 
-3. Her **test aşaması** job'ında arşivi indirin ve aynı yolu tekrar Tuist'e iletin:
+3. Her bir **test aşaması** işinde, arşivi indirin ve aynı yolu Tuist'e geri iletin:
 
 ```sh
 tuist xcodebuild test \
@@ -467,11 +467,11 @@ tuist xcodebuild test \
   --shard-archive-path /tmp/shards/${UNIQUE_ID}/bundle.aar
 ```
 
-`--shard-archive-path` ayarlandığında, Tuist uzak test ürünü transferini atlar ve bunun yerine yerel arşivi kullanır. Ayrıca `--shard-skip-upload` parametresini de iletirseniz, arşiv yolu öncelik kazanır.
+`--shard-archive-path` ayarlandığında, Tuist uzak test ürünleri aktarımını atlar ve bunun yerine yerel arşivi kullanır. Ayrıca `--shard-skip-upload` parametresini de iletirseniz, arşiv yolu öncelik kazanır.
 
-### Namespace {#namespace}
+### İsim alanı {#namespace}
 
-[Namespace](https://namespace.so) runner'ları GitHub Actions artefaktlarıyla iyi çalışır. Derleme job'unun shard arşivini yerel olarak yazması, yüklenmesi ve `tuist xcodebuild test` komutunu çalıştırmadan önce her shard job'unda indirilmesi için `TUIST_TEST_SHARD_ARCHIVE_PATH` değerini bir kez ayarlayın:
+[İsim alanı](https://namespace.so) Runner'lar GitHub Actions artifact'larıyla uyumlu çalışır. `TUIST_TEST_SHARD_ARCHIVE_PATH` değişkenini bir kez ayarlayarak build job'ının shard arşivini yerel olarak yazmasını sağlayın, bunu yükleyin ve `tuist xcodebuild test` komutunu çalıştırmadan önce her shard job'ında indirin.:
 
 ```yaml
 name: Tests

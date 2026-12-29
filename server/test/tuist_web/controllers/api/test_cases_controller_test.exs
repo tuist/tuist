@@ -2,6 +2,9 @@ defmodule TuistWeb.API.TestCasesControllerTest do
   use TuistTestSupport.Cases.ConnCase, async: false
   use Mimic
 
+  import ExUnit.CaptureLog
+
+  alias Tuist.Accounts
   alias Tuist.IngestRepo
   alias Tuist.Tests
   alias Tuist.Tests.Analytics
@@ -951,6 +954,83 @@ defmodule TuistWeb.API.TestCasesControllerTest do
       response = json_response(conn, :ok)
       assert response["state"] == "enabled"
       assert response["is_flaky"] == false
+    end
+
+    test "names the account token that made the change, and no credential for a user", %{
+      conn: conn,
+      user: user,
+      project: project
+    } do
+      # Given
+      test_case = RunsFixtures.test_case_fixture(project_id: project.id, state: "enabled")
+      IngestRepo.insert_all(TestCase, [Map.take(Map.from_struct(test_case), TestCase.__schema__(:fields))])
+      path = "/api/projects/#{user.account.name}/#{project.name}/tests/test-cases/#{test_case.id}"
+
+      {:ok, {%{id: token_id}, token}} =
+        Accounts.create_account_token(%{
+          account: user.account,
+          scopes: ["ci"],
+          name: "release-bot",
+          all_projects: true
+        })
+
+      # When
+      build_conn()
+      |> put_req_header("authorization", "Bearer #{token}")
+      |> put_req_header("content-type", "application/json")
+      |> patch(path, %{state: "muted"})
+      |> json_response(:ok)
+
+      conn
+      |> put_req_header("content-type", "application/json")
+      |> patch(path, %{state: "enabled"})
+      |> json_response(:ok)
+
+      # Then
+      {events, _meta} = Tests.list_test_case_events(test_case.id)
+
+      assert Map.new(events, &{&1.event_type, &1.credential}) == %{
+               "muted" => "account token release-bot (#{token_id})",
+               "unmuted" => nil
+             }
+    end
+
+    test "logs which account tokens the quarantine rule would refuse, and lets them through", %{
+      user: user,
+      project: project
+    } do
+      test_case = RunsFixtures.test_case_fixture(project_id: project.id, state: "muted", is_flaky: true)
+      stub(Tests, :get_test_case_by_id, fn _id -> {:ok, test_case} end)
+      stub(Tests, :update_test_case, fn _id, attrs, _opts -> {:ok, Map.merge(test_case, attrs)} end)
+
+      logged? = fn scopes, attrs ->
+        {:ok, {_, token}} =
+          Accounts.create_account_token(%{
+            account: user.account,
+            scopes: scopes,
+            name: "t#{System.unique_integer([:positive])}",
+            all_projects: true
+          })
+
+        capture_log(fn ->
+          assert build_conn()
+                 |> put_req_header("authorization", "Bearer #{token}")
+                 |> put_req_header("content-type", "application/json")
+                 |> patch("/api/projects/#{user.account.name}/#{project.name}/tests/test-cases/#{test_case.id}", attrs)
+                 |> json_response(:ok)
+        end) =~
+          "test_quarantine would be refused: account_id=#{user.account.id} project_id=#{project.id} job_type=account_token"
+      end
+
+      for attrs <- [%{state: "muted"}, %{state: "skipped"}, %{is_flaky: true}, %{state: "enabled", is_flaky: true}] do
+        assert {attrs, logged?.(["ci"], attrs)} == {attrs, true}
+        assert {attrs, logged?.(["project:tests:write"], attrs)} == {attrs, false}
+        assert {attrs, logged?.(["ci", "project:tests:write"], attrs)} == {attrs, false}
+      end
+
+      for attrs <- [%{state: "enabled"}, %{is_flaky: false}, %{state: "enabled", is_flaky: false}] do
+        assert {attrs, logged?.(["ci"], attrs)} == {attrs, false}
+      end
     end
   end
 end

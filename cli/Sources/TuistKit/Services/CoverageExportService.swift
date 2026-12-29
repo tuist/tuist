@@ -5,6 +5,7 @@ import Path
 import TuistAlert
 import TuistConfig
 import TuistCore
+import TuistCoverageMapping
 import TuistEnvironment
 import TuistLogging
 import TuistProcess
@@ -614,8 +615,8 @@ struct FunctionSpans: Sendable {
     }
 
     func span(file: String, function: String) -> ClosedRange<Int>? {
-        spans[Key(file: file, reference: CoverageObserverOutput.nameReference(function))]
-            ?? spans[Key(file: file, reference: CoverageObserverOutput.nameReference("\(file):\(function)"))]
+        spans[Key(file: file, reference: ProfileData.nameReference(function))]
+            ?? spans[Key(file: file, reference: ProfileData.nameReference("\(file):\(function)"))]
     }
 }
 

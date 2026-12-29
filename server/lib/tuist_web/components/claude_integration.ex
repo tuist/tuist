@@ -28,6 +28,8 @@ defmodule TuistWeb.Components.ClaudeIntegration do
   alias Tuist.Sandboxes.AgentEnvironment
   alias Tuist.Sandboxes.Anthropic.Federation
   alias Tuist.Sandboxes.Sandbox
+  alias TuistWeb.Components.AgentEgressPolicy
+  alias TuistWeb.Components.AgentEnvironmentImage
   alias TuistWeb.Errors.UnauthorizedError
 
   @console_wif_url "https://platform.claude.com/settings/workload-identity-federation"
@@ -42,6 +44,24 @@ defmodule TuistWeb.Components.ClaudeIntegration do
   @impl true
   def handle_event("open", _params, socket) do
     {:noreply, socket |> load() |> reset() |> push_event("open-modal", %{id: "connect-claude-modal"})}
+  end
+
+  def handle_event("select_egress_policy", %{"id" => id, "policy" => policy}, socket) do
+    account = authorized_account!(socket)
+
+    case AgentEgressPolicy.select(account, id, policy) do
+      :ok -> {:noreply, socket |> assign(policy_error: nil) |> load()}
+      {:error, message} -> {:noreply, socket |> assign(policy_error: message) |> load()}
+    end
+  end
+
+  def handle_event("select_environment_image", %{"id" => id, "image" => image_id}, socket) do
+    account = authorized_account!(socket)
+
+    case AgentEnvironmentImage.select(account, id, image_id) do
+      :ok -> {:noreply, socket |> assign(image_error: nil) |> load()}
+      {:error, message} -> {:noreply, socket |> assign(image_error: message) |> load()}
+    end
   end
 
   def handle_event("cancel", _params, socket) do
@@ -75,7 +95,8 @@ defmodule TuistWeb.Components.ClaudeIntegration do
              vcpus: vcpus,
              memory_mb: memory_mb
            }),
-         {:ok, _agent_environment} <- Sandboxes.connect_managed_agents_environment(account, credential, attrs) do
+         {:ok, _agent_environment} <-
+           Sandboxes.connect_managed_agents_environment(account, credential, attrs, socket.assigns.current_user) do
       {:noreply, socket |> reset() |> load() |> push_event("close-modal", %{id: "connect-claude-modal"})}
     else
       {:field_errors, errors} ->
@@ -159,6 +180,8 @@ defmodule TuistWeb.Components.ClaudeIntegration do
     assign(socket,
       account: account,
       environments: environments,
+      images: AgentEnvironmentImage.images(account),
+      policies: AgentEgressPolicy.policies(account),
       available: FeatureFlags.sandboxes_enabled?(account),
       issuer: Federation.issuer(account.id),
       subject_prefix: "account:#{account.id}:*"
@@ -168,7 +191,7 @@ defmodule TuistWeb.Components.ClaudeIntegration do
   defp authorized_account!(socket) do
     account = Repo.get!(Account, socket.assigns.account.id)
 
-    if Authorization.authorize(:account_update, socket.assigns.current_user, account) != :ok do
+    if Authorization.authorize(:account_agent_integrations_update, socket.assigns.current_user, account) != :ok do
       raise UnauthorizedError
     end
 
@@ -363,6 +386,19 @@ defmodule TuistWeb.Components.ClaudeIntegration do
           <span data-part="meta">
             {shape_label(environment.platform, environment.vcpus, environment.memory_mb)}
           </span>
+          <AgentEnvironmentImage.image_dropdown
+            environment={environment}
+            images={@images}
+            target={@myself}
+          />
+          <AgentEgressPolicy.policy_dropdown
+            :if={environment.platform == :linux}
+            id={"environment-policy-#{environment.id}"}
+            selected={environment.egress_policy_id}
+            policies={@policies}
+            target={@myself}
+            environment_id={environment.id}
+          />
           <.badge
             :for={{label, color} <- List.wrap(authentication_badge(environment))}
             label={label}
@@ -371,6 +407,21 @@ defmodule TuistWeb.Components.ClaudeIntegration do
           />
         </li>
       </ul>
+      <span
+        :if={@policies != [] and Enum.any?(@environments, &(&1.platform == :linux))}
+        data-part="policy-note"
+      >
+        {dgettext(
+          "dashboard_integrations",
+          "New Linux sessions follow the network policy you pick. They always reach Anthropic's API, and all of github.com when the session names a GitHub repository."
+        )}
+      </span>
+      <span :if={assigns[:policy_error]} id={"#{@id}-policy-error"} data-part="form-error">
+        {@policy_error}
+      </span>
+      <span :if={assigns[:image_error]} id={"#{@id}-image-error"} data-part="form-error">
+        {@image_error}
+      </span>
       <.modal
         :if={@available}
         id="connect-claude-modal"

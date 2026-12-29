@@ -7,6 +7,10 @@ defmodule Tuist.Sandboxes.UsageEvent do
   request comes from the sandbox's sessions, and `excess_memory_mib_ms` is
   what the VM held (`used_memory_bytes`, its process's Pss at the report)
   past its request and VMM overhead, times the interval.
+
+  A row with source `storage` bills a sleeping persistent sandbox's archive
+  instead: `stored_mib_ms` is its size times the interval, and its CPU and
+  memory columns are zero (`Tuist.Sandboxes.meter_storage/0`).
   """
   use Ecto.Schema
   use Tuist.Ingestion.Bufferable
@@ -25,6 +29,7 @@ defmodule Tuist.Sandboxes.UsageEvent do
     field :billed_cpu_ms, Ch, type: "UInt64"
     field :used_memory_bytes, Ch, type: "UInt64"
     field :excess_memory_mib_ms, Ch, type: "UInt64"
+    field :stored_mib_ms, Ch, type: "UInt64"
     field :inserted_at, Ch, type: "DateTime64(6)"
   end
 end

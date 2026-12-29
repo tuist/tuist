@@ -39,8 +39,8 @@ defmodule Tuist.MCP.Components.Tools.ListXcodeBuildTargets do
             "properties" => %{
               "name" => %{"type" => "string"},
               "project" => %{"type" => "string"},
-              "build_duration" => %{"type" => "integer"},
-              "compilation_duration" => %{"type" => "integer"},
+              "build_duration" => %{"type" => "integer", "description" => "Duration in milliseconds."},
+              "compilation_duration" => %{"type" => "integer", "description" => "Duration in milliseconds."},
               "status" => %{"type" => "string", "enum" => ["success", "failure"]}
             },
             "required" => [
@@ -63,9 +63,7 @@ defmodule Tuist.MCP.Components.Tools.ListXcodeBuildTargets do
   alias Tuist.MCP.Tool, as: MCPTool
 
   @impl EMCP.Tool
-  def description,
-    do:
-      "List build targets for a specific Xcode build run. Only available for projects with build_system=xcode. The project is derived from the build run, so no account or project handle is needed. The build_run_id can also be a Tuist dashboard URL, e.g. #{Tuist.Environment.app_url()}/{account}/{project}/builds/build-runs/{id}."
+  def description, do: "Compare targets in one Xcode build by status, total build time and compilation time (both ms)."
 
   def execute(conn, args) do
     build_run_id = MCPTool.resource_id(Map.get(args, "build_run_id"))

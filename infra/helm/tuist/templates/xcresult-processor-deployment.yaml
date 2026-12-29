@@ -161,6 +161,9 @@ spec:
               value: {{ .Values.xcresultProcessor.release.repository | quote }}
             - name: TUIST_XCRESULT_PROCESSOR_RELEASE_DIGEST
               value: {{ required "xcresultProcessor.release.digest is required: the processor image carries no server release" .Values.xcresultProcessor.release.digest | quote }}
+            # The test runs written here send webhooks that link to the dashboard.
+            - name: TUIST_APP_URL
+              value: {{ .Values.server.appUrl | quote }}
             - name: TUIST_HOSTED
               value: {{ .Values.server.hosted | ternary "1" "0" | quote }}
             {{- include "tuist.encryptionCurrentKeyEnv" . | nindent 12 }}
@@ -171,7 +174,6 @@ spec:
             # It used to come from the encrypted blob; with the blob gone it must
             # be wired like the server Deployment, or boot crashes "license missing".
             {{- include "tuist.licenseEnv" . | nindent 12 }}
-            {{- include "tuist.mailingEnv" . | nindent 12 }}
             - name: TUIST_LOG_LEVEL
               value: {{ .Values.server.logLevel | quote }}
             - name: TUIST_PROCESS_XCRESULT_QUEUE_CONCURRENCY
@@ -275,6 +277,22 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.name
+            {{- with .Values.xcresultProcessor.tailscale.version }}
+            # Switches the VM's tailscaled to this release at boot; see
+            # tailscale-up.sh. An image that predates the switch ignores it.
+            - name: TAILSCALE_VERSION
+              value: {{ . | quote }}
+            {{- end }}
+            # The no-deploy switch over TAILSCALE_VERSION: `version` in this
+            # ConfigMap, which no chart renders, so an operator can move or
+            # roll back the VMs with kubectl and a Pod roll, and a deploy
+            # keeps the choice. Absent by default.
+            - name: TAILSCALE_VERSION_OVERRIDE
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "tuist.componentName" (dict "root" . "component" "xcresult-processor-tailscale") }}
+                  key: version
+                  optional: true
             {{- end }}
             {{- include "tuist.clickhousePoolEnv" . | nindent 12 }}
             # The tailnet variant of the in-cluster ClickHouse URL, because this
@@ -285,14 +303,13 @@ spec:
             {{- with .Values.xcresultProcessor.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
-          {{- $serverConfigEnvFrom := include "tuist.serverConfigEnvFrom" . | trim }}
-          {{- if $serverConfigEnvFrom }}
-          # Bulk runtime config (ClickHouse URL, Sentry, the Phoenix/Cloak/
-          # Guardian secret keys, etc.) from the consolidated config Secret —
-          # the kubelet resolves envFrom and inject-env.sh handles multi-line
-          # values, so this replaces what the removed MASTER_KEY blob unlocked.
+          {{- if and .Values.server.enabled .Values.server.config.managedSecrets }}
+          # A Secret of its own, never the server config Secret: this pod
+          # parses files customers upload, and its host may read every key of
+          # each Secret the pod names.
           envFrom:
-            {{- $serverConfigEnvFrom | nindent 12 }}
+            - secretRef:
+                name: {{ include "tuist.componentName" (dict "root" . "component" "xcresult-processor-external-secrets") }}
           {{- end }}
           resources:
             {{- toYaml .Values.xcresultProcessor.resources | nindent 12 }}

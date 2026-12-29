@@ -91,8 +91,47 @@ defmodule TuistWeb.AgentAuthControllerTest do
       refute html_body =~ response["claim_token"]
       refute html_body =~ "<div class=\"otp\">"
 
-      assert %AgentRegistration{email: ^email, registration_ip: "127.0.0.1"} =
+      registration_ip = TuistWeb.RemoteIp.get(conn)
+
+      assert %AgentRegistration{email: ^email, registration_ip: ^registration_ip} =
                Repo.get!(AgentRegistration, String.replace_prefix(response["registration_id"], "reg_", ""))
+    end
+
+    for type <- ["api_key", "access_token"] do
+      test "claiming an account SCIM created by code ends its earlier access and issues a working #{type}", %{conn: conn} do
+        email = AccountsFixtures.unique_user_email()
+        {:ok, user} = Tuist.SCIM.provision_user(AccountsFixtures.organization_fixture(), %{user_name: email})
+        earlier = Accounts.generate_user_session_token(user)
+
+        response =
+          conn
+          |> post("/agent/auth", %{
+            "type" => "identity_assertion",
+            "assertion_type" => "verified_email",
+            "assertion" => email,
+            "requested_credential_type" => unquote(type)
+          })
+          |> json_response(200)
+
+        assert_delivered_email_matches(%{to: [{_, ^email}], html_body: html_body})
+
+        otp =
+          build_conn()
+          |> get("/agent/auth/claim/view", %{"token" => extract_claim_view_token(html_body)})
+          |> html_response(200)
+          |> extract_otp()
+
+        claimed =
+          build_conn()
+          |> post("/agent/auth/claim/complete", %{"claim_token" => response["claim_token"], "otp" => otp})
+          |> json_response(200)
+
+        refute Accounts.get_user_by_session_token(earlier)
+        account_id = user.account.id
+
+        assert %AuthenticatedAccount{account: %{id: ^account_id}} =
+                 Authentication.authenticated_subject(claimed["credential"])
+      end
     end
 
     test "claiming an unconfirmed account by code drops the password set before confirmation", %{conn: conn} do
@@ -307,6 +346,41 @@ defmodule TuistWeb.AgentAuthControllerTest do
   end
 
   describe "claim completion" do
+    test "refuses an API key for a person who deleted their organization", %{conn: conn} do
+      user = AccountsFixtures.user_fixture(preload: [:account])
+      {:ok, organization} = Accounts.get_organization_by_id(user.account.organization_id)
+      Accounts.delete_organization!(organization)
+
+      for {type, status} <- [{"api_key", 403}, {"access_token", 200}] do
+        registration =
+          conn
+          |> post("/agent/auth", %{
+            "type" => "identity_assertion",
+            "assertion_type" => "verified_email",
+            "assertion" => user.email,
+            "requested_credential_type" => type
+          })
+          |> json_response(200)
+
+        assert_delivered_email_matches(%{html_body: html_body})
+
+        otp =
+          build_conn()
+          |> get("/agent/auth/claim/view", %{"token" => extract_claim_view_token(html_body)})
+          |> html_response(200)
+          |> extract_otp()
+
+        response =
+          build_conn()
+          |> post("/agent/auth/claim/complete", %{"claim_token" => registration["claim_token"], "otp" => otp})
+          |> json_response(status)
+
+        if type == "api_key", do: assert(response["error"] == "organization_deleted")
+      end
+
+      refute Repo.get_by(AccountToken, account_id: user.account.id)
+    end
+
     for credential <- ["access_token", "api_key", "anonymous"] do
       @tag :agent_claim_mfa
       test "requires browser MFA instead of mailbox proof for #{credential} claims", %{conn: conn} do
@@ -411,6 +485,28 @@ defmodule TuistWeb.AgentAuthControllerTest do
              } = Authentication.authenticated_subject(response["credential"])
 
       assert user_id == issued_by_user_id
+    end
+
+    test "claims a SCIM-created account without the authenticator app its organization set up", %{conn: conn} do
+      stub(Tuist.Environment, :tuist_hosted?, fn -> true end)
+      email = "agent-owner-#{System.unique_integer([:positive])}@corp.example"
+      {:ok, user} = Tuist.SCIM.provision_user(AccountsFixtures.organization_fixture(), %{user_name: email})
+      now = DateTime.utc_now(:second)
+
+      Repo.insert!(%UserMFA{
+        user_id: user.id,
+        secret: "s",
+        enrollment_session_hash: "h",
+        enrollment_expires_at: now,
+        confirmed_at: now
+      })
+
+      %{claim_token: claim_token, claim_view_token: claim_view_token} = register_agent(email)
+      otp = conn |> get("/agent/auth/claim/view", %{"token" => claim_view_token}) |> html_response(200) |> extract_otp()
+      complete_conn = post(build_conn(), "/agent/auth/claim/complete", %{"claim_token" => claim_token, "otp" => otp})
+
+      assert json_response(complete_conn, 200)["status"] == "claimed"
+      refute UserMFA.enabled?(user)
     end
 
     test "issues an access token that supports stateless legacy initialization", %{conn: conn} do

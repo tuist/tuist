@@ -8,13 +8,12 @@ defmodule Tuist.OnceEvents.Run do
   """
   use Ecto.Schema
 
-  alias Tuist.OnceEvents.Action
-
   @primary_key {:id, UUIDv7, autogenerate: true}
   schema "once_runs" do
     field :failure_category, :string, virtual: true, default: ""
     field :run_id, :string
     field :acked_seq, :integer, default: 0
+    field :dependency_inventory_lost, :boolean, default: false
     field :project_id, :integer
     field :account_id, :integer
 
@@ -77,12 +76,12 @@ defmodule Tuist.OnceEvents.Run do
 
     field :started_at, :utc_datetime_usec
     field :finalized_at, :utc_datetime_usec
+    field :action_failure_category, :string
+    field :legacy_detail_totals, :map
     field :test_report_published_at, :utc_datetime_usec
     field :build_entities_published_at, :utc_datetime_usec
     field :heartbeat_at, :utc_datetime_usec
 
-    has_many :actions, Action, foreign_key: :once_run_id
-    has_many :cache_events, Tuist.OnceEvents.CacheEvent, foreign_key: :once_run_id
     has_many :test_case_runs, Tuist.OnceEvents.TestCaseRun, foreign_key: :once_run_id
     has_many :test_suite_runs, Tuist.OnceEvents.TestSuiteRun, foreign_key: :once_run_id
 

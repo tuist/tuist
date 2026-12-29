@@ -15,8 +15,8 @@ defmodule LuftServerWeb.AISubscriptionsController do
   @providers %{"claude" => :claude, "chatgpt" => :chatgpt}
 
   def index(conn, _params) do
-    case AISubscriptions.list(conn.assigns.session) do
-      {:ok, subscriptions} -> json(conn, %{subscriptions: subscriptions})
+    case AISubscriptions.index(conn.assigns.session) do
+      {:ok, index} -> json(conn, index)
       {:error, reason} -> error(conn, reason)
     end
   end
@@ -62,18 +62,38 @@ defmodule LuftServerWeb.AISubscriptionsController do
 
   def cancel_chatgpt_login(conn, _params), do: invalid(conn)
 
+  # A provider disconnects all of its subscriptions, as clients that predate
+  # several per provider ask; a subscription ID disconnects that one.
   def delete(conn, %{"provider" => provider}) when is_map_key(@providers, provider) do
-    case AISubscriptions.disconnect(conn.assigns.session, Map.fetch!(@providers, provider)) do
+    disconnect(conn, Map.fetch!(@providers, provider))
+  end
+
+  def delete(conn, %{"provider" => id}) do
+    case Ecto.UUID.cast(id) do
+      {:ok, id} -> disconnect(conn, id)
+      :error -> error(conn, :not_found)
+    end
+  end
+
+  def update(conn, %{"id" => id, "name" => name}) when is_binary(name) do
+    case AISubscriptions.rename(conn.assigns.session, id, name) do
       :ok -> changed(conn)
       {:error, reason} -> error(conn, reason)
     end
   end
 
-  def delete(conn, _params), do: error(conn, :not_found)
+  def update(conn, _params), do: error(conn, :invalid_name)
+
+  defp disconnect(conn, subscription) do
+    case AISubscriptions.disconnect(conn.assigns.session, subscription) do
+      :ok -> changed(conn)
+      {:error, reason} -> error(conn, reason)
+    end
+  end
 
   defp changed(conn) do
     case AISubscriptions.broadcast(conn.assigns.session) do
-      {:ok, subscriptions} -> json(conn, %{subscriptions: subscriptions})
+      {:ok, index} -> json(conn, index)
       {:error, reason} -> error(conn, reason)
     end
   end
@@ -87,6 +107,9 @@ defmodule LuftServerWeb.AISubscriptionsController do
   end
 
   defp error_response(:not_found), do: {:not_found, "Not found."}
+
+  defp error_response(:invalid_name),
+    do: {:unprocessable_entity, "Use a name of at most 60 characters on one line."}
 
   defp error_response(:invalid_claude_token),
     do: {:unprocessable_entity, "Provide the subscription token that claude setup-token prints."}

@@ -1,0 +1,14 @@
+# Provision the bucket and the VM_IMAGE_REGISTRY_S3 item first. See README.md.
+bucket:
+  name: tuist-vm-images-staging
+
+externalSecret:
+  enabled: true
+
+read:
+  tailnet:
+    hostname: tuist-vm-images-staging
+    tags: tag:tuist-k8s-staging
+
+nodeSelector:
+  node.cluster.x-k8s.io/pool: general

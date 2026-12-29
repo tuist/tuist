@@ -22,7 +22,7 @@ defmodule TuistTestSupport.Cases.ConnCase do
       use TuistWeb, :verified_routes
       use Oban.Testing, repo: Tuist.Repo
 
-      import Phoenix.ConnTest
+      import Phoenix.ConnTest, except: [build_conn: 0]
       import Plug.Conn
       import TuistTestSupport.Cases.ConnCase
       import TuistTestSupport.Utilities
@@ -35,7 +35,19 @@ defmodule TuistTestSupport.Cases.ConnCase do
   setup tags do
     TuistTestSupport.Cases.DataCase.setup_sandbox(tags)
 
-    {:ok, conn: Phoenix.ConnTest.build_conn()}
+    {:ok, conn: build_conn()}
+  end
+
+  @doc """
+  Builds a connection from an address of the test's own.
+
+  Rate limits count requests per address, and their counters outlive a test. From
+  a shared address, the sign-ins of unrelated tests use up one allowance.
+  `recycle/1` keeps the address.
+  """
+  def build_conn do
+    <<a, b, c>> = <<:erlang.phash2(self(), 0x1000000)::24>>
+    %{Phoenix.ConnTest.build_conn() | remote_ip: {127, a, b, c}}
   end
 
   @doc """
@@ -56,11 +68,27 @@ defmodule TuistTestSupport.Cases.ConnCase do
 
   It returns an updated `conn`.
   """
-  def log_in_user(conn, user) do
-    token = Tuist.Accounts.generate_user_session_token(user)
+  def log_in_user(conn, user, auth \\ %{}) do
+    token = Tuist.Accounts.generate_user_session_token(user, auth)
+
+    # A real sign-in also records its method in the browser session
+    # (`TuistWeb.BrowserSession.put_authentication/4`).
+    session = if auth[:auth_method], do: %{auth_method: auth[:auth_method]}, else: %{}
 
     conn
-    |> Phoenix.ConnTest.init_test_session(%{})
+    |> Phoenix.ConnTest.init_test_session(session)
     |> Plug.Conn.put_session(:user_token, token)
+  end
+
+  @doc """
+  Signs `user` in the way an operator opens `/ops` on Tuist-hosted: through
+  Google SSO in the operator domain's Workspace
+  (`Tuist.Accounts.operator_session?/1`).
+  """
+  def log_in_operator(conn, user) do
+    log_in_user(conn, user, %{
+      auth_method: :google,
+      provider_organization_id: Tuist.Environment.operator_email_domain()
+    })
   end
 end

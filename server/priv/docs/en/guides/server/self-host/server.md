@@ -34,7 +34,7 @@ Upgrade every serving web replica before treating the policy as enforced. Older 
 
 The server includes native authenticator-app (TOTP) two-factor authentication. The dashboard does not link to it yet; a later release adds the settings entry point. It requires no activation flag, hosted-service dependency, or identity-provider credentials: only PostgreSQL, the migration below, a TOTP authenticator, and a stable encryption key shared by all serving replicas (`TUIST_SECRET_KEY_ENCRYPTION`, falling back to `TUIST_SECRET_KEY_BASE`). Keep server and authenticator clocks synchronized. MFA verification and its shared budget of five failed codes per five minutes use PostgreSQL row locks, not Redis.
 
-Setup requires a sign-in within the last five minutes, entering the setup key into a TOTP authenticator app, and confirming an app-generated code. Ten single-use recovery codes are shown once; store them securely. Disabling the factor also requires a recent sign-in and an unused authenticator or recovery code. Factor changes revoke other browser sessions. Password resets do not remove MFA, and this implementation does not provide an email-only or administrator bypass for a lost factor.
+Setup requires a sign-in within the last five minutes, entering the setup key into a TOTP authenticator app, and confirming an app-generated code. Ten single-use recovery codes are shown once; store them securely. Disabling the factor also requires a recent sign-in and an unused authenticator or recovery code. Factor changes revoke other browser sessions. Password resets do not remove MFA, with one exception: the first time someone proves the address of an account that SCIM provisioning created or renamed, Tuist removes an authenticator app enrolled before that, because the organization may have enrolled it. The app stays if the owner had already claimed the account, returns through a sign-in already linked to it, has an address in their organization's trusted login domain, or has one in `TUIST_OPERATOR_EMAIL_DOMAIN`. Otherwise, this implementation does not provide an email-only or administrator bypass for a lost factor.
 
 Once enrolled, every new browser sign-in—including federated sign-in—requires the native second factor before receiving a session or completing browser-based CLI/device authorization. Direct password and Apple API login refuse enrolled users and instruct them to use browser sign-in. New email-agent claims for enrolled users require an MFA-verified browser session; mailbox-only legacy claims are refused. Existing API tokens, machine credentials, workload identities and their renewal rules are unchanged. This is optional per-user support, not an organization-wide MFA mandate, nor verification of an identity provider's own MFA policy. Organization SSO still requires the correct configured provider/issuer in addition to the native factor.
 
@@ -301,6 +301,12 @@ The configuration of the service is done at runtime through environment variable
 > The necessary variables are verified at startup. If any are missing, the launch will fail and the error message will detail the absent variables.
 
 
+### Organization analytics {#organization-context}
+
+Self-hosted servers disable organization analytics by default. Set `TUIST_ORGANIZATION_CONTEXT_ENABLED=1` and restart the server and workers to compute daily counts locally. Authorized agents can request the counts through the [`get_organization_context` MCP tool](/guides/features/agentic-coding/mcp).
+
+At 04:17 UTC each day, a background job reads the past seven days of CI test and Xcode build activity from ClickHouse and replaces a snapshot in PostgreSQL. Context becomes available after the first refresh. Tuist ignores snapshots older than 48 hours.
+
 ### License configuration {#license-configuration}
 
 As an on-premise user, you'll receive a license that you'll need to expose as an environment variable. The license is used to validate the deployment and ensure that the service is running within the terms of the agreement.
@@ -324,6 +330,7 @@ As an on-premise user, you'll receive a license that you'll need to expose as an
 | `TUIST_SECRET_KEY_PASSWORD` | Pepper to generate hashed passwords | No | `$TUIST_SECRET_KEY_BASE` | |
 | `TUIST_SECRET_KEY_TOKENS` | Secret key to generate random tokens | No | `$TUIST_SECRET_KEY_BASE` | |
 | `TUIST_SECRET_KEY_TOKENS_PREVIOUS` | The previous `TUIST_SECRET_KEY_TOKENS`, which still verifies tokens issued before a rotation. Remove it once they have expired (30 days) | No | | |
+| `TUIST_SECRET_KEY_TOKENS_PREVIOUS_ACCESS_UNTIL` | When the previous key stops verifying anything but refresh tokens. If the previous key leaked, set it to 24 hours after the last server with the old configuration stops | No | | `2026-12-31T12:00:00Z` |
 | `TUIST_SECRET_KEY_ENCRYPTION` | Key for AES-GCM encryption of sensitive data. Values longer than 32 bytes are cut to their first 32 bytes; prefer `TUIST_SECRET_KEY_ENCRYPTION_KEYS` | No | `$TUIST_SECRET_KEY_BASE` | |
 | `TUIST_SECRET_KEY_ENCRYPTION_KEYS` | Comma-separated `id:base64` encryption keys, each 32 bytes (`openssl rand -base64 32`). The first encrypts new data; the others and `TUIST_SECRET_KEY_ENCRYPTION` (id `V1`) still decrypt existing data. Move existing data to the current key with `bin/tuist eval 'Tuist.Release.reencrypt_vault("<id>")'` | No | | `k2:3q2+7w...` |
 | `TUIST_SECRET_KEY_ENCRYPTION_CURRENT_KEY` | Id of the key that encrypts new data, when it should not be the first of `TUIST_SECRET_KEY_ENCRYPTION_KEYS` | No | | `V1` |
@@ -601,7 +608,7 @@ A self-hosted Tuist server cannot install the GitHub App that runs on `https://t
 
 | Setting | Value |
 | --- | --- |
-| Callback URLs | `YOUR_APP_URL/users/auth/github/callback` and `YOUR_APP_URL/integrations/github/authorize` |
+| Callback URLs | `YOUR_APP_URL/users/auth/github/callback`, `YOUR_APP_URL/integrations/github/authorize` and `YOUR_APP_URL/integrations/github/connect/callback` |
 | Setup URL | `YOUR_APP_URL/integrations/github/setup` |
 | Redirect on update | Enabled |
 | Webhook URL | `YOUR_APP_URL/webhooks/github` |
@@ -621,7 +628,7 @@ Grant the **Members: read-only** organization permission as well. During github.
 
 Subscribe the App to the `Check run`, `Pull request`, and `Issue comment` events.
 
-Keep **Request user authorization (OAuth) during installation** disabled so GitHub sends installers to the Setup URL. Tuist starts a separate authorization step using the additional `/integrations/github/authorize` callback to verify installation ownership. When installation starts on GitHub, the installer then selects a Tuist organization. Installations on a GitHub organization always show this choice; installs started in Tuist retain their organization.
+Keep **Request user authorization (OAuth) during installation** disabled so GitHub sends installers to the Setup URL. Tuist starts a separate authorization step using the additional `/integrations/github/authorize` callback to verify installation ownership. Connecting a GitHub account from Luft uses the `/integrations/github/connect/callback` callback to learn which GitHub user the signed-in Tuist user is; Tuist keeps only the GitHub user ID and login, never the token. When installation starts on GitHub, the installer then selects a Tuist organization. Installations on a GitHub organization always show this choice; installs started in Tuist retain their organization.
 
 ##### Configuring the server {#platform-github-configuring-the-server}
 
@@ -643,6 +650,16 @@ Set the following environment variables, then restart the server:
 
 Once the server restarts, organization admins install the App and connect repositories to projects following the <.localized_link href="/guides/integrations/gitforge/github">GitHub integration guide</.localized_link>.
 
+##### Rotating the App's credentials {#platform-github-rotating-credentials}
+
+The server reads the App's credentials from these environment variables on every use, so a rotation takes effect once every server and processor replica has restarted with the new values.
+
+- **Private key:** In the App's settings on GitHub, generate a new private key. GitHub Apps can have several active keys, so the old key keeps working. Update `TUIST_GITHUB_APP_PRIVATE_KEY_BASE64` (or `TUIST_GITHUB_APP_PRIVATE_KEY`) and restart every replica. Replicas still running with the old key keep working during a rolling restart, and installation tokens minted with the old key are no longer reused once a replica runs with the new one. When every replica has restarted, delete the old key on GitHub.
+- **Webhook secret:** GitHub signs deliveries with one secret at a time. Update the secret on GitHub and `TUIST_GITHUB_APP_WEBHOOK_SECRET` together, then restart. Deliveries rejected in between appear as failed in the App's **Advanced** settings, where you can redeliver them.
+- **Client secret:** Generate a second client secret on GitHub, update `TUIST_GITHUB_APP_CLIENT_SECRET`, restart every replica, then delete the old client secret on GitHub. GitHub accepts both while they exist.
+
+GitHub Enterprise Server Apps registered through the manifest flow are rotated from the integrations page instead; see the <.localized_link href="/guides/integrations/gitforge/github#rotating-credentials">GitHub integration guide</.localized_link>.
+
 ##### OIDC authentication depends on this {#platform-github-oidc}
 
 <.localized_link href="/guides/server/authentication#oidc-tokens">OIDC authentication</.localized_link> resolves the repository claim in the CI token against the repositories connected to your projects, and a connection can only be created through an installed GitHub App. Complete the setup above before your CI workflows authenticate with OIDC.
@@ -653,7 +670,7 @@ Your Tuist server also needs outbound access to your CI provider's OIDC issuer t
 | --- | --- |
 | GitHub Actions | `token.actions.githubusercontent.com` |
 | CircleCI | `oidc.circleci.com` |
-| Bitrise | `token.builds.bitrise.io` |
+| Bitrise ([trust policy](/guides/server/authentication#bitrise)) | `token.builds.bitrise.io` |
 
 Appcircle builds don't support OIDC authentication. Authenticate them with an account token as described in [Appcircle builds](#appcircle).
 

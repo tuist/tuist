@@ -76,7 +76,7 @@ public enum ServerReportPublishingError: LocalizedError, Equatable {
         case .selfHostedDestinationRequired:
             "Credential-free publishing requires a configured self-hosted Tuist server URL."
         case .invalidCredentials:
-            "Invalid Tuist credentials. Sign in again or explicitly sign out to remove them."
+            "Your Tuist credentials are no longer valid. Run 'tuist auth login' to sign in again or 'tuist auth logout' to remove them."
         }
     }
 }

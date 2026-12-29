@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-//go:generate sh -c "cd ../../../sandbox-image && GOWORK=off CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -o ../tart-kubelet/internal/macosandbox/bundle/sbx-macos ./cmd/sbx-macos && GOWORK=off CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -o ../tart-kubelet/internal/macosandbox/bundle/sbx-worker ./cmd/sbx-worker"
+//go:generate sh -c "cd ../../../sandbox-image && GOWORK=off CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -o ../tart-kubelet/internal/macosandbox/bundle/sbx-macos ./cmd/sbx-macos && GOWORK=off CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -o ../tart-kubelet/internal/macosandbox/bundle/sbx-worker ./cmd/sbx-worker && GOWORK=off CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -o ../tart-kubelet/internal/macosandbox/bundle/sbx-executor ./cmd/sbx-executor && GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o ../tart-kubelet/internal/macosandbox/bundle/linux/sbx-macos ./cmd/sbx-macos && GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o ../tart-kubelet/internal/macosandbox/bundle/linux/sbx-worker ./cmd/sbx-worker"
 //go:embed bundle/*
 var guestTools embed.FS
 
@@ -173,34 +173,48 @@ func keepProvisioned(ctx context.Context, tools, name string, provision func(con
 	}
 }
 
+// guestToolFiles are the embedded tools: the macOS build, and the Linux build
+// for Linux templates (linux.go) in the linux directory.
+var guestToolFiles = []string{"sbx-macos", "sbx-worker", "sbx-executor", "linux/sbx-macos", "linux/sbx-worker"}
+
 // installTools never overwrites a shared executable: paused guests retain their
 // original mount path through kubelet upgrades and checkpoint restoration.
 func installTools(root string) (string, error) {
-	bridge, err := guestTools.ReadFile("bundle/sbx-macos")
-	if err != nil {
-		return "", fmt.Errorf("missing embedded guest bridge: run go generate: %w", err)
-	}
-	worker, err := guestTools.ReadFile("bundle/sbx-worker")
-	if err != nil {
-		return "", err
-	}
+	files := map[string][]byte{}
 	hash := sha256.New()
-	hash.Write(bridge)
-	hash.Write(worker)
+	for _, name := range guestToolFiles {
+		data, err := guestTools.ReadFile("bundle/" + name)
+		if err != nil {
+			return "", fmt.Errorf("missing embedded guest tool %s: run go generate: %w", name, err)
+		}
+		files[name] = data
+		hash.Write(data)
+	}
 	directory := filepath.Join(root, fmt.Sprintf("%x", hash.Sum(nil)[:16]))
-	if err = os.MkdirAll(directory, 0755); err != nil {
+	if err := os.MkdirAll(filepath.Join(directory, "linux"), 0755); err != nil {
 		return "", err
 	}
-	for name, data := range map[string][]byte{"sbx-macos": bridge, "sbx-worker": worker} {
+	for name, data := range files {
 		path := filepath.Join(directory, name)
 		if current, err := os.ReadFile(path); err == nil && sha256.Sum256(current) == sha256.Sum256(data) {
 			continue
 		}
-		if err = atomicFile(path, data); err != nil {
+		if err := atomicFile(path, data); err != nil {
 			return "", err
 		}
-		if err = os.Chmod(path, 0755); err != nil {
+		if err := os.Chmod(path, 0755); err != nil {
 			return "", err
+		}
+	}
+	// The guest bridge compares this stamp instead of the binaries, which
+	// saves reading both on every guest call (tart.go guestBridge). Written
+	// last, so a stamp only names complete binaries.
+	version := filepath.Base(directory) + "\n"
+	for _, stamp := range []string{"linux/version", "version"} {
+		if current, err := os.ReadFile(filepath.Join(directory, stamp)); err != nil || string(current) != version {
+			if err = atomicFile(filepath.Join(directory, stamp), []byte(version)); err != nil {
+				return "", err
+			}
 		}
 	}
 	return directory, nil

@@ -6,7 +6,7 @@ public struct AccountCommand: ParsableCommand {
     public static var configuration: CommandConfiguration {
         CommandConfiguration(
             commandName: "account",
-            abstract: "A set of commands to manage your Tuist account",
+            abstract: "A set of commands to manage your Tuist account.",
             subcommands: [
                 AccountTokensCommand.self,
                 AccountUpdateCommand.self,

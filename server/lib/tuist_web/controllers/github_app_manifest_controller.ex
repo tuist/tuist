@@ -18,9 +18,9 @@ defmodule TuistWeb.GitHubAppManifestController do
 
   2. `callback/2` — public endpoint GHES redirects the customer back to
      with a temporary `code`. We exchange the code for the App's
-     permanent credentials (app_id, client_id, client_secret, private_key,
-     webhook_secret) and persist them in a pending `GitHubAppInstallation`
-     row keyed on `account_id`. The customer is then redirected to the
+     permanent credentials (app_id, client_id, private_key, webhook_secret;
+     the unused OAuth client_secret is discarded) and persist them in a
+     pending `GitHubAppInstallation` row keyed on `account_id`. The customer is then redirected to the
      App's install URL on the GHES instance.
 
   After install, GitHub fires the existing `/integrations/github/setup`
@@ -158,14 +158,15 @@ defmodule TuistWeb.GitHubAppManifestController do
       setup_url: setup_url,
       setup_on_update: true,
       public: false,
+      # Only what Tuist uses on GitHub Enterprise Server: PR comments and
+      # head SHAs (pull_requests), bundle-size check runs (checks), and the
+      # check_run event for their actions. GitHub adds metadata itself.
       default_permissions: %{
-        contents: "read",
-        issues: "write",
         pull_requests: "write",
         checks: "write",
         metadata: "read"
       },
-      default_events: ["check_run", "pull_request", "issue_comment"]
+      default_events: ["check_run"]
     }
   end
 
@@ -279,8 +280,12 @@ defmodule TuistWeb.GitHubAppManifestController do
            ],
            connect_options: SSRFGuard.connect_options(hostname)
          ) do
-      {:ok, %Req.Response{status: status, body: %{"id" => _} = body}} when status in 200..299 ->
-        {:ok, body}
+      {:ok, %Req.Response{status: status, body: body}} when status in 200..299 ->
+        if complete_app_credentials?(body) do
+          {:ok, body}
+        else
+          {:error, {:exchange_failed, Map.merge(base_ctx, %{stage: :incomplete, body: redact_secrets(body)})}}
+        end
 
       {:ok, %Req.Response{status: status, body: body}} ->
         {:error, {:exchange_failed, Map.merge(base_ctx, %{stage: :http, status: status, body: redact_secrets(body)})}}
@@ -351,6 +356,21 @@ defmodule TuistWeb.GitHubAppManifestController do
           )
   end
 
+  defp handle_exchange_failure(%{stage: :incomplete, client_url: client_url, account_id: account_id, body: body}) do
+    Logger.error("GitHub App manifest exchange returned incomplete App credentials",
+      stage: :incomplete,
+      client_url: client_url,
+      account_id: account_id,
+      body: body
+    )
+
+    raise BadRequestError,
+          dgettext(
+            "dashboard",
+            "GitHub Enterprise Server's answer did not include all of the new app's credentials, so Tuist did not save it. Start the flow again from the integrations page."
+          )
+  end
+
   defp handle_exchange_failure(%{
          stage: :http,
          client_url: client_url,
@@ -400,7 +420,9 @@ defmodule TuistWeb.GitHubAppManifestController do
       app_id: to_string(app["id"]),
       app_slug: app["slug"],
       client_id: app["client_id"],
-      client_secret: app["client_secret"],
+      # The App's OAuth client secret is deliberately not stored (and cleared
+      # on a replaced pending row): Tuist only authenticates as the App.
+      client_secret: nil,
       private_key: app["pem"],
       webhook_secret: app["webhook_secret"]
     }
@@ -421,6 +443,17 @@ defmodule TuistWeb.GitHubAppManifestController do
         VCS.create_github_app_installation(attrs)
     end
   end
+
+  # Accept only a complete App: a row missing any of these would not count as
+  # having its own credentials, and must never be stored as if it did.
+  defp complete_app_credentials?(%{"id" => id} = body) when is_integer(id) do
+    Enum.all?(~w(slug client_id pem webhook_secret), fn key ->
+      value = Map.get(body, key)
+      is_binary(value) and value != ""
+    end)
+  end
+
+  defp complete_app_credentials?(_), do: false
 
   defp redact_secrets(body) when is_map(body) do
     body

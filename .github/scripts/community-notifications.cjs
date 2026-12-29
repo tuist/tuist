@@ -1,6 +1,26 @@
 const staffTeams = ['company', 'external'];
 // Legacy automation accounts can have GitHub's "User" type.
 const botLogins = new Set();
+// Starts an Amp investigation of an issue. The agent acts on GitHub with a maintainer's
+// credentials, so the label counts only when a staff member adds it.
+const investigateLabel = 'agent:investigate';
+
+// Listing members also verifies team visibility: a missing team or permission
+// must fail the run, not misclassify who is staff.
+async function isStaff(github, login, hasTeamToken) {
+  if (!hasTeamToken) {
+    throw new Error('The Tuist CI GitHub App token (organization Members: read) is missing.');
+  }
+  for (const team of staffTeams) {
+    const members = await github.paginate(github.rest.teams.listMembersInOrg, {
+      org: 'tuist',
+      team_slug: team,
+      per_page: 100,
+    });
+    if (members.some((member) => member.login.toLowerCase() === login.toLowerCase())) return true;
+  }
+  return false;
+}
 
 async function communityNotification({ github, context, hasTeamToken }) {
   if (context.repo.owner !== 'tuist' || context.repo.repo !== 'tuist') return null;
@@ -15,20 +35,7 @@ async function communityNotification({ github, context, hasTeamToken }) {
   const login = author.login.toLowerCase();
   if (author.type === 'Bot' || login.endsWith('[bot]') || botLogins.has(login)) return null;
 
-  if (!hasTeamToken) {
-    throw new Error('The Tuist CI GitHub App token (organization Members: read) is missing.');
-  }
-
-  for (const team of staffTeams) {
-    // Listing members also verifies team visibility: a missing team or permission
-    // must fail the run, not misclassify every employee as a community author.
-    const members = await github.paginate(github.rest.teams.listMembersInOrg, {
-      org: 'tuist',
-      team_slug: team,
-      per_page: 100,
-    });
-    if (members.some((member) => member.login.toLowerCase() === login)) return null;
-  }
+  if (await isStaff(github, login, hasTeamToken)) return null;
 
   const kind = isPullRequest ? (item.draft ? 'draft pull request' : 'pull request') : 'issue';
   const url = `https://github.com/tuist/tuist/${isPullRequest ? 'pull' : 'issues'}/${item.number}`;
@@ -57,4 +64,27 @@ async function communityNotification({ github, context, hasTeamToken }) {
   };
 }
 
-module.exports = { communityNotification };
+// The event for the Amp listener (.amp/plugins/github-community-issues.ts), or null. Checks who
+// added the label, not who wrote the issue: issue forms can add labels for any author.
+async function investigationRequest({ github, context, hasTeamToken }) {
+  if (context.repo.owner !== 'tuist' || context.repo.repo !== 'tuist') return null;
+  const { action, issue, label, sender } = context.payload;
+  if (context.eventName !== 'issues' || action !== 'labeled') return null;
+  if (label?.name !== investigateLabel || !issue || issue.pull_request) return null;
+  if (!sender || sender.type !== 'User' || !(await isStaff(github, sender.login, hasTeamToken))) return null;
+
+  return {
+    action,
+    label: { name: label.name },
+    sender: { login: sender.login },
+    repository: { full_name: 'tuist/tuist' },
+    issue: {
+      number: issue.number,
+      title: issue.title,
+      updated_at: issue.updated_at,
+      user: { login: issue.user?.login },
+    },
+  };
+}
+
+module.exports = { communityNotification, investigationRequest };

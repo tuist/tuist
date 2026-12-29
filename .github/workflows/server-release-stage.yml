@@ -9,6 +9,15 @@ name: Server Release Stage
 
 on:
   workflow_call:
+    inputs:
+      capi-operator-digest:
+        description: >-
+          Digest the cascade's build-capi-operator job pushed for this commit.
+          Empty when that build failed or was skipped; the stage then builds
+          the image itself.
+        type: string
+        required: false
+        default: ""
     outputs:
       infra-tagged:
         description: Whether tag-infra-releases pushed this run's image tags
@@ -43,7 +52,10 @@ jobs:
   check-releases:
     name: Check release versions
     runs-on: tuist-linux
-    timeout-minutes: 5
+    # Reading the changed files of every commit since the oldest tag takes about 2 minutes.
+    timeout-minutes: 10
+    permissions:
+      contents: read
     env:
       MISE_TASK_RUN_AUTO_INSTALL: "0"
     outputs:
@@ -75,15 +87,8 @@ jobs:
           install_args: "--locked git-cliff jq"
           cache: "false"
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
-      # Restore only: the cascade's check-releases saves this cache.
-      - id: cliff-cache
-        run: echo "prefix=git-cliff-changed-files-$(git-cliff --version | tr ' ' '-')-" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: .git/git-cliff-core
-          key: ${{ steps.cliff-cache.outputs.prefix }}
-          restore-keys: |
-            ${{ steps.cliff-cache.outputs.prefix }}
+      # Without the git-cliff cache the cascade's check-releases keeps: any main
+      # job can save it, and the jobs that publish run commands with these versions.
       - id: check
         run: mise run release:check helm capi-scaleway xcresult-processor-image runners-controller stable-egress-controller egress-tree-agent
 
@@ -179,7 +184,7 @@ jobs:
     name: Release CAPI operator
     needs: check-releases
     if: needs.check-releases.outputs.capi-scaleway-should-release == 'true'
-    runs-on: tuist-linux
+    runs-on: tuist-linux-publish
     timeout-minutes: 30
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -225,9 +230,35 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # The cascade's build-capi-operator job built this commit's image
+      # before the lock; this only gives it the release's tags. It tags the
+      # digest that job pushed, never the sha- tag: a same-repository pull
+      # request job with packages: write can push any tag of this package.
+      # Without a digest (the job failed, or another caller), build it here.
+      - id: prebuilt
+        name: Tag the prebuilt image
+        env:
+          IMAGE: ghcr.io/tuist/capi-provider-scaleway-applesilicon
+          VERSION: ${{ needs.check-releases.outputs.capi-scaleway-next-version-number }}
+          DIGEST: ${{ inputs.capi-operator-digest }}
+        run: |
+          if [ -z "$DIGEST" ]; then
+            echo "No prebuilt digest; building the image here."
+            echo "tagged=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::capi-operator-digest '$DIGEST' is not a sha256 digest."
+            exit 1
+          fi
+          docker buildx imagetools create -t "$IMAGE:$VERSION" -t "$IMAGE:latest" "$IMAGE@$DIGEST"
+          echo "Tagged $IMAGE@$DIGEST as $VERSION and latest."
+          echo "tagged=true" >> "$GITHUB_OUTPUT"
+
       # Retried once on failure, like the build-images job explains.
       - id: build-push
         name: Build and push
+        if: steps.prebuilt.outputs.tagged != 'true'
         continue-on-error: true
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
@@ -257,7 +288,7 @@ jobs:
     name: Release runners-controller
     needs: check-releases
     if: needs.check-releases.outputs.runners-controller-should-release == 'true'
-    runs-on: tuist-linux
+    runs-on: tuist-linux-publish
     timeout-minutes: 30
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -270,7 +301,7 @@ jobs:
       - uses: ./.github/actions/mise
         with:
           install_args: "--locked git-cliff"
-          cache: "true"
+          cache: "false"
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
 
       - name: Get release notes
@@ -296,6 +327,8 @@ jobs:
       # emulation on the amd64 runner.
       - name: Set up QEMU
         uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
+        with:
+          cache-image: false
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
@@ -320,10 +353,9 @@ jobs:
           tags: |
             ghcr.io/tuist/tuist-runners-controller:${{ needs.check-releases.outputs.runners-controller-next-version-number }}
             ghcr.io/tuist/tuist-runners-controller:latest
-          # Same scopes as runners-controller-image.yml, which builds these
-          # images on main, so releases reuse its layers.
-          cache-from: type=gha,scope=runners-controller
-          cache-to: type=gha,mode=max,scope=runners-controller
+          # runners-controller-image.yml writes this cache on main, so releases
+          # reuse its layers.
+          cache-from: type=registry,ref=ghcr.io/tuist/tuist-runners-controller:buildcache-v2
       - name: Wait before retrying build and push
         if: steps.build-push.outcome == 'failure'
         run: sleep 30
@@ -338,8 +370,7 @@ jobs:
           tags: |
             ghcr.io/tuist/tuist-runners-controller:${{ needs.check-releases.outputs.runners-controller-next-version-number }}
             ghcr.io/tuist/tuist-runners-controller:latest
-          cache-from: type=gha,scope=runners-controller
-          cache-to: type=gha,mode=max,scope=runners-controller
+          cache-from: type=registry,ref=ghcr.io/tuist/tuist-runners-controller:buildcache-v2
 
       # Retried once on failure, like the build-images job explains.
       - id: build-push-cache-volumes
@@ -355,8 +386,7 @@ jobs:
           tags: |
             ghcr.io/tuist/tuist-runner-cache-volumes:${{ needs.check-releases.outputs.runners-controller-next-version-number }}
             ghcr.io/tuist/tuist-runner-cache-volumes:latest
-          cache-from: type=gha,scope=runner-cache-volumes
-          cache-to: type=gha,mode=max,scope=runner-cache-volumes
+          cache-from: type=registry,ref=ghcr.io/tuist/tuist-runner-cache-volumes:buildcache-v2
       - name: Wait before retrying build and push cache volume agent
         if: steps.build-push-cache-volumes.outcome == 'failure'
         run: sleep 30
@@ -372,14 +402,13 @@ jobs:
           tags: |
             ghcr.io/tuist/tuist-runner-cache-volumes:${{ needs.check-releases.outputs.runners-controller-next-version-number }}
             ghcr.io/tuist/tuist-runner-cache-volumes:latest
-          cache-from: type=gha,scope=runner-cache-volumes
-          cache-to: type=gha,mode=max,scope=runner-cache-volumes
+          cache-from: type=registry,ref=ghcr.io/tuist/tuist-runner-cache-volumes:buildcache-v2
 
   release-stable-egress-controller:
     name: Release stable-egress-controller
     needs: check-releases
     if: needs.check-releases.outputs.stable-egress-controller-should-release == 'true'
-    runs-on: tuist-linux
+    runs-on: tuist-linux-publish
     timeout-minutes: 30
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -392,7 +421,7 @@ jobs:
       - uses: ./.github/actions/mise
         with:
           install_args: "--locked git-cliff"
-          cache: "true"
+          cache: "false"
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
 
       - name: Get release notes
@@ -454,7 +483,7 @@ jobs:
     name: Release egress-tree-agent
     needs: check-releases
     if: needs.check-releases.outputs.egress-tree-agent-should-release == 'true'
-    runs-on: tuist-linux
+    runs-on: tuist-linux-publish
     timeout-minutes: 30
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -467,7 +496,7 @@ jobs:
       - uses: ./.github/actions/mise
         with:
           install_args: "--locked git-cliff"
-          cache: "true"
+          cache: "false"
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
 
       - name: Get release notes
@@ -550,6 +579,7 @@ jobs:
       - uses: ./.github/actions/mise-install
         with:
           install: "git-cliff"
+          cache: "false"
 
       - name: Get release notes
         id: release-notes
@@ -583,16 +613,42 @@ jobs:
           set -euo pipefail
           echo "${{ secrets.GITHUB_TOKEN }}" | crane auth login --username tuist-bot --password-stdin ghcr.io
 
+      # The cascade's build-xcresult-processor-image job built and pushed
+      # this commit's image before the lock; this only gives it the
+      # release's tags. Without that image (the job failed, or another
+      # caller), build and push it here.
+      - id: prebuilt
+        name: Tag the prebuilt image
+        env:
+          IMAGE: ghcr.io/tuist/tuist-xcresult-processor
+          VERSION: ${{ needs.check-releases.outputs.xcresult-processor-image-next-version-number }}
+          DEPLOY_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          prebuilt="$IMAGE:sha-${DEPLOY_SHA:0:12}"
+          if crane manifest "$prebuilt" >/dev/null 2>&1; then
+            crane tag "$prebuilt" "$VERSION"
+            crane tag "$prebuilt" latest
+            echo "Tagged $prebuilt as $VERSION and latest."
+            echo "tagged=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No $prebuilt; building the image here."
+            echo "tagged=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Initialize Packer
+        if: steps.prebuilt.outputs.tagged != 'true'
         working-directory: infra/xcresult-processor-image
         run: packer init -upgrade xcresult-processor.pkr.hcl
 
       - uses: ./.github/actions/reclaim-tart-disk
+        if: steps.prebuilt.outputs.tagged != 'true'
 
       # The processor parses .xcresult bundles from *all* customer runner
       # profiles, so `xcode-version` tracks the newest stable Xcode rather
       # than following beta or RC profiles onto a prerelease toolchain.
       - name: Build image
+        if: steps.prebuilt.outputs.tagged != 'true'
         working-directory: infra/xcresult-processor-image
         run: |
           set -euo pipefail
@@ -612,6 +668,7 @@ jobs:
       # with no GHCR throttling; if that stops holding, lower it back
       # rather than reaching for a larger chunk size.
       - name: Push image to GHCR
+        if: steps.prebuilt.outputs.tagged != 'true'
         timeout-minutes: 90
         uses: ./.github/actions/tart-push
         with:
@@ -659,6 +716,8 @@ jobs:
         needs.check-releases.outputs.xcresult-processor-image-should-release == 'true'
       )
     runs-on: tuist-linux
+    # Main-only environment: the only place the Tuist Automation App key exists.
+    environment: github-automation
     timeout-minutes: 30
     concurrency:
       group: publish-releases-${{ github.run_id }}
@@ -670,7 +729,7 @@ jobs:
 
       - uses: ./.github/actions/mise
         with:
-          install_args: "--locked git-cliff 1password-cli"
+          install_args: "--locked git-cliff"
           cache: "false"
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
 
@@ -684,7 +743,7 @@ jobs:
       - id: release-token
         uses: ./.github/actions/github-app-token
         with:
-          op_service_account_token: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+          private-key: ${{ secrets.TUIST_AUTOMATION_APP_PRIVATE_KEY }}
           permission-contents: write
           permission-workflows: write
 
@@ -831,6 +890,8 @@ jobs:
     # promote trains, so it is no longer tagged here.
     if: always() && needs.check-releases.result == 'success'
     runs-on: tuist-linux
+    # Main-only environment: the only place the Tuist Automation App key exists.
+    environment: github-automation
     timeout-minutes: 10
     # `publish-releases` gates its GitHub Release steps on these so it can
     # never create, through `action-gh-release`'s `tag_name`, a tag this job
@@ -849,17 +910,13 @@ jobs:
         with:
           fetch-depth: 0
           filter: blob:none
-      - uses: ./.github/actions/mise
-        with:
-          install_args: "--locked 1password-cli"
-          cache: "false"
       # The tags point at github.sha, which main may have moved past; tagging a
       # commit whose workflow files differ from main's needs the workflows
       # permission, which GITHUB_TOKEN never has.
       - id: release-token
         uses: ./.github/actions/github-app-token
         with:
-          op_service_account_token: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+          private-key: ${{ secrets.TUIST_AUTOMATION_APP_PRIVATE_KEY }}
           permission-contents: write
           permission-workflows: write
       - name: Create and push fleet/runtime component tags

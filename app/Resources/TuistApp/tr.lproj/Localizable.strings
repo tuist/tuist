@@ -1,8 +1,8 @@
 /* TuistMenuBar/Views/DevicesView/DevicesViewModel.swift */
-"%@ simulator" = "%@ simülatörü";
+"%@ simulator" = "%@ simülatör";
 
 /* TuistAuthentication/AuthenticationService.swift */
-"Access token or refresh token missing from response" = "Yanıttan erişim belirteci veya yenileme belirteci eksik";
+"Access token or refresh token missing from response" = "Yanıtta erişim belirteci veya yenileme belirteci eksik";
 
 /* TuistPreviews/PreviewsView/PreviewsView.swift */
 "All" = "Tümü";
@@ -26,7 +26,7 @@
 "App version" = "Uygulama sürümü";
 
 /* TuistAuthentication/AuthenticationService.swift */
-"Apple Sign In failed" = "Apple ile Giriş Başarısız Oldu";
+"Apple Sign In failed" = "Apple ile Giriş başarısız oldu";
 
 /* TuistPreviews/PreviewsView/PreviewsView.swift */
 "Apps in" = "Uygulamalar";
@@ -46,7 +46,7 @@
 /* TuistPreviews/PreviewView/PreviewView.swift */
 "Bundle identifier" = "Paket tanımlayıcısı";
 
-/* TuistMenuBar/Views/MenuBarLoginView.swift, TuistOnboarding/SelfHostedServerAlert.swift, TuistPreviews/PreviewView/PreviewView.swift, TuistProfile/AISubscriptionsSection.swift, TuistProfile/ProfileView.swift */
+/* TuistMenuBar/Services/PreviewLaunchConfirmationService.swift, TuistMenuBar/Views/MenuBarLoginView.swift, TuistOnboarding/SelfHostedServerAlert.swift, TuistPreviews/PreviewView/PreviewView.swift, TuistProfile/AISubscriptionsSection.swift, TuistProfile/ProfileView.swift */
 "Cancel" = "İptal";
 
 /* TuistMenuBar/Views/MenuBarView/MenuBarView.swift */
@@ -56,7 +56,7 @@
 "Commit SHA" = "Commit SHA";
 
 /* TuistMenuBar/Views/DevicesView/DevicesView.swift */
-"Connected" = "Bağlı";
+"Connected" = "Bağlandı";
 
 /* TuistMenuBar/Views/AndroidDeviceRow/AndroidDeviceRow.swift, TuistMenuBar/Views/SimulatorRow/SimulatorRow.swift */
 "Copy identifier" = "Tanımlayıcıyı kopyala";
@@ -71,10 +71,10 @@
 "Could not find app bundle in the downloaded archive" = "İndirilen arşivde uygulama paketi bulunamadı";
 
 /* TuistMenuBar/Views/DevicesView/DevicesViewModel.swift */
-"Couldn't install the app for %@ as it doesn't include any valid app builds." = "%@ için uygulama yüklenemedi, çünkü geçerli herhangi bir uygulama yapısı içermiyor.";
+"Couldn't install the app for %@ as it doesn't include any valid app builds." = "%@ için uygulama yüklenemedi çünkü geçerli bir uygulama derlemesi içermiyor.";
 
 /* TuistMenuBar/Views/DevicesView/DevicesViewModel.swift */
-"Couldn't install the app for %@. The %@'s platform is %@ and the app includes only the following platforms: %@" = "%@ için uygulama yüklenemedi. %@'ın platformu %@ ve uygulama yalnızca şu platformları içeriyor: %@";
+"Couldn't install the app for %@. The %@'s platform is %@ and the app includes only the following platforms: %@" = "%@ için uygulama yüklenemedi. %@ platformu %@ ve uygulama yalnızca şu platformları içeriyor: %@";
 
 /* TuistPreviews/PreviewView/PreviewView.swift */
 "Created at" = "Oluşturulma tarihi";
@@ -110,7 +110,7 @@
 "Email" = "E-posta";
 
 /* TuistAuthentication/AppServerEnvironmentService.swift */
-"Enter a valid HTTPS server URL without credentials, a query, or a fragment." = "Kimlik bilgileri, sorgu veya fragment içermeyen geçerli bir HTTPS sunucu URL'si girin.";
+"Enter a valid HTTPS server URL without credentials, a query, or a fragment." = "Kimlik bilgileri, sorgu veya parça içermeyen geçerli bir HTTPS sunucu URL'si girin.";
 
 /* TuistErrorHandling/ErrorHandling.swift */
 "Error" = "Hata";
@@ -119,22 +119,25 @@
 "Finished" = "Tamamlandı";
 
 /* TuistProfile/ProfileView.swift */
-"Get help" = "Yardım alın";
+"Get help" = "Yardım al";
 
 /* TuistMenuBar/Views/AppPreviews/AppPreviewsEmptyStateView.swift */
-"Install latest previews with one click." = "Son önizlemeleri tek tıkla yükleyin.";
+"Install latest previews with one click." = "En son önizlemeleri tek tıkla kurun.";
 
 /* TuistMenuBar/Services/DeviceService.swift */
-"Installation failed" = "Yükleme başarısız oldu";
+"Installation cancelled" = "Yükleme iptal edildi";
 
 /* TuistMenuBar/Services/DeviceService.swift */
-"Installed %@" = "%@ yüklendi";
+"Installation failed" = "Kurulum başarısız oldu";
 
 /* TuistMenuBar/Services/DeviceService.swift */
-"Installed %@@%@" = "%@@%@ yüklendi";
+"Installed %@" = "%@ kuruldu";
 
 /* TuistMenuBar/Services/DeviceService.swift */
-"Installing preview" = "Önizleme yükleniyor";
+"Installed %@@%@" = "%@@%@ kuruldu";
+
+/* TuistMenuBar/Services/DeviceService.swift */
+"Installing preview" = "Önizleme kuruluyor";
 
 /* TuistAuthentication/AuthenticationService.swift */
 "Invalid callback URL received" = "Geçersiz geri çağırma URL'si alındı";
@@ -143,31 +146,31 @@
 "Invalid response format" = "Geçersiz yanıt biçimi";
 
 /* TuistMenuBar/Views/SimulatorRow/SimulatorRow.swift */
-"Launch" = "Çalıştır";
+"Launch" = "Başlat";
 
 /* TuistMenuBar/Services/DeviceService.swift */
-"Launching preview" = "Ön izleme başlatılıyor";
+"Launching preview" = "Önizleme başlatılıyor";
 
 /* TuistMenuBar/Views/MenuBarView/MenuBarView.swift */
-"Log out" = "Oturumu kapat";
+"Log out" = "Çıkış yap";
 
 /* TuistMenuBar/Views/MenuBarView/MenuHeader.swift */
-"Logged out" = "Oturum kapatıldı";
+"Logged out" = "Çıkış yapıldı";
 
 /* TuistAuthentication/AuthenticationService.swift */
 "Missing Apple credentials from authorization" = "Yetkilendirmede Apple kimlik bilgileri eksik";
 
 /* TuistMenuBar/Views/AppPreviews/AppPreviewsEmptyStateView.swift */
-"No Previews" = "Ön İzleme Yok";
+"No Previews" = "Önizleme Yok";
 
 /* TuistPreviews/PreviewsView/PreviewsView.swift */
 "No Tuist projects found" = "Tuist projesi bulunamadı";
 
 /* TuistPreviews/PreviewsView/PreviewsView.swift */
-"No previews found" = "Ön izleme bulunamadı";
+"No previews found" = "Önizleme bulunamadı";
 
 /* TuistPreviews/PreviewsView/PreviewsView.swift */
-"No previews match your filters" = "Filtrelerinizle eşleşen önizleme yok";
+"No previews match your filters" = "Filtrelerinize uyan önizleme yok";
 
 /* TuistErrorHandling/ErrorHandling.swift */
 "Ok" = "Tamam";
@@ -191,10 +194,10 @@
 "Profile" = "Profil";
 
 /* TuistPreviews/PreviewsView/PreviewsView.swift */
-"Pull down to refresh your previews." = "Önizlemeleri yenilemek için aşağı çekin.";
+"Pull down to refresh your previews." = "Önizlemelerinizi yenilemek için aşağı çekin.";
 
 /* TuistPreviews/PreviewsView/PreviewsView.swift */
-"Pull down to refresh your projects." = "Projeleri yenilemek için aşağı çekin.";
+"Pull down to refresh your projects." = "Projelerinizi yenilemek için aşağı çekin.";
 
 /* TuistMenuBar/Views/MenuBarView/MenuBarView.swift */
 "Quit Tuist" = "Tuist'ten Çık";
@@ -205,17 +208,20 @@
 /* TuistPreviews/PreviewView/PreviewView.swift */
 "Release notes" = "Sürüm notları";
 
-/* TuistNoora/NooraButton.swift, TuistPreviews/PreviewRunButton.swift */
+/* TuistMenuBar/Services/PreviewLaunchConfirmationService.swift, TuistNoora/NooraButton.swift, TuistPreviews/PreviewRunButton.swift */
 "Run" = "Çalıştır";
+
+/* TuistMenuBar/Services/PreviewLaunchConfirmationService.swift */
+"Run a preview from %@?" = "%@ üzerinden bir önizleme çalıştırılsın mı?";
 
 /* TuistPreviews/PreviewsView/PreviewsView.swift */
 "Search" = "Ara";
 
 /* TuistOnboarding/SelfHostedServerAlert.swift */
-"Self-hosted" = "Kendi sunucunuzda barındırılan";
+"Self-hosted" = "Kendi sunucunuzda";
 
 /* TuistMenuBar/Views/MenuBarLoginView.swift, TuistOnboarding/LogInView.swift */
-"Self-hosted server" = "Kendi sunucunuzda barındırılan";
+"Self-hosted server" = "Kendi sunucunuz";
 
 /* TuistErrorHandling/ErrorHandling.swift */
 "Share logs" = "Günlükleri paylaş";
@@ -224,10 +230,10 @@
 "Sign in" = "Giriş yap";
 
 /* TuistOnboarding/LogInView.swift */
-"Sign in to access your projects and\ncollaborate with your team" = "Projelerine erişmek ve\nekibinle iş birliği yapmak için giriş yap";
+"Sign in to access your projects and\ncollaborate with your team" = "Projelerinize erişmek ve\nekibinizle iş birliği yapmak için giriş yapın";
 
 /* TuistMenuBar/Views/MenuBarLoginView.swift */
-"Sign in to run previews" = "Önizlemeleri çalıştırmak için giriş yap";
+"Sign in to run previews" = "Önizlemeleri çalıştırmak için giriş yapın";
 
 /* TuistOnboarding/LogInView.swift, TuistOnboarding/SocialButton.swift */
 "Sign in with Apple" = "Apple ile giriş yap";
@@ -242,7 +248,7 @@
 "Sign in with Tuist" = "Tuist ile giriş yap";
 
 /* TuistProfile/ProfileView.swift */
-"Sign out" = "Çıkış yap";
+"Sign out" = "Oturumu kapat";
 
 /* TuistMenuBar/Views/DevicesView/DevicesView.swift */
 "Simulators" = "Simülatörler";
@@ -254,37 +260,37 @@
 "Terms of Service" = "Hizmet Şartları";
 
 /* TuistMenuBar/Services/DeviceService.swift */
-"The app preview %@ was not found." = "%@ uygulama ön izlemesi bulunamadı.";
+"The app preview %@ was not found." = "%@ uygulama önizlemesi bulunamadı.";
 
 /* TuistMenuBar/Views/AppPreviews/AppPreviewsViewModel.swift */
-"The latest preview for %@ was not found. Has any preview been published?" = "%@ için en son ön izleme bulunamadı. Herhangi bir ön izleme yayınlandı mı?";
+"The latest preview for %@ was not found. Has any preview been published?" = "%@ için en son önizleme bulunamadı. Herhangi bir önizleme yayınlandı mı?";
 
 /* TuistMenuBar/Services/DeviceService.swift */
-"The preview %@ does not have a package name set." = "%@ ön izlemesinin paket adı ayarlanmamış.";
+"The preview %@ does not have a package name set." = "%@ önizlemesinde ayarlanmış bir paket adı yok.";
 
 /* TuistMenuBar/Views/DevicesView/DevicesViewModel.swift */
-"The preview deeplink %@ is invalid." = "%@ derin bağlantısı geçersiz.";
+"The preview deeplink %@ is invalid." = "%@ önizleme derin bağlantısı geçersiz.";
 
 /* TuistMenuBar/Views/AppPreviews/AppPreviewsViewModel.swift */
-"The server returned a preview page that did not advance. Update your server or try again." = "Sunucu, ilerleme kaydetmeyen bir önizleme sayfası döndürdü. Sunucunuzu güncelleyin veya tekrar deneyin.";
+"The server returned a preview page that did not advance. Update your server or try again." = "Sunucu, ilerlemeyen bir önizleme sayfası döndürdü. Sunucunuzu güncelleyin veya tekrar deneyin.";
 
 /* TuistPreviews/PreviewsView/PreviewsViewModel.swift */
-"This server does not support filtering previews by track. Update your self-hosted Tuist server, or select All tracks." = "Bu sunucu, önizlemeleri izlere göre filtrelemeyi desteklemiyor. Kendi barındırdığınız Tuist sunucusunu güncelleyin veya Tüm izleri seçin.";
+"This server does not support filtering previews by track. Update your self-hosted Tuist server, or select All tracks." = "Bu sunucu, önizlemeleri kanala göre filtrelemeyi desteklemiyor. Kendi barındırdığınız Tuist sunucusunu güncelleyin veya Tüm kanalları seçin.";
 
 /* TuistPreviews/PreviewsView/PreviewsViewModel.swift */
-"This server does not support searching previews. Update your self-hosted Tuist server, or clear the search." = "Bu sunucu, önizlemelerde arama yapmayı desteklemiyor. Kendi barındırdığınız Tuist sunucusunu güncelleyin veya aramayı temizleyin.";
+"This server does not support searching previews. Update your self-hosted Tuist server, or clear the search." = "Bu sunucu önizlemelerde aramayı desteklemiyor. Kendi barındırdığınız Tuist sunucusunu güncelleyin veya aramayı temizleyin.";
 
 /* TuistAuthentication/AppServerEnvironmentService.swift */
-"This server doesn't support signing in from the Tuist app. Ask your administrator to update it." = "Bu sunucu, Tuist uygulamasından oturum açmayı desteklemiyor. Yöneticinizden sunucuyu güncellemesini isteyin.";
+"This server doesn't support signing in from the Tuist app. Ask your administrator to update it." = "Bu sunucu, Tuist uygulamasından oturum açmayı desteklemiyor. Yöneticinizden güncellemesini isteyin.";
 
 /* TuistMenuBar/Views/DevicesView/DevicesViewModel.swift */
-"To run a preview, you must have a simulator selected." = "Önizleme çalıştırmak için bir simülatör seçili olmalıdır.";
+"To run a preview, you must have a simulator selected." = "Bir önizlemeyi çalıştırmak için bir simülatör seçmiş olmalısınız.";
 
 /* TuistAuthentication/AuthenticationService.swift */
-"Token exchange failed with status code: %lld" = "Jeton değişimi şu durum koduyla başarısız oldu: %lld";
+"Token exchange failed with status code: %lld" = "Token değişimi başarısız oldu, durum kodu: %lld";
 
 /* TuistPreviews/PreviewView/PreviewView.swift */
-"Track" = "İz";
+"Track" = "Kanal";
 
 /* TuistPreviews/PreviewsView/PreviewsView.swift */
 "Tracks" = "Kanallar";
@@ -293,22 +299,22 @@
 "Try a different search or select another track." = "Farklı bir arama deneyin veya başka bir kanal seçin.";
 
 /* TuistProfile/AISubscriptionsSection.swift */
-"Tuist will delete the saved %@ credentials." = "Tuist, kaydedilen %@ kimlik bilgilerini silecek.";
+"Tuist will delete the saved %@ credentials." = "Tuist, kayıtlı %@ kimlik bilgilerini silecek.";
 
 /* TuistPreviews/PreviewView/PreviewViewCreatedByBadge.swift */
 "Unknown" = "Bilinmiyor";
 
 /* TuistMenuBar/Views/AndroidDeviceRow/AndroidDeviceRow.swift, TuistMenuBar/Views/SimulatorRow/SimulatorRow.swift */
-"Unpin" = "Sabitlemeyi Kaldır";
+"Unpin" = "Sabitlemeyi kaldır";
 
 /* TuistPreviews/PreviewsView/PreviewsView.swift */
-"Update your self-hosted Tuist server to select a track." = "Kanal seçmek için kendi barındırdığınız Tuist sunucusunu güncelleyin.";
+"Update your self-hosted Tuist server to select a track." = "Bir kanal seçmek için kendi barındırdığınız Tuist sunucusunu güncelleyin.";
 
 /* TuistMenuBar/Views/MenuBarLoginView.swift, TuistOnboarding/SelfHostedServerAlert.swift */
 "Use the root address of your Tuist server" = "Tuist sunucunuzun kök adresini kullanın";
 
 /* TuistMenuBar/Views/MenuBarLoginView.swift, TuistOnboarding/LogInView.swift */
-"Welcome to Tuist" = "Tuist’e Hoş Geldiniz";
+"Welcome to Tuist" = "Tuist'e hoş geldiniz";
 
 /* TuistMenuBar/Views/MenuBarLoginView.swift, TuistOnboarding/LogInView.swift */
 "or" = "veya";
@@ -321,24 +327,27 @@
 "Design preview · Sample builds" = "Tasarım önizlemesi · Örnek derlemeler";
 "Design preview · Sample data" = "Tasarım önizlemesi · Örnek veriler";
 "Done" = "Bitti";
-"Inviting %@ shares all existing messages, tool results, and future replies. This preview sends no invitations or notifications." = "%@ davet etmek, mevcut tüm mesajları, araç sonuçlarını ve gelecekteki yanıtları paylaşır. Bu önizleme herhangi bir davetiye veya bildirim göndermez.";
+"Inviting %@ shares all existing messages, tool results, and future replies. This preview sends no invitations or notifications." = "%@ davet etmek, mevcut tüm mesajları, araç sonuçlarını ve gelecekteki yanıtları paylaşır. Bu önizleme herhangi bir davet veya bildirim göndermez.";
 "Latest builds" = "En son derlemeler";
 "Layout preview" = "Düzen önizlemesi";
-"No account is signed in. These screens use sample data." = "Oturum açmış hesap yok. Bu ekranlar örnek veriler kullanır.";
+"No account is signed in. These screens use sample data." = "Oturum açmış hesap yok. Bu ekranlar örnek verileri kullanır.";
 "Previous builds" = "Önceki derlemeler";
 "Search projects" = "Projeleri ara";
 "Select project" = "Proje seç";
-"Sign out of Tuist?" = "Tuist'ten çıkış yapılsın mı?";
+"Sign out of Tuist?" = "Tuist oturumu kapatılsın mı?";
 "Switch account" = "Hesap değiştir";
 "Tool actions" = "Araç eylemleri";
-"Organization" = "Organizasyon";
+"Organization" = "Kuruluş";
 
 /* TuistApp/TuistApp.swift */
 "OK" = "Tamam";
 "Unable to open link" = "Bağlantı açılamıyor";
 "This link belongs to a different Tuist server. Sign in to that server and open the link again." = "Bu bağlantı farklı bir Tuist sunucusuna ait. O sunucuda oturum açın ve bağlantıyı tekrar açın.";
-"This link belongs to a different organization. Switch organizations and open the link again." = "Bu bağlantı farklı bir organizasyona ait. Organizasyonları değiştirin ve bağlantıyı tekrar açın.";
+"This link belongs to a different organization. Switch organizations and open the link again." = "Bu bağlantı farklı bir kuruluşa ait. Kuruluş değiştirin ve bağlantıyı tekrar açın.";
 "This navigation link is invalid or unsupported." = "Bu gezinme bağlantısı geçersiz veya desteklenmiyor.";
+
+/* TuistMenuBar/Services/PreviewLaunchConfirmationService.swift */
+"This link will download and run “%@” from %@. Only continue if you trust %@ and expected to open this preview." = "Bu bağlantı %@ üzerinden “%@” uygulamasını indirip çalıştıracak. Yalnızca %@'ya güveniyorsanız ve bu önizlemeyi açmayı bekliyorsanız devam edin.";
 
 /* TuistPreviews/PreviewView/PreviewView.swift */
 "Open on web" = "Web'de aç";
@@ -348,7 +357,7 @@
 "Switch profile?" = "Profil değiştirilsin mi?";
 "Open screens will be closed." = "Açık ekranlar kapatılacak.";
 "View profile" = "Profili görüntüle";
-"Your saved profiles could not be updated. Please try again." = "Kaydedilen profilleriniz güncellenemedi. Lütfen tekrar deneyin.";
+"Your saved profiles could not be updated. Please try again." = "Kayıtlı profilleriniz güncellenemedi. Lütfen tekrar deneyin.";
 
 "This Mac" = "Bu Mac";
-"None of this preview's macOS builds can run on this Mac's processor." = "Bu önizlemenin hiçbir macOS derlemesi bu Mac'in işlemcisinde çalışamaz.";
+"None of this preview's macOS builds can run on this Mac's processor." = "Bu önizlemenin macOS derlemelerinin hiçbiri bu Mac'in işlemcisinde çalışamaz.";

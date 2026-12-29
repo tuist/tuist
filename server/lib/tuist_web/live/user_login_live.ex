@@ -119,7 +119,11 @@ defmodule TuistWeb.UserLoginLive do
             <div data-part="authentication-methods">
               <div :if={sso_login_available?(assigns)} data-part="sso">
                 <.button
-                  href={Authentication.login_path(~p"/users/log_in/sso", @return_to)}
+                  href={
+                    ~p"/users/log_in/sso"
+                    |> Authentication.login_path(@return_to)
+                    |> Attribution.with_campaign(@campaign_params)
+                  }
                   variant="secondary"
                   size="medium"
                   label={dgettext("dashboard_auth", "Log in with SSO")}

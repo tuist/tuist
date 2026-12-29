@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -270,10 +271,10 @@ func TestSymlinksStayInsideTheTree(t *testing.T) {
 }
 
 func TestRefusals(t *testing.T) {
-	without := func(drop string) []file {
+	without := func(drop ...string) []file {
 		var out []file
 		for _, f := range baseLayer() {
-			if f.name != drop {
+			if !slices.Contains(drop, f.name) {
 				out = append(out, f)
 			}
 		}
@@ -288,6 +289,7 @@ func TestRefusals(t *testing.T) {
 		"no UID 1000":        {[][]file{without("etc/passwd"), {reg("etc/passwd", "root:x:0:0::/root:/bin/sh\n")}}, "no account with UID 1000"},
 		"UID 2000 taken":     {[][]file{baseLayer(), {reg("etc/passwd", "runner:x:1000:1000::/home/runner:/bin/bash\nci:x:2000:2000::/:/bin/sh\n")}}, "UID 2000 is taken"},
 		"no git":             {[][]file{without("usr/bin/git")}, "missing git"},
+		"several tools":      {[][]file{without("usr/bin/git", "usr/bin/mkfs.ext4", "usr/bin/resize2fs")}, "missing mkfs.ext4, resize2fs, git (on Debian and Ubuntu, install: e2fsprogs git)"},
 		"git not executable": {[][]file{without("usr/bin/git"), {reg("usr/bin/git", "")}}, "missing git"},
 		"no sudoers.d":       {[][]file{baseLayer(), {reg("etc/sudoers", "root ALL=(ALL) ALL\n")}}, "does not include"},
 		"too large":          {[][]file{baseLayer(), {reg("opt/big", strings.Repeat("x", 2<<20))}}, "exceeds"},
@@ -323,5 +325,26 @@ func TestTamperedBlobIsRefused(t *testing.T) {
 	_, _, err := prepare(options(t, dir))
 	if err == nil || !strings.Contains(err.Error(), "blob sha256:") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// Without an explicit time the build stamps the image's creation time, never
+// the clock, so converting the same image again writes the same bytes. An
+// image without one (or from 1970) gets minSourceTime, not day 0.
+func TestPrepareStampsSourceTime(t *testing.T) {
+	opts := options(t, layout(t, nil, append(baseLayer(), reg("etc/shadow", "root:*:19000:0:99999:7:::\n"))))
+	opts.Now = time.Time{}
+	headers, bodies := built(t, opts)
+	if got := headers["etc/hostname"].ModTime.UTC(); !got.Equal(minSourceTime) {
+		t.Fatalf("etc/hostname mtime = %v, want %v", got, minSourceTime)
+	}
+	if !strings.Contains(bodies["etc/shadow"], ":!:20089:") {
+		t.Fatalf("shadow does not record 2025-01-01 (day 20089):\n%s", bodies["etc/shadow"])
+	}
+	if got := sourceTime("2026-03-04T05:06:07.89Z"); !got.Equal(time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)) {
+		t.Fatalf("sourceTime = %v", got)
+	}
+	if got := sourceTime("1970-01-01T00:00:00Z"); !got.Equal(minSourceTime) {
+		t.Fatalf("sourceTime(1970) = %v", got)
 	}
 }

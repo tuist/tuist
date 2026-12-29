@@ -47,6 +47,8 @@ struct LuftApp: App {
                     ShipScreenPreview()
                 } else if ProcessInfo.processInfo.arguments.contains("-LuftWorkspaceRecoveryPreview") {
                     WorkspaceRecoveryPreview()
+                } else if ProcessInfo.processInfo.arguments.contains("-LuftToolPreview") {
+                    ToolPreview()
                 } else if ProcessInfo.processInfo.arguments.contains("-LuftCardPreview") ||
                     ProcessInfo.processInfo.arguments.contains("-LuftDecisionPreview")
                 {
@@ -63,10 +65,11 @@ struct LuftApp: App {
             .defaultSize(width: 960, height: 640)
         #endif
         #if os(macOS)
-            // Luft ▸ Settings… (⌘,): app, account and organization preferences.
+            // Luft ▸ Settings… (⌘,): General, Runner, Accounts and Organizations panes,
+            // each sized to its content like other Mac apps' settings.
             Settings { SettingsView(client: client, updater: updater) }
-                .defaultSize(width: 800, height: 600)
-                .windowResizability(.contentMinSize)
+                .windowResizability(.contentSize)
+                .commands { AppMenuCommands(updater: updater) }
         #endif
     }
 

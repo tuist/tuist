@@ -21,6 +21,7 @@ defmodule Atlas.TestSupport.StripeClient do
   def put_update_customer(response), do: ProcessRegistry.put({__MODULE__, :update_customer}, response)
   def put_search_customers(response), do: ProcessRegistry.put({__MODULE__, :search_customers}, response)
   def put_create_customer(response), do: ProcessRegistry.put({__MODULE__, :create_customer}, response)
+  def put_search_invoices(response), do: ProcessRegistry.put({__MODULE__, :search_invoices}, response)
 
   def put_list_invoices_page(fixture_key, response) when is_binary(fixture_key) do
     ProcessRegistry.put({__MODULE__, :list_invoices_page, fixture_key}, response)
@@ -106,5 +107,9 @@ defmodule Atlas.TestSupport.StripeClient do
 
   def create_customer(attrs, opts \\ []) do
     resolve(:create_customer, {attrs, opts})
+  end
+
+  def search_invoices(query, opts \\ []) do
+    resolve(:search_invoices, {query, opts})
   end
 end

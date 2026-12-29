@@ -16,6 +16,7 @@ defmodule Tuist.Kura.ClaimProposals do
   alias Tuist.Kura.AccountPolicies
   alias Tuist.Kura.ClaimProposal
   alias Tuist.Kura.ClaimSizing
+  alias Tuist.Kura.Identity
   alias Tuist.Kura.PlacerClaim
   alias Tuist.Kura.PlacerClaims
   alias Tuist.Kura.Regions
@@ -178,7 +179,7 @@ defmodule Tuist.Kura.ClaimProposals do
       # pass while it lasts, so a clamp reads as a steady rate.
       {:clamped, wanted, %{"region" => region}} ->
         if open, do: supersede(open, "sweep")
-        Telemetry.claim_clamped_at_ceiling(context.plan, region)
+        Telemetry.claim_clamped_at_ceiling(context.plan, region, Identity.tenant_id(account))
 
         Logger.warning(
           "[Kura.ClaimSizing] #{account.name} is clamped at its #{context.plan} ceiling of #{current} " <>

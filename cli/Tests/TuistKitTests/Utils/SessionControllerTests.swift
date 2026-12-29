@@ -2,11 +2,13 @@ import FileSystem
 import FileSystemTesting
 import Foundation
 import Path
+import TestCoverageAttribution
 import Testing
 import TuistEnvironment
 import TuistEnvironmentTesting
 @testable import TuistKit
 
+@Suite(.coverageAttribution)
 struct SessionControllerTests {
     private let fileSystem = FileSystem()
     private let subject = SessionController()
@@ -28,6 +30,8 @@ struct SessionControllerTests {
         )
         #expect(sessionPaths.logFilePath.pathString.hasSuffix("logs.txt"))
         #expect(sessionPaths.networkFilePath.pathString.hasSuffix("network.har"))
+        let attributes = try FileManager.default.attributesOfItem(atPath: sessionPaths.sessionDirectory.pathString)
+        #expect(attributes[.posixPermissions] as? Int == 0o700)
     }
 
     @Test(.inTemporaryDirectory)

@@ -10,6 +10,8 @@ defmodule Tuist.Webhooks do
 
   import Ecto.Query
 
+  alias Tuist.Accounts
+  alias Tuist.Accounts.Audit
   alias Tuist.ClickHouseFlop
   alias Tuist.ClickHouseRepo
   alias Tuist.Repo
@@ -76,6 +78,26 @@ defmodule Tuist.Webhooks do
   end
 
   @doc """
+  Whether every id in `endpoint_ids` is an endpoint of the account that owns
+  `project_id`. Automations use it to reject `send_webhook` actions that point
+  at another account's endpoint.
+  """
+  def endpoints_belong_to_project_account?(endpoint_ids, project_id) do
+    with true <- Enum.all?(endpoint_ids, &match?({:ok, _}, Ecto.UUID.cast(&1))),
+         %{account_id: account_id} <- Repo.get(Tuist.Projects.Project, project_id) do
+      count =
+        Repo.aggregate(
+          from(e in WebhookEndpoint, where: e.account_id == ^account_id and e.id in ^endpoint_ids),
+          :count
+        )
+
+      count == length(endpoint_ids)
+    else
+      _ -> false
+    end
+  end
+
+  @doc """
   Loads an endpoint scoped to `account_id`, ensuring the caller can only
   observe rows that belong to their account. Dashboard-facing — omits
   `signing_secret` so the plaintext key never enters LiveView assigns.
@@ -99,28 +121,99 @@ defmodule Tuist.Webhooks do
   to `nil` so dashboard-facing callers can store it in LiveView assigns
   without leaking the plaintext key into process state.
   """
-  def create_endpoint(account_id, attrs) do
-    plaintext_secret = Signature.generate_secret()
+  def create_endpoint(account_id, attrs), do: do_create_endpoint(account_id, attrs, nil)
 
+  defp do_create_endpoint(account_id, attrs, actor) do
+    # A caller that already holds a secret (an agent's plugin that keeps it out of
+    # its transcript) can supply one; otherwise the server generates it.
+    {supplied_secret, attrs} = Map.pop(attrs, "signing_secret")
+
+    case supplied_secret do
+      nil -> insert_endpoint(account_id, attrs, Signature.generate_secret(), actor)
+      secret when is_binary(secret) and byte_size(secret) >= 32 -> insert_endpoint(account_id, attrs, secret, actor)
+      _ -> {:error, :invalid_signing_secret}
+    end
+  end
+
+  @doc """
+  Creates an endpoint for `subject`, recorded as its actor in the account's
+  audit events, or returns `{:error, :credentials_revoked}`
+  when its sign-in was revoked since the request authenticated
+  (`Tuist.Accounts.issue_account_access/2`).
+  """
+  def create_endpoint(account_id, attrs, subject) do
+    create = fn ->
+      with {:ok, endpoint, plaintext_secret} <- do_create_endpoint(account_id, attrs, subject),
+           do: {:ok, {endpoint, plaintext_secret}}
+    end
+
+    with {:ok, {endpoint, plaintext_secret}} <- Accounts.issue_account_access(subject, create) do
+      {:ok, endpoint, plaintext_secret}
+    end
+  end
+
+  defp insert_endpoint(account_id, attrs, plaintext_secret, actor) do
     attrs =
       attrs
       |> Map.put("account_id", account_id)
       |> Map.put("signing_secret", plaintext_secret)
       |> Map.put("signing_secret_last_four", WebhookEndpoint.last_four(plaintext_secret))
 
-    case %WebhookEndpoint{} |> WebhookEndpoint.create_changeset(attrs) |> Repo.insert() do
-      {:ok, endpoint} -> {:ok, scrub_secret(endpoint), plaintext_secret}
+    fn ->
+      case %WebhookEndpoint{} |> WebhookEndpoint.create_changeset(attrs) |> Repo.insert() do
+        {:ok, endpoint} ->
+          audit!(endpoint, "created", actor, endpoint_metadata(endpoint))
+          scrub_secret(endpoint)
+
+        {:error, changeset} ->
+          Repo.rollback(changeset)
+      end
+    end
+    |> Repo.transaction()
+    |> case do
+      {:ok, endpoint} -> {:ok, endpoint, plaintext_secret}
       {:error, changeset} -> {:error, changeset}
     end
   end
 
-  def update_endpoint(%WebhookEndpoint{} = endpoint, attrs) do
-    endpoint
-    |> WebhookEndpoint.update_changeset(attrs)
-    |> Repo.update()
+  def update_endpoint(%WebhookEndpoint{} = endpoint, attrs, actor \\ nil) do
+    Repo.transaction(fn ->
+      case endpoint |> WebhookEndpoint.update_changeset(attrs) |> Repo.update() do
+        {:ok, updated} ->
+          # A changed URL can redirect the account's events, so keep both.
+          audit!(updated, "updated", actor, %{
+            "before" => endpoint_metadata(endpoint),
+            "after" => endpoint_metadata(updated)
+          })
+
+          updated
+
+        {:error, changeset} ->
+          Repo.rollback(changeset)
+      end
+    end)
   end
 
-  def delete_endpoint(%WebhookEndpoint{} = endpoint), do: Repo.delete(endpoint)
+  def delete_endpoint(%WebhookEndpoint{} = endpoint, actor \\ nil) do
+    Repo.transaction(fn ->
+      case Repo.delete(endpoint) do
+        {:ok, deleted} ->
+          audit!(deleted, "deleted", actor, endpoint_metadata(deleted))
+          deleted
+
+        {:error, changeset} ->
+          Repo.rollback(changeset)
+      end
+    end)
+  end
+
+  # Identifiers and routing only; never the signing secret, even its last four.
+  defp endpoint_metadata(endpoint) do
+    %{"name" => endpoint.name, "url" => endpoint.url, "event_types" => endpoint.event_types}
+  end
+
+  defp audit!(endpoint, action, actor, metadata),
+    do: Audit.record!(endpoint.account_id, action, "webhook_endpoint", endpoint.id, actor, metadata)
 
   @doc """
   Replaces the endpoint's signing secret with a freshly generated one.
@@ -128,11 +221,22 @@ defmodule Tuist.Webhooks do
   once before it goes back to encrypted-at-rest. As with `create_endpoint/2`,
   the returned struct has `signing_secret` scrubbed to `nil`.
   """
-  def rotate_signing_secret(%WebhookEndpoint{} = endpoint) do
+  def rotate_signing_secret(%WebhookEndpoint{} = endpoint, actor \\ nil) do
     plaintext = Signature.generate_secret()
 
-    case endpoint |> WebhookEndpoint.rotate_secret_changeset(plaintext) |> Repo.update() do
-      {:ok, endpoint} -> {:ok, scrub_secret(endpoint), plaintext}
+    fn ->
+      case endpoint |> WebhookEndpoint.rotate_secret_changeset(plaintext) |> Repo.update() do
+        {:ok, endpoint} ->
+          audit!(endpoint, "secret_rotated", actor, endpoint_metadata(endpoint))
+          scrub_secret(endpoint)
+
+        {:error, changeset} ->
+          Repo.rollback(changeset)
+      end
+    end
+    |> Repo.transaction()
+    |> case do
+      {:ok, endpoint} -> {:ok, endpoint, plaintext}
       {:error, changeset} -> {:error, changeset}
     end
   end

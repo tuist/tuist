@@ -6,8 +6,10 @@ import TuistSimulator
 import TuistXcodeBuildProducts
 import XcodeGraph
 
+import TestCoverageAttribution
 @testable import TuistXcodeBuildProducts
 
+@Suite(.coverageAttribution)
 struct BuildProductServiceTests {
     private let fileSystem = FileSystem()
     private let xcodeProjectBuildDirectoryLocator = MockXcodeProjectBuildDirectoryLocating()

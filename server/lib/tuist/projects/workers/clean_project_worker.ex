@@ -16,14 +16,14 @@ defmodule Tuist.Projects.Workers.CleanProjectWorker do
     else
       project_slug = "#{project.account.name}/#{project.name}"
 
-      Task.await_many([
-        Task.async(fn -> Storage.delete_all_objects("#{project_slug}/cas", project.account) end),
-        Task.async(fn -> Storage.delete_all_objects("#{project_slug}/builds", project.account) end),
-        Task.async(fn -> Storage.delete_all_objects("#{project_slug}/tests", project.account) end),
-        Task.async(fn -> CacheActionItems.delete_all_action_items(%{project: project}) end)
-      ])
+      prefixes =
+        for family <- ~w(cas builds tests) do
+          Task.async(fn -> Storage.delete_all_objects("#{project_slug}/#{family}", project.account) end)
+        end
 
-      :ok
+      items = Task.async(fn -> CacheActionItems.delete_all_action_items(%{project: project}) end)
+      results = Task.await_many([items | prefixes], :infinity)
+      if Enum.any?(results, &match?({:error, _}, &1)), do: {:error, :incomplete_cleanup}, else: :ok
     end
   end
 end

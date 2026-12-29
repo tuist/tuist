@@ -122,7 +122,7 @@ defmodule TuistOps.JIT.Approvals do
       true ->
         Repo.transaction(fn ->
           case Repo.insert(changeset) do
-            {:ok, req} -> do_grant(req, nil, req.requester_email)
+            {:ok, req} -> do_grant(req, nil, req.requester_email, nil)
             {:error, changeset} -> Repo.rollback(changeset)
           end
         end)
@@ -229,8 +229,8 @@ defmodule TuistOps.JIT.Approvals do
 
   defp do_approve(req, approver_slack_id, approver_email) do
     case promote_github(req) do
-      :ok ->
-        do_grant(req, approver_slack_id, approver_email)
+      {:ok, github_user_id} ->
+        do_grant(req, approver_slack_id, approver_email, github_user_id)
 
       {:error, reason} ->
         {:ok, failed} =
@@ -248,7 +248,7 @@ defmodule TuistOps.JIT.Approvals do
     end
   end
 
-  defp do_grant(req, approver_slack_id, approver_email) do
+  defp do_grant(req, approver_slack_id, approver_email, github_user_id) do
     now = DateTime.truncate(DateTime.utc_now(), :second)
     elev_expires_at = DateTime.add(now, req.ttl_seconds, :second)
 
@@ -272,6 +272,7 @@ defmodule TuistOps.JIT.Approvals do
         requester_email: req.requester_email,
         target_group: req.target_group,
         github_login: req.github_login,
+        github_user_id: github_user_id,
         orb_thread_id: req.orb_thread_id,
         expires_at: elev_expires_at
       }
@@ -389,7 +390,7 @@ defmodule TuistOps.JIT.Approvals do
 
       true ->
         case github_promotable(login) do
-          :ok ->
+          {:ok, _user_id} ->
             :ok
 
           {:error, reason} when reason in [:github_already_admin, :github_not_member] ->
@@ -415,26 +416,32 @@ defmodule TuistOps.JIT.Approvals do
     )
   end
 
+  # Returns the promoted account's numeric GitHub id, which the revert
+  # uses to find the account even if its login is renamed meanwhile.
   defp promote_github(%Request{target_group: target_group, github_login: login}) do
     if Policy.github_admin_group?(target_group) do
-      with :ok <- github_promotable(login),
-           {:ok, %{role: "admin"}} <- OrgMembership.set_role(login, "admin") do
-        :ok
+      with {:ok, user_id} <- github_promotable(login),
+           {:ok, %{role: "admin"} = promoted} <- OrgMembership.set_role(login, "admin") do
+        # Record the account GitHub says it promoted.
+        {:ok, promoted[:user_id] || user_id}
       else
         {:ok, membership} -> {:error, {:unexpected_membership, membership}}
         {:error, reason} -> {:error, reason}
       end
     else
-      :ok
+      {:ok, nil}
     end
   end
 
   # Only active members are promoted. An existing admin is rejected
   # because the revert would demote a standing owner, and a non-member
   # because setting a role on one sends an organization invitation.
+  # A membership without the account id is refused before promoting,
+  # since the revert could not follow a renamed login.
   defp github_promotable(login) do
     case OrgMembership.membership(login) do
-      {:ok, %{state: "active", role: "member"}} -> :ok
+      {:ok, %{state: "active", role: "member", user_id: id}} when is_integer(id) -> {:ok, id}
+      {:ok, %{state: "active", role: "member"} = m} -> {:error, {:unexpected_membership, m}}
       {:ok, %{state: "active", role: "admin"}} -> {:error, :github_already_admin}
       {:ok, _pending} -> {:error, :github_not_member}
       {:error, :not_member} -> {:error, :github_not_member}

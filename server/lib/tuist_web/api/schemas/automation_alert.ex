@@ -21,7 +21,7 @@ defmodule TuistWeb.API.Schemas.AutomationAlert do
       monitor_type: %Schema{
         type: :string,
         description:
-          "The monitor type that evaluates the condition. Known values: flakiness_rate, flaky_run_count, reliability_rate, test_duration, test_updated."
+          "The monitor type that evaluates the condition. Known values: #{Enum.join(Automations.Alerts.Alert.monitor_types(), ", ")}."
       },
       trigger_config: %Schema{type: :object, description: "Monitor-specific trigger parameters (e.g. threshold, window)."},
       cadence: %Schema{type: :string, description: "Evaluation cadence (e.g. \"5m\")."},

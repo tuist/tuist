@@ -14,6 +14,11 @@ defmodule Tuist.Accounts.DeviceCode do
     # short code a person types to approve it. `code` is then the secret the
     # client polls with and is never shown in a browser.
     field :user_code, :string
+    # Who started a standard device flow: the IP address and user agent of the
+    # `POST /api/auth/device_codes` request. Only a browser on that address is
+    # offered a prefilled link's one-click confirmation.
+    field :requester_ip, :string
+    field :requester_user_agent, :string
     field :authenticated, :boolean, default: false
     # The single sign-on the approving browser session proved (see
     # `Tuist.Accounts.UserToken.sso_claims/1`).
@@ -27,7 +32,7 @@ defmodule Tuist.Accounts.DeviceCode do
 
   def create_changeset(device_code, attrs) do
     device_code
-    |> cast(attrs, [:code, :user_code, :created_at])
+    |> cast(attrs, [:code, :user_code, :requester_ip, :requester_user_agent, :created_at])
     |> validate_required([:code])
     |> unique_constraint([:user_id], name: "index_device_codes_on_user_id")
     |> unique_constraint([:user_code])

@@ -58,6 +58,50 @@ defmodule Tuist.Runners.GitLab.Client do
 
   def get_merge_request(_, _, _, _), do: {:error, :unauthorized}
 
+  # The first-parent commits `sha` adds to `branch`, newest first, at most `limit`.
+  def list_commits_ahead(url, api_token, project_id, branch, sha, limit) do
+    query = URI.encode_query(%{ref_name: "#{branch}..#{sha}", first_parent: true, per_page: limit})
+    request(url, :get, "/projects/#{project_id}/repository/commits?#{query}", %{private_token: api_token})
+  end
+
+  def list_merge_request_pipelines(url, api_token, project_id, sha) do
+    query = URI.encode_query(%{sha: sha, source: "merge_request_event", per_page: 100})
+    request(url, :get, "/projects/#{project_id}/pipelines?#{query}", %{private_token: api_token})
+  end
+
+  # Sandbox prebuilds (`Tuist.Sandboxes.Repositories`) read a project, its
+  # default branch's head and one file with the connection's API token.
+  # `project` is the project's numeric ID or its full path.
+  def get_project(url, api_token, project) when is_binary(api_token) and api_token != "" do
+    request(url, :get, "/projects/#{project_id(project)}", %{private_token: api_token})
+  end
+
+  def get_project(_, _, _), do: {:error, :unauthorized}
+
+  def get_branch(url, api_token, project, branch) when is_binary(api_token) and api_token != "" do
+    request(url, :get, "/projects/#{project_id(project)}/repository/branches/#{URI.encode_www_form(branch)}", %{
+      private_token: api_token
+    })
+  end
+
+  def get_branch(_, _, _, _), do: {:error, :unauthorized}
+
+  def get_file(url, api_token, project, path, ref) when is_binary(api_token) and api_token != "" do
+    query = URI.encode_query(%{ref: ref})
+
+    request(
+      url,
+      :get,
+      "/projects/#{project_id(project)}/repository/files/#{URI.encode_www_form(path)}?#{query}",
+      %{private_token: api_token}
+    )
+  end
+
+  def get_file(_, _, _, _, _), do: {:error, :unauthorized}
+
+  defp project_id(project) when is_integer(project), do: Integer.to_string(project)
+  defp project_id(project) when is_binary(project), do: URI.encode_www_form(project)
+
   def update_job(url, %{"id" => id, "token" => token}, state, reason) do
     request(url, :put, "/jobs/#{id}", %{token: token, state: state, failure_reason: reason})
   end

@@ -2,14 +2,19 @@ package macosandbox
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/tuist/tuist/infra/sandboxd/pkg/archive"
@@ -95,6 +100,9 @@ func (m *Manager) interruptArchive(id string) {
 }
 
 func (t *TartRuntime) Archive(ctx context.Context, r *Record, a protocol.ArchiveArgs) (protocol.ArchiveResult, error) {
+	if linuxTemplate(r.Template) {
+		return protocol.ArchiveResult{}, errLinuxCheckpoint
+	}
 	header := archive.Header{Template: r.Template, Tag: r.TemplateTag, WorkspaceGB: r.WorkspaceGB, SourceSandbox: r.SandboxID, CreatedAt: time.Now().UTC(), DisksSynced: true}
 	res, err := uploadDisk(ctx, t.directory(r), header, a.PartURLs, a.PartSize)
 	if err == nil {
@@ -163,6 +171,7 @@ func (t *TartRuntime) restore(ctx context.Context, r *Record) error {
 	if err := c.Set(ctx, r.VMName(), r.VCPUs, r.MemoryMB); err != nil {
 		return err
 	}
+	t.setDisplay(ctx, c, r)
 	if err := t.checkDisk(ctx, r); err != nil {
 		return err
 	}
@@ -187,14 +196,50 @@ func (t *TartRuntime) restore(ctx context.Context, r *Record) error {
 	return err
 }
 
-// PrepareRestore pulls the earlier image an archive of template made on tag
-// needs, outside the host gate (Manager.Create). Holding images keeps
-// collectImages from deleting it mid-pull. A collection between this and the
-// clone only means cloneArchived pulls it again; an archive this host cannot
-// restore is left for cloneArchived to refuse.
+// archivePullTimeout bounds the background pull of an archived image
+// (PrepareRestore). A whole image on a base the host lacks is 60 to 170 GB;
+// on 2026-12-07 one ran past the create's 30 minutes on ber1 b15.
+const archivePullTimeout = 3 * time.Hour
+
+// archivePullHold is how long a pulled archived image stays cached for the
+// resume that asked for it, whatever its base (usedImages keeps an archive's
+// image only on a base the host holds for another).
+const archivePullHold = 6 * time.Hour
+
+// ErrArchivedImagePulling refuses a restore while this host pulls the image
+// its archive was made on. The server keeps the restore on this host, so it
+// starts no second pull, and asks the caller to resume again later.
+var ErrArchivedImagePulling = errors.New("macOS archived image downloading")
+
+// An archived image's background pull, as its directory under ArchivePulls
+// records it: running, or done with its error, and when it started or
+// finished.
+type archivePull struct {
+	dir     string
+	pid     int
+	running bool
+	err     error
+	at      time.Time
+}
+
+// errArchivePullLost is a pull that ended without an exit status: its
+// process group was killed, as a host reboot does. It is pulled again.
+var errArchivePullLost = errors.New("the pull ended without an exit status")
+
+// PrepareRestore makes sure of the earlier image an archive of template made
+// on tag needs, outside the host gate (Manager.Create). A cached image (or one
+// the CI store seeds) restores now. Otherwise the pull runs in the background,
+// apart from any create, and this refuses with ErrArchivedImagePulling until
+// it is done: a pull of a whole image ran past the create's 30 minutes, and
+// every tart-kubelet restart cancelled one tied to a create (2026-12-07). The
+// pull runs outside tart-kubelet (tart.Client.StartPull) and its state is on
+// disk, so a restart neither stops it nor forgets it: on 2026-12-21 the
+// release rollout restarted larch a10 39 minutes into a pull a customer's
+// restore waited on, and the next resume started it over. A failed pull
+// answers its error to the next restore, and the one after that pulls again;
+// one killed without an exit status is pulled again at once. An archive this
+// host cannot restore is left for cloneArchived to refuse.
 func (t *TartRuntime) PrepareRestore(ctx context.Context, template, tag string) error {
-	t.images.RLock()
-	defer t.images.RUnlock()
 	current, ok := t.Templates.Image(template)
 	if !ok {
 		return nil
@@ -203,10 +248,213 @@ func (t *TartRuntime) PrepareRestore(ctx context.Context, template, tag string) 
 	if err != nil || image == current {
 		return nil
 	}
-	if err := ensureImage(ctx, t.Client, t.CIStore, image, current); err != nil {
+	// Holding images keeps collectImages from deleting the image while it is
+	// checked; it collects nothing while an archived image pulls
+	// (archivePullRunning). images is taken first, as collectImages does.
+	t.images.RLock()
+	defer t.images.RUnlock()
+	t.archivePullsMu.Lock()
+	defer t.archivePullsMu.Unlock()
+	if pull := t.readArchivePull(image); pull != nil {
+		switch {
+		case pull.running && time.Since(pull.at) < archivePullTimeout:
+			return fmt.Errorf("%w: %s", ErrArchivedImagePulling, image)
+		case pull.running:
+			_ = syscall.Kill(-pull.pid, syscall.SIGKILL)
+			_ = os.RemoveAll(pull.dir)
+			return archivePullError(image, fmt.Errorf("the pull ran past %s", archivePullTimeout))
+		case errors.Is(pull.err, errArchivePullLost):
+			slog.Warn("macOS archived image pull ended without finishing; pulling again", "image", image)
+			_ = os.RemoveAll(pull.dir)
+		case pull.err != nil:
+			_ = os.RemoveAll(pull.dir)
+			return archivePullError(image, pull.err)
+		}
+	}
+
+	cached, overlay, err := stageImage(ctx, t.Client, t.CIStore, t.Mirrors, image, current)
+	if err != nil || cached {
+		return archivePullError(image, err)
+	}
+	dir := t.archivePullDir(image)
+	if err := t.startArchivePull(image, dir); err != nil {
+		_ = os.RemoveAll(dir)
+		return archivePullError(image, err)
+	}
+	slog.Info("macOS archived image pull started", "image", image, "overlay_only", overlay)
+	return fmt.Errorf("%w: %s", ErrArchivedImagePulling, image)
+}
+
+// startArchivePull starts image's pull, recorded in dir: the image, the
+// pull's process ID, then its output and exit status (tart.Client.StartPull).
+// While this process lives it logs the pull's end.
+func (t *TartRuntime) startArchivePull(image, dir string) error {
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "image"), []byte(image), 0o600); err != nil {
+		return err
+	}
+	// Only the first source is tried: a failed pull answers the next
+	// restore, and the one after pulls again.
+	pulls := t.Mirrors.pulls(image)
+	if len(pulls) == 0 {
+		return fmt.Errorf("%s: %w", image, errUpstreamRefused)
+	}
+	pid, exited, err := t.Client.StartPull(pulls[0].ref, pulls[0].insecure, dir)
+	if err != nil {
+		return err
+	}
+	if err := atomicFile(filepath.Join(dir, "pid"), []byte(strconv.Itoa(pid))); err != nil {
+		_ = syscall.Kill(-pid, syscall.SIGKILL)
+		return err
+	}
+	go func() {
+		<-exited
+		t.archivePullsMu.Lock()
+		pull := t.readArchivePull(image)
+		t.archivePullsMu.Unlock()
+		if pull != nil && !pull.running {
+			started, _ := os.Stat(filepath.Join(dir, "pid"))
+			var pullMs int64
+			if started != nil {
+				pullMs = pull.at.Sub(started.ModTime()).Milliseconds()
+			}
+			slog.Info("macOS archived image pulled", "image", image, "pull_ms", pullMs, "error", pull.err)
+		}
+	}()
+	return nil
+}
+
+// archivePullDir is image's pull directory under ArchivePulls.
+func (t *TartRuntime) archivePullDir(image string) string {
+	sum := sha256.Sum256([]byte(image))
+	return filepath.Join(t.ArchivePulls, hex.EncodeToString(sum[:]))
+}
+
+// readArchivePull reads image's pull from its directory, nil without one.
+// Callers hold archivePullsMu.
+func (t *TartRuntime) readArchivePull(image string) *archivePull {
+	if t.ArchivePulls == "" {
+		return nil
+	}
+	return readArchivePullDir(t.archivePullDir(image), image)
+}
+
+func readArchivePullDir(dir, image string) *archivePull {
+	pull := &archivePull{dir: dir}
+	if status, err := os.Stat(filepath.Join(dir, "status")); err == nil {
+		pull.at = status.ModTime()
+		code, _ := os.ReadFile(filepath.Join(dir, "status"))
+		if c := strings.TrimSpace(string(code)); c != "0" {
+			output, _ := os.ReadFile(filepath.Join(dir, "output"))
+			if len(output) > 2048 {
+				output = output[len(output)-2048:]
+			}
+			pull.err = fmt.Errorf("tart pull exited %s: %s", c, strings.TrimSpace(string(output)))
+		}
+		return pull
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "pid"))
+	if err != nil {
+		if _, err := os.Stat(dir); err != nil {
+			return nil
+		}
+		// Started, then killed with tart-kubelet before its pid was recorded.
+		pull.err = errArchivePullLost
+		return pull
+	}
+	if info, err := os.Stat(filepath.Join(dir, "pid")); err == nil {
+		pull.at = info.ModTime()
+	}
+	pull.pid, _ = strconv.Atoi(strings.TrimSpace(string(data)))
+	if pull.pid > 0 && pullRuns(pull.pid, image) {
+		pull.running = true
+	} else {
+		pull.err = errArchivePullLost
+	}
+	return pull
+}
+
+// pullRuns reports whether pid is still image's pull, and not another
+// process given its ID since (after a reboot). -ww keeps ps from cutting
+// the line to a width, which would drop the image the pull's shell names
+// after its script.
+var pullRuns = func(pid int, image string) bool {
+	out, err := exec.Command("ps", "-ww", "-o", "args=", "-p", strconv.Itoa(pid)).Output()
+	return err == nil && strings.Contains(string(out), image)
+}
+
+// archivePulls reads every pull under ArchivePulls, by image.
+// Callers hold archivePullsMu.
+func (t *TartRuntime) archivePulls() map[string]*archivePull {
+	pulls := map[string]*archivePull{}
+	if t.ArchivePulls == "" {
+		return pulls
+	}
+	entries, _ := os.ReadDir(t.ArchivePulls)
+	for _, entry := range entries {
+		dir := filepath.Join(t.ArchivePulls, entry.Name())
+		image, err := os.ReadFile(filepath.Join(dir, "image"))
+		if err != nil {
+			continue
+		}
+		if pull := readArchivePullDir(dir, string(image)); pull != nil {
+			pulls[string(image)] = pull
+		}
+	}
+	return pulls
+}
+
+// archivePullRunning reports whether an archived image is pulling, during
+// which collectImages deletes nothing: an overlay's pull reads the base it
+// stacks on.
+func (t *TartRuntime) archivePullRunning() bool {
+	t.archivePullsMu.Lock()
+	defer t.archivePullsMu.Unlock()
+	for _, pull := range t.archivePulls() {
+		if pull.running {
+			return true
+		}
+	}
+	return false
+}
+
+// archivePullError is a restore's answer when the archived image could not be
+// prepared. No room to pull it refuses for room before the create records
+// anything, so the server passes the restore to the next host
+// (`host_refused?`) and says so when every host refuses. Since the move into
+// Xcode bundles an archived image can have a base this host does not hold.
+func archivePullError(image string, err error) error {
+	if errors.Is(err, ErrCapacity) {
+		return fmt.Errorf("%w: no room to pull the archived image %s", ErrCapacity, image)
+	}
+	if err != nil {
 		return fmt.Errorf("preparing archived image %s: %w", image, err)
 	}
 	return nil
+}
+
+// heldArchiveImages are the archived images pulled in the background within
+// archivePullHold, which collectImages keeps for the resume that asked. A
+// pull directory older than that, finished or not answered, is removed.
+func (t *TartRuntime) heldArchiveImages() []string {
+	t.archivePullsMu.Lock()
+	defer t.archivePullsMu.Unlock()
+	var held []string
+	for image, pull := range t.archivePulls() {
+		switch {
+		case pull.running:
+		case time.Since(pull.at) > archivePullHold:
+			_ = os.RemoveAll(pull.dir)
+		case pull.err == nil:
+			held = append(held, image)
+		}
+	}
+	return held
 }
 
 // cloneArchived clones the image an archive was made on into vm, then puts
@@ -239,7 +487,7 @@ func (t *TartRuntime) cloneArchived(ctx context.Context, c *tart.Client, vm, tem
 	// where it usually shares the current one's base, so only its overlay
 	// is pulled. collectImages removes it again once nothing uses it.
 	if image != current {
-		if err := ensureImage(ctx, t.Client, t.CIStore, image, current); err != nil {
+		if err := ensureImage(ctx, t.Client, t.CIStore, t.Mirrors, image, current); err != nil {
 			return header, "", false, fmt.Errorf("preparing archived image %s: %w", image, err)
 		}
 	}
@@ -333,11 +581,29 @@ func repository(image string) string {
 	return image
 }
 
+// remountWorkspace moves the workspace volume a cold boot mounted under
+// /Volumes, or left unmounted, to the workspace. It bypasses Disk
+// Arbitration, as deleteVolumeAt does: with `diskutil unmount` and `mount`
+// a snapshot Mac's workspace phase took 1 to 9 s right after boot
+// (2026-12), while `umount -f` and `mount -t apfs` take about 30 ms each and
+// mount the volume the same way, writable and with owners enabled.
+//
+// The volume is found in the mount table, which Disk Arbitration's boot
+// auto-mount fills seconds before the guest agent answers. `diskutil info`
+// is only the fallback for a volume that is not mounted: it waits on
+// storagekitd, which on a just-booted guest is busy with the login and took
+// 1.2 s of a 3 s workspace phase (production, 2026-12-07).
 const remountWorkspace = `set -eu
-info=$(/usr/sbin/diskutil info -plist TuistSandboxWorkspace)
-dev=$(printf '%s' "$info" | /usr/bin/plutil -extract DeviceIdentifier raw -o - -)
-mounted=$(printf '%s' "$info" | /usr/bin/plutil -extract MountPoint raw -o - - 2>/dev/null || true)
-if [ "$mounted" != /Users/runner/work ]; then
-	[ -z "$mounted" ] || /usr/bin/sudo -n /usr/sbin/diskutil unmount "$dev"
-	/usr/bin/sudo -n /usr/sbin/diskutil mount -mountPoint /Users/runner/work "$dev"
-fi`
+line=$(/sbin/mount | /usr/bin/grep -E '^/dev/disk[0-9s]+ on /(Users/runner/work|Volumes/TuistSandboxWorkspace) \(' | /usr/bin/head -n 1 || true)
+case "$line" in
+*" on /Users/runner/work ("*) exit 0 ;;
+"")
+	info=$(/usr/sbin/diskutil info -plist TuistSandboxWorkspace)
+	dev=/dev/$(printf '%s' "$info" | /usr/bin/plutil -extract DeviceIdentifier raw -o - -)
+	mounted=$(printf '%s' "$info" | /usr/bin/plutil -extract MountPoint raw -o - - 2>/dev/null || true)
+	[ "$mounted" != /Users/runner/work ] || exit 0 ;;
+*)
+	dev=${line%% on *}
+	mounted=/Volumes/TuistSandboxWorkspace ;;
+esac
+/usr/bin/sudo -n /bin/sh -ec '[ -z "$2" ] || /sbin/umount -f "$2"; /bin/mkdir -p /Users/runner/work; /sbin/mount -t apfs "$1" /Users/runner/work' sh "$dev" "$mounted"`

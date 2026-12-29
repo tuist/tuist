@@ -30,6 +30,14 @@
 # announces it itself into the pool's namespace and holds the pool, so the
 # hosts stage it and a later deploy moves the pool within the hour.
 #
+# Except when a newer release announced another image for the line: a deploy
+# names its commit's release in RUNNER_IMAGE_SEMVER, and when the
+# announcement comes from a later release, the hosts are already staging that
+# one, so the gate holds the pool without announcing. On 2026-12-03 canary
+# deploys of commits from before runner-image 0.81.0 announced 0.80.0's
+# bundles again every minute while 0.81.0's release wrote its own, and the
+# rack host never finished pulling either.
+#
 # A fleet with a golden budget (`tuist.dev/runner-golden-budgets`,
 # infra/tart-kubelet/internal/podagent/budget.go) stages on each host only the
 # top `budget` image lines of its catalog pools, so a host whose budget leaves
@@ -44,8 +52,11 @@
 #   Both map an Xcode version to a manifest digest, as the deploy passes them
 #   to `runnersFleet.runnerImageDigests` and
 #   `runnersFleet.runnerImageStackedDigests`. Prints
-#   {"digests": {...}, "stacked": {...}} with each held Xcode set back to the
-#   digest its pools run now, and says on stderr what it held and why.
+#   {"digests": {...}, "stacked": {...}, "staging": {...}, "held": [...]} with
+#   each held Xcode set back to the digest its pools run now; `staging` maps
+#   each `<xcode>.<variant>` held while its hosts stage it to the epoch its
+#   image was announced, and `held` lists the `<xcode>.<variant>` lines an
+#   operator holds that it set back. Says on stderr what it held and why.
 #   Reads the cluster through kubectl's current context, and patches the
 #   announcement ConfigMap when it announces an image.
 set -euo pipefail
@@ -53,12 +64,43 @@ set -euo pipefail
 digests="${1:?usage: runner-image-staging-gate.sh <digests-json> <stacked-digests-json>}"
 stacked="${2:?usage: runner-image-staging-gate.sh <digests-json> <stacked-digests-json>}"
 timeout="${RUNNER_IMAGE_STAGING_TIMEOUT_SECONDS:-3600}"
+# A held line (`.github/runner-image-held-lines.json`, or the
+# `tuist.dev/runner-image-held-lines` annotation the server keeps on the
+# announcement for a line an operator rolled back, Tuist.Runners.LineHolds;
+# see runner-image-rollout-lines.sh) is neither staged nor announced here, so
+# a deploy never re-announces the release over an image an operator is staging
+# for the line. Its catalog pools render the image `tuist-runner-line-images`
+# records, and the gate sets the line's digest back to the image they run, for
+# what does not read that ConfigMap: the line's sandbox templates and warm
+# pools, whose VMs boot only images the hosts hold. On 2026-12-19 release
+# 0.92.1 passed held bundle-26's new digest through to them: no host held it,
+# every bundle-26 sandbox template went unserved, and its warm pool failed a
+# Pod every 3 seconds. `held` lists the lines it set back.
+held_file="${HELD_LINES_FILE:-$(dirname "$0")/../runner-image-held-lines.json}"
+held='{}'
+[ ! -f "$held_file" ] || held="$(jq -c . "$held_file")"
 now="${NOW:-$(date -u +%s)}"
 
 pools="$(kubectl --request-timeout=30s get runnerpools.tuist.dev --all-namespaces -l tuist.dev/runner-image-variant -o json)"
 nodes="$(kubectl --request-timeout=30s get nodes -o json)"
-announcements="$(kubectl --request-timeout=30s get configmaps --all-namespaces -l tuist.dev/upcoming-runner-images=true -o json)"
-budgets="$(kubectl --request-timeout=30s get configmaps --all-namespaces -l tuist.dev/runner-golden-budgets=true -o json)"
+# The announcement and budget ConfigMaps live next to the RunnerPools, so
+# they are listed only in the pools' namespaces: runner-image-release.yml's
+# OIDC identity may list ConfigMaps there and nowhere else.
+pool_namespaces="$(kubectl --request-timeout=30s get runnerpools.tuist.dev --all-namespaces -o json |
+  jq -r '[.items[].metadata.namespace] | unique[]')"
+configmaps_labeled() { # configmaps_labeled <label selector>
+  local ns
+  for ns in $pool_namespaces; do
+    kubectl --request-timeout=30s --namespace "$ns" get configmaps -l "$1" -o json || exit 1
+  done | jq -cs '{items: map(.items[])}'
+}
+# Only the announcer's own ConfigMap counts; another carrying the label names
+# no image (tuist-ci-runner-announcements in infra/k8s/mgmt/ci-deployers.yaml).
+announcements="$(configmaps_labeled tuist.dev/upcoming-runner-images=true |
+  jq -c '.items |= map(select(.metadata.name == "tuist-upcoming-runner-images"))')"
+budgets="$(configmaps_labeled tuist.dev/runner-golden-budgets=true)"
+held="$(jq -c --argjson file "$held" '[.items[].metadata.annotations["tuist.dev/runner-image-held-lines"] // "{}"
+  | try fromjson catch {}] | add // {} | $file + .' <<< "$announcements")"
 
 golden_label() {
   local sum
@@ -158,7 +200,7 @@ announce() {
 # A line's candidate pool (`tuist.dev/runner-image-candidate`) runs the image
 # the deploy names as its candidate, not the release's digest, so it neither
 # moves nor holds the line here.
-transitions="$(jq -r --argjson standalone "$digests" --argjson stacked "$stacked" '
+transitions="$(jq -r --argjson standalone "$digests" --argjson stacked "$stacked" --argjson held "$held" '
   [.items[] | select(.metadata.labels["tuist.dev/runner-image-candidate"] != "true") | {
     namespace: .metadata.namespace,
     xcode: (.metadata.labels["tuist.dev/xcode-version"] // .metadata.labels["tuist.dev/xcode-bundle"]),
@@ -166,6 +208,7 @@ transitions="$(jq -r --argjson standalone "$digests" --argjson stacked "$stacked
     current: .spec.image
   }]
   | unique[]
+  | select($held[.xcode + "." + .variant] == null)
   | select(.current | test("@sha256:[a-f0-9]{64}$"))
   | .digest = ((if .variant == "stacked" then $stacked else $standalone end)[.xcode] // "")
   | select(.digest != "")
@@ -187,6 +230,18 @@ while IFS=$'\t' read -r namespace xcode variant current next; do
           | try fromdateiso8601 catch 0)
       ] | @tsv
       end' <<< "$announcements")"
+  if [ "$announcement" = "none" ] && [ -n "${RUNNER_IMAGE_SEMVER:-}" ]; then
+    newer="$(jq -r --arg ns "$namespace" --arg key "$key" '
+      [.items[] | select(.metadata.namespace == $ns and (.data[$key] // "") != "")
+        | .metadata.annotations["tuist.dev/runner-image-release"] // ""] | first // ""' <<< "$announcements")"
+    if [ -n "$newer" ] && [ "$newer" != "$RUNNER_IMAGE_SEMVER" ] &&
+      [ "$(printf '%s\n%s\n' "$newer" "$RUNNER_IMAGE_SEMVER" | sort -V | tail -n1)" = "$newer" ]; then
+      echo "Xcode $xcode ($variant): release $newer announced another image after this deploy's $RUNNER_IMAGE_SEMVER; holding on $current." >&2
+      holds="$(jq -c --arg xcode "$xcode" --arg variant "$variant" --arg digest "${current##*@}" \
+        '. + [{xcode: $xcode, variant: $variant, digest: $digest}]' <<< "$holds")"
+      continue
+    fi
+  fi
   if [ "$announcement" = "none" ]; then
     echo "Xcode $xcode ($variant): no announcement names $next; announcing it." >&2
     announce "$namespace" "$key" "$next"
@@ -224,11 +279,34 @@ while IFS=$'\t' read -r namespace xcode variant current next; do
     echo "::warning::Xcode $xcode ($variant): $((serving - unstaged)) of $serving hosts serving it hold $next over ${timeout}s after its announcement; holding on $current. Check the rack's image cache." >&2
   fi
   echo "Xcode $xcode ($variant): holding on $current; still staging $next on: ${missing//,/ }" >&2
-  holds="$(jq -c --arg xcode "$xcode" --arg variant "$variant" --arg digest "${current##*@}" \
-    '. + [{xcode: $xcode, variant: $variant, digest: $digest}]' <<< "$holds")"
+  holds="$(jq -c --arg xcode "$xcode" --arg variant "$variant" --arg digest "${current##*@}" --argjson at "$announced_at" \
+    '. + [{xcode: $xcode, variant: $variant, digest: $digest, announced_at: $at}]' <<< "$holds")"
 done <<< "$transitions"
 
-jq -cn --argjson standalone "$digests" --argjson stacked "$stacked" --argjson holds "$holds" '
-  reduce $holds[] as $hold ({digests: $standalone, stacked: $stacked};
-    if $hold.variant == "stacked" then .stacked[$hold.xcode] = $hold.digest
-    else .digests[$hold.xcode] = $hold.digest end)'
+# Each held line the release names another digest for, set back to the one
+# its catalog pools run.
+held_pins="$(jq -c --argjson standalone "$digests" --argjson stacked "$stacked" --argjson held "$held" '
+  [.items[] | select(.metadata.labels["tuist.dev/runner-image-candidate"] != "true") | {
+    xcode: (.metadata.labels["tuist.dev/xcode-version"] // .metadata.labels["tuist.dev/xcode-bundle"]),
+    variant: .metadata.labels["tuist.dev/runner-image-variant"],
+    current: .spec.image
+  }]
+  | map(select($held[.xcode + "." + .variant] != null and (.current | test("@sha256:[a-f0-9]{64}$")))
+    | .digest = (.current | sub("^.*@"; ""))
+    | select(((if .variant == "stacked" then $stacked else $standalone end)[.xcode] // "") as $release
+      | $release != "" and $release != .digest))
+  | group_by([.xcode, .variant]) | map(first | {xcode, variant, digest})' <<< "$pools")"
+while IFS=$'\t' read -r xcode variant digest; do
+  [ -n "$xcode" ] || continue
+  echo "Xcode $xcode ($variant): held; its sandbox templates and warm pools stay on $digest, which its pools run." >&2
+done < <(jq -r '.[] | [.xcode, .variant, .digest] | @tsv' <<< "$held_pins")
+
+jq -cn --argjson standalone "$digests" --argjson stacked "$stacked" --argjson holds "$holds" --argjson pins "$held_pins" '
+  reduce $pins[] as $pin ({digests: $standalone, stacked: $stacked, staging: {}, held: []};
+    (if $pin.variant == "stacked" then .stacked[$pin.xcode] = $pin.digest
+     else .digests[$pin.xcode] = $pin.digest end)
+    | .held += [$pin.xcode + "." + $pin.variant])
+  | reduce $holds[] as $hold (.;
+    (if $hold.variant == "stacked" then .stacked[$hold.xcode] = $hold.digest
+     else .digests[$hold.xcode] = $hold.digest end)
+    | if $hold.announced_at != null then .staging[$hold.xcode + "." + $hold.variant] = $hold.announced_at else . end)'

@@ -78,18 +78,33 @@ func switchPath(siteID, mac, rest string) string {
 	return sitePath(siteID, "/switches/"+ControllerMAC(mac)+rest)
 }
 
-// SwitchName is the switch's hostname.
-func (c *Client) SwitchName(ctx context.Context, siteID, mac string) (string, error) {
-	var general struct {
-		Name string `json:"name"`
-	}
+// SwitchGeneral is the part of a switch's general config the controller
+// owns.
+type SwitchGeneral struct {
+	Name string `json:"name"`
+	// The largest frame the switch accepts. While JumboFollowSite is true it
+	// is the site's, which this controller does not set.
+	Jumbo           int  `json:"jumbo"`
+	JumboFollowSite bool `json:"jumboFollowSite"`
+}
+
+// SwitchGeneral reads the switch's hostname and frame size.
+func (c *Client) SwitchGeneral(ctx context.Context, siteID, mac string) (SwitchGeneral, error) {
+	var general SwitchGeneral
 	err := c.call(ctx, http.MethodGet, switchPath(siteID, mac, "/general-config"), nil, &general)
-	return general.Name, err
+	return general, err
 }
 
 // SetSwitchName sets the switch's hostname.
 func (c *Client) SetSwitchName(ctx context.Context, siteID, mac, name string) error {
 	return c.call(ctx, http.MethodPatch, switchPath(siteID, mac, "/general-config"), map[string]string{"name": name}, nil)
+}
+
+// SetSwitchJumbo gives the switch its own frame size instead of the site's.
+// Controller 6.3 takes jumbo only with jumboFollowSite false.
+func (c *Client) SetSwitchJumbo(ctx context.Context, siteID, mac string, size int) error {
+	body := map[string]any{"jumboFollowSite": false, "jumbo": size}
+	return c.call(ctx, http.MethodPatch, switchPath(siteID, mac, "/general-config"), body, nil)
 }
 
 // SwitchPorts is the switch's portList.

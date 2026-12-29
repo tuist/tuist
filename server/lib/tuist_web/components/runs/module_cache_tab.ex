@@ -209,6 +209,7 @@ defmodule TuistWeb.Runs.ModuleCacheTab do
             <.filter_dropdown
               id="binary-cache-filter-dropdown"
               label={dgettext("dashboard_builds", "Filter")}
+              all_used_label={dgettext("dashboard_builds", "All filters in use")}
               available_filters={@available_filters}
               active_filters={@binary_cache_active_filters}
             />
@@ -218,6 +219,10 @@ defmodule TuistWeb.Runs.ModuleCacheTab do
             data-part="active-filters"
           >
             <.active_filter :for={filter <- @binary_cache_active_filters} filter={filter} />
+            <.clear_filters
+              active_filters={@binary_cache_active_filters}
+              label={dgettext("dashboard_builds", "Clear filters")}
+            />
           </div>
           <.table
             id="binary-cache-table"

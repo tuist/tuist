@@ -53,6 +53,38 @@ The migration job reconciles it the same way as the operator identity, when
 - The data source connects to the ClickHouse Service's HTTP port, which
   `pdcAgent.permitRemoteOpen` must list.
 
+## xcresult processor access
+
+The xcresult processors parse customer-uploaded bundles in Tart VMs on Mac
+minis, and a macOS host is granted every Secret its Pod's env names. With
+`clickhouse.managed.xcresultProcessorUser.enabled` they sign in as
+`tuist_xcresult` (role `tuist_xcresult_writer`) from
+`<release>-clickhouse-xcresult-credentials`, never as `default`:
+
+- The role can insert into and read the test and coverage tables a test run's
+  ingestion uses, listed in `Tuist.Release`, plus `system.clusters`. Nothing
+  else: no other tables, no `ALTER`, `DROP`, `TRUNCATE` or `OPTIMIZE`, no
+  external sources and no access management. The materialized views on those
+  tables fill their targets without the inserting user's grants.
+- The migration Job creates the role and user and resets their grants on every
+  deploy, before the processor release switches to the new Secret, so one
+  deploy turns it on. Turning it off moves the processors back to `default`.
+- Each processor query is logged under that user in `system.query_log` and in
+  the `user` column of `grafana_query_log`, which also keeps queries refused
+  before they started. A refused query is `exception_code = 497`
+  (`ACCESS_DENIED`): from the processors, a table the list misses; from
+  anything else signing in as `tuist_xcresult`, a stolen credential.
+
+  ```sql
+  SELECT replica, event_time, exception_code, query
+  FROM grafana_query_log
+  WHERE user = 'tuist_xcresult' AND exception_code = 497
+  ```
+
+  A new table the processors write or read needs its grant in the same
+  change. ClickHouse accepts a grant on a table that does not exist, so
+  `Tuist.ReleaseXcresultClickHouseTest` checks each one against the schema.
+
 ## Cluster
 
 The managed server defines a `default` cluster holding every replica, as

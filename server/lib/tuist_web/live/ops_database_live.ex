@@ -48,22 +48,24 @@ defmodule TuistWeb.OpsDatabaseLive do
 
   @impl true
   def handle_event("run_query", %{"query" => sql}, socket) do
-    case Database.execute(sql) do
-      {:ok, result} ->
-        {:noreply,
-         socket
-         |> assign(:query, sql)
-         |> assign(:query_result, result)
-         |> assign(:query_error, nil)
-         # Fresh query → drop any stale ?page from a previous run.
-         |> push_patch(to: ~p"/ops/db?section=query")}
-
+    # The same read-only login as Atlas's runner: the application pool reads
+    # every credential, such as the OAuth tokens the API accepts as bearers.
+    with {:ok, login_opts} <- Database.readonly_login_opts(),
+         {:ok, result} <- Database.execute(sql, login_opts) do
+      {:noreply,
+       socket
+       |> assign(:query, sql)
+       |> assign(:query_result, result)
+       |> assign(:query_error, nil)
+       # Fresh query → drop any stale ?page from a previous run.
+       |> push_patch(to: ~p"/ops/db?section=query")}
+    else
       {:error, reason} ->
         {:noreply,
          socket
          |> assign(:query, sql)
          |> assign(:query_result, nil)
-         |> assign(:query_error, to_string(reason))}
+         |> assign(:query_error, query_error(reason))}
     end
   end
 
@@ -89,6 +91,10 @@ defmodule TuistWeb.OpsDatabaseLive do
   defp export_payload(result, "markdown"), do: Database.to_markdown(result)
   defp export_payload(result, "json"), do: Database.to_json(result)
   defp export_payload(result, "csv"), do: Database.to_csv(result)
+
+  defp query_error(:login_not_configured), do: "The read-only database login is not configured."
+  defp query_error({:login_failed, reason}), do: "The read-only database login failed: #{reason}"
+  defp query_error(reason), do: to_string(reason)
 
   defp validate_section(s) when s in @sections, do: s
   defp validate_section(_), do: "overview"

@@ -11,14 +11,11 @@ Some Tuist features require a server which adds persistence of data and can inte
 
 ## Accounts {#accounts}
 
-To use the server, you'll need an account. There are two types of accounts:
+To use the server, you'll need an account. Signing up creates one with your first organization, so you have a place for your projects right away. Its handle comes from the identity provider (e.g. GitHub) or the first part of your email address, and it's also your username.
 
-- **Personal account:** Those accounts are created automatically when you sign up and are identified by a handle that's obtained either from the identity provider (e.g. GitHub) or the first part of the email address.
-- **Organization account:** Those accounts are manually created and are identified by a handle that's defined by the developer. Organizations allow inviting other members to collaborate on projects.
+Organizations own projects and let you invite other members to collaborate on them. They are identified by a *handle* that's used when constructing URLs. You can create more of them, for example one for your company, and delete the first one in its **Settings** when you no longer need it. Deleting it deletes its projects and keeps your sign-in and username, so you can't use that handle for another organization.
 
-If you are familiar with [GitHub](https://github.com), the concept is similar to theirs, where you can have personal and organization accounts, and they are identified by a *handle* that's used when constructing URLs.
-
-You can manage the organization through the subcommands under <.localized_link href="/cli/organization">`tuist organization`</.localized_link>. To create a new organization account, run:
+You can manage the organization through the subcommands under <.localized_link href="/cli/organization">`tuist organization`</.localized_link>. To create a new organization, run:
 ```bash
 tuist organization create {account-handle}
 ```
@@ -29,7 +26,7 @@ Users can become organization members through an invitation, automatic single si
 
 Authenticating with an organization's identity provider does not grant membership by itself. The organization's <.localized_link href="/guides/integrations/authentication/sso#choose-an-enrollment-policy">single sign-on enrollment policy</.localized_link> determines whether a user from its trusted domain needs an invitation or may join automatically.
 
-Administrators can invite a member from the dashboard or with <.localized_link href="/cli/organization/invite">`tuist organization invite`</.localized_link>. Pass `--role admin` or `--role viewer` to give the invitee a role other than `user` when they accept.
+Administrators can invite a member from the dashboard or with <.localized_link href="/cli/organization/invite">`tuist organization invite`</.localized_link>. Pass `--role admin` or `--role viewer` to give the invitee a role other than `user` when they accept. An invitation works only while whoever sent it may still invite people with that role. If their role changes, another administrator can resend it from **Members**. Removing a member deletes the invitations they sent.
 
 ### Roles {#roles}
 
@@ -39,7 +36,7 @@ Every organization member holds one of three roles:
 | --- | --- |
 | **Admin** | Everything a user can do, plus managing the organization: members and invitations, projects, billing, tokens, webhooks, and settings. |
 | **User** | Reads and acts on the organization's work: running builds and tests, writing to the cache, creating and deleting previews, and changing a test case's state. |
-| **Viewer** | Reads the organization's work and changes none of it. Dashboards, builds, test runs, flaky and quarantined tests, previews, bundles, and runner activity are all readable. Attaching an interactive shell or VNC session to a runner is not, because it runs commands on the machine. |
+| **Viewer** | Reads the organization's work and changes none of it. Dashboards, builds, test runs, flaky and quarantined tests, previews, bundles, and runner activity are all readable. Attaching an interactive shell or VNC session to a runner is not, because it runs commands on the machine. Neither is downloading the session archive of a run, because its logs can hold credentials. |
 
 Pick a role when you invite someone, and change it later from **Members** in the dashboard. A role set this way is never overwritten by a later sign-in.
 

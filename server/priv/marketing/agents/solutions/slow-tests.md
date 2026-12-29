@@ -30,7 +30,9 @@ Measure the entire test job: test compilation, simulator or service startup, exe
 
 Investigate slow fixtures, shared state, retries, and unnecessary execution before adding parallel capacity. Gradle and Elixir suites can then use supported Tuist sharding; Bazel has test insights but not Tuist sharding today. Improving the tests and distributing them are separate steps.
 
-Default selective testing operates at **test-target granularity**, using project-graph hashes and prior successful runs. It requires Tuist-generated Xcode projects and `tuist test`. An account-enabled early-access [coverage strategy](/en/docs-markdown/guides/features/selective-testing/generated-xcode-project) can additionally select individual XCTest/XCUITest tests, with coverage uploads and TestCoverageAttribution. Tuist selective testing is not available for ordinary Xcode, Gradle, Bazel, or Elixir projects.
+Default Xcode selective testing operates at **test-target granularity**, using project-graph hashes and prior successful runs. It requires Tuist-generated Xcode projects and `tuist test`. An account-enabled early-access [coverage strategy](/en/docs-markdown/guides/features/selective-testing/generated-xcode-project) can additionally select individual XCTest/XCUITest tests, with coverage uploads and TestCoverageAttribution.
+
+Early-access [Gradle coverage selection](/en/docs-markdown/guides/features/selective-testing/gradle) also skips unaffected tests. It needs account enablement, uploaded coverage, JUnit Platform tests, Git, and regular full-test baselines; until enabled, every test runs. Isolated Projects and configuration-on-demand disable selection. Coverage cannot capture every dependency, so keep full runs and track files such as fixtures that can affect tests without appearing in coverage.
 
 Sharding spreads the tests that execute across parallel CI machines. Tuist supports sharding for Xcode, Gradle, and Elixir; not Bazel today. Cargo has target-level sharding within one package, and compatible Struo releases support hosted shard plans; see the [sharding guides](/en/docs-markdown/guides/features/test-sharding) for their distinct requirements. Timing-balanced sharding uses reported execution history and needs parallel capacity. On generated projects, selective testing can skip unchanged targets and sharding can distribute the remainder. Measure total machine-minutes as well as wall-clock time: parallelism can increase setup and compute usage.
 
@@ -46,7 +48,7 @@ Check the toolchain support matrix before relying on selective testing or shardi
 
 1. Enable [test reporting](/en/docs-markdown/guides/features/test-insights) and establish typical wall-clock duration, retries, and total machine-minutes.
 2. Investigate the slowest reported cases. If compilation dominates, test caching first.
-3. On generated Xcode projects, evaluate selective testing. Where sharding is supported, try a small number of shards and inspect the longest shard.
+3. On generated Xcode projects, evaluate selective testing; for Gradle, check the early-access coverage prerequisites first. Where sharding is supported, try a small number of shards and inspect the longest shard.
 4. Compare duration, coverage, queue time, and total machine-minutes. Keep the change only if it improves the goal you actually care about.
 
 ## Further reading
@@ -64,8 +66,8 @@ Enable [test reporting](/en/docs-markdown/guides/features/test-insights) for you
 
 ### Can Tuist run only the tests affected by a change?
 
-Yes, with Tuist generated Xcode projects: selective testing runs only the test targets whose inputs changed since the last successful run. For other projects, a build cache can still avoid rebuilding unchanged code, but the tests themselves all run.
+Yes. Generated Xcode projects can skip unchanged test targets; an account-enabled early-access coverage strategy can select individual tests. Gradle also supports early-access coverage selection with account enablement, uploaded coverage, JUnit Platform tests, Git, and regular full-run baselines. A compilation cache alone does not select tests.
 
 ### Which build systems does Tuist support for test acceleration?
 
-Test insights support Xcode, Gradle, Bazel, and Elixir. Sharding supports Xcode, Gradle, and Elixir, but not Bazel today. Selective testing requires a Tuist generated Xcode project. Cargo and Struo have their own requirements. See the [test sharding](/en/docs-markdown/guides/features/test-sharding) and [selective testing](/en/docs-markdown/guides/features/selective-testing) guides for each integration's requirements.
+Test insights support Xcode, Gradle, Bazel, and Elixir. Sharding supports Xcode, Gradle, and Elixir, but not Bazel today. Selective testing supports generated Xcode projects and account-enabled early-access Gradle coverage selection. Cargo and Struo have their own requirements. See the [test sharding](/en/docs-markdown/guides/features/test-sharding) and [selective testing](/en/docs-markdown/guides/features/selective-testing) guides for each integration's requirements.

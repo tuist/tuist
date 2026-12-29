@@ -1,10 +1,13 @@
 defmodule Atlas.Accounts.Agents.GranolaMeetingAgentTest do
-  use ExUnit.Case, async: true
+  use Atlas.DataCase, async: true
   use Mimic
 
+  alias Atlas.Accounts.Account
   alias Atlas.Accounts.Agents.GranolaMeetingAgent
+  alias Atlas.Accounts.EventRouting
   alias Atlas.Granola.Note
   alias Atlas.LLMs
+  alias Atlas.LLMs.Runner
 
   setup :verify_on_exit!
 
@@ -33,5 +36,43 @@ defmodule Atlas.Accounts.Agents.GranolaMeetingAgentTest do
     assert prompt =~ "Tuist acting as the service provider"
     assert prompt =~ "Tuist is the buyer"
     assert prompt =~ "Do not invent"
+  end
+
+  test "upsert_contact adds to notes changed since the agent read them" do
+    {:ok, account} =
+      %Account{}
+      |> Account.changeset(%{
+        account_key: "account:#{System.unique_integer([:positive])}",
+        name: "Acme",
+        segment: :customer,
+        primary_domain: "acme.example"
+      })
+      |> Repo.insert()
+
+    stub(Runner, :fetch_config, fn -> {:ok, %{model: "test", api_key: "test"}} end)
+    stub(Runner, :client_opts, fn _llm -> [] end)
+
+    expect(Condukt, :run, fn _prompt, opts ->
+      send(self(), {:tools, Map.new(opts[:tools], &{&1.name, &1.call})})
+      {:ok, %{status: "ignored", reason: "not_account"}}
+    end)
+
+    GranolaMeetingAgent.run(Note.from_api(%{"id" => "not_test", "title" => "Renewal"}))
+    assert_received {:tools, tools}
+
+    params = fn notes ->
+      %{"account_id" => account.id, "email" => "maya@acme.example", "full_name" => "Maya", "notes" => notes}
+    end
+
+    {:ok, _} = EventRouting.upsert_contact(account.id, params.("Owns CI."))
+
+    assert {:ok, %{contacts: [%{notes: "Owns CI."}]}} =
+             tools["list_account_contacts"].(%{"account_id" => account.id}, %{assigns: %{}})
+
+    assert {:ok, %{contact_id: _}} = tools["upsert_contact"].(params.("On leave."), %{assigns: %{}})
+    assert {:ok, %{notes: notes}} = tools["upsert_contact"].(params.("Wants a demo."), %{assigns: %{}})
+
+    assert notes == "Owns CI.\n\nOn leave.\n\nWants a demo."
+    assert [%{notes: ^notes}] = EventRouting.list_account_contacts(account.id)
   end
 end

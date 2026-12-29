@@ -13,6 +13,7 @@ defmodule Tuist.Release do
   alias Tuist.ClickHouseCapabilities
   alias Tuist.Environment
   alias Tuist.IngestRepo
+  alias Tuist.Ops.Database
   alias Tuist.Repo
   alias Tuist.Runners.CacheVolumes
   alias Tuist.Runners.Workers.BackfillWorkflowJobsWorker
@@ -35,6 +36,8 @@ defmodule Tuist.Release do
     snapshot_images
     snapshot_commits
     clickhouse_inserts
+    coverage_receipts
+    coverage_reports
   )
   @processor_read_tables ~w(
     accounts
@@ -47,9 +50,32 @@ defmodule Tuist.Release do
     git_refs
     git_commits
     git_commit_parents
+    recent_shard_plans
   )
   @swift_registry_sync_write_tables ~w(oban_jobs oban_peers)
   @grafana_query_log_view "grafana_query_log"
+  # What the macOS xcresult processors write and read in ClickHouse: one test
+  # run's rows, its coverage, and the history ingestion compares them with.
+  # They parse customer-uploaded bundles on internet-facing Mac minis, so a
+  # credential taken from one must not reach other tables, drop or alter
+  # anything, or manage users. The materialized views on these tables fill
+  # their targets without the inserting user's grants, so the targets need
+  # none. ClickHouse accepts a grant on a table that does not exist, so
+  # `Tuist.ReleaseXcresultClickHouseTest` checks every name against the schema.
+  @xcresult_clickhouse_insert_tables ~w(
+    coverage_file_layouts coverage_files coverage_run_files
+    shard_runs shard_test_reports test_case_events test_case_failures
+    test_case_run_arguments test_case_run_attachments
+    test_case_run_crash_reports test_case_run_repetitions test_case_runs
+    test_cases test_module_runs test_run_destinations test_run_errors
+    test_run_stress_candidates test_runs test_suite_runs
+  )
+  @xcresult_clickhouse_select_tables ~w(
+    coverage_file_layouts coverage_files coverage_run_files
+    shard_plans shard_runs test_case_branch_presence test_case_current_states
+    test_case_events test_case_runs test_case_runs_by_commit test_cases
+    test_run_destinations test_runs
+  )
 
   # Exact column allowlist for the Grafana role behind the "Tuist Product Usage"
   # dashboard, runner cache warm-rate alert and runner lifecycle incident queries.
@@ -65,7 +91,9 @@ defmodule Tuist.Release do
   # a Grafana edit widens silently. Keep in sync with
   # infra/cnpg/tuist-grafana-ro-grants.sql (a test asserts this).
   @grafana_read_columns [
-    {"accounts", ~w(id name billing_email organization_id)},
+    # Whether custom image builds work at all, without whose they are or what they ran.
+    {"account_image_builds", ~w(state build_error finished_at)},
+    {"accounts", ~w(id name billing_email organization_id user_id)},
     {"bundles", ~w(project_id inserted_at git_ref)},
     {"organizations", ~w(id created_at)},
     {"previews", ~w(project_id inserted_at)},
@@ -108,8 +136,10 @@ defmodule Tuist.Release do
           grant_processor_role(repo)
           grant_swift_registry_sync_role(repo)
           grant_grafana_role(repo)
+          grant_atlas_read_role(repo)
           reconcile_ops_clickhouse(repo)
           reconcile_grafana_clickhouse(repo)
+          reconcile_xcresult_clickhouse(repo)
         end)
     end
   end
@@ -133,7 +163,7 @@ defmodule Tuist.Release do
 
   @doc """
   Sets the coverage tables' time-to-live to the retention now configured
-  (`TUIST_COVERAGE_FILE_RETENTION_DAYS`, `TUIST_COVERAGE_RUN_RETENTION_DAYS`).
+  (`TUIST_COVERAGE_FILE_RETENTION_DAYS`, `TUIST_COVERAGE_COMMIT_RETENTION_DAYS`).
   The tables take it when they are created, so a change made afterwards only
   applies once this runs:
 
@@ -207,6 +237,24 @@ defmodule Tuist.Release do
   def backfill_runner_workflow_jobs do
     %{inserted: inserted, archive_markers: archive_markers} = BackfillWorkflowJobsWorker.backfill(1_000)
     Logger.info("Backfilled #{inserted} runner lifecycle rows and #{archive_markers} archive markers")
+  end
+
+  @doc """
+  Moves one archived sandbox's in-rack archive to its account's storage,
+  such as one under the retired Garage store's ID, which the periodic
+  offload never moves. Run it once per sandbox, one at a time:
+
+      bin/tuist rpc 'Tuist.Release.sandbox_archive_offload("<sandbox id>")'
+
+  The copy is read back and checked against the recorded size and SHA-256
+  before the row switches to it; the rack copy is deleted two hours later.
+  Raises, so the command exits nonzero, unless the row switched.
+  """
+  def sandbox_archive_offload(sandbox_id) when is_binary(sandbox_id) do
+    case Archives.offload_archive(sandbox_id) do
+      :ok -> IO.puts("#{sandbox_id}: moved to account storage; the rack copy is deleted in two hours")
+      other -> raise "#{sandbox_id} was not moved: #{inspect(other)}"
+    end
   end
 
   @doc """
@@ -390,8 +438,8 @@ defmodule Tuist.Release do
 
   @doc """
   Re-encrypts every stored `Tuist.Vault.Binary` value, and the ciphertexts
-  `Tuist.Vault.Reencryption.embedded_tables/0` lists, under `key_id`, which
-  must already be the current encryption key
+  `Tuist.Vault.Reencryption` lists in tables without a schema and in object
+  storage, under `key_id`, which must already be the current encryption key
   (`TUIST_SECRET_KEY_ENCRYPTION_CURRENT_KEY`) on every node:
 
       bin/tuist eval 'Tuist.Release.reencrypt_vault("<key id>")'
@@ -408,7 +456,7 @@ defmodule Tuist.Release do
 
     {:ok, counts, _apps} =
       Ecto.Migrator.with_repo(Repo, fn _repo ->
-        with_vault(fn -> Reencryption.run(key_id, opts) end)
+        with_vault(fn -> with_object_storage(fn -> Reencryption.run(key_id, opts) end) end)
       end)
 
     failed = for {field, %{failed: failed}} <- counts, failed != 0, do: "#{field} (#{failed})"
@@ -430,6 +478,32 @@ defmodule Tuist.Release do
         fun.()
       after
         GenServer.stop(pid)
+      end
+    end
+  end
+
+  defp with_object_storage(fun) do
+    if Process.whereis(Tuist.Finch) || Environment.object_storage_provider() != :s3 do
+      fun.()
+    else
+      {:ok, _} = Application.ensure_all_started([:ex_aws, :req])
+
+      {endpoint, pool} =
+        TuistCommon.FinchPools.s3_pool(
+          endpoint: Environment.s3_endpoint(),
+          size: Environment.s3_pool_size(),
+          count: 1,
+          protocols: Environment.s3_protocols(),
+          use_ipv6: Environment.use_ipv6?() in ~w(true 1),
+          ca_cert_pem: Environment.s3_ca_cert_pem()
+        )
+
+      {:ok, pid} = Finch.start_link(name: Tuist.Finch, pools: %{endpoint => pool})
+
+      try do
+        fun.()
+      after
+        Supervisor.stop(pid)
       end
     end
   end
@@ -582,6 +656,18 @@ defmodule Tuist.Release do
 
   defp reconcile_grafana_clickhouse(_repo), do: :ok
 
+  defp reconcile_xcresult_clickhouse(repo) when repo == IngestRepo do
+    reconcile_clickhouse_identity(
+      repo,
+      Environment.xcresult_clickhouse_username(),
+      Environment.xcresult_clickhouse_password(),
+      Environment.xcresult_clickhouse_role(),
+      &xcresult_clickhouse_reconciliation_queries/4
+    )
+  end
+
+  defp reconcile_xcresult_clickhouse(_repo), do: :ok
+
   # Querying another replica needs the `REMOTE` grant, which the Grafana
   # identity does not have, so this view reads every replica's query log with
   # its definer's rights instead. The `default` cluster comes from the server's
@@ -610,6 +696,7 @@ defmodule Tuist.Release do
     AS SELECT
       hostName() AS replica,
       event_time,
+      user,
       type,
       exception_code,
       query_duration_ms,
@@ -619,7 +706,7 @@ defmodule Tuist.Release do
     FROM clusterAllReplicas('default', system.query_log)
     WHERE event_time >= now() - INTERVAL 1 DAY
       AND is_initial_query
-      AND type IN ('QueryFinish', 'ExceptionWhileProcessing')
+      AND type IN ('QueryFinish', 'ExceptionBeforeStart', 'ExceptionWhileProcessing')
     """
   end
 
@@ -724,6 +811,24 @@ defmodule Tuist.Release do
     )
   end
 
+  @doc false
+  def xcresult_clickhouse_reconciliation_queries(database, username, role, password_hash) do
+    database = quote_clickhouse_identifier!(database, "ClickHouse database")
+    username = quote_clickhouse_identifier!(username, "TUIST_XCRESULT_CLICKHOUSE_USERNAME")
+    role = quote_clickhouse_identifier!(role, "TUIST_XCRESULT_CLICKHOUSE_ROLE")
+    password_hash = validate_clickhouse_password_hash!(password_hash)
+
+    # `system.clusters` tells the coverage writer whether to ask for a quorum.
+    [
+      {"CREATE ROLE IF NOT EXISTS #{role}", []},
+      {"REVOKE ALL ON *.* FROM #{role}", []}
+    ] ++
+      Enum.map(@xcresult_clickhouse_insert_tables, &{"GRANT INSERT ON #{database}.#{&1} TO #{role}", []}) ++
+      Enum.map(@xcresult_clickhouse_select_tables, &{"GRANT SELECT ON #{database}.#{&1} TO #{role}", []}) ++
+      [{"GRANT SELECT ON system.clusters TO #{role}", []}] ++
+      clickhouse_user_queries(username, role, password_hash)
+  end
+
   defp readonly_clickhouse_identity_queries(username, role, password_hash, role_settings, readable, unreadable \\ []) do
     [
       {"CREATE ROLE IF NOT EXISTS #{role}", []},
@@ -732,25 +837,29 @@ defmodule Tuist.Release do
     ] ++
       Enum.map(readable, &{"GRANT SELECT ON #{&1} TO #{role}", []}) ++
       Enum.map(unreadable, &{"REVOKE SELECT ON #{&1} FROM #{role}", []}) ++
-      [
-        {
-          """
-          CREATE USER IF NOT EXISTS #{username}
-          IDENTIFIED WITH sha256_hash BY '#{password_hash}'
-          """,
-          []
-        },
-        {
-          """
-          ALTER USER #{username}
-          IDENTIFIED WITH sha256_hash BY '#{password_hash}'
-          """,
-          []
-        },
-        {"REVOKE ALL ON *.* FROM #{username}", []},
-        {"GRANT #{role} TO #{username}", []},
-        {"ALTER USER #{username} DEFAULT ROLE #{role}", []}
-      ]
+      clickhouse_user_queries(username, role, password_hash)
+  end
+
+  defp clickhouse_user_queries(username, role, password_hash) do
+    [
+      {
+        """
+        CREATE USER IF NOT EXISTS #{username}
+        IDENTIFIED WITH sha256_hash BY '#{password_hash}'
+        """,
+        []
+      },
+      {
+        """
+        ALTER USER #{username}
+        IDENTIFIED WITH sha256_hash BY '#{password_hash}'
+        """,
+        []
+      },
+      {"REVOKE ALL ON *.* FROM #{username}", []},
+      {"GRANT #{role} TO #{username}", []},
+      {"ALTER USER #{username} DEFAULT ROLE #{role}", []}
+    ]
   end
 
   defp quote_clickhouse_identifier!(identifier, source) do
@@ -882,7 +991,9 @@ defmodule Tuist.Release do
       # fan-out dedup keys. Columns, not the table, so callback URLs and signing
       # secrets stay out of reach.
       "GRANT SELECT (account_id, event_name, project_id, refresh_before) ON TABLE #{quoted_schema}.mcp_event_subscriptions TO #{role}",
-      "GRANT SELECT, INSERT ON TABLE #{quoted_schema}.mcp_event_job_keys TO #{role}"
+      "GRANT SELECT, INSERT ON TABLE #{quoted_schema}.mcp_event_job_keys TO #{role}",
+      # Build ingestion reserves an id it cannot find stored yet.
+      "GRANT SELECT, INSERT ON TABLE #{quoted_schema}.idempotent_requests TO #{role}"
     ]
   end
 
@@ -1002,6 +1113,94 @@ defmodule Tuist.Release do
         # silently become readable by a credential a third party holds.
         "ALTER DEFAULT PRIVILEGES IN SCHEMA #{quoted_schema} REVOKE ALL ON TABLES FROM #{role}"
       ]
+  end
+
+  # The Atlas SQL runner logs in as TUIST_ATLAS_DB_READONLY_ROLE and runs
+  # whatever SELECT Atlas sends, so the role may read every column except the
+  # credentials the table preview redacts (`Tuist.Ops.Database.secret_column?/2`):
+  # OAuth access and refresh tokens, device codes, password and token digests,
+  # client secrets. Re-derived on every migrate, so a table or column added
+  # since is covered by the same rule. Skipped while the role does not exist.
+  defp grant_atlas_read_role(repo) when repo == Repo do
+    case Environment.atlas_db_readonly_role() do
+      role when is_binary(role) ->
+        Environment.validate_postgres_identifier!(role, "TUIST_ATLAS_DB_READONLY_ROLE")
+
+        if role_exists?(repo, role) do
+          database = repo.config() |> Keyword.fetch!(:database) |> Environment.quote_postgres_identifier()
+          schema = Environment.database_schema()
+
+          {:ok, :ok} =
+            repo.transaction(fn ->
+              repo
+              |> atlas_read_role_grant_statements(Environment.quote_postgres_identifier(role), database, schema)
+              |> Enum.each(&SQL.query!(repo, &1, []))
+
+              :ok
+            end)
+        else
+          Logger.info(
+            "Skipping Atlas read role grants: role #{inspect(role)} does not exist yet " <>
+              "(CloudNativePG creates it after this migration hook)."
+          )
+        end
+
+      _ ->
+        :ok
+    end
+
+    :ok
+  end
+
+  defp grant_atlas_read_role(_repo), do: :ok
+
+  @doc false
+  def atlas_read_role_grant_statements(repo, role, database, schema) do
+    quoted_schema = Environment.quote_postgres_identifier(schema)
+
+    %{rows: rows} =
+      SQL.query!(
+        repo,
+        """
+        SELECT c.table_name, c.column_name, c.data_type
+        FROM information_schema.columns c
+        JOIN information_schema.tables t
+          ON t.table_schema = c.table_schema AND t.table_name = c.table_name
+        -- Tables only: a view reads with its owner's rights, so granting one
+        -- could expose a credential under a harmless column name.
+        WHERE c.table_schema = $1 AND t.table_type = 'BASE TABLE'
+        ORDER BY c.table_name, c.ordinal_position
+        """,
+        [schema]
+      )
+
+    table_grants =
+      rows
+      |> Enum.group_by(fn [table, _, _] -> table end, fn [_, name, type] -> %{"name" => name, "type" => type} end)
+      |> Enum.flat_map(fn {table, columns} ->
+        readable = Enum.reject(columns, &Database.secret_column?(table, &1))
+        quoted_table = "#{quoted_schema}.#{Environment.quote_postgres_identifier(table)}"
+
+        cond do
+          readable == [] ->
+            []
+
+          length(readable) == length(columns) ->
+            ["GRANT SELECT ON #{quoted_table} TO #{role}"]
+
+          true ->
+            names = Enum.map_join(readable, ", ", &Environment.quote_postgres_identifier(&1["name"]))
+            ["GRANT SELECT (#{names}) ON #{quoted_table} TO #{role}"]
+        end
+      end)
+
+    [
+      # Also drops column privileges, so a column that became a credential
+      # since the last migrate loses its grant.
+      "REVOKE ALL ON ALL TABLES IN SCHEMA #{quoted_schema} FROM #{role}",
+      "GRANT CONNECT ON DATABASE #{database} TO #{role}",
+      "GRANT USAGE ON SCHEMA #{quoted_schema} TO #{role}"
+    ] ++ table_grants
   end
 
   @doc false

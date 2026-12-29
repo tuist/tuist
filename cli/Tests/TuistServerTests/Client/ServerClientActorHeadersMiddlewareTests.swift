@@ -4,8 +4,10 @@ import OpenAPIRuntime
 import Testing
 import TuistEnvironment
 
+import TestCoverageAttribution
 @testable import TuistServer
 
+@Suite(.coverageAttribution)
 struct ServerClientActorHeadersMiddlewareTests {
     @Test func environment_resolution_and_override() {
         #expect(ServerClientActorHeadersMiddleware.actorID(variables: ["USER": "developer"]) == nil)

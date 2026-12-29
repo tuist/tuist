@@ -9,6 +9,8 @@ defmodule TuistWeb.ClaudeIntegrationLiveTest do
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.Anthropic.ControlPlane
   alias Tuist.Sandboxes.Anthropic.Federation
+  alias Tuist.Sandboxes.EgressPolicies
+  alias TuistTestSupport.Fixtures.SandboxesFixtures
 
   setup %{conn: conn} do
     user = user_fixture()
@@ -162,6 +164,85 @@ defmodule TuistWeb.ClaudeIntegrationLiveTest do
     html = render(view)
     assert html =~ "must be the organization&#39;s UUID"
     assert html =~ ~r/can&#39;t be blank.*can&#39;t be blank/s
+  end
+
+  test "picks the image a Linux environment boots", %{conn: conn, account: account} do
+    {:ok, image} =
+      Tuist.Images.register(account, %{
+        name: "ci-tools",
+        source: "docker.io/library/ubuntu@sha256:#{String.duplicate("ab", 32)}"
+      })
+
+    image
+    |> Ecto.Changeset.change(state: "converted", artifact: %{"sha256" => String.duplicate("cd", 32)})
+    |> Tuist.Repo.update!()
+
+    linux = SandboxesFixtures.agent_environment_fixture(account: account, name: "linux")
+
+    macos =
+      SandboxesFixtures.agent_environment_fixture(
+        account: account,
+        name: "macos",
+        platform: :darwin,
+        vcpus: 8,
+        memory_mb: 16_384
+      )
+
+    {:ok, view, _html} = live(conn, "/#{account.name}/settings/integrations")
+    component = with_target(view, "#claude-integration")
+    assert has_element?(view, "#environment-image-#{linux.id}")
+    refute has_element?(view, "#environment-image-#{macos.id}")
+
+    render_click(component, "select_environment_image", %{"id" => to_string(linux.id), "image" => image.id})
+    assert Tuist.Repo.reload!(linux).account_image_id == image.id
+    # The dropdown's label renders through a portal, so it is read from the page.
+    [label] = Regex.run(~r/id="environment-image-#{linux.id}-label-portal".*?<\/template>/s, render(view))
+    assert label =~ "ci-tools"
+
+    # A macOS environment cannot boot an account image.
+    render_click(component, "select_environment_image", %{"id" => to_string(macos.id), "image" => image.id})
+    assert is_nil(Tuist.Repo.reload!(macos).account_image_id)
+    assert render(view) =~ "could not use this image"
+
+    render_click(component, "select_environment_image", %{"id" => to_string(linux.id), "image" => "default"})
+    assert is_nil(Tuist.Repo.reload!(linux).account_image_id)
+  end
+
+  test "picks the egress policy of a Linux environment's sandboxes, only from the account's own", %{
+    conn: conn,
+    account: account
+  } do
+    {:ok, policy} = EgressPolicies.create(account.id, %{name: "strict", egress: %{}})
+    {:ok, foreign} = EgressPolicies.create(account_fixture().id, %{name: "foreign", egress: %{}})
+    linux = SandboxesFixtures.agent_environment_fixture(account: account, name: "linux")
+
+    macos =
+      SandboxesFixtures.agent_environment_fixture(
+        account: account,
+        name: "macos",
+        platform: :darwin,
+        vcpus: 8,
+        memory_mb: 16_384
+      )
+
+    {:ok, view, _html} = live(conn, "/#{account.name}/settings/integrations")
+    component = with_target(view, "#claude-integration")
+    assert has_element?(view, "#environment-policy-#{linux.id}")
+    refute has_element?(view, "#environment-policy-#{macos.id}")
+    pick = &render_click(component, "select_egress_policy", %{"id" => to_string(&1.id), "policy" => &2})
+
+    pick.(linux, policy.id)
+    assert Tuist.Repo.reload!(linux).egress_policy_id == policy.id
+
+    pick.(linux, foreign.id)
+    assert Tuist.Repo.reload!(linux).egress_policy_id == policy.id
+    assert has_element?(view, "#claude-integration-policy-error")
+
+    pick.(macos, policy.id)
+    assert is_nil(Tuist.Repo.reload!(macos).egress_policy_id)
+
+    pick.(linux, "default")
+    assert is_nil(Tuist.Repo.reload!(linux).egress_policy_id)
   end
 
   test "hidden when sandbox access is disabled", %{conn: conn, account: account} do

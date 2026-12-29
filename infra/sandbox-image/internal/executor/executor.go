@@ -6,14 +6,12 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"os"
-	"runtime"
 	"runtime/debug"
-	"syscall"
 	"time"
 
 	re "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
 	worker "github.com/tuist/tuist/infra/sandbox-image/internal/reapi"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/anypb"
@@ -27,9 +25,14 @@ type request struct {
 	Hash     string `json:"hash"`
 	Size     int64  `json:"size"`
 	Image    string `json:"image"`
-	Inputs   string `json:"inputs"`
+	// The rootfs identity of Image's template, which actions may name as
+	// their tuist-image instead (reapi.Worker.RootfsImage).
+	RootfsImage string `json:"rootfs_image"`
+	Inputs      string `json:"inputs"`
 	// The VM's memory; leases and older control planes omit it for the default.
 	MemoryGB int `json:"memory_gb"`
+	// The Xcode a macOS action asked for (reapi.XcodeProperty); macOS only.
+	Xcode string `json:"xcode_version"`
 }
 
 const actionMemoryLimit = 256 << 20
@@ -50,6 +53,14 @@ func ConfigureRuntime() {
 type result struct {
 	Response  string `json:"response"`
 	Cacheable bool   `json:"cacheable"`
+	// Drain asks the control plane to retire a VM that runs many actions,
+	// because this action's cleanup could not be verified (darwin.go).
+	Drain bool `json:"drain,omitempty"`
+	// UID is the unprivileged user the action ran as. A shared macOS VM
+	// hands each action its own UID (darwin.go), so the control plane logs
+	// it per action to attribute anything a later action finds left behind
+	// in the VM. Zero when confinement set no credential.
+	UID int `json:"uid,omitempty"`
 }
 
 // Run executes one action. Only its command runs under no_new_privs; see
@@ -74,14 +85,52 @@ func (s *Session) Run(parent context.Context, requestJSON, token string) (string
 	ctx, cancel := context.WithTimeout(parent, 12*time.Minute)
 	defer cancel()
 	ctx = metadata.NewOutgoingContext(ctx, metadata.Pairs("authorization", "Bearer "+token, "x-tuist-account-handle", r.Account))
-	w := worker.Worker{CAS: worker.NewCAS(conn, r.Instance), Root: actionRoot, Image: r.Image, MemoryGB: r.MemoryGB, Credential: &syscall.Credential{Uid: actionUID, Gid: actionUID}, Start: startWithoutNewPrivileges,
-		Meter: &worker.CgroupMeter{Root: "/sys/fs/cgroup", Name: "action", VCPUs: runtime.NumCPU()}}
-	w.CAS.Seed(r.Inputs)
-	w.CAS.Host = hostBlobs{dial: dialHost}
-	if info, err := os.Stat(inputsDir); err == nil && info.IsDir() {
-		w.Inputs = inputsDir
+	w := worker.Worker{CAS: worker.NewCAS(conn, r.Instance), Image: r.Image, RootfsImage: r.RootfsImage, MemoryGB: r.MemoryGB}
+	finish, err := confine(&w, r)
+	if err != nil {
+		return "", err
 	}
-	response, cacheable := w.Execute(ctx, &re.Digest{Hash: r.Hash, SizeBytes: r.Size})
+	uid := 0
+	if w.Credential != nil {
+		uid = int(w.Credential.Uid)
+	}
+	drain := false
+	defer func() {
+		if finish != nil {
+			finish()
+		}
+	}()
+	// A missing input is read once more on a new connection to the endpoint,
+	// which reaches the cache's current primary (see worker.CAS.Reconnect).
+	var fresh *grpc.ClientConn
+	defer func() {
+		if fresh != nil {
+			fresh.Close()
+		}
+	}()
+	w.CAS.Reconnect = func() (grpc.ClientConnInterface, error) {
+		conn, err := worker.Dial(r.Endpoint)
+		if err != nil {
+			return nil, err
+		}
+		fresh = conn
+		return conn, nil
+	}
+	w.CAS.Seed(r.Inputs)
+	digest := &re.Digest{Hash: r.Hash, SizeBytes: r.Size}
+	response, cacheable := w.Execute(ctx, digest)
+	// The action's processes and files are gone before its result is
+	// reported, so the next action on a shared VM never meets them.
+	if finish != nil {
+		drain = finish() != nil
+		finish = nil
+	}
+	// A client may read the action cache as soon as Execute answers, so the
+	// entry is stored before answering. The gateway publishes only a result
+	// stored here failed for, after answering.
+	if cacheable && w.CAS.PublishResult(ctx, digest, response.Result) == nil {
+		cacheable = false
+	}
 	if md := response.GetResult().GetExecutionMetadata(); md != nil {
 		if timings, err := casReadTimings(w.CAS, r.Endpoint, s.reused); err == nil {
 			md.AuxiliaryMetadata = append(md.AuxiliaryMetadata, timings)
@@ -91,8 +140,7 @@ func (s *Session) Run(parent context.Context, requestJSON, token string) (string
 	if err != nil {
 		return "", err
 	}
-	// The gateway publishes cacheable results after answering the client.
-	out, err := json.Marshal(result{Response: base64.StdEncoding.EncodeToString(b), Cacheable: cacheable})
+	out, err := json.Marshal(result{Response: base64.StdEncoding.EncodeToString(b), Cacheable: cacheable, Drain: drain, UID: uid})
 	if err != nil {
 		return "", err
 	}

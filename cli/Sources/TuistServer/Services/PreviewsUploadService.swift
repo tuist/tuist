@@ -179,7 +179,7 @@ public protocol PreviewsUploadServicing {
                         at: manifestPath
                     )
                     let archiver = try fileArchiver.makeFileArchiver(for: [path, manifestPath])
-                    let archivePath = try await archiver.zip(name: path.basename)
+                    let archivePath = try await archiver.zip(name: path.basename, compressed: true)
                     do {
                         let binaryId = try await contentHash(at: archivePath)
                         let platforms: [Components.Schemas.PreviewSupportedPlatform] = target.platform == "macos" ? [.macos] :
@@ -301,7 +301,7 @@ public protocol PreviewsUploadServicing {
                         let progressScale = 1.0 / Double(bundles.count)
                         let bundleArchivePath = try await fileArchiver
                             .makeFileArchiver(for: [bundle.path])
-                            .zip(name: bundle.path.basename)
+                            .zip(name: bundle.path.basename, compressed: true)
                         let buildVersion = resolvedBuildVersion(bundle.infoPlist.buildVersion)
                         let binaryId = try appBundleBinaryId(
                             at: bundle.path,
@@ -550,10 +550,15 @@ public protocol PreviewsUploadServicing {
                 let executablePath = isMacOSBundle
                     ? path.appending(components: "Contents", "MacOS", name)
                     : path.appending(component: name)
-                guard let uuids = try? precompiledMetadataProvider.uuids(binaryPath: executablePath),
+                // Debug builds put the code in `<executable>.debug.dylib` behind a stub executable whose
+                // UUID stays the same when the code changes.
+                let debugDylibPath = executablePath.parentDirectory.appending(component: "\(name).debug.dylib")
+                let binaryPath = FileManager.default.fileExists(atPath: debugDylibPath.pathString)
+                    ? debugDylibPath : executablePath
+                guard let uuids = try? precompiledMetadataProvider.uuids(binaryPath: binaryPath),
                       let uuid = uuids.first
                 else {
-                    throw PreviewsUploadServiceError.binaryIdNotFound(executablePath)
+                    throw PreviewsUploadServiceError.binaryIdNotFound(binaryPath)
                 }
                 return uuid.uuidString
             }

@@ -172,6 +172,23 @@ defmodule Atlas.Support do
   end
 
   @doc """
+  Says which account `ingest_inbound/2` would file an email on and whether the
+  email is already in a conversation, without writing anything.
+  """
+  def preview_inbound(email, inbox_email_id) do
+    inbound = inbound_sender(email)
+    message = existing_inbound_message(email, inbox_email_id)
+    thread = if message, do: get_thread!(message.thread_id), else: find_thread(email, inbound.email)
+
+    account =
+      if thread,
+        do: Repo.preload(thread, :account).account,
+        else: get_in(EventRouting.find_account([inbound.email]), [:account])
+
+    %{already_captured: not is_nil(message), account: account}
+  end
+
+  @doc """
   Records a new customer conversation initiated through the embedded chat.
 
   A browser starts a fresh conversation rather than looking one up by email.
@@ -337,6 +354,7 @@ defmodule Atlas.Support do
     body = attrs |> value(:body) |> normalize_text()
     reply_all? = value(attrs, :reply_all) in [true, "true", "on"]
     attachments = attrs |> value(:attachments) |> List.wrap()
+    expected_recipients = value(attrs, :expected_recipients)
 
     cond do
       is_nil(body) ->
@@ -349,7 +367,7 @@ defmodule Atlas.Support do
         {:error, :chat_reply_attachments_unsupported}
 
       true ->
-        queue_reply(thread, body, reply_all?, attachments, actor, now)
+        queue_reply(thread, body, reply_all?, attachments, expected_recipients, actor, now)
     end
   end
 
@@ -360,9 +378,9 @@ defmodule Atlas.Support do
     end
   end
 
-  defp queue_reply(thread, body, reply_all?, attachments, actor, now) do
+  defp queue_reply(thread, body, reply_all?, attachments, expected_recipients, actor, now) do
     with {:ok, attachment_metadata} <- Attachments.store(thread, attachments) do
-      case queue_reply_transaction(thread, body, reply_all?, attachment_metadata, actor, now) do
+      case queue_reply_transaction(thread, body, reply_all?, attachment_metadata, expected_recipients, actor, now) do
         {:ok, _result} = result ->
           finish_reply(result, actor)
 
@@ -373,11 +391,16 @@ defmodule Atlas.Support do
     end
   end
 
-  defp queue_reply_transaction(thread, body, reply_all?, attachment_metadata, actor, now) do
+  defp queue_reply_transaction(thread, body, reply_all?, attachment_metadata, expected_recipients, actor, now) do
     Repo.transaction(fn ->
       thread = lock_thread!(thread.id)
       delivery_channel = reply_delivery_channel_for_thread(thread)
       previous_message = latest_email_message(thread.id)
+
+      # A caller that had the recipients approved sends to those or to nobody,
+      # even when new mail on the thread changed who reply-all reaches.
+      if expected_recipients && reply_recipients(thread, previous_message, reply_all?) != expected_recipients,
+        do: Repo.rollback(:recipients_changed)
 
       message =
         create_outbound_reply!(
@@ -816,6 +839,14 @@ defmodule Atlas.Support do
     |> Enum.map(&normalize_message_id/1)
     |> Enum.reject(&is_nil/1)
     |> Enum.uniq()
+  end
+
+  @doc """
+  The `{to, cc}` addresses a reply to `thread` would go to now. Pass them back
+  as `expected_recipients` to `reply/3` to refuse the reply if they change.
+  """
+  def reply_recipients(%Thread{} = thread, reply_all?) do
+    reply_recipients(thread, latest_email_message(thread.id), reply_all?)
   end
 
   defp reply_recipients(thread, previous_message, reply_all?) do

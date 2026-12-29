@@ -46,8 +46,12 @@ assignment upstream if persistence fails.
   Linux directory volumes use `../cache_volumes/identity.ex`: verify GET /job
   against the assignment, then list the exact branch to establish default-branch
   eligibility. Push, schedule and web branch pipelines also carry their ref as
-  the writer branch for the runner profile's policy; merge request pipelines do only when the connection's optional `api_token` reads the merge request (`Client.get_merge_request/4`, `PRIVATE-TOKEN`) and its source project is the project; they write under its source branch. Job token API responses, never CI variables, supply authority.
+  the writer branch for the runner profile's policy; merge request pipelines do only when the connection's optional `api_token` reads the merge request (`Client.get_merge_request/4`, `PRIVATE-TOKEN`) and its source project is the project; they write under its source branch. A merge train pipeline also needs every commit between the target branch and its own to have a train pipeline of the project's own merge requests (`Client.list_commits_ahead/6`, `Client.list_merge_request_pipelines/4`); don't use GitLab's merge trains API for this, since it needs the Developer role and drops a removed entry while pipelines that build it still run. Job token API responses, never CI variables, supply authority.
   Branch listing returns arrays; preserve the existing response size/SSRF bounds.
+- The same `api_token` also serves sandbox prebuilds of the account's GitLab
+  projects (`Tuist.Sandboxes.Repositories`: `get_project/3`, `get_file/5`,
+  `get_branch/4`, and git clones on prebuild builders), which need its
+  `read_repository` scope as well. Never cache the connection or its token.
 - GitLab's `cache:` keyword is backed by `Cache` through
   `RunnerJobCacheController` (`/runners/jobs/cache/*`): a presigned download
   URL, and a multipart upload whose parts are presigned one at a time, so

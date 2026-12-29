@@ -3,6 +3,7 @@ defmodule Tuist.BuildsTest do
   use Mimic
 
   alias Tuist.Builds
+  alias Tuist.Builds.Build
   alias Tuist.Builds.Timeline
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
@@ -125,6 +126,47 @@ defmodule Tuist.BuildsTest do
     test "old builds have no manufactured timeline" do
       {:ok, build} = RunsFixtures.build_fixture()
       assert %{events: [], total_count: 0} = Builds.build_timeline(build.id)
+    end
+  end
+
+  describe "create_build/1 with an id another project holds" do
+    test "refuses the id for a project that doesn't hold it" do
+      {:ok, build} = RunsFixtures.build_fixture()
+      other_project = ProjectsFixtures.project_fixture()
+
+      assert {:error, changeset} =
+               RunsFixtures.build_fixture(id: build.id, project_id: other_project.id, scheme: "Other")
+
+      assert Keyword.has_key?(changeset.errors, :id)
+    end
+
+    test "lets a project replace its own row when another project shares the id from before the check" do
+      {:ok, build} = RunsFixtures.build_fixture(status: "processing")
+      other_project = ProjectsFixtures.project_fixture()
+      {:ok, _} = Build.Buffer.insert(Build.to_buffer_map(%{build | project_id: other_project.id}))
+
+      assert {:ok, replaced} =
+               RunsFixtures.build_fixture(id: build.id, project_id: build.project_id, status: "success")
+
+      assert replaced.project_id == build.project_id
+    end
+  end
+
+  describe "get_build/2 with an id two projects hold" do
+    for {owner_days, other_days} <- [{0, 0}, {30, 1}, {400, 120}] do
+      test "returns it only to the first, #{owner_days} days old, not to one #{other_days} days old" do
+        owner_at = NaiveDateTime.add(NaiveDateTime.utc_now(), -unquote(owner_days) * 86_400 - 60)
+        other_at = NaiveDateTime.add(NaiveDateTime.utc_now(), -unquote(other_days) * 86_400 - 30)
+        other_project = ProjectsFixtures.project_fixture()
+        {:ok, build} = RunsFixtures.build_fixture(inserted_at: owner_at, scheme: "Owner")
+
+        copy = %{build | project_id: other_project.id, scheme: "Other", inserted_at: other_at, updated_at: nil}
+        {:ok, _} = Build.Buffer.insert(Build.to_buffer_map(copy))
+
+        assert {:ok, %{scheme: "Owner"}} = Builds.get_build(build.id, project_id: build.project_id)
+        assert {:error, :not_found} = Builds.get_build(build.id, project_id: other_project.id)
+        assert {:error, :not_found} = Builds.get_build(build.id)
+      end
     end
   end
 

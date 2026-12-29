@@ -1,5 +1,6 @@
 import Foundation
 import Path
+import TestCoverageAttribution
 import Testing
 import XcodeGraph
 import XCTest
@@ -776,8 +777,41 @@ final class TreeShakePrunedTargetsGraphMapperTests: TuistUnitTestCase {
     }
 }
 
+@Suite(.coverageAttribution)
 struct TreeShakePrunedTargetsGraphMapperSchemeReparentingTests {
     private let subject = TreeShakePrunedTargetsGraphMapper()
+
+    @Test(arguments: [TestPlan.Kind.referenced, .generated], [false, true])
+    func map_only_preserves_unresolved_referenced_plans(kind: TestPlan.Kind, wasPruned: Bool) throws {
+        let path: AbsolutePath = "/App"
+        let app = Target.test(name: "App", product: .app)
+        var tests = Target.test(name: "Tests", product: .unitTests)
+        tests.metadata.tags.insert("tuist:prunable")
+        let appReference = TargetReference(projectPath: path, name: app.name)
+        let testsReference = TargetReference(projectPath: path, name: tests.name)
+        let missing = TargetReference(projectPath: path, name: "Missing")
+        let plan = TestPlan(
+            path: "/App/Plan.xctestplan",
+            testTargets: [.test(target: wasPruned ? testsReference : missing)],
+            isDefault: true,
+            kind: kind
+        )
+        let scheme = Scheme.test(
+            buildAction: .test(targets: [appReference]),
+            testAction: .test(
+                targets: [],
+                preActions: [.init(title: "Pre", scriptText: "echo pre", target: testsReference, shellPath: nil)],
+                testPlans: [plan]
+            )
+        )
+        let project = Project.test(path: path, targets: [app, tests], schemes: [scheme])
+
+        let (graph, _, _) = try subject.map(graph: .test(projects: [path: project]), environment: MapperEnvironment())
+
+        let action = try #require(graph.projects[path]?.schemes.first?.testAction)
+        #expect(action.testPlans == (kind == .referenced && !wasPruned ? [plan] : []))
+        #expect(action.preActions.first?.target == appReference)
+    }
 
     @Test func map_keeps_project_schemes_referencing_kept_targets_when_their_project_is_removed() throws {
         // Given: an aggregate test scheme declared on the app project, whose test action also
@@ -972,6 +1006,7 @@ struct TreeShakePrunedTargetsGraphMapperSchemeReparentingTests {
     }
 }
 
+@Suite(.coverageAttribution)
 struct TreeShakePrunedTargetsGraphMapperEmptiedProjectSchemesTests {
     private let subject = TreeShakePrunedTargetsGraphMapper()
 
@@ -1215,8 +1250,65 @@ struct TreeShakePrunedTargetsGraphMapperEmptiedProjectSchemesTests {
         #expect(gotGraph.workspace.projects == [featureProjectPath])
         #expect(GraphTraverser(graph: gotGraph).schemes().contains(where: { $0.name == "AppTests" }) == false)
     }
+
+    @Test func map_removes_an_emptied_project_whose_scheme_only_keeps_a_hand_written_test_plan_without_targets() throws {
+        // Given: the game project's scheme builds its pruned app and references a hand-written plan that lists
+        // no test targets. The project declares a local package that no kept target uses.
+        let gameProjectPath = try AbsolutePath(validating: "/Game")
+        let featureProjectPath = try AbsolutePath(validating: "/Feature")
+
+        let game = Target.test(name: "Game", product: .app, metadata: .metadata(tags: ["tuist:prunable"]))
+        let featureTests = Target.test(name: "FeatureTests", product: .unitTests)
+
+        let gameProject = Project.test(
+            path: gameProjectPath,
+            targets: [game],
+            packages: [.local(path: try AbsolutePath(validating: "/Game/Packages/MissingManifest"))],
+            schemes: [
+                Scheme.test(
+                    name: "Game",
+                    buildAction: .test(targets: [.init(projectPath: gameProjectPath, name: game.name)]),
+                    testAction: .test(
+                        targets: [],
+                        testPlans: [
+                            TestPlan(
+                                path: try AbsolutePath(validating: "/Game/GameTests.xctestplan"),
+                                testTargets: [],
+                                isDefault: true
+                            ),
+                        ]
+                    ),
+                    runAction: nil
+                ),
+            ]
+        )
+        let featureProject = Project.test(path: featureProjectPath, targets: [featureTests])
+
+        let graph = Graph.test(
+            path: featureProjectPath,
+            workspace: Workspace.test(projects: [gameProjectPath, featureProjectPath]),
+            projects: [
+                gameProjectPath: gameProject,
+                featureProjectPath: featureProject,
+            ],
+            dependencies: [
+                .target(name: game.name, path: gameProjectPath): [
+                    .packageProduct(path: gameProjectPath, product: "MissingManifest", type: .runtime),
+                ],
+            ]
+        )
+
+        // When
+        let (gotGraph, _, _) = try subject.map(graph: graph, environment: MapperEnvironment())
+
+        // Then
+        #expect(gotGraph.projects[gameProjectPath] == nil)
+        #expect(gotGraph.workspace.projects == [featureProjectPath])
+        #expect(GraphTraverser(graph: gotGraph).schemes().contains(where: { $0.name == "Game" }) == false)
+    }
 }
 
+@Suite(.coverageAttribution)
 struct TreeShakePrunedTargetsGraphMapperPackageTests {
     private let subject = TreeShakePrunedTargetsGraphMapper()
 
@@ -1278,6 +1370,7 @@ struct TreeShakePrunedTargetsGraphMapperPackageTests {
     }
 }
 
+@Suite(.coverageAttribution)
 struct TreeShakePrunedTargetsGraphMapperBuildForTests {
     private let subject = TreeShakePrunedTargetsGraphMapper()
 
@@ -1314,6 +1407,7 @@ struct TreeShakePrunedTargetsGraphMapperBuildForTests {
     }
 }
 
+@Suite(.coverageAttribution)
 struct TreeShakePrunedTargetsGraphMapperExecutableTests {
     private let subject = TreeShakePrunedTargetsGraphMapper()
     private let path = AbsolutePath.root.appending(component: "project")
@@ -1404,6 +1498,7 @@ struct TreeShakePrunedTargetsGraphMapperExecutableTests {
     }
 }
 
+@Suite(.coverageAttribution)
 struct GeneratedTestPlanCoveragePruningTests {
     @Test(arguments: [([], true, []), (["Cached"], false, []), (["Cached", "Source"], true, ["Source"])])
     func pruning_does_not_broaden_coverage(

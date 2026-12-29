@@ -9,7 +9,7 @@ defmodule AtlasWeb.LicenseCheckoutController do
     user = conn.assigns[:current_user]
 
     cond do
-      not Users.has_scope?(user, "licenses:write") ->
+      not (Users.has_scope?(user, "licenses:write") and Users.has_scope?(user, "admin:read")) ->
         conn
         |> put_status(:forbidden)
         |> text("Licenses are only available to executives.")

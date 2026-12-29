@@ -1,4 +1,4 @@
 # The search image and its indexers are deployed to Kubernetes via
 # infra/helm/typesense and .github/workflows/typesense-deployment.yml. The one
-# local task (test) builds the Docker image and health-checks it, needing only
-# Docker, so this project declares no mise-managed tools.
+# local task (test) checks the GitHub App token exchange, builds the Docker image
+# and health-checks it, needing only Docker, jq and openssl, so this project declares no mise-managed tools.

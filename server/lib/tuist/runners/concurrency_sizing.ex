@@ -5,14 +5,17 @@ defmodule Tuist.Runners.ConcurrencySizing do
   Recurring sizing uses the second-highest daily peak in fourteen completed UTC
   days, with 25% or one observed machine of headroom. The queue path asks for
   room for every recent, valid queued job once one of them is blocked by
-  current claims. Neither path consumes the asynchronous ClickHouse replica or
-  bypasses normal admission.
+  current claims. It runs for every account on a cron, and for one account
+  shortly after admission refuses its claim (`request/2`). Neither path
+  consumes the asynchronous ClickHouse replica or bypasses normal admission.
 
   Below the platform's fast-growth threshold an account grows straight to its
   demand, up to that threshold, at most once an hour: a jump there is small
-  in absolute terms. Above it, an account/platform grows at most once per 24h
-  and by at most 50%, up to the automatic safety ceiling. Operator edits always
-  hold growth for 24h.
+  in absolute terms. There the queue path sizes to the larger of what waits
+  now and the hour's peak demand, with the same headroom, so a new account's
+  growing bursts do not each wait out a cooldown. Above it, an
+  account/platform grows at most once per 24h and by at most 50%, up to the
+  automatic safety ceiling. Operator edits always hold growth for 24h.
   Existing grants, including contractual minima, are never reduced, even when
   above the automatic safety ceilings.
   """
@@ -21,6 +24,7 @@ defmodule Tuist.Runners.ConcurrencySizing do
   alias Tuist.Accounts.Account
   alias Tuist.Billing
   alias Tuist.Environment
+  alias Tuist.KeyValueStore
   alias Tuist.Repo
   alias Tuist.Runners.Catalog
   alias Tuist.Runners.Concurrency
@@ -29,12 +33,52 @@ defmodule Tuist.Runners.ConcurrencySizing do
   alias Tuist.Runners.RunnerSession
   alias Tuist.Runners.WorkflowJob
 
-  @ceilings %{linux: %{vcpus: 256, memory_gb: 1024}, macos: %{vcpus: 128, memory_gb: 384}}
+  require Logger
+
+  # macOS: 48 standard guests, about half the 44-host fleet's slots.
+  @ceilings %{linux: %{vcpus: 256, memory_gb: 1024}, macos: %{vcpus: 384, memory_gb: 1152}}
   @quanta %{linux: %{vcpus: 4, memory_gb: 8}, macos: %{vcpus: 8, memory_gb: 24}}
   # Up to these limits growth ignores the 50% step bound and its cooldown is
   # an hour: twelve baseline macOS guests, and half the Linux ceiling.
   @fast_growth %{linux: %{vcpus: 128, memory_gb: 512}, macos: %{vcpus: 96, memory_gb: 288}}
   @hourly_budget 5
+  # A queued job counts as blocked once it has waited this long, so a seat
+  # freeing within a runner boot does not grow the limit. A refusal
+  # schedules its account's sizing this long after it.
+  @blocked_after_seconds 15
+
+  @doc """
+  Schedules queue sizing for one account/platform after admission refused
+  its claim for the limit. Every waiting runner retries its claim, so this
+  runs on the claim path many times a second: each node enqueues at most
+  once per interval, and Oban keeps one pending job per account/platform.
+  """
+  def request(account_id, platform) when is_integer(account_id) and platform in [:linux, :macos] do
+    KeyValueStore.get_or_update(
+      [__MODULE__, :requested, account_id, platform],
+      [ttl: to_timeout(second: @blocked_after_seconds)],
+      fn ->
+        %{"account_id" => account_id, "platform" => Atom.to_string(platform)}
+        |> Tuist.Runners.Workers.ConcurrencySizingWorker.new(schedule_in: @blocked_after_seconds)
+        |> Oban.insert()
+        |> case do
+          {:ok, _job} ->
+            :ok
+
+          # The cron sweep still sizes the account; never fail the claim path.
+          {:error, reason} ->
+            Logger.warning("runners: could not schedule concurrency sizing",
+              account_id: account_id,
+              reason: inspect(reason)
+            )
+
+            :error
+        end
+      end
+    )
+
+    :ok
+  end
 
   @doc """
   Evaluates active accounts. A daily sweep and queue sweep share a persisted
@@ -153,7 +197,8 @@ defmodule Tuist.Runners.ConcurrencySizing do
       |> where([j], j.account_id == ^account_id and j.platform == ^platform_name and j.status == "queued")
       |> where(
         [j],
-        j.enqueued_at >= ^DateTime.add(now, -3600, :second) and j.enqueued_at <= ^DateTime.add(now, -60, :second)
+        j.enqueued_at >= ^DateTime.add(now, -3600, :second) and
+          j.enqueued_at <= ^DateTime.add(now, -@blocked_after_seconds, :second)
       )
       |> Repo.all()
       |> Enum.map(&%{vcpus: &1.vcpus, memory_gb: &1.memory_gb})
@@ -163,8 +208,81 @@ defmodule Tuist.Runners.ConcurrencySizing do
     # every queued job at once, so a burst is not admitted one step at a time.
     # The bounds in `bounded_target/3` still cap how far that goes.
     if Enum.any?(jobs, &(not Concurrency.fits?(used, Concurrency.limit_resources(limit), &1))) do
-      Enum.reduce(jobs, used, &%{vcpus: &2.vcpus + &1.vcpus, memory_gb: &2.memory_gb + &1.memory_gb})
+      waiting = Enum.reduce(jobs, used, &%{vcpus: &2.vcpus + &1.vcpus, memory_gb: &2.memory_gb + &1.memory_gb})
+
+      # A new account's bursts arrive faster than the hourly cooldown: sized
+      # to the moment, each step fit that burst and the next, larger one hit
+      # the new limit again. Below the fast-growth threshold, size to the
+      # hour's peak demand with headroom instead. Its absolute cap is
+      # unchanged; above it, growth keeps sizing to what is waiting now.
+      if fast_growth?(limit) do
+        peak = recent_peak_demand(account_id, platform, now)
+
+        largest =
+          Enum.reduce(
+            jobs,
+            %{vcpus: 0, memory_gb: 0},
+            &%{vcpus: max(&2.vcpus, &1.vcpus), memory_gb: max(&2.memory_gb, &1.memory_gb)}
+          )
+
+        Map.new([:vcpus, :memory_gb], fn resource ->
+          demand = max(Map.fetch!(waiting, resource), Map.fetch!(peak, resource))
+          {resource, max(ceil(demand * 1.25), demand + Map.fetch!(largest, resource))}
+        end)
+      else
+        waiting
+      end
     end
+  end
+
+  # The most the account would have run at once in the last hour had nothing
+  # been held: each job from its enqueue for as long as it ran (capped at six
+  # hours, like sessions in recurring sizing), and live jobs through now.
+  # Jobs that never started, such as skipped or cancelled ones, aren't demand.
+  defp recent_peak_demand(account_id, platform, now) do
+    since = DateTime.add(now, -3600, :second)
+    platform_name = Atom.to_string(platform)
+
+    WorkflowJob
+    |> where([j], j.account_id == ^account_id and j.platform == ^platform_name)
+    |> where([j], j.enqueued_at >= ^DateTime.add(since, -6, :hour) and j.enqueued_at <= ^now)
+    |> where(
+      [j],
+      j.status in ["queued", "claimed", "running"] or (not is_nil(j.started_at) and j.completed_at > ^since)
+    )
+    |> select([j], %{
+      status: j.status,
+      enqueued_at: j.enqueued_at,
+      started_at: j.started_at,
+      completed_at: j.completed_at,
+      vcpus: j.vcpus,
+      memory_gb: j.memory_gb
+    })
+    |> Repo.all()
+    |> Enum.filter(&Catalog.find_shape(platform, &1.vcpus, &1.memory_gb))
+    |> Enum.flat_map(fn job ->
+      starts = DateTime.to_unix(job.enqueued_at)
+
+      ends =
+        if job.status in ["queued", "claimed", "running"] do
+          DateTime.to_unix(now)
+        else
+          starts + min(DateTime.diff(job.completed_at, job.started_at), 6 * 3600)
+        end
+
+      if ends > DateTime.to_unix(since) do
+        [{max(starts, DateTime.to_unix(since)), job.vcpus, job.memory_gb}, {ends, -job.vcpus, -job.memory_gb}]
+      else
+        []
+      end
+    end)
+    # At the same instant, releases come before arrivals.
+    |> Enum.sort_by(fn {at, vcpus, _} -> {at, vcpus > 0} end)
+    |> Enum.reduce({%{vcpus: 0, memory_gb: 0}, %{vcpus: 0, memory_gb: 0}}, fn {_, vcpus, memory_gb}, {running, peak} ->
+      running = %{vcpus: running.vcpus + vcpus, memory_gb: running.memory_gb + memory_gb}
+      {running, %{vcpus: max(peak.vcpus, running.vcpus), memory_gb: max(peak.memory_gb, running.memory_gb)}}
+    end)
+    |> elem(1)
   end
 
   defp may_grow?(limit, history, now) do

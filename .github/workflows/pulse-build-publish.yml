@@ -49,7 +49,9 @@ defaults:
 jobs:
   publish:
     name: Publish Pulse ${{ inputs.version }}
-    runs-on: tuist-linux-large
+    runs-on: tuist-linux-publish-large
+    # Main-only environment: the only place the Tuist Automation App key exists.
+    environment: github-automation
     timeout-minutes: 240
     permissions:
       contents: write
@@ -65,7 +67,7 @@ jobs:
           fetch-depth: 0
       - uses: ./.github/actions/mise
         with:
-          install_args: "--locked git-cliff jq 1password-cli"
+          install_args: "--locked git-cliff jq"
           cache: "false"
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
       - name: Refuse to replace a published version
@@ -212,7 +214,7 @@ jobs:
       - id: release-token
         uses: ./.github-app-token/.github/actions/github-app-token
         with:
-          op_service_account_token: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+          private-key: ${{ secrets.TUIST_AUTOMATION_APP_PRIVATE_KEY }}
           permission-contents: write
           permission-workflows: write
       - name: Create GitHub release

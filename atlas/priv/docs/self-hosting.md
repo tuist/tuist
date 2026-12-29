@@ -87,7 +87,7 @@ ingress:
 
 Provision the certificate Secret before installing. If you use [cert-manager](https://cert-manager.io/docs/) to issue certificates, you can set `ingress.clusterIssuer` to an existing issuer instead. The chart doesn't install an ingress controller for you.
 
-The example enables encryption for the database connection. It is disabled in the chart's defaults for local networks, so enable it when connecting to a remote database. Atlas currently does not verify the database server's certificate; keep database access restricted to trusted networks as well.
+The example enables encryption for the database connection. It is disabled in the chart's defaults for local networks, so enable it when connecting to a remote database. `DATABASE_SSL` alone encrypts the connection without checking who answers it, so anyone on the network path could read the database password. To verify the server, also set `DATABASE_SSL_CA_CERT_FILE` to a PEM file in the container with the CA that signed the database's certificate. Atlas then requires that certificate to chain to that CA and to name the host in `DATABASE_URL`, and it refuses to start when the file is missing. The chart doesn't mount a CA file for an external database, so build it into your image or mount it yourself, and keep database access restricted to trusted networks until you do.
 
 With both files ready, create the namespace and application Secret, then install your chosen release:
 
@@ -127,6 +127,8 @@ You don't need to configure every integration to get Atlas running. Start with t
 With [Compose](https://docs.docker.com/compose/), put optional provider settings in `.env`, which is read by both the application and migration service. The default `MCP_PROXY_SERVERS=[]` leaves upstream tool servers unconfigured; you can [connect them later](/docs/mcps). Keep the development demo seeds out of an installation containing real data.
 
 People can [connect their own Claude or ChatGPT accounts](/docs/ai-accounts) from account settings. Claude connections need no installation-wide setting; ChatGPT requires the administrator setup below.
+
+To send broadcasts and emails to single accounts, set `ATLAS_GTM_EMAIL_FROM_NAME`, `ATLAS_GTM_EMAIL_FROM_EMAIL` and `ATLAS_GTM_EMAIL_REPLY_TO` to your own sender; they can't use any other address. Each broadcast goes out only after a second person approves it, so at least two people need a role with the `gtm:write` scope.
 
 With [Helm](https://helm.sh/docs/), inspect the available settings for the version you're running:
 

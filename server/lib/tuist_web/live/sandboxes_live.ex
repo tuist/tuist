@@ -122,12 +122,12 @@ defmodule TuistWeb.SandboxesLive do
     end
   end
 
-  defp trend_label("last-24-hours"), do: dgettext("dashboard_sandboxes", "since yesterday")
-  defp trend_label("last-7-days"), do: dgettext("dashboard_sandboxes", "since last week")
-  defp trend_label("last-12-months"), do: dgettext("dashboard_sandboxes", "since last year")
-  defp trend_label("custom"), do: dgettext("dashboard_sandboxes", "since last period")
-  defp trend_label(preset) when preset in [nil, "last-30-days"], do: dgettext("dashboard_sandboxes", "since last month")
-  defp trend_label(_), do: dgettext("dashboard_sandboxes", "since last period")
+  def trend_label("last-24-hours"), do: dgettext("dashboard_sandboxes", "since yesterday")
+  def trend_label("last-7-days"), do: dgettext("dashboard_sandboxes", "since last week")
+  def trend_label("last-12-months"), do: dgettext("dashboard_sandboxes", "since last year")
+  def trend_label("custom"), do: dgettext("dashboard_sandboxes", "since last period")
+  def trend_label(preset) when preset in [nil, "last-30-days"], do: dgettext("dashboard_sandboxes", "since last month")
+  def trend_label(_), do: dgettext("dashboard_sandboxes", "since last period")
 
   @doc """
   Percentile lines for a duration that not every bucket has, such as setup,
@@ -890,6 +890,7 @@ defmodule TuistWeb.SandboxesLive do
     """
   end
 
+  def display_name(%Sandbox{name: name}) when is_binary(name), do: name
   def display_name(%Sandbox{amp_orb_id: orb_id}) when is_binary(orb_id), do: orb_id
   def display_name(%Sandbox{anthropic_session_id: session_id}) when is_binary(session_id), do: session_id
   def display_name(%Sandbox{id: id}), do: id

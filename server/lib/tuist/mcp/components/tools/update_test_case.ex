@@ -1,6 +1,6 @@
 defmodule Tuist.MCP.Components.Tools.UpdateTestCase do
   @moduledoc """
-  Update mutable fields on a test case. Supports changing `state` between `enabled`, `muted`, and `skipped`, and toggling `is_flaky`. The account_handle and project_handle can be extracted from a Tuist dashboard URL: https://tuist.dev/{account_handle}/{project_handle}.
+  Update mutable fields on a test case. Supports changing `state` between `enabled`, `muted`, and `skipped`, and toggling `is_flaky`.
   """
 
   use Tuist.MCP.Tool,
@@ -22,7 +22,8 @@ defmodule Tuist.MCP.Components.Tools.UpdateTestCase do
         },
         "project_handle" => %{
           "type" => "string",
-          "description" => "The project handle. Required for identifier lookup."
+          "description" =>
+            "Project segment of the dashboard path /{account_handle}/{project_handle}. Required for identifier lookup."
         },
         "identifier" => %{
           "type" => "string",
@@ -70,7 +71,7 @@ defmodule Tuist.MCP.Components.Tools.UpdateTestCase do
   @impl EMCP.Tool
   def description,
     do:
-      "Update mutable fields on a test case. Supports changing `state` between `enabled`, `muted`, and `skipped`, and toggling `is_flaky`. A change can dispatch a test-case event to webhook endpoints configured by the account, including external services. The account_handle and project_handle can be extracted from a Tuist dashboard URL: #{Tuist.Environment.app_url()}/{account_handle}/{project_handle}."
+      "Update mutable fields on a test case. Supports changing `state` between `enabled`, `muted`, and `skipped`, and toggling `is_flaky`. A change can dispatch a test-case event to webhook endpoints configured by the account, including external services."
 
   @impl EMCP.Tool
   def call(conn, args) do
@@ -88,7 +89,7 @@ defmodule Tuist.MCP.Components.Tools.UpdateTestCase do
            @authorization_category,
            "Test case not found: #{test_case_id}"
          ) do
-      {:ok, _test_case, _project} -> apply_update(conn, test_case_id, attrs)
+      {:ok, _test_case, project} -> apply_update(conn, project, test_case_id, attrs)
       {:error, message} -> EMCP.Tool.error(message)
     end
   end
@@ -103,7 +104,7 @@ defmodule Tuist.MCP.Components.Tools.UpdateTestCase do
              @authorization_category
            ),
          {:ok, test_case} <- find_test_case_by_name(project.id, module_name, suite_name, name) do
-      apply_update(conn, test_case.id, attrs)
+      apply_update(conn, project, test_case.id, attrs)
     else
       {:error, message} -> EMCP.Tool.error(message)
     end
@@ -113,10 +114,15 @@ defmodule Tuist.MCP.Components.Tools.UpdateTestCase do
     EMCP.Tool.error("Provide either test_case_id, or identifier with account_handle and project_handle.")
   end
 
-  defp apply_update(conn, test_case_id, attrs) do
-    actor_id = conn.assigns |> Authorization.authenticated_subject() |> subject_account_id()
+  defp apply_update(conn, project, test_case_id, attrs) do
+    subject = Authorization.authenticated_subject(conn.assigns)
+    credential = Tuist.Authentication.credential_label(subject)
 
-    case Tests.update_test_case(test_case_id, attrs, actor_id: actor_id) do
+    Tests.log_quarantine_refusal(subject, project, attrs, fn ->
+      Authorization.authorize_request(conn.assigns, :quarantine, project, @authorization_category)
+    end)
+
+    case Tests.update_test_case(test_case_id, attrs, actor_id: subject_account_id(subject), credential: credential) do
       {:ok, updated} -> MCPTool.json_response(reply_payload(updated), __MODULE__)
       {:error, :not_found} -> EMCP.Tool.error("Test case not found: #{test_case_id}")
     end

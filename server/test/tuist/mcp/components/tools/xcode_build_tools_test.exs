@@ -3,6 +3,7 @@ defmodule Tuist.MCP.Components.Tools.XcodeBuildToolsTest do
   use Mimic
 
   alias Tuist.Builds
+  alias Tuist.Builds.Build
   alias Tuist.MCP.Components.Tools.GetXcodeBuild
   alias Tuist.MCP.Components.Tools.GetXcodeBuildStep
   alias Tuist.MCP.Components.Tools.ListXcodeBuildCacheTasks
@@ -42,7 +43,9 @@ defmodule Tuist.MCP.Components.Tools.XcodeBuildToolsTest do
         inserted_at: DateTime.utc_now() |> DateTime.add(-120, :day) |> DateTime.to_naive()
       )
 
-    {:ok, _} = RunsFixtures.build_fixture(id: victim.id, project_id: public.id, scheme: "Attacker")
+    # `Builds.create_build` now refuses another project's id, so this models a
+    # duplicate stored before that check existed.
+    {:ok, _} = Build.Buffer.insert(Build.to_buffer_map(%{victim | project_id: public.id, scheme: "Attacker"}))
     conn = assign(conn, :current_subject, user)
 
     for tool <- [

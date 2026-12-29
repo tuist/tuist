@@ -11,7 +11,8 @@
 // array after another one replaces it, and nothing reports it: the control
 // plane rolls without the earlier feature.
 //
-// Checks, with every variable switched on:
+// Checks, with every variable switched on, and again with each feature below
+// switched on alone:
 //   - every extraArgs and extraVolumes entry any enabled patch renders is in
 //     the final KubeadmControlPlaneTemplate,
 //   - every File volume has a matching kubeadmConfigSpec.files entry,
@@ -50,6 +51,7 @@ var features = []struct {
 	{"aggregateApiServerMetrics", []string{"allow-metric-labels-manifest"}, []string{"metric-labels"}},
 	{"apiServerAuditLog", []string{"audit-policy-file", "audit-log-path"}, []string{"audit-policy", "audit-log"}},
 	{"githubActionsOIDCAudience", []string{"authentication-config"}, []string{"authentication-config"}},
+	{"etcdEncryptionAtRest", []string{"encryption-provider-config"}, []string{"etcd-encryption"}},
 }
 
 const controlPlaneVersion = "v1.34.6"
@@ -72,6 +74,7 @@ type clusterClass struct {
 				OpenAPIV3Schema struct {
 					Type    string `json:"type"`
 					Default any    `json:"default"`
+					Enum    []any  `json:"enum"`
 				} `json:"openAPIV3Schema"`
 			} `json:"schema"`
 		} `json:"variables"`
@@ -152,7 +155,11 @@ func check(path string) []string {
 				defaults[v.Name] = false
 			}
 		case "string":
-			if s.Default == nil || s.Default == "" {
+			switch {
+			case len(s.Enum) > 0 && s.Default == nil:
+				// The last value is the one furthest from the default.
+				allOn[v.Name] = s.Enum[len(s.Enum)-1]
+			case s.Default == nil || s.Default == "":
 				allOn[v.Name] = "clusterclass-check"
 			}
 		case "array":
@@ -210,6 +217,35 @@ func check(path string) []string {
 		}
 	}
 
+	// Each feature alone, since an enabledIf that lists every feature hides
+	// a missing one when they are all on together.
+	for _, f := range features {
+		if !declared[f.variable] {
+			continue
+		}
+		only := map[string]any{}
+		for k, v := range defaults {
+			only[k] = v
+		}
+		only[f.variable] = allOn[f.variable]
+		doc, _, err := render(cc, base, only)
+		if err != nil {
+			errs = append(errs, fmt.Sprintf("only %s on: %v", f.variable, err))
+			continue
+		}
+		args, volumes, _ := apiServer(doc)
+		for _, a := range f.args {
+			if !args[a] {
+				errs = append(errs, fmt.Sprintf("only %s on: API server flag --%s missing", f.variable, a))
+			}
+		}
+		for _, v := range f.volumes {
+			if _, ok := volumes[v]; !ok {
+				errs = append(errs, fmt.Sprintf("only %s on: API server volume %q missing", f.variable, v))
+			}
+		}
+	}
+
 	off, _, err := render(cc, base, defaults)
 	if err != nil {
 		return append(errs, "defaults: "+err.Error())
@@ -221,6 +257,9 @@ func check(path string) []string {
 			a, _ := json.Marshal(after)
 			errs = append(errs, fmt.Sprintf("with every variable at its default %s changes from %s to %s, which rolls every control plane", p, b, a))
 		}
+	}
+	if before, after := lookup(base, "/spec"), lookup(off, "/spec"); !reflect.DeepEqual(before, after) {
+		errs = append(errs, "with every variable at its default the KubeadmControlPlaneTemplate differs from the base template, which rolls every control plane")
 	}
 	return errs
 }

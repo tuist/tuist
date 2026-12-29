@@ -6,6 +6,7 @@ on:
     paths:
       - atlas/**
       - condukt/**
+      - mldsa/**
       - infra/helm/atlas/**
       - infra/k8s/atlas/**
       - .github/workflows/atlas.yml
@@ -18,6 +19,7 @@ on:
     paths:
       - atlas/**
       - condukt/**
+      - mldsa/**
       - infra/helm/atlas/**
       - infra/k8s/atlas/**
       - .github/workflows/atlas.yml

@@ -15,7 +15,7 @@ Both reuse earlier work. According to Apple's [workflow reference](https://devel
 | | Tuist Runners | Xcode Cloud |
 | --- | --- | --- |
 | macOS hardware | Apple silicon (arm64) virtual machines on macOS 26 Tahoe | Ephemeral virtual machines run by Apple; Apple's documentation doesn't name the chip or list CPU or memory sizes |
-| macOS sizes | 8 vCPU / 24 GB (default) or 16 vCPU / 48 GB, chosen per [profile](/en/docs-markdown/guides/features/runners/profiles) | Not selectable in the workflow settings Apple documents |
+| macOS sizes | 9 vCPU / 24 GB (default) or 16 vCPU / 48 GB, chosen per [profile](/en/docs-markdown/guides/features/runners/profiles) | Not selectable in the workflow settings Apple documents |
 | Xcode versions | One Xcode per image, chosen per profile; Xcode 26.0.1 through 27.3 beta at review time | Xcode and macOS versions chosen per workflow from Apple's list; Apple retires older versions in its [release notes](https://developer.apple.com/xcode-cloud/release-notes/) |
 | Linux | x86_64 shapes from 1 vCPU / 2 GB to 16 vCPU / 64 GB, Ubuntu 24.04 or 22.04, with KVM for Android emulators | Apple's documentation describes macOS build environments for Apple platforms |
 | Preinstalled tools | Xcode, simulator runtimes, the Metal toolchain, and more, listed in [Images](/en/docs-markdown/guides/features/runners/images) | Tools that ship with macOS and Xcode, plus Homebrew and CocoaPods; custom scripts can't use `sudo` |
@@ -36,7 +36,7 @@ You can also keep Xcode Cloud and run Tuist in it. The [continuous integration g
 
 ## First experiment
 
-Pick one Xcode workflow and record its duration, compute hours, and test results on Xcode Cloud. Run the same scheme on a [Tuist Runner](/en/docs-markdown/guides/features/runners) with the default 8 vCPU / 24 GB shape and the same Xcode version, with the [Tuist Xcode cache](/en/docs-markdown/guides/features/cache/xcode-cache) enabled. Run it twice, then try the 16 vCPU shape if the job is CPU-bound, and compare wall-clock time and total cost for the month's runs.
+Pick one Xcode workflow and record its duration, compute hours, and test results on Xcode Cloud. Run the same scheme on a [Tuist Runner](/en/docs-markdown/guides/features/runners) with the default 9 vCPU / 24 GB shape and the same Xcode version, with the [Tuist Xcode cache](/en/docs-markdown/guides/features/cache/xcode-cache) enabled. Run it twice, then try the 16 vCPU shape if the job is CPU-bound, and compare wall-clock time and total cost for the month's runs.
 
 ## Frequently asked questions
 
@@ -46,7 +46,7 @@ Apple Developer Program membership includes 25 compute hours a month. Paid month
 
 ### What machines does Xcode Cloud use?
 
-Apple describes ephemeral virtual machines with the Xcode and macOS versions you pick per workflow, but its documentation doesn't name the chip or list CPU or memory sizes. Tuist Runners publish theirs: Apple silicon macOS virtual machines with 8 vCPU / 24 GB or 16 vCPU / 48 GB, and Linux shapes up to 16 vCPU / 64 GB.
+Apple describes ephemeral virtual machines with the Xcode and macOS versions you pick per workflow, but its documentation doesn't name the chip or list CPU or memory sizes. Tuist Runners publish theirs: Apple silicon macOS virtual machines with 9 vCPU / 24 GB or 16 vCPU / 48 GB, and Linux shapes up to 16 vCPU / 64 GB.
 
 ### Can I use Tuist with Xcode Cloud?
 

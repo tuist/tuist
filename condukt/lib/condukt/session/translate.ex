@@ -18,6 +18,9 @@ defmodule Condukt.Session.Translate do
   alias ReqLLM.Message.ContentPart
   alias ReqLLM.ToolCall
 
+  # Anthropic's limit for one inline image, the lowest of the major providers.
+  @max_image_base64_bytes 5 * 1024 * 1024
+
   @doc """
   Builds the context sent to a provider.
 
@@ -28,8 +31,8 @@ defmodule Condukt.Session.Translate do
     context_messages =
       redactors
       |> Redactor.redact_messages(messages)
-      |> Enum.map(&message_to_req_llm/1)
-      |> List.flatten()
+      |> Enum.chunk_by(&(&1.role == :tool_result))
+      |> Enum.flat_map(&messages_to_req_llm/1)
 
     if system_prompt do
       ReqLLM.Context.new([ReqLLM.Context.system(system_prompt) | context_messages])
@@ -76,8 +79,57 @@ defmodule Condukt.Session.Translate do
     %{message | reasoning_details: if(details != [], do: details)}
   end
 
+  def message_to_req_llm(%Message{
+        role: :tool_result,
+        tool_call_id: id,
+        content: %{type: :image, media_type: media_type, data: data} = image
+      })
+      when is_binary(media_type) and is_binary(data) do
+    text =
+      case inline_image(image) do
+        {:ok, _bytes} ->
+          "Image (#{media_type}) attached in the next user message."
+
+        {:error, :too_large} ->
+          "[Image omitted: its #{byte_size(data)} bytes of base64 exceed the #{@max_image_base64_bytes} bytes " <>
+            "providers accept inline. Configure :image_policy to resize images.]"
+
+        {:error, :invalid} ->
+          "[Image omitted: its data is not valid base64.]"
+      end
+
+    ReqLLM.Context.tool_result(id, Enum.join([text | List.wrap(image[:note])], "\n"))
+  end
+
   def message_to_req_llm(%Message{role: :tool_result, tool_call_id: id, content: content}) do
     ReqLLM.Context.tool_result(id, encode_tool_result(content))
+  end
+
+  # Chat-completions APIs take images only in user messages, so a run of tool
+  # results sends its images in one user message after the last result, as
+  # pi does, which every provider accepts. Each result names its image.
+  defp messages_to_req_llm([%Message{role: :tool_result} | _] = results) do
+    images =
+      for %Message{tool_call_id: id, content: %{type: :image, media_type: media_type, data: data} = image} <- results,
+          is_binary(media_type) and is_binary(data),
+          {:ok, bytes} <- [inline_image(image)] do
+        # Raw bytes, not a data URL, which Anthropic would take for a link.
+        [ContentPart.text("Image returned by tool call #{id}:"), ContentPart.image(bytes, media_type)]
+      end
+
+    results = Enum.map(results, &message_to_req_llm/1)
+    if images == [], do: results, else: results ++ [ReqLLM.Context.user(List.flatten(images))]
+  end
+
+  defp messages_to_req_llm(messages), do: messages |> Enum.map(&message_to_req_llm/1) |> List.flatten()
+
+  defp inline_image(%{data: data}) when byte_size(data) > @max_image_base64_bytes, do: {:error, :too_large}
+
+  defp inline_image(%{data: data}) do
+    case Base.decode64(data) do
+      {:ok, bytes} -> {:ok, bytes}
+      :error -> {:error, :invalid}
+    end
   end
 
   @doc "Renders a tool result as provider text, also used for context accounting."
@@ -120,10 +172,17 @@ defmodule Condukt.Session.Translate do
   @doc """
   Builds the provider options for one call.
 
-  `config` carries `:api_key`, `:base_url`, `:thinking_level`, `:max_tokens`,
-  and optional `:request_options`; each configured value is omitted when unset
-  so a provider's own default applies. `trace_headers` are merged into the
-  caller's Req options, including existing request headers.
+  `config` carries `:model`, `:api_key`, `:base_url`, `:thinking_level`,
+  `:max_tokens`, and optional `:request_options`; each configured value is
+  omitted when unset so a provider's own default applies. `trace_headers` are
+  merged into the caller's Req options, including existing request headers.
+
+  Anthropic serves a repeated prompt prefix from its cache only when the
+  request asks for it, so Anthropic requests turn on `anthropic_prompt_cache`
+  with a breakpoint on the last message. Each request in a run then reads the
+  previous one's prompt from cache. A caller that sets either option in its
+  request options keeps its own value, and `anthropic_prompt_cache: false`
+  turns caching off.
   """
   def llm_opts(config, tools, trace_headers \\ []) do
     config
@@ -134,8 +193,30 @@ defmodule Condukt.Session.Translate do
     |> put_present(:max_tokens, config[:max_tokens])
     |> put_tools(tools)
     |> put_reasoning(config[:thinking_level])
+    |> put_prompt_cache(config[:model])
     |> merge_trace_headers(trace_headers)
   end
+
+  defp put_prompt_cache(opts, model) do
+    provider_options = Keyword.get(opts, :provider_options, [])
+
+    if anthropic?(model) and Keyword.get(provider_options, :anthropic_prompt_cache, true) do
+      provider_options =
+        provider_options
+        |> Keyword.put_new(:anthropic_prompt_cache, true)
+        |> Keyword.put_new(:anthropic_cache_messages, true)
+
+      Keyword.put(opts, :provider_options, provider_options)
+    else
+      opts
+    end
+  end
+
+  defp anthropic?("anthropic:" <> _id), do: true
+  defp anthropic?(%{provider: :anthropic}), do: true
+  defp anthropic?({:anthropic, _}), do: true
+  defp anthropic?({:anthropic, _, _}), do: true
+  defp anthropic?(_model), do: false
 
   defp put_present(opts, _key, nil), do: opts
   defp put_present(opts, key, value), do: Keyword.put(opts, key, value)

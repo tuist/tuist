@@ -42,41 +42,41 @@ public struct GraphCommand: AsyncParsableCommand, ProjectPathProviding {
 
     @Option(
         name: [.customShort("l"), .long],
-        help: "A platform to filter. Only targets for this platform will be showed in the graph. Available platforms: ios, macos, tvos, watchos",
+        help: "A platform to filter. Only targets for this platform will be shown in the graph. Available platforms: ios, macos, tvos, watchos, visionos.",
         envKey: .graphPlatform
     )
     var platform: Platform?
 
     @Option(
         name: [.customShort("f"), .long],
-        help: "Available formats: dot, json, png, svg",
+        help: "Available formats: dot, json, png, svg.",
         envKey: .graphFormat
     )
     var format: GraphFormat = .png
 
     @Flag(
         name: .long,
-        help: "Don't open the file after generating it.",
+        help: "Open the generated graph file automatically. Defaults to true in interactive terminals; pass --no-open to skip opening it.",
         envKey: .graphOpen
     )
-    var open: Bool = true
+    var open: Bool = !Environment.current.isCI && Environment.current.isStandardOutputInteractive
 
     @Option(
         name: [.customShort("a"), .customLong("algorithm")],
-        help: "Available formats: dot, neato, twopi, circo, fdp, sfdp, patchwork",
+        help: "Layout algorithm to use: dot, neato, twopi, circo, fdp, sfdp, patchwork.",
         envKey: .graphLayoutAlgorithm
     )
     var layoutAlgorithm: GraphViz.LayoutAlgorithm = .dot
 
     @Argument(
-        help: "A list of targets to filter. Those and their dependent targets will be showed in the graph.",
+        help: "A list of targets to filter. Those and their dependent targets will be shown in the graph.",
         envKey: .graphTargets
     )
     var targets: [String] = []
 
     @Option(
         name: .shortAndLong,
-        help: "The path to the directory that contains the project whose targets will be cached.",
+        help: "The path to the directory that contains the project to graph.",
         completion: .directory,
         envKey: .graphPath
     )

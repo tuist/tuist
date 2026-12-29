@@ -1,0 +1,62 @@
+{
+  "hash": "d2bf863f6b11bf1c2f814ff2fecd64d98f8220a692a562efabe3c8b581f48a4d",
+  "source_path": "server/priv/docs/en/guides/features/selective-testing/struo.md",
+  "output_path": "server/priv/docs/ka/guides/features/selective-testing/struo.md",
+  "output_hash": "4a725cf903aed1f3a28fbd5666ac71a607876ffdbb3c71ac889df56462a04fea",
+  "hash_tree": {
+    "root": {
+      "kind": "translation_input",
+      "label": "server/priv/docs/en/guides/features/selective-testing/struo.md",
+      "metadata": {},
+      "children": [
+        {
+          "kind": "source",
+          "label": "server/priv/docs/en/guides/features/selective-testing/struo.md",
+          "metadata": {
+            "content_hash": "9d957c37b14d05118a559d8e864ffd8a6302a7360b2fba35f07e298ab6480cd1"
+          },
+          "children": [],
+          "hash": "5bac071169c8fdd85e9f27c4ca7f5901640772d82118020473c6d2e1289517b9"
+        },
+        {
+          "kind": "translation_config",
+          "label": "generation",
+          "metadata": {
+            "engine": "l10n-rust",
+            "engine_version": 1,
+            "provider": "openai-compatible",
+            "endpoint": "https://atlas.tuist.dev/inference/v1",
+            "model": "Translator",
+            "source_language": "en",
+            "language": "Georgian",
+            "locale": "ka",
+            "frontmatter_mode": "translate",
+            "retries": 2,
+            "validation": [],
+            "validator_hashes": []
+          },
+          "children": [],
+          "hash": "3a6a855d3904d1a35b31f0adc8bad5f69d24223ee4896766344c9b125b3eb56e"
+        },
+        {
+          "kind": "context_bundle",
+          "label": "context",
+          "metadata": {
+            "content_hash": "6804f295ab3a852a6a2a790d2e6a13df3f7e19cefd56a29aa926589098b073ee"
+          },
+          "children": [],
+          "hash": "940b48971e8d26f74e1198983815d33044737583a1e0a452a53087f5a5a4b5d0"
+        }
+      ],
+      "hash": "d2bf863f6b11bf1c2f814ff2fecd64d98f8220a692a562efabe3c8b581f48a4d"
+    }
+  },
+  "baseline_schema_version": 1,
+  "model": "Translator",
+  "protection_state": "recorded",
+  "provider": "openai-compatible",
+  "server_context": null,
+  "source_commit_sha": "6ed6a4b19504c545c9a78c1004c8ba4940de9c21",
+  "translated_at": "2026-12-26T18:44:03Z",
+  "translation_session_id": null
+}

@@ -30,7 +30,7 @@ import NooraTooltip from "noora/hooks/Tooltip.js";
 import "katex/dist/katex.min.css";
 import "./marketing.css";
 
-let csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute("content");
+let csrfToken = document.querySelector("meta[name='csrf-token']")?.content;
 let cspNonce = document.querySelector("meta[name='csp-nonce']").getAttribute("content");
 // Keep this aligned with nginx.ingress.kubernetes.io/proxy-connect-timeout.
 const liveSocketFallbackMs = 10000;
@@ -72,6 +72,7 @@ function lazyHook(load) {
 const hooks = {
   ...NooraHooks,
   ...Hooks,
+  NooraDitherWave: lazyHook(() => import("noora/hooks/DitherWave.js")),
   // Dashboard components embedded in the Bazel announcement post: the chart
   // bundles ECharts and the build timeline imports the full Noora runtime.
   NooraChart: lazyHook(() => import("noora/hooks/Chart.js")),
@@ -80,11 +81,21 @@ const hooks = {
   NooraCheckbox: lazyHook(() => import("noora/hooks/Checkbox.js")),
   NooraDatePicker: lazyHook(() => import("noora/hooks/DatePicker/index.js")),
   NooraDigitInput: lazyHook(() => import("noora/hooks/DigitInput.js")),
-  NooraDitherWave: lazyHook(() => import("noora/hooks/DitherWave.js")),
   PlaceCursorAtEnd: lazyHook(() =>
     import("noora/hooks/hooks.js").then(({ PlaceCursorAtEnd }) => ({ default: PlaceCursorAtEnd })),
   ),
+  NooraFilterNumber: lazyHook(() =>
+    import("noora/hooks/hooks.js").then(({ NooraFilterNumber }) => ({ default: NooraFilterNumber })),
+  ),
+  NooraFilterChip: lazyHook(() =>
+    import("noora/hooks/hooks.js").then(({ NooraFilterChip }) => ({ default: NooraFilterChip })),
+  ),
+  NooraFilterValueForm: lazyHook(() =>
+    import("noora/hooks/hooks.js").then(({ NooraFilterValueForm }) => ({ default: NooraFilterValueForm })),
+  ),
   BuildTimeline: lazyHook(() => import("../app/js/BuildTimeline.js")),
+  // The /wrapped world: its renderer and point-cloud generators.
+  WrappedWorld: lazyHook(() => import("./js/wrapped/world.js")),
   ...colocatedHooks,
 };
 
@@ -106,6 +117,10 @@ liveSocket.connect();
 
 // The navbar and footer work before (and without) the LiveView join.
 mountStaticHooks(hooks, liveSocket);
+
+document.getElementById("home-wrapped-banner")?.addEventListener("phx:hide-end", () => {
+  document.getElementById("marketing-home").style.setProperty("--home-banner-height", "0px");
+});
 
 // Faro page views, including the ones LiveView navigation produces.
 initAnalytics();

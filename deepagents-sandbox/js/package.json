@@ -1,0 +1,69 @@
+{
+  "name": "@tuist/deepagents-sandbox",
+  "version": "0.0.0",
+  "type": "module",
+  "description": "Tuist sandboxes (Linux and macOS with Xcode) as a LangChain Deep Agents backend",
+  "license": "MIT",
+  "peerDependencies": {
+    "deepagents": "^1.17.0"
+  },
+  "devDependencies": {
+    "@langchain/openai": "^1.6.3",
+    "@types/node": "22",
+    "deepagents": "^1.17.2",
+    "tsx": "^4.20.0",
+    "typescript": "5",
+    "vitest": "^5.1.2"
+  },
+  "exports": {
+    "./package.json": "./package.json",
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "engines": {
+    "node": ">=22.15"
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "prepack": "aube run build",
+    "test:live": "vitest run test/live.test.ts --testTimeout 120000 --hookTimeout 180000"
+  },
+  "keywords": [
+    "deepagents",
+    "langchain",
+    "langgraph",
+    "sandbox",
+    "tuist",
+    "macos",
+    "xcode"
+  ],
+  "homepage": "https://docs.tuist.dev",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tuist/tuist.git",
+    "directory": "deepagents-sandbox/js"
+  },
+  "bugs": {
+    "url": "https://github.com/tuist/tuist/issues"
+  },
+  "sideEffects": false,
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "aube": {
+    "allowBuilds": {
+      "esbuild": false
+    }
+  }
+}

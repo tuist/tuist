@@ -8,6 +8,7 @@ defmodule AtlasWeb.DocumentsLive do
 
   alias Atlas.Documents
   alias Atlas.Documents.Document
+  alias AtlasWeb.EventScopes
   alias AtlasWeb.Utilities.Query
   alias Noora.Filter
 
@@ -63,32 +64,34 @@ defmodule AtlasWeb.DocumentsLive do
      |> load_documents(offset)}
   end
 
-  def handle_upload_progress(:document, entry, socket) do
-    if entry.done? do
-      result =
-        consume_uploaded_entry(socket, entry, fn %{path: path} ->
-          upload = %{path: path, client_name: entry.client_name, client_type: entry.client_type}
+  def handle_upload_progress(:document, %{done?: true} = entry, socket) do
+    case EventScopes.authorize("upload_document", %{}, socket) do
+      {:cont, socket} -> {:noreply, store_upload(entry, socket)}
+      {:halt, socket} -> {:noreply, cancel_upload(socket, :document, entry.ref)}
+    end
+  end
 
-          case Documents.create_from_upload(socket.assigns.current_user, upload) do
-            {:ok, document} -> {:ok, {:ok, document}}
-            {:error, reason} -> {:ok, {:error, reason}}
-          end
-        end)
+  def handle_upload_progress(:document, _entry, socket), do: {:noreply, socket}
 
-      socket =
-        case result do
-          {:ok, _document} ->
-            socket
-            |> put_flash(:info, gettext("Document uploaded. Atlas is processing its pages."))
-            |> refresh_documents()
+  defp store_upload(entry, socket) do
+    result =
+      consume_uploaded_entry(socket, entry, fn %{path: path} ->
+        upload = %{path: path, client_name: entry.client_name, client_type: entry.client_type}
 
-          {:error, reason} ->
-            put_flash(socket, :error, gettext("Could not upload document: %{reason}", reason: inspect(reason)))
+        case Documents.create_from_upload(socket.assigns.current_user, upload) do
+          {:ok, document} -> {:ok, {:ok, document}}
+          {:error, reason} -> {:ok, {:error, reason}}
         end
+      end)
 
-      {:noreply, socket}
-    else
-      {:noreply, socket}
+    case result do
+      {:ok, _document} ->
+        socket
+        |> put_flash(:info, gettext("Document uploaded. Atlas is processing its pages."))
+        |> refresh_documents()
+
+      {:error, reason} ->
+        put_flash(socket, :error, gettext("Could not upload document: %{reason}", reason: inspect(reason)))
     end
   end
 

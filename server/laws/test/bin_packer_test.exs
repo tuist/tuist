@@ -12,7 +12,7 @@ defmodule Tuist.Shards.BinPackerLawsTest do
 
     law(empty_inventory(total),
       requires: is_integer(total),
-      expects: BinPacker.determine_shard_count([], total: total) == 1,
+      ensures: BinPacker.determine_shard_count([], total: total) == 1,
       proof: ~LEAN"""
       simp [«empty_inventory:ensures/1», Elixir.Tuist.Shards.BinPacker.«determine_shard_count/2»,
         Elixir.Keyword.«get/2», Elixir.Keyword.«get/3», Erlang.lists.«keyfind/3»,
@@ -24,7 +24,7 @@ defmodule Tuist.Shards.BinPackerLawsTest do
     law(requested_count(units, total),
       requires:
         is_list(units) and is_integer(total) and is_integer(length(units)) and length(units) > 0,
-      expects:
+      ensures:
         BinPacker.determine_shard_count(units, total: total) == min(max(total, 1), length(units)),
       proof: ~LEAN"""
       cases total <;>

@@ -5,8 +5,10 @@ import ProjectDescription
 import Testing
 import XcodeGraph
 
+import TestCoverageAttribution
 @testable import TuistLoader
 
+@Suite(.coverageAttribution)
 struct BuildActionManifestMapperTests {
     @Test
     func repeatedTargetsCombineBuildForOptions() {

@@ -12,6 +12,7 @@ defmodule Atlas.Orbit.InferenceRoleTest do
   alias Atlas.LLMs.Connections
   alias Atlas.LLMs.LocalTransport
   alias Atlas.LLMs.PersonalTransport
+  alias Atlas.LLMs.PlugAdapter
   alias Atlas.Repo
 
   test "personal inference falls back only to the configured Orbit role after a personal provider rejection" do
@@ -104,6 +105,20 @@ defmodule Atlas.Orbit.InferenceRoleTest do
     assert response.resp_body =~ "atlas_orbit"
   end
 
+  test "a request body over 8 MB is refused instead of crashing" do
+    options = PlugAdapter.http_options({LocalTransport, role: :orbit})
+
+    for {bytes, status} <- [{8_000_000, 503}, {8_000_001, 413}] do
+      body = JSON.encode!(%{"messages" => ""})
+      body = String.replace(body, ~s(""), ~s("#{String.duplicate("a", bytes - byte_size(body))}"))
+
+      response = Req.post!([url: "http://atlas.internal/chat/completions", body: body, retry: false] ++ options)
+
+      assert response.status == status
+      assert %{"error" => %{"message" => _}} = response.body
+    end
+  end
+
   test "requests for the Orbit role relay through its own profile and record usage", %{conn: conn} do
     {profile, token} = orbit_profile_fixture()
     test_pid = self()
@@ -130,6 +145,42 @@ defmodule Atlas.Orbit.InferenceRoleTest do
     assert response.status == 200
     assert_receive {:upstream, "example"}
     assert Repo.get_by!(Usage, token_id: token.id).model_binding_id == profile.id
+  end
+
+  test "in-process requests reach the provider with the body the caller sent" do
+    {profile, _token} = orbit_profile_fixture()
+    {:ok, profile} = Inference.update_profile(profile, %{atlas_inference: true, atlas_embedding: true})
+    for role <- [:inference, :embedding], do: {:ok, _token} = Inference.ensure_atlas_token(profile, role)
+    test_pid = self()
+
+    Inference.put_process_config(
+      providers: %{profile.upstream_provider => %{base_url: "https://provider.example/v1", api_key: "secret"}},
+      request: fn options ->
+        send(test_pid, {:upstream, options[:json]})
+        {:ok, %Req.Response{status: 200, body: %{"ok" => true}}}
+      end
+    )
+
+    on_exit(&Inference.delete_process_config/0)
+
+    # Plug's own JSON parser refuses bodies over 1MB.
+    large = String.duplicate("a", 1_500_000)
+
+    for {path, opts, body} <- [
+          {"chat/completions", [], %{"messages" => [%{"role" => "user", "content" => "hi"}]}},
+          {"chat/completions", [role: :orbit], %{"messages" => [%{"role" => "user", "content" => large}]}},
+          {"embeddings", [], %{"input" => ["hi"]}}
+        ] do
+      response =
+        [url: "http://atlas-local/#{path}", json: body]
+        |> Keyword.merge(PlugAdapter.http_options({LocalTransport, opts}))
+        |> Req.post!()
+
+      assert response.status == 200
+      assert_received {:upstream, sent}
+      assert sent["model"] == "example"
+      assert Map.take(sent, Map.keys(body)) == body
+    end
   end
 
   test "administrators assign the Orbit role from the profile page", %{conn: conn} do

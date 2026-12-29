@@ -1,25 +1,30 @@
 import SwiftUI
 
-/// One result of the core's `palette`: a destination, New conversation, a thread, a lounge or a DM.
+/// One result of the core's `palette`: a destination, New Thread, a thread, a lounge, a DM or a plugin.
 struct PaletteItem: Decodable, Equatable {
-    /// `destination`, `action`, `thread`, `lounge` or `dm`, decided by the Rust core.
+    /// `destination`, `action`, `thread`, `lounge`, `dm` or `plugin`, decided by the Rust core.
     let kind: String
     let id: String
     let title: String?
-    /// The internal route `navigate` opens.
-    let url: String
+    /// The internal route `navigate` opens. Plugins have none yet and open by ID.
+    let url: String?
     let unread: Int?
+    /// A plugin's icon, by the core's name for it.
+    let icon: String?
 
-    var icon: String {
+    /// Different kinds may share an ID.
+    var key: String { "\(kind)/\(id)" }
+
+    var symbol: String {
         switch (kind, id) {
         case ("destination", "home"): "house"
         case ("destination", "threads"): "bubble.left.and.bubble.right"
         case ("destination", "lounges"), ("lounge", _): "number"
         case ("destination", "dms"): "bubble.left.and.text.bubble.right"
-        case ("destination", "ops"): "square.stack.3d.up"
         case ("destination", _): "person.crop.circle"
         case ("action", _): "plus"
         case ("dm", _): "person.2"
+        case ("plugin", _): AppPlugin.symbol(icon)
         default: "bubble.left"
         }
     }
@@ -29,25 +34,28 @@ struct PaletteItem: Decodable, Equatable {
         case "thread": "Thread"
         case "lounge": "Lounge"
         case "dm": "DM"
+        case "plugin": "Plugin"
         case "action": "Action"
-        default: "Go to"
+        default: "Go To"
         }
     }
 }
 
 extension AppClient {
     /// Both native iOS search and the Mac palette use the core's matching and routing.
-    func searchWorkspace(_ query: String) async throws -> [PaletteItem] {
+    /// `kind` keeps only one kind of result.
+    func searchWorkspace(_ query: String, kind: String? = nil) async throws -> [PaletteItem] {
         let labels = [
             "home": String(localized: "Home"),
             "threads": String(localized: "Threads"),
             "lounges": String(localized: "Lounges"),
             "dms": String(localized: "DMs"),
-            "profile": String(localized: "Profile"),
-            "ops": String(localized: "Ops"),
-            "new_conversation": String(localized: "New conversation"),
+            "profile": String(localized: "Settings"),
+            "new_conversation": String(localized: "New Thread"),
         ]
-        let data = try await call("palette", ["query": query, "labels": labels])
+        var args: [String: Any] = ["query": query, "labels": labels]
+        args["kind"] = kind
+        let data = try await call("palette", args)
         return try JSONDecoder().decode(
             [PaletteItem].self, from: JSONSerialization.data(withJSONObject: data["items"] ?? [])
         )
@@ -55,9 +63,10 @@ extension AppClient {
 }
 
 /// ⌘K, as in Slack and the Tuist dashboard: type to jump to a destination, a thread,
-/// a lounge or a DM. The core decides what matches; this only draws it and navigates.
+/// a lounge, a DM or a plugin. The core decides what matches; this only draws it and navigates.
 struct CommandPalette: View {
     let client: AppClient
+    let openPlugin: (String) -> Void
     let close: () -> Void
     @State private var query = ""
     @State private var items: [PaletteItem] = []
@@ -70,11 +79,11 @@ struct CommandPalette: View {
                 Image(systemName: "magnifyingglass")
                     .font(.title3)
                     .foregroundStyle(Noora.labelSecondary)
-                TextField("Jump to a thread, lounge or DM", text: $query)
+                TextField("Jump to a thread, lounge, DM or plugin", text: $query)
                     .textFieldStyle(.plain)
                     .font(.title3)
                     .focused($focused)
-                    .onSubmit { open(items.first { $0.url == selection }) }
+                    .onSubmit { open(items.first { $0.key == selection }) }
                     .onKeyPress(.upArrow) { move(-1) }
                     .onKeyPress(.downArrow) { move(1) }
                     .onKeyPress(.escape) {
@@ -96,15 +105,15 @@ struct CommandPalette: View {
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(spacing: 2) {
-                            ForEach(items, id: \.url) { row($0).id($0.url) }
+                            ForEach(items, id: \.key) { row($0).id($0.key) }
                         }
                         .padding(6)
                     }
                     .frame(maxHeight: 380)
                     .fixedSize(horizontal: false, vertical: true)
-                    .onChange(of: selection) { _, url in
-                        if let url {
-                            proxy.scrollTo(url)
+                    .onChange(of: selection) { _, key in
+                        if let key {
+                            proxy.scrollTo(key)
                         }
                     }
                 }
@@ -131,10 +140,10 @@ struct CommandPalette: View {
     }
 
     private func row(_ item: PaletteItem) -> some View {
-        let selected = item.url == selection
+        let selected = item.key == selection
         return Button { open(item) } label: {
             HStack(spacing: 10) {
-                Image(systemName: item.icon)
+                Image(systemName: item.symbol)
                     .frame(width: 20)
                     .foregroundStyle(selected ? Noora.labelPrimary : Noora.labelSecondary)
                 Text(verbatim: item.title ?? String(localized: "Untitled"))
@@ -161,7 +170,7 @@ struct CommandPalette: View {
         .buttonStyle(.plain)
         .onHover {
             if $0 {
-                selection = item.url
+                selection = item.key
             }
         }
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -169,8 +178,8 @@ struct CommandPalette: View {
 
     private func move(_ step: Int) -> KeyPress.Result {
         guard !items.isEmpty else { return .handled }
-        let index = items.firstIndex { $0.url == selection } ?? -step
-        selection = items[(index + step + items.count) % items.count].url
+        let index = items.firstIndex { $0.key == selection } ?? -step
+        selection = items[(index + step + items.count) % items.count].key
         return .handled
     }
 
@@ -181,7 +190,7 @@ struct CommandPalette: View {
               !Task.isCancelled, query == self.query
         else { return }
         items = next
-        selection = next.first?.url
+        selection = next.first?.key
     }
 
     private func open(_ item: PaletteItem?) {
@@ -189,8 +198,10 @@ struct CommandPalette: View {
         close()
         if item.id == "new_conversation" {
             client.startConversation()
-        } else {
-            Task { await client.perform("navigate", ["url": item.url]) }
+        } else if item.kind == "plugin" {
+            openPlugin(item.id)
+        } else if let url = item.url {
+            Task { await client.perform("navigate", ["url": url]) }
         }
     }
 }

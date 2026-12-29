@@ -46,6 +46,9 @@ func (t *TartRuntime) snapshotDirectory(id string) string {
 // after its checkpoint, into the snapshot id. Saving an id that exists
 // answers it unchanged, so a retried save whose answer was lost succeeds.
 func (t *TartRuntime) SaveDisks(ctx context.Context, r *Record, id string) (protocol.DiskSnapshotInfo, error) {
+	if linuxTemplate(r.Template) {
+		return protocol.DiskSnapshotInfo{}, errLinuxCheckpoint
+	}
 	if info, err := t.DiskSnapshot(id); err == nil {
 		return info, nil
 	} else if !errors.Is(err, errSnapshotNotFound) {
@@ -272,15 +275,7 @@ func (t *TartRuntime) clearSnapshotStaging() error {
 // already has back at the workspace. The volume carries its quota and the
 // repository; a cold boot mounts it under /Volumes, or not at all.
 func (t *TartRuntime) mountWorkspace(ctx context.Context, r *Record, workspaceGB int) error {
-	if _, err := t.client(r).Exec(ctx, r.VMName(), "/bin/sh", "-c", `set -eu
-work=/Users/runner/work
-device=$(/usr/sbin/diskutil info -plist TuistSandboxWorkspace | /usr/bin/plutil -extract DeviceIdentifier raw -o - -)
-at=$(/usr/sbin/diskutil info -plist "$device" | /usr/bin/plutil -extract MountPoint raw -o - - 2>/dev/null || true)
-if [ "$at" != "$work" ]; then
-	if [ -n "$at" ]; then /usr/bin/sudo -n /usr/sbin/diskutil unmount "$device"; fi
-	/usr/bin/sudo -n /bin/mkdir -p "$work"
-	/usr/bin/sudo -n /usr/sbin/diskutil mount -mountPoint "$work" "$device"
-fi`); err != nil {
+	if _, err := t.client(r).Exec(ctx, r.VMName(), "/bin/sh", "-c", remountWorkspace); err != nil {
 		return err
 	}
 	r.WorkspaceVolumeGB = workspaceGB

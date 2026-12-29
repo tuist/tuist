@@ -34,6 +34,7 @@ defmodule TuistWeb.Plugs.MarkdownNegotiationPlugTest do
     assert body == MarketingMarkdown.get("/")
     assert get_resp_header(conn, "content-language") == ["en"]
     assert get_resp_header(conn, "cloudflare-cdn-cache-control") == ["no-store"]
+    assert get_resp_header(conn, "x-tuist-marketing-cache") == []
     refute body =~ "<html"
   end
 

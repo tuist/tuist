@@ -1,7 +1,9 @@
 import Testing
 
+import TestCoverageAttribution
 @testable import TuistRunnerCommand
 
+@Suite(.coverageAttribution)
 struct RunnerShellTerminalClientTests {
     @Test func exitStatusReturnsZeroForSuccessfulExitFrames() {
         #expect(RunnerShellTerminalClient.exitStatus(for: #"{"type":"exit","status":0}"#) == 0)

@@ -1,8 +1,13 @@
 ---
 title: Terms of service
 description: These Terms of Service outline the terms and conditions for the provision of services offered by Tuist GmbH.
-last_updated: 2025-08-08
+last_updated: 2026-12-23
 ---
+
+**These Terms apply to accounts created on or after December 24, 2026.** Accounts created before that date remain on the version that applied to them, until a later version takes effect under the provisions of that version. Continuing to sign in does not by itself move an earlier account to these Terms. Previous versions:
+
+- [Terms of Service published on February 10, 2026](https://github.com/tuist/tuist/blob/7a4627c63e386ba4ee0042438bf3fd26751590b4/server/priv/marketing/pages/terms.md) (last updated August 8, 2025)
+- [Terms of Service published before February 10, 2026](https://github.com/tuist/tuist/blob/444d7374eb9c439db118891b2bfddb1f40519144/server/priv/marketing/pages/terms.md) (last updated October 23, 2023)
 
 ## Section 1: Welcome and Scope of the ToS
 
@@ -70,7 +75,7 @@ Confidential Information also includes all summaries and abstracts of the Confid
 
 2.18. "**Fees**" means the remuneration to be paid by You as further specified during the order process, or any applicable price list.
 
-2.19. "**Free Services**" means Beta Services and Trial Services.
+2.19. "**Free Services**" means Beta Services, Trial Services, and any plan, usage allowance, or feature of the Platform that Tuist provides free of charge.
 
 2.20. "**Initial Term**" means the period commencing on the Start Date and continuing for the duration specified in the applicable Order.
 
@@ -170,7 +175,9 @@ Confidential Information also includes all summaries and abstracts of the Confid
 
 5.3. Additional terms and conditions regarding the Trial Services may appear on a trial registration or other web page. You must accept and agree to those additional terms and conditions prior to using the Trial Services.
 
-5.4. Unless otherwise agreed between the Parties in writing, use of Beta Services and Trial Services ("**Free Services**") is subject to the terms and conditions of this ToS and the applicable Order. Free Services may be provided to You up to certain limits as provided by Tuist in connection with the applicable Free Services ("**Free Service Limits**"). Usage over the Free Service Limits is not authorized by Tuist. You agree that Tuist, in its sole discretion and for any or no reason, may terminate Your access to the Free Services or any part thereof at any time. You agree that any termination of Your access to the Free Services may be without prior notice. You are solely responsible for exporting Your Data from the Free Services prior to termination of Your access to the Free Services for any reason. Notwithstanding anything to the contrary contained in this ToS, the relevant Order, or elsewhere, all Free Services are provided "as is", and Tuist does not provide any warranty, support, or indemnification of any kind with respect to the Free Services or any products, results, or use thereof. You are solely responsible for Your use and reliance on any such results. You further agree that the provision of the results obtained through the Free Services is not a substitute to Your considered and informed decision-making, and that You remain solely responsible for any use of such results and for any decisions made in relation to such results. Warranty as provided under Section 9.2 below shall be expressly excluded.
+5.4. Unless otherwise agreed between the Parties in writing, use of the Free Services is subject to the terms and conditions of this ToS and the applicable Order. Free Services may be provided to You up to certain limits as provided by Tuist in connection with the applicable Free Services ("**Free Service Limits**"). Usage over the Free Service Limits is not authorized by Tuist. You agree that Tuist, in its sole discretion and for any or no reason, may terminate Your access to the Free Services or any part thereof at any time. You agree that any termination of Your access to the Free Services may be without prior notice. You are solely responsible for exporting Your Data from the Free Services prior to termination of Your access to the Free Services for any reason. Notwithstanding anything to the contrary contained in this ToS, the relevant Order, or elsewhere, all Free Services are provided "as is", and Tuist does not provide any warranty, support, or indemnification of any kind with respect to the Free Services or any products, results, or use thereof. You are solely responsible for Your use and reliance on any such results. You further agree that the provision of the results obtained through the Free Services is not a substitute to Your considered and informed decision-making, and that You remain solely responsible for any use of such results and for any decisions made in relation to such results. Warranty as provided under Section 9.2 below shall be expressly excluded.
+
+5.5. Free Service Limits apply per person. Each individual may use only one free allowance, regardless of how many accounts or organizations that individual creates or controls. Different members of the same organization may each use the free allowance of their own account. Having a personal account while also belonging to an organization is not in itself a breach of this Section. You shall not create or use additional accounts or organizations to obtain more than one free allowance or to otherwise circumvent Free Service Limits. Accounts that Tuist reasonably believes are controlled by the same individual may be treated as one account for the purposes of Free Service Limits. Tuist may limit or suspend their access to the Free Services, or require You to consolidate them or move to a paid plan.
 
 ## Section 6: Your Obligations
 
@@ -348,4 +355,4 @@ For the avoidance of doubt, termination pursuant to this Section 13.3 does not a
 
 15.9. This ToS and any Order shall be signed by duly authorized representatives of the Parties and may also be executed in digital form by means of a simple electronic signature. This ToS and any Order may be executed by the exchange of signed copies by facsimile, DocuSign, Adobe Sign, or by the exchange of PDF copies of the Order by email, each such copy constituting an original for each Party whose signature appears thereon, but all copies together constituting one and the same document. An executed DocuSign or PDF copy or scanned electronic copy of the ToS or any Order shall have the same validity and effect as delivery of an original signed copy of the Agreement, and the electronic signature of a Party is to be considered as an original signature.
 
-*Last updated August 8, 2025*
+*Last updated December 23, 2026*

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -88,6 +89,7 @@ func (r *RackSwitchReconciler) reconcilePicOS(ctx context.Context, rs *v1alpha1.
 	case errors.Is(err, picos.ErrHostKeyMismatch):
 		st.Adopted = false
 		st.Reachable = false
+		r.recordPicOSTelemetry(ctx, rs, host, false)
 		st.Drift = v1alpha1.DriftUnknown
 		r.condition(rs, v1alpha1.ConditionAdopted, false, "HostKeyMismatch",
 			err.Error()+"; clear status.hostKey once the switch is known to be ours, as after a factory reset or a replacement")
@@ -97,6 +99,7 @@ func (r *RackSwitchReconciler) reconcilePicOS(ctx context.Context, rs *v1alpha1.
 		return ctrl.Result{RequeueAfter: r.ResyncInterval}, nil
 	case err != nil:
 		st.Reachable = report.HostKey != ""
+		r.recordPicOSTelemetry(ctx, rs, host, false)
 		st.Drift = v1alpha1.DriftUnknown
 		r.condition(rs, v1alpha1.ConditionConverged, false, "ConvergeFailed", err.Error())
 		r.ready(rs)
@@ -104,6 +107,41 @@ func (r *RackSwitchReconciler) reconcilePicOS(ctx context.Context, rs *v1alpha1.
 	}
 	st.Adopted = true
 	st.Reachable = true
+	r.recordPicOSTelemetry(ctx, rs, host, true)
 	r.condition(rs, v1alpha1.ConditionAdopted, true, "Adopted", "host key "+st.HostKey)
 	return r.settle(ctx, rs, apply, needsApply, blocker, report.Drift, now), nil
+}
+
+// recordPicOSTelemetry reads the switch's ports and hands them to the
+// exporter, with whether the switch is up: converged, or else answering the
+// port read. A switch that refuses the key still completes the handshake, so
+// status.reachable alone would call it up. The ports are one more session on
+// the CLI connection the client keeps, so they cost the switch a login only
+// when that connection has dropped since the last pass, rather than a poller's
+// own.
+func (r *RackSwitchReconciler) recordPicOSTelemetry(ctx context.Context, rs *v1alpha1.RackSwitch, host string, converged bool) {
+	if r.Telemetry == nil {
+		return
+	}
+	// A switch that did not answer at all is not dialled a second time.
+	if !converged && !rs.Status.Reachable {
+		r.Telemetry.RecordPicOS(rs.Spec.Site, rs.Name, false, nil, nil)
+		return
+	}
+	// One reconcile runs at a time, so a read that hangs would stop every
+	// switch's.
+	ctx, cancel := context.WithTimeout(ctx, picosPortsTimeout)
+	defer cancel()
+	ports, err := r.PicOS.Ports(ctx, host, rs.Status.HostKey)
+	r.Telemetry.RecordPicOS(rs.Spec.Site, rs.Name, converged || err == nil, ports, err)
+}
+
+const picosPortsTimeout = 30 * time.Second
+
+// forgetTelemetry stops exporting a switch that is gone or no longer the
+// controller's.
+func (r *RackSwitchReconciler) forgetTelemetry(name string) {
+	if r.Telemetry != nil {
+		r.Telemetry.ForgetPicOS(name)
+	}
 }

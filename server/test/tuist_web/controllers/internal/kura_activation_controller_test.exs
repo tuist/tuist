@@ -41,6 +41,18 @@ defmodule TuistWeb.Internal.KuraActivationControllerTest do
     assert_enqueued(worker: ProvisionOnDemandWorker, args: %{account_id: account.id, traffic: true})
   end
 
+  test "a token issued before the organization was deleted provisions nothing", %{
+    conn: conn,
+    account: account,
+    token: token
+  } do
+    {:ok, organization} = Accounts.get_organization_by_id(account.organization_id)
+    Accounts.delete_organization!(organization)
+
+    assert conn |> activate("#{account.name}.cache.tuist.dev", token) |> json_response(403)
+    refute_enqueued(worker: ProvisionOnDemandWorker)
+  end
+
   test "an admitted cache request counts as traffic", %{conn: conn, account: account, token: token} do
     expect(Demand, :record, fn id, _origin, opts ->
       assert id == account.id
@@ -319,6 +331,60 @@ defmodule TuistWeb.Internal.KuraActivationControllerTest do
     conn = conn |> put_req_header("cf-ipcountry", "SG") |> put_req_header("x-forwarded-for", "1.1.1.1")
     assert conn |> activate("#{account.name}.cache.tuist.dev", token) |> json_response(202)
   end
+
+  test "reads miss while an instance drains as unused, and a write waits for it to return", %{
+    conn: conn,
+    account: account,
+    token: token
+  } do
+    server = draining_server(account, drain_reason: :unused)
+
+    assert conn |> activate("#{account.name}.cache.tuist.dev", token) |> json_response(404)
+    refute_enqueued(worker: ProvisionOnDemandWorker)
+    assert lifecycle(account).last_cache_upload_at == nil
+
+    assert conn
+           |> put_req_header("x-tuist-cache-activation-write", "1")
+           |> activate("#{account.name}.cache.tuist.dev", token)
+           |> json_response(202)
+
+    assert lifecycle(account).last_cache_upload_at
+    assert Repo.reload!(server).status == :drain_pending
+  end
+
+  test "every request misses once a drain is past teardown, but a cancellable drain still waits", %{
+    conn: conn,
+    account: account,
+    token: token
+  } do
+    draining_server(account, drain_reason: :inactive)
+    assert conn |> activate("#{account.name}.cache.tuist.dev", token) |> json_response(202)
+
+    account
+    |> lifecycle()
+    |> Ecto.Changeset.change(teardown_started_at: DateTime.truncate(DateTime.utc_now(), :second))
+    |> Repo.update!()
+
+    assert conn
+           |> put_req_header("x-tuist-cache-activation-write", "1")
+           |> activate("#{account.name}.cache.tuist.dev", token)
+           |> json_response(404)
+  end
+
+  defp draining_server(account, lifecycle_changes) do
+    server = account |> ready_server() |> Ecto.Changeset.change(status: :drain_pending) |> Repo.update!()
+    now = DateTime.truncate(DateTime.utc_now(), :second)
+    {:ok, _} = Demand.upsert(account.id, server.region, now)
+
+    account
+    |> lifecycle()
+    |> Ecto.Changeset.change([drain_started_at: now] ++ lifecycle_changes)
+    |> Repo.update!()
+
+    server
+  end
+
+  defp lifecycle(account), do: Demand.get(account.id, "eu-west")
 
   defp ready_server(account, region \\ "eu-west") do
     {:ok, _} = PlacerRegions.put_primary(account, region)

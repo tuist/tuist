@@ -1,9 +1,11 @@
 import Mockable
+import TestCoverageAttribution
 import Testing
 import TuistEnvironment
 import TuistProcess
 @testable import TuistSupport
 
+@Suite(.coverageAttribution)
 struct SwiftVersionProviderTests {
     private let commandRunner = MockCommandRunning()
     private let subject: SwiftVersionProvider
@@ -37,6 +39,25 @@ struct SwiftVersionProviderTests {
                 environment: .any,
                 workingDirectory: .any
             )
+            .called(1)
+    }
+
+    @Test func swift_version_and_swiftlang_version_share_one_swift_version_run() async throws {
+        given(commandRunner)
+            .run(arguments: .value(["/usr/bin/xcrun", "swift", "--version"]), environment: .any, workingDirectory: .any)
+            .willProduce { _, _, _ in
+                outputStream(
+                    "swift-driver version: 1.127.14.1 Apple Swift version 6.2.3 (swiftlang-6.2.3.3.21 clang-1700.6.3.2)\n"
+                )
+            }
+
+        let swiftVersion = try await subject.swiftVersion()
+        let swiftlangVersion = try await subject.swiftlangVersion()
+
+        #expect(swiftVersion == "6.2.3")
+        #expect(swiftlangVersion == "6.2.3.3.21")
+        verify(commandRunner)
+            .run(arguments: .any, environment: .any, workingDirectory: .any)
             .called(1)
     }
 

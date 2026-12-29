@@ -6,6 +6,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 
+	tuistv1 "github.com/tuist/tuist/infra/runners-controller/api/v1alpha1"
 	"github.com/tuist/tuist/infra/runners-controller/internal/podtemplate"
 )
 
@@ -19,6 +20,7 @@ const (
 	nodeFilteredPowerBudget    = "power_budget"
 	nodeFilteredTainted        = "tainted"
 	nodeFilteredDiskGuard      = "disk_guard"
+	nodeFilteredPrivateNetwork = "private_network"
 )
 
 // diskGuardTaintKey is the taint the runner-cache-volumes agent holds a Linux
@@ -43,13 +45,84 @@ func hasDiskGuardTaint(node *corev1.Node) bool {
 
 // runnerToleratedTaintKeys are the NoSchedule taints every runner Pod
 // tolerates (podtemplate's nodePlacement): the fleets' own marker taints.
-// The reservation key is tolerated only by its own pool and is handled by
-// isReserved; the kubelet's node.kubernetes.io/ taints mirror the
-// conditions and the cordon nodeFilterReason already reads.
+// The reservation and floor keys are tolerated only by their own pool and
+// are handled by isReserved and sandboxFloorHosts; the kubelet's
+// node.kubernetes.io/ taints mirror the conditions and the cordon
+// nodeFilterReason already reads.
 var runnerToleratedTaintKeys = map[string]bool{
 	"tuist.dev/runner-tier":         true,
 	"tuist.dev/macos":               true,
 	podtemplate.ReservationTaintKey: true,
+	podtemplate.FloorTaintKey:       true,
+}
+
+// isLargeShapeHost reports whether the node is kept for pools with
+// spec.largeShapeHosts (podtemplate.LargeShapeHostLabel).
+func isLargeShapeHost(node *corev1.Node) bool {
+	return node.Labels[podtemplate.LargeShapeHostLabel] == "true"
+}
+
+// isRemoteExecutionHost reports whether the node runs a remote execution
+// worker (podtemplate.RemoteExecutionHostLabel).
+func isRemoteExecutionHost(node *corev1.Node) bool {
+	return node.Labels[podtemplate.RemoteExecutionHostLabel] == "true"
+}
+
+// awaitsPrivateNetwork reports whether the node has a shard storage site but
+// is not on the private network that reaches it. A job there is sent to the
+// public store address, which runner egress blocks: on 2026-12-23 four server
+// test shards timed out on one such host. Runner Pods require the label
+// (podtemplate's onEnrolledHosts), so the host is no capacity. It keeps its
+// sandbox grant, unlike a cordoned host.
+func awaitsPrivateNetwork(node *corev1.Node) bool {
+	_, site := node.Labels[podtemplate.ShardStorageSiteLabel]
+	_, enrolled := node.Labels[podtemplate.PrivateNetworkLabel]
+	return site && !enrolled
+}
+
+// poolMayUseNode reports whether the pool's Pods can schedule on the node as
+// far as the host-group labels go: only pools with spec.largeShapeHosts may
+// use a large-shape host, apart from one lent to a borrowing pool
+// (lentToPool), and those pools never use a remote execution host.
+func poolMayUseNode(pool *tuistv1.RunnerPool, node *corev1.Node) bool {
+	if pool.Spec.OS != "linux" {
+		return true
+	}
+	if pool.Spec.LargeShapeHosts {
+		return !isRemoteExecutionHost(node)
+	}
+	return !isLargeShapeHost(node) || lentToPool(pool, node)
+}
+
+// lentToPool reports whether a large-shape host is lent to the pool
+// (spec.borrowLargeShapeHosts, podtemplate.LargeShapeLentLabel).
+func lentToPool(pool *tuistv1.RunnerPool, node *corev1.Node) bool {
+	return pool.Spec.BorrowLargeShapeHosts && node.Labels[podtemplate.LargeShapeLentLabel] == podtemplate.ReservationValue(pool.Name)
+}
+
+// warmMayUseNode narrows poolMayUseNode for a large-shape pool's warm
+// capacity, its protected floor and the warm spares no queued job waits for:
+// while the fleet has large-shape hosts, they hold only those. A floor seat
+// that spilled onto a shared host kept its small runners and new sandboxes
+// off it: from 10:34 to 15:00 on 2026-12-11 the 16 vCPU floors held about
+// 2.3 shared hosts on average while their pools ran no jobs, and 4vcpu-16gb
+// and 8vcpu-32gb waited 153 and 232 s at p90. Queued jobs still reserve any
+// host poolMayUseNode allows.
+func warmMayUseNode(pool *tuistv1.RunnerPool, node *corev1.Node, group bool) bool {
+	if !poolMayUseNode(pool, node) {
+		return false
+	}
+	return !pool.Spec.LargeShapeHosts || !group || isLargeShapeHost(node)
+}
+
+// hasLargeShapeHost reports whether any of the nodes is a large-shape host.
+func hasLargeShapeHost(nodes []corev1.Node) bool {
+	for i := range nodes {
+		if isLargeShapeHost(&nodes[i]) {
+			return true
+		}
+	}
+	return false
 }
 
 // hasUntoleratedTaint reports a NoSchedule or NoExecute taint no runner Pod
@@ -107,6 +180,7 @@ var nodeFilterReasons = []string{
 	nodeFilteredPowerBudget,
 	nodeFilteredTainted,
 	nodeFilteredDiskGuard,
+	nodeFilteredPrivateNetwork,
 }
 
 // corev1LocalRef is the obvious shorthand. We refer to the pool by
@@ -160,6 +234,9 @@ func nodeFilterReason(node *corev1.Node) string {
 	}
 	if !ready {
 		return nodeFilteredNotReady
+	}
+	if awaitsPrivateNetwork(node) {
+		return nodeFilteredPrivateNetwork
 	}
 	return ""
 }

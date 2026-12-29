@@ -242,6 +242,48 @@ pub(crate) async fn read_resident(file: &PersistentFile, offset: u64, len: u64) 
     read_cached_chunk(file, offset, len).ok()
 }
 
+/// Appends `len` bytes at `offset` to `dst` when they are all in the page
+/// cache, and returns whether it did; on `false`, `dst` is as it was and the
+/// caller's blocking read has to answer.
+///
+/// Unlike [`read_resident`] it takes a range of any length: it copies one
+/// [`RESIDENT_READ_MAX_BYTES`] piece at a time, each charged to the task's
+/// cached-read turn, so a long range yields the worker as a stream would.
+pub(crate) async fn append_resident(
+    file: &PersistentFile,
+    offset: u64,
+    len: usize,
+    dst: &mut bytes::BytesMut,
+) -> bool {
+    let start = dst.len();
+    dst.reserve(len);
+    let mut copied = 0;
+    while copied < len {
+        let piece = (len - copied).min(RESIDENT_READ_MAX_BYTES);
+        admit_cached_read(piece).await;
+        let spare = dst.spare_capacity_mut();
+        // SAFETY: `spare` is at least `piece` writable bytes that `dst` owns
+        // exclusively, reserved above.
+        let read = spare.len() >= piece
+            && unsafe {
+                read_cached(
+                    file,
+                    offset.saturating_add(copied as u64),
+                    spare.as_mut_ptr().cast(),
+                    piece,
+                )
+            };
+        if !read {
+            dst.truncate(start);
+            return false;
+        }
+        copied += piece;
+        // SAFETY: the kernel initialized the `piece` bytes after the old end.
+        unsafe { dst.set_len(start + copied) };
+    }
+    true
+}
+
 /// One chunk of a file-backed range that has not been read yet. Whoever
 /// frames the response reads it straight into the frame, so resident bytes
 /// are copied once out of the page cache rather than into a vector and from

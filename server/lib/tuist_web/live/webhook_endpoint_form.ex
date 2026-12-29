@@ -18,6 +18,9 @@ defmodule TuistWeb.WebhookEndpointForm do
 
   import Noora.CheckboxControl
 
+  alias Tuist.FeatureFlags
+  alias Tuist.Webhooks.WebhookEndpoint
+
   attr :id_prefix, :string,
     required: true,
     doc: ~s{Prefix used for the input and checkbox DOM ids (e.g. "webhook" or "webhook-edit").}
@@ -105,7 +108,9 @@ defmodule TuistWeb.WebhookEndpointForm do
               />
               <div data-part="body">
                 <span data-part="label">
-                  {dgettext("dashboard_account", "Select all %{group} events", group: group.label)}
+                  {dgettext("dashboard_account", "Select all %{group} events",
+                    group: String.downcase(group.label)
+                  )}
                 </span>
               </div>
             </label>
@@ -130,6 +135,16 @@ defmodule TuistWeb.WebhookEndpointForm do
       </div>
     </div>
     """
+  end
+
+  @doc """
+  The event catalog the account can subscribe to in the form: snapshot events
+  only once the account has snapshots.
+  """
+  def event_groups(account) do
+    if FeatureFlags.snapshots_enabled?(account),
+      do: WebhookEndpoint.event_groups(),
+      else: Enum.reject(WebhookEndpoint.event_groups(), &(&1.key == "snapshots"))
   end
 
   @doc """

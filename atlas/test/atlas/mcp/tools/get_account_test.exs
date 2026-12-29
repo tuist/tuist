@@ -92,7 +92,7 @@ defmodule Atlas.MCP.Tools.GetAccountTest do
     account = insert_account!(%{name: "Acme", account_key: "acme-handle"})
     insert_handle!(account, %{handle: "#acme-team", source: "slack"})
 
-    {:ok, payload} = execute_tool(GetAccount, nil, %{"handle" => "#acme-team"})
+    {:ok, payload} = execute_tool(GetAccount, nil, %{"handle" => "#Acme-Team"})
 
     assert payload.account.id == account.id
   end

@@ -15,8 +15,11 @@ defmodule TuistWeb.Marketing.MarketingController do
   alias TuistWeb.AgentDiscovery
   alias TuistWeb.Errors.NotFoundError
   alias TuistWeb.Helpers.OpenGraph
+  alias TuistWeb.Marketing.EdgeCache
   alias TuistWeb.Marketing.Localization
   alias TuistWeb.Marketing.SocialCards
+  alias TuistWeb.RateLimit
+  alias TuistWeb.Turnstile
   alias TuistWeb.Utilities.MarketingMarkdown
 
   plug :assign_default_head_tags
@@ -25,20 +28,21 @@ defmodule TuistWeb.Marketing.MarketingController do
 
   @newsletter_verification_salt "newsletter_subscription"
   @newsletter_verification_max_age 2 * 24 * 60 * 60
+  @newsletter_turnstile_action "newsletter_signup"
+  # The address goes into the `To` header as is, so a list would reach several
+  # people while the recipient limit counts it as one. ASCII only, because other
+  # spellings of a domain reach the same mailbox under another limit, and no `?`,
+  # because encoded words (`=?utf-8?q?...?=`) can hide a list.
+  @single_email_address ~r/\A[A-Za-z0-9.!#$%&'*+\/=^_`{|}~-]+@[A-Za-z0-9.-]+\z/
 
   def home(conn, _params) do
     conn
     |> assign_structured_data(get_organization_structured_data())
     |> assign_structured_data(get_website_structured_data())
     |> assign_structured_data(get_software_application_structured_data())
+    |> assign(:head_stylesheets, [~p"/marketing/assets/home.css"])
     |> assign(:head_title, dgettext("marketing", "Tuist — Faster builds and reliable tests for every build system"))
-    |> assign(
-      :head_description,
-      dgettext(
-        "marketing",
-        "Tuist is build infrastructure for engineering teams and coding agents. It makes builds faster and tests reliable across Xcode, Gradle, Bazel, and more."
-      )
-    )
+    |> assign(:head_description, platform_description())
     |> assign(
       :head_image,
       SocialCards.image_url("home")
@@ -487,12 +491,59 @@ defmodule TuistWeb.Marketing.MarketingController do
         :head_description,
         dgettext(
           "marketing",
-          "Tuist is build infrastructure for engineering teams and coding agents."
+          "Learn why Tuist builds CI runners, agent sandboxes, shared caching, and build and test insights for engineering teams."
         )
       )
       |> assign(:head_title, dgettext("marketing", "About Tuist: build infrastructure"))
 
     render(conn, :about, layout: false)
+  end
+
+  def wrapped(conn, _params) do
+    title = "Tuist Wrapped 2026: how teams built this year"
+
+    conn
+    |> assign_structured_data(
+      get_breadcrumbs_structured_data([
+        {"Tuist", Tuist.Environment.app_url(path: ~p"/")},
+        {"Wrapped 2026", Tuist.Environment.app_url(path: ~p"/wrapped")}
+      ])
+    )
+    |> assign(:head_stylesheets, [~p"/marketing/assets/wrapped.css"])
+    |> assign(:head_title, title)
+    |> assign(
+      :head_description,
+      "See how teams used Tuist in 2026 to automate builds, reuse cached work and skip tests they didn't need to run."
+    )
+    |> assign(:head_image, SocialCards.image_url("wrapped"))
+    |> assign(:head_image_dimensions, {1200, 630})
+    |> assign(:head_twitter_card, "summary_large_image")
+    |> assign(:english_only, true)
+    |> assign(:fixed_theme, "dark")
+    # A full-screen scene: no support chat bubble over the canvas.
+    |> assign(:support_chat_disabled?, true)
+    |> render(:wrapped, layout: false)
+  end
+
+  def switch_develocity(conn, _params) do
+    title = "Move your Gradle cache to Tuist"
+
+    conn
+    |> assign_structured_data(
+      get_breadcrumbs_structured_data([
+        {"Tuist", Tuist.Environment.app_url(path: ~p"/")},
+        {title, Tuist.Environment.app_url(path: ~p"/switch/develocity")}
+      ])
+    )
+    |> assign(:head_title, "Switch from Develocity or the Build Cache Node · Tuist")
+    |> assign(
+      :head_description,
+      "Move your Gradle remote cache to Tuist at your own pace, in CI and on developer machines, with help from our team and no double payment while your Develocity contract runs."
+    )
+    |> assign(:head_image, SocialCards.image_url("switch-develocity"))
+    |> assign(:head_twitter_card, "summary_large_image")
+    |> assign(:english_only, true)
+    |> render(:switch_develocity, layout: false)
   end
 
   def brand(conn, _params) do
@@ -559,6 +610,7 @@ defmodule TuistWeb.Marketing.MarketingController do
         "Download the Tuist apps for macOS and iOS to launch, manage, and run Tuist Previews from your Mac and iPhone."
       )
     )
+    |> assign(:head_stylesheets, [~p"/marketing/assets/download.css"])
     |> assign(:head_title, dgettext("marketing", "Download Tuist"))
     # The macOS demo's desktop is the biggest thing above the fold and a
     # CSS background, so it is preloaded rather than found late.
@@ -617,23 +669,49 @@ defmodule TuistWeb.Marketing.MarketingController do
   defp render_newsletter(conn) do
     conn
     |> assign(:issues, Enum.sort_by(Newsletter.issues(), & &1.number, :desc))
+    |> assign(:turnstile_site_key, newsletter_site_key())
+    |> assign(:turnstile_action, @newsletter_turnstile_action)
     |> render(:newsletter, layout: false)
   end
 
-  def newsletter_signup(conn, %{"email" => email}) when is_binary(email) do
+  def newsletter_signup(conn, %{"email" => email} = params) when is_binary(email) do
     email = String.trim(email)
 
-    verification_token = sign_newsletter_verification_token(email)
-    verification_url = url(conn, ~p"/newsletter/verify?token=#{verification_token}")
+    # The recipient's budget comes last, so only a visitor who solved the
+    # challenge can use up someone else's.
+    with {:single_address, true} <- {:single_address, Regex.match?(@single_email_address, email)},
+         {:allow, _count} <- RateLimit.Newsletter.hit_requester(conn),
+         {:turnstile, :ok} <-
+           {:turnstile, Turnstile.verify(params["cf-turnstile-response"], expected_action: @newsletter_turnstile_action)},
+         {:allow, _count} <- RateLimit.Newsletter.hit_recipient(email),
+         verification_token = sign_newsletter_verification_token(email),
+         verification_url = url(conn, ~p"/newsletter/verify?token=#{verification_token}"),
+         :ok <- Email.send_newsletter_confirmation(email, verification_url) do
+      conn
+      |> put_resp_content_type("application/json")
+      |> json(%{
+        success: true,
+        message: dgettext("marketing", "Please check your email to confirm your subscription.")
+      })
+    else
+      {:single_address, false} ->
+        newsletter_signup_error(conn)
 
-    case Email.send_newsletter_confirmation(email, verification_url) do
-      :ok ->
-        conn
-        |> put_resp_content_type("application/json")
-        |> json(%{
-          success: true,
-          message: dgettext("marketing", "Please check your email to confirm your subscription.")
-        })
+      {:deny, _retry_after} ->
+        newsletter_signup_error(
+          conn,
+          429,
+          dgettext("marketing", "Too many sign-up attempts. Please try again later.")
+        )
+
+      # Also what a page cached before the challenge existed gets, so the
+      # message has to ask for a reload.
+      {:turnstile, {:error, _reason}} ->
+        newsletter_signup_error(
+          conn,
+          400,
+          dgettext("marketing", "The security check failed. Please reload the page and try again.")
+        )
 
       {:error, _reason} ->
         newsletter_signup_error(conn)
@@ -644,13 +722,14 @@ defmodule TuistWeb.Marketing.MarketingController do
   def newsletter_signup(conn, _params), do: newsletter_signup_error(conn)
 
   defp newsletter_signup_error(conn) do
+    newsletter_signup_error(conn, 400, dgettext("marketing", "Something went wrong. Please try again."))
+  end
+
+  defp newsletter_signup_error(conn, status, message) do
     conn
     |> put_resp_content_type("application/json")
-    |> put_status(400)
-    |> json(%{
-      success: false,
-      message: dgettext("marketing", "Something went wrong. Please try again.")
-    })
+    |> put_status(status)
+    |> json(%{success: false, message: message})
   end
 
   def newsletter_verify(conn, %{"token" => token} = _params) do
@@ -820,6 +899,7 @@ defmodule TuistWeb.Marketing.MarketingController do
     "/cache",
     "/tests",
     "/runners",
+    "/sandboxes",
     "/globe",
     "/previews",
     "/download",
@@ -877,9 +957,17 @@ defmodule TuistWeb.Marketing.MarketingController do
         &sitemap_entry(Tuist.Docs.Paths.public_path_from_slug(&1), nil)
       )
 
+    zero_to_bazel_entries =
+      if Tuist.BazelMigrations.launched?(),
+        do: [sitemap_entry(TuistWeb.ZeroToBazel.path(), nil)],
+        else: []
+
     entries =
       localized_entries ++
-        case_study_entries ++ page_entries ++ guide_entries ++ post_entries ++ newsletter_issue_entries ++ docs_entries
+        [sitemap_entry("/wrapped", nil), sitemap_entry("/switch/develocity", nil)] ++
+        case_study_entries ++
+        page_entries ++
+        guide_entries ++ post_entries ++ newsletter_issue_entries ++ docs_entries ++ zero_to_bazel_entries
 
     conn
     |> assign(:entries, Enum.uniq_by(entries, & &1.loc))
@@ -1044,6 +1132,7 @@ defmodule TuistWeb.Marketing.MarketingController do
 
     conn =
       conn
+      |> assign(:head_stylesheets, [~p"/marketing/assets/pricing.css"])
       |> assign(:head_title, "Pricing · Plans for every developer · Tuist")
       |> assign(:faqs, faqs)
       |> assign(:plans, plans)
@@ -1079,6 +1168,7 @@ defmodule TuistWeb.Marketing.MarketingController do
       )
 
     conn
+    |> assign(:head_stylesheets, [~p"/marketing/assets/compute.css"])
     |> assign(:head_title, dgettext("marketing", "macOS and Linux CI runners · Tuist"))
     # Rendered title card until a designed `runners` card ships; SocialCards
     # switches to it on its own once the PNG is added to its card list.
@@ -1095,6 +1185,52 @@ defmodule TuistWeb.Marketing.MarketingController do
     |> render(:runners, layout: false)
   end
 
+  def sandboxes(conn, _params) do
+    description =
+      dgettext(
+        "marketing",
+        "Linux and macOS sandboxes for coding agents, next to your team's build cache. Sessions pause when idle and resume with their files intact."
+      )
+
+    faqs = [
+      {dgettext("marketing", "How do Tuist Sandboxes compare with E2B, Daytona, and Namespace Devboxes?"),
+       dgettext(
+         "marketing",
+         ~s(All four give an agent an isolated cloud machine that can keep its files between tasks. E2B runs Linux. Daytona and Namespace also document macOS and Windows machines. Tuist Sandboxes run Linux and macOS and share one build cache for Xcode, Gradle, Bazel, Rust, and Elixir with your CI and laptops, so an agent can reuse what they already built and ask why a test failed. See <a href="%{namespace_url}">Tuist and Namespace compared</a> and the <a href="%{macos_url}">macOS sandbox options</a>.),
+         namespace_url: "/compare/namespace",
+         macos_url: "/compare/macos-agent-sandboxes"
+       )},
+      {dgettext("marketing", "Can a coding agent build and test iOS apps in a sandbox?"),
+       dgettext(
+         "marketing",
+         "Yes. A macOS sandbox runs on Apple silicon with the Xcode version you choose and the iOS Simulator. An agent can work entirely on the Mac, or stay on Linux and use a Mac only to build, test, and take screenshots."
+       )},
+      {dgettext("marketing", "What happens to an idle sandbox?"),
+       dgettext(
+         "marketing",
+         "It pauses and keeps its checkout, tools, and build products for the next message. A sandbox paused for 30 days is deleted with its disks, unless you created it as a persistent sandbox."
+       )}
+    ]
+
+    conn
+    |> assign(:faqs, faqs)
+    |> assign_structured_data(get_faq_structured_data(faqs))
+    |> assign(:head_title, dgettext("marketing", "Sandboxes for coding agents · Tuist"))
+    # Rendered title card until a designed `sandboxes` card ships, as on the
+    # runners page.
+    |> assign(
+      :head_image,
+      SocialCards.head_image("sandboxes", fn ->
+        OpenGraph.image_path(:marketing, title: dgettext("marketing", "Sandboxes"))
+      end)
+    )
+    |> assign(:head_twitter_card, "summary_large_image")
+    |> assign(:head_description, description)
+    # Sandboxes are billed per use like runners, so the node claims no free offer.
+    |> assign_feature_structured_data(dgettext("marketing", "Sandboxes"), description, "/sandboxes", free: false)
+    |> render(:sandboxes, layout: false)
+  end
+
   def tests(conn, _params) do
     description =
       dgettext(
@@ -1103,6 +1239,7 @@ defmodule TuistWeb.Marketing.MarketingController do
       )
 
     conn
+    |> assign(:head_stylesheets, [~p"/marketing/assets/tests.css"])
     |> assign(:head_title, dgettext("marketing", "Test insights, sharding, and trustworthy feedback · Tuist"))
     |> assign(
       :head_image,
@@ -1112,6 +1249,22 @@ defmodule TuistWeb.Marketing.MarketingController do
     |> assign(:head_description, description)
     |> assign_feature_structured_data(dgettext("marketing", "Tests"), description, "/tests")
     |> render(:tests, layout: false)
+  end
+
+  def previews(conn, _params) do
+    description =
+      dgettext(
+        "marketing",
+        "Share iOS and Android app builds from a link. Run them on compatible simulators, emulators, or devices, subject to platform and signing requirements."
+      )
+
+    conn
+    |> assign(:head_title, dgettext("marketing", "Share iOS and Android app previews from a link · Tuist"))
+    |> assign(:head_twitter_card, "summary_large_image")
+    |> assign(:head_image, SocialCards.image_url("previews"))
+    |> assign(:head_description, description)
+    |> assign_feature_structured_data(dgettext("marketing", "Previews"), description, "/previews")
+    |> render(:previews, layout: false)
   end
 
   def page(conn, _params) do
@@ -1204,6 +1357,7 @@ defmodule TuistWeb.Marketing.MarketingController do
     slug = Path.basename(guide.path)
 
     conn
+    |> assign(:head_stylesheets, [~p"/marketing/assets/compute.css"])
     |> assign(
       :provider,
       Map.fetch!(
@@ -1374,10 +1528,42 @@ defmodule TuistWeb.Marketing.MarketingController do
   # navbar's dashboard link, for one), and nothing else would stop a shared
   # cache from serving their variant to every visitor.
   defp put_resp_header_cache_control(conn, _opts) do
-    if conn.assigns[:current_user] do
-      put_resp_header(conn, "cache-control", "private, no-store")
-    else
-      put_resp_header(conn, "cache-control", "public, max-age=60, stale-while-revalidate=86400")
+    action = action_name(conn)
+
+    cond do
+      action in [:blog_rss, :blog_atom, :changelog_rss, :changelog_atom, :sitemap] and is_nil(conn.assigns[:current_user]) ->
+        put_resp_header(conn, "cache-control", "public, max-age=60, stale-while-revalidate=86400")
+
+      action in [
+        :home,
+        :about,
+        :brand,
+        :wrapped,
+        :newsletter_issue,
+        :case_study,
+        :previews,
+        :pricing,
+        :runners,
+        :sandboxes,
+        :tests,
+        :page,
+        :guide
+      ] and EdgeCache.candidate?(conn) ->
+        EdgeCache.prepare(conn)
+
+      true ->
+        put_resp_header(conn, "cache-control", "private, no-store")
+    end
+  end
+
+  # A cold kill-switch lookup hits Postgres. Share only the in-flight read,
+  # never the decision across requests after a flag change. The POST still
+  # verifies the challenge independently.
+  defp newsletter_site_key do
+    case Tuist.KeyValueStore.LoadLimiter.run(Newsletter.TurnstileChecks, :required, &Turnstile.required?/0) do
+      {:ok, true} -> Turnstile.site_key()
+      {:ok, false} -> nil
+      {:error, _} -> if Tuist.Environment.turnstile_required?(), do: Turnstile.site_key()
     end
   end
 

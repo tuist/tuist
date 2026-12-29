@@ -35,6 +35,7 @@ defmodule Tuist.Tests.Coverage.History do
   alias Tuist.GitHistory.CommitParent
   alias Tuist.Projects.Project
   alias Tuist.Repo
+  alias Tuist.TestImpactAnalysis.RunPolicy
   alias Tuist.Tests.Coverage
   alias Tuist.Tests.Coverage.Commits
   alias Tuist.Tests.Coverage.Deltas
@@ -80,7 +81,7 @@ defmodule Tuist.Tests.Coverage.History do
 
   @doc """
   The branch's coverage over the period, drawn from its complete commits
-  only (the ones whose pipeline signalled it finished, with a complete
+  only (the ones whose pipeline finished, signalled or inferred, with a complete
   figure: `Tuist.Tests.Coverage.Commits.complete_figures/1`), oldest first and at
   most #{@max_trend_points} points: one per commit when they fit, otherwise
   the latest complete commit of each day, week or month, the finest of them
@@ -420,9 +421,9 @@ defmodule Tuist.Tests.Coverage.History do
 
   `search` keeps the commits whose SHA starts with it and `status` those of
   one status (`Tuist.Tests.Coverage.Commits.status/1`): `complete` (its
-  pipeline signalled it finished and its figure is whole), `incomplete`
-  (signalled, its figure a lower bound), `in-progress` (measured, not yet
-  signalled) or `not-measured` (on the branch, no run measured it), or
+  pipeline finished, signalled or inferred, and its figure is whole),
+  `incomplete` (finished, its figure a lower bound), `in-progress` (measured,
+  not finished yet) or `not-measured` (on the branch, no run measured it), or
   `measured` for every status but `not-measured`. Each is stored, so they
   narrow the query the page is read with.
   """
@@ -749,11 +750,14 @@ defmodule Tuist.Tests.Coverage.History do
   end
 
   @doc """
-  The branches whose runs never named a pull request, the most recently
-  measured first, at most `limit` of them (100 by default): the branches the
-  Code Coverage page picks its analytics from, those with a commit a list
-  shows (`Commits.listed/1`). The default branch leads, whether or not it is
-  among them.
+  The branches the Code Coverage page picks its analytics from, at most
+  `limit` of them (100 by default): those with a commit a list shows
+  (`Commits.listed/1`) that the project's long-lived branch patterns match,
+  or whose runs never named a pull request. The default branch leads, whether
+  or not it is among them, then the long-lived ones, so that short-lived
+  branches such as a merge queue's never push them past the limit; each group
+  the most recently measured first. A project whose run policy isn't enabled
+  (`RunPolicy.enabled?/1`) has no patterns.
   """
   def branches(%Project{} = project, opts \\ []) do
     measured =
@@ -761,13 +765,25 @@ defmodule Tuist.Tests.Coverage.History do
       |> where([c], c.project_id == ^project.id and c.git_branch != "")
       |> Commits.listed()
       |> group_by([c], c.git_branch)
-      |> having([c], max(c.pull_request_number) == 0)
+      |> long_lived_or_without_pull_request(project)
       |> order_by([c], desc: max(c.ran_at), asc: c.git_branch)
       |> limit(^Keyword.get(opts, :limit, 100))
       |> select([c], c.git_branch)
       |> Repo.all()
 
     [project.default_branch | List.delete(measured, project.default_branch)]
+  end
+
+  defp long_lived_or_without_pull_request(query, project) do
+    if RunPolicy.enabled?(project) do
+      regex = project |> RunPolicy.get() |> RunPolicy.long_lived_regex(project.default_branch)
+
+      query
+      |> having([c], max(c.pull_request_number) == 0 or fragment("? ~ ?", c.git_branch, ^regex))
+      |> order_by([c], desc: fragment("? ~ ?", c.git_branch, ^regex))
+    else
+      having(query, [c], max(c.pull_request_number) == 0)
+    end
   end
 
   @doc """

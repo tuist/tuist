@@ -1,0 +1,6 @@
+apiVersion: v2
+name: vm-image-registry
+description: Private OCI registry for Tuist's macOS VM images (Xcode), backed by Tigris and reachable only over the tailnet.
+type: application
+version: 0.1.0
+appVersion: "3.0.0"

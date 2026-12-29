@@ -97,6 +97,8 @@ defmodule Atlas.Mailbox do
 
     from(delivery in Delivery,
       left_join: broadcast in assoc(delivery, :broadcast),
+      # Nothing goes out for these unless a second person approves the broadcast.
+      where: is_nil(broadcast.id) or broadcast.status not in ["awaiting_approval", "rejected"],
       select: %{
         id: delivery.id,
         kind: delivery.kind,
@@ -122,7 +124,8 @@ defmodule Atlas.Mailbox do
           ),
         error: delivery.error,
         provider_message_id: delivery.provider_message_id,
-        queued_at: type(delivery.inserted_at, :utc_datetime),
+        # A broadcast is queued when it is approved, which can be days after its recipients were stored.
+        queued_at: type(coalesce(broadcast.decided_at, delivery.inserted_at), :utc_datetime),
         delivered_at: delivery.delivered_at,
         account_id: fragment("?->>'account_id'", delivery.metadata),
         thread_id: fragment("NULL::text"),

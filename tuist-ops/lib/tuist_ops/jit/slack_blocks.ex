@@ -12,6 +12,7 @@ defmodule TuistOps.JIT.SlackBlocks do
   alias TuistOps.JIT.Elevation
   alias TuistOps.JIT.Policy
   alias TuistOps.JIT.Request
+  alias TuistOps.SlackText
 
   @doc """
   Pending-approval card. Visible at request time.
@@ -38,12 +39,13 @@ defmodule TuistOps.JIT.SlackBlocks do
         type: "section",
         text: %{
           type: "mrkdwn",
+          verbatim: true,
           text: """
           *#{title(req)} request*
           *Requester:* <@#{req.requester_slack_id}>
           #{target_line(req)}
           *Duration:* #{format_seconds(req.ttl_seconds)}
-          *Intent:* #{req.intent}
+          *Intent:* #{SlackText.inline(req.intent)}
           """
         }
       },
@@ -89,12 +91,13 @@ defmodule TuistOps.JIT.SlackBlocks do
         type: "section",
         text: %{
           type: "mrkdwn",
+          verbatim: true,
           text: """
           *#{title(req)}: active* :unlock:
           *Requester:* <@#{req.requester_slack_id}>
           *Approver:* <@#{req.approver_slack_id}>
           #{target_line(req)}
-          *Intent:* #{req.intent}
+          *Intent:* #{SlackText.inline(req.intent)}
           """
         }
       },
@@ -134,13 +137,13 @@ defmodule TuistOps.JIT.SlackBlocks do
         "*#{title(req)}: #{status_label}*",
         "*Requester:* <@#{req.requester_slack_id}>",
         target_line(req),
-        "*Intent:* #{req.intent}"
+        "*Intent:* #{SlackText.inline(req.intent)}"
       ] ++ if(detail, do: ["#{detail}"], else: [])
 
     [
       %{
         type: "section",
-        text: %{type: "mrkdwn", text: Enum.join(text, "\n")}
+        text: %{type: "mrkdwn", verbatim: true, text: Enum.join(text, "\n")}
       }
     ]
   end

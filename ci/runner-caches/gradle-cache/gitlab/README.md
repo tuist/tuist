@@ -37,9 +37,13 @@ smaller one applies after the volume is next cleared or expires. Sizes above
 `20gb` may not be enabled for every account yet. Runner images without size
 support keep the current size and warn.
 
+Jobs that build different projects of one repository can keep separate caches
+with `TUIST_GRADLE_CACHE_KEY`, up to 64 letters, digits, `.`, `_` or `-`. Jobs
+without a key share one cache.
+
 Gradle cleans its cache only when its daemon stops, which a CI job rarely
 reaches. The snippet installs an init script in `$GRADLE_USER_HOME/init.d` that
-cleans after every build and removes entries unused for seven days.
+cleans after the job's first build and removes entries unused for seven days.
 
 Successful push, schedule and web pipelines of your project save the cache,
 on any branch; tag pipelines never do, and merge request pipelines only do

@@ -49,7 +49,7 @@ Update the connection's tokens and choose **Save changes** to rotate them. Leavi
 
 ## Cache volumes {#cache-volumes}
 
-Keep the Xcode, module and Gradle caches and other directories between jobs with <.localized_link href="/guides/features/runners/cache-volumes">cache volumes</.localized_link>. Add them after checkout and before the commands that use them.
+Keep the Xcode, module and Gradle caches and other directories between jobs with <.localized_link href="/guides/features/runners/cache-volumes">cache volumes</.localized_link>. Add them after checkout and before the commands that use them. The Xcode cache volume keeps compilation outputs on the runner; to share them between runners and with developer machines, also <.localized_link href="/guides/features/runners/cache-volumes#xcode-remote-cache">turn on the remote Xcode cache</.localized_link>.
 
 ### Merge request pipelines {#merge-request-pipelines}
 
@@ -58,4 +58,12 @@ Push, schedule and web pipelines of the project save their changes to cache volu
 1. In GitLab, create a project or group access token with the **Reporter** role and the `read_api` scope. A group token covers every project in the group that runs on Tuist runners.
 2. In **Settings → Integrations**, paste it into **API access token** on the GitLab CI card and choose **Save changes**.
 
-Tuist then reads each merge request pipeline's merge request. Pipelines of merge requests opened from a branch of the project itself save their changes under the merge request's source branch, so the runner profile's <.localized_link href="/guides/features/runners/cache-volumes#choose-which-branches-save">branch settings</.localized_link> apply to that branch. Merge requests from forks never save. If Tuist can't read the merge request, the job still runs and uses the cache, but its changes are discarded.
+Tuist then reads each merge request pipeline's merge request. Pipelines of merge requests opened from a branch of the project itself save their changes under the merge request's source branch, so the runner profile's <.localized_link href="/guides/features/runners/cache-volumes#choose-which-branches-save">branch settings</.localized_link> apply to that branch. Merge requests from forks never save.
+
+A merge train pipeline also builds the merge requests ahead of its own, so it saves only when all of them come from the project. It saves nothing when it builds more than 10 merge requests, or on a fast-forward train when a merge request ahead of it or its own adds several commits without squashing them.
+
+If Tuist can't read a merge request, the job still runs and uses the cache, but its changes are discarded.
+
+## Sandbox prebuilds {#sandbox-prebuilds}
+
+The same API access token lets Tuist prepare <.localized_link href="/guides/features/sandboxes#ready-macs">ready Macs</.localized_link> for your GitLab projects: it reads the `tuist.toml` of a project's default branch and clones it on the Macs that run its prebuilds. Add the `read_repository` scope to the token for that. See <.localized_link href="/guides/features/sandboxes#gitlab-repositories">GitLab repositories</.localized_link>.

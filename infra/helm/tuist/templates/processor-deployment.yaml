@@ -42,7 +42,11 @@ spec:
         {{- toYaml . | nindent 8 }}
         {{- end }}
     spec:
-      serviceAccountName: {{ include "tuist.componentServiceAccountName" (dict "root" . "component" "server") }}
+      # No token: the pod parses files customers upload and never calls the
+      # Kubernetes API. Without an account of its own it shares the server's,
+      # whose annotations may grant access to object storage.
+      serviceAccountName: {{ include "tuist.componentServiceAccountName" (dict "root" . "component" (or .Values.processor.serviceAccount.create (not (empty .Values.processor.serviceAccount.name)) | ternary "processor" "server")) }}
+      automountServiceAccountToken: false
       terminationGracePeriodSeconds: {{ .Values.processor.terminationGracePeriodSeconds }}
       {{- include "tuist.podScheduling" . | nindent 6 }}
       # Spread one replica per node. Default whenUnsatisfiable=ScheduleAnyway
@@ -114,6 +118,7 @@ spec:
             # server/config/runtime.exs.
             - name: TUIST_MODE
               value: processor
+            {{- with include "tuist.pulseTLSEnv" (dict "root" . "client" "server") }}{{ . | nindent 12 }}{{ end }}
             - name: TUIST_PROCESS_BUILD_QUEUE_CONCURRENCY
               value: {{ .Values.processor.queueConcurrency | quote }}
             - name: TUIST_PROCESS_BAZEL_TESTS_QUEUE_CONCURRENCY
@@ -135,13 +140,7 @@ spec:
             - name: TUIST_DATABASE_POOLED
               value: "1"
             {{- end }}
-            # Match the server / migration pods: the in-cluster Service is
-            # reached over plaintext. Without this, TUIST_USE_SSL_FOR_DATABASE
-            # defaults to "1" (runtime.exs) and only the processor would dial
-            # CNPG with SSL, diverging from the rest of the app's connection
-            # shape.
-            - name: TUIST_USE_SSL_FOR_DATABASE
-              value: "0"
+            {{- include "tuist.cnpgTLSEnv" (dict "root" . "pooled" .Values.postgresql.cnpg.pooler.enabled) | nindent 12 }}
             {{- end }}
             # Override DATABASE_URL baked into priv/secrets/<env>.yml.enc with
             # the least-privilege tuist_processor role. Scope: SELECT/INSERT/
@@ -154,7 +153,9 @@ spec:
                   key: processor-database-url
             - name: TUIST_DATABASE_SCHEMA
               value: {{ .Values.postgresql.schema | quote }}
-            {{- include "tuist.githubEnv" . | nindent 12 }}
+            # The test runs written here send webhooks that link to the dashboard.
+            - name: TUIST_APP_URL
+              value: {{ .Values.server.appUrl | quote }}
             - name: TUIST_HOSTED
               value: {{ .Values.server.hosted | ternary "1" "0" | quote }}
             {{- include "tuist.encryptionCurrentKeyEnv" . | nindent 12 }}
@@ -165,7 +166,6 @@ spec:
             # to come from the encrypted blob; with the blob gone it must be
             # wired like the server Deployment, or boot crashes "license missing".
             {{- include "tuist.licenseEnv" . | nindent 12 }}
-            {{- include "tuist.mailingEnv" . | nindent 12 }}
             - name: TUIST_LOG_LEVEL
               value: {{ .Values.server.logLevel | quote }}
             {{- include "tuist.serverObjectStorageEnv" . | nindent 12 }}
@@ -208,11 +208,14 @@ spec:
             {{- with .Values.processor.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
-          {{- $serverConfigEnvFrom := include "tuist.serverConfigEnvFrom" . | trim }}
-          {{- if or $serverConfigEnvFrom .Values.server.extraEnvFrom }}
+          {{- $managedConfig := and .Values.server.enabled .Values.server.config.managedSecrets }}
+          {{- if or $managedConfig .Values.server.extraEnvFrom }}
           envFrom:
-            {{- with $serverConfigEnvFrom }}
-            {{- . | nindent 12 }}
+            {{- if $managedConfig }}
+            # A Secret of its own, never the server config Secret: this pod
+            # parses files customers upload.
+            - secretRef:
+                name: {{ include "tuist.componentName" (dict "root" . "component" "processor-config-external-secrets") }}
             {{- end }}
             {{- with .Values.server.extraEnvFrom }}
             {{- toYaml . | nindent 12 }}
@@ -234,8 +237,14 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            {{- if include "tuist.cnpgCAMounted" . }}
+            {{- include "tuist.cnpgCAVolumeMount" . | nindent 12 }}
+            {{- end }}
       volumes:
         - name: tmp
           emptyDir:
             sizeLimit: {{ .Values.processor.tmpSizeLimit | quote }}
+        {{- if include "tuist.cnpgCAMounted" . }}
+        {{- include "tuist.cnpgCAVolume" . | nindent 8 }}
+        {{- end }}
 {{- end }}

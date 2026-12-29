@@ -99,7 +99,8 @@ defmodule Atlas.URL do
   defp public_ip_literal?({0, 0, 0, 0, 0, 0, 0, 1}), do: false
   defp public_ip_literal?({0, 0, 0, 0, 0, 65_535, _, _}), do: false
   defp public_ip_literal?({8_193, 3_512, _, _, _, _, _, _}), do: false
-  defp public_ip_literal?({first, _, _, _, _, _, _, _}) when first in 64_512..64_767, do: false
+  # fc00::/7, unique local addresses, which covers both fc00::/8 and fd00::/8.
+  defp public_ip_literal?({first, _, _, _, _, _, _, _}) when first in 64_512..65_023, do: false
   defp public_ip_literal?({first, _, _, _, _, _, _, _}) when first in 65_152..65_535, do: false
   defp public_ip_literal?({first, _, _, _, _, _, _, _}) when first >= 65_280, do: false
   defp public_ip_literal?({_a, _b, _c, _d}), do: true

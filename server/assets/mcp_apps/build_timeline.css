@@ -1,0 +1,178 @@
+@import "./base.css";
+
+.tuist-app [data-part="timeline"] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noora-spacing-2);
+
+  & > [data-part="lanes"] {
+    display: flex;
+
+    position: relative;
+    flex-direction: column;
+    gap: 3px;
+
+    & > [data-part="lane"] {
+      position: relative;
+      border-radius: var(--noora-radius-2);
+      background: var(--noora-surface-background-secondary);
+      height: 14px;
+
+      & > [data-part="step"] {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        box-sizing: border-box;
+        border-right: 1px solid var(--noora-surface-background-primary);
+        border-radius: 3px;
+        background: var(--color);
+
+        &[data-hovered] {
+          z-index: 1;
+          outline: 2px solid var(--noora-surface-label-primary);
+          outline-offset: -1px;
+        }
+      }
+    }
+
+    & > [data-part="step-tooltip"] {
+      position: absolute;
+      z-index: 2;
+      max-width: min(360px, 100%);
+      pointer-events: none;
+
+      & [data-part="title"] {
+        overflow-wrap: anywhere;
+      }
+    }
+  }
+
+  & > [data-part="cpu"] {
+    display: flex;
+    align-items: center;
+    gap: var(--noora-spacing-3);
+
+    & > [data-part="cpu-graph"] {
+      flex: 1;
+      height: 28px;
+
+      & svg {
+        display: block;
+        width: 100%;
+        height: 100%;
+
+        & polyline {
+          vector-effect: non-scaling-stroke;
+          fill: none;
+          stroke: var(--noora-chart-p50);
+          stroke-width: 1.5;
+        }
+      }
+    }
+  }
+
+  & > [data-part="axis"] {
+    display: flex;
+    justify-content: space-between;
+    color: var(--noora-surface-label-tertiary);
+    font: var(--noora-font-weight-regular) var(--noora-font-body-xsmall);
+  }
+}
+
+.tuist-app [data-part="note"] {
+  color: var(--noora-surface-label-tertiary);
+  font: var(--noora-font-weight-regular) var(--noora-font-body-small);
+}
+
+/* The step kinds and their colors, from the page's legend (`pages/build_timeline.css`). */
+.tuist-app [data-kind] {
+  --color: var(--noora-surface-label-tertiary);
+
+  &[data-kind="compile"] {
+    --color: var(--noora-chart-primary);
+  }
+  &[data-kind="link"],
+  &[data-kind="package"] {
+    --color: var(--noora-chart-secondary);
+  }
+  &[data-kind="script"] {
+    --color: var(--noora-chart-tertiary);
+  }
+  &[data-kind="resource"] {
+    --color: var(--noora-chart-quaternary);
+  }
+  &[data-kind="failure"] {
+    --color: var(--noora-chart-destructive);
+  }
+  &[data-kind="fetch"],
+  &[data-kind="transform"] {
+    --color: var(--noora-orange-500);
+  }
+  &[data-kind="setup"] {
+    --color: var(--noora-yellow-500);
+  }
+  &[data-kind="test"] {
+    --color: var(--noora-pink-500);
+  }
+}
+
+.tuist-app [data-part="kinds"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--noora-spacing-2) var(--noora-spacing-5);
+}
+
+.tuist-app [data-part="kinds"] > [data-kind],
+.tuist-app [data-part="kind"] {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--noora-spacing-2);
+  color: var(--noora-surface-label-primary);
+  font: var(--noora-font-weight-regular) var(--noora-font-body-xsmall);
+
+  &::before {
+    border-radius: var(--noora-radius-2);
+    background: var(--color);
+    width: 8px;
+    height: 8px;
+    content: "";
+  }
+}
+
+.tuist-app [data-part="kind"] {
+  font: var(--noora-font-weight-regular) var(--noora-font-body-small);
+}
+
+.tuist-app [data-part="timeline-section"] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noora-spacing-4);
+}
+
+/* The card's summary beside its title, as on the page. */
+.tuist-app [data-part="summary"] {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--noora-spacing-4);
+  color: var(--noora-surface-label-secondary);
+  font: var(--noora-font-weight-regular) var(--noora-font-body-small);
+}
+
+/* Step names can run to a whole file list: truncate them so the table fits the card. */
+.tuist-app [data-part="longest"] .noora-table table {
+  min-width: 0;
+  table-layout: fixed;
+
+  & th:first-child,
+  & td:first-child {
+    width: 50%;
+  }
+
+  & [data-part="label"],
+  & [data-part="sublabel"] {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}

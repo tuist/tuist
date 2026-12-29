@@ -7,6 +7,7 @@ defmodule Atlas.Accounts.Agents.EmailEventAgent do
 
   use Condukt
 
+  alias Atlas.Accounts.EventRouting
   alias Atlas.Agents.Sessions
   alias Atlas.Agents.StyleGuide
   alias Atlas.Inbox
@@ -25,9 +26,9 @@ defmodule Atlas.Accounts.Agents.EmailEventAgent do
   def run(email) do
     with {:ok, llm} <- Runner.fetch_config() do
       tools = [
-        find_account_tool(),
+        find_account_tool(email),
         list_contacts_tool(),
-        upsert_contact_tool(),
+        upsert_contact_tool(email),
         store_event_tool(email)
       ]
 
@@ -38,14 +39,14 @@ defmodule Atlas.Accounts.Agents.EmailEventAgent do
           [
             tools: tools,
             load_project_instructions: false,
-            max_turns: 15,
+            max_turns: 20,
             output: output_schema()
           ]
       )
     end
   end
 
-  defp find_account_tool do
+  defp find_account_tool(email) do
     Condukt.tool(
       name: "find_account",
       description: """
@@ -68,7 +69,12 @@ defmodule Atlas.Accounts.Agents.EmailEventAgent do
         required: ["emails"]
       },
       call: fn %{"emails" => emails}, ctx ->
-        case Inbox.find_non_account(emails) do
+        # A person accepted this mail for the account the review page named, so
+        # the model does not choose which participants decide it.
+        emails = if email[:sender_accepted], do: email.trusted_addresses, else: trusted(email, emails)
+        routing = Inbox.routing_addresses(email, emails)
+
+        case Inbox.find_non_account(emails ++ routing) do
           %{account: account, matched_on: matched_on} ->
             {:ok,
              %{
@@ -80,7 +86,7 @@ defmodule Atlas.Accounts.Agents.EmailEventAgent do
              }, %{blocked_non_account: true}}
 
           nil ->
-            case Inbox.find_account(emails) do
+            case Inbox.find_account(routing) do
               nil ->
                 {:ok, %{found: false, blocked: false}}
 
@@ -118,25 +124,26 @@ defmodule Atlas.Accounts.Agents.EmailEventAgent do
         if ctx.assigns[:blocked_non_account] do
           {:error, "matched identifiers are marked as not an account; submit ignored with reason not_account"}
         else
-          contacts =
-            Inbox.list_account_contacts(account_id)
-            |> Enum.map(fn c ->
+          contacts = Inbox.list_account_contacts(account_id)
+
+          result =
+            Enum.map(contacts, fn c ->
               %{id: c.id, email: c.email, full_name: c.full_name, title: c.title, notes: c.notes}
             end)
 
-          {:ok, %{contacts: contacts}}
+          {:ok, %{contacts: result}}
         end
       end
     )
   end
 
-  defp upsert_contact_tool do
+  defp upsert_contact_tool(email) do
     Condukt.tool(
       name: "upsert_contact",
       description: """
       Create or update a contact for the matched account.
       Call for each external participant (skip atlas.tuist.dev addresses).
-      For existing contacts, build on their current notes rather than discarding them.
+      Returns the contact's notes after the update.
       """,
       parameters: %{
         type: "object",
@@ -144,28 +151,41 @@ defmodule Atlas.Accounts.Agents.EmailEventAgent do
           account_id: %{type: "string", description: "account.id from find_account"},
           email: %{type: "string"},
           full_name: %{type: "string", description: "Person's name; use the email local part if no name is available"},
-          title: %{type: "string", description: "Job title or role if apparent from the email"},
+          title: %{
+            type: "string",
+            description:
+              "Job title or role if apparent from the email. A contact that has a title keeps it; if the email shows a different role, write it in notes with the email's date, without calling it new."
+          },
           notes: %{
             type: "string",
             description: """
             Sales-relevant context: apparent role, personality, tone, decision-making style,
             topics they own, commercial or technical signals, relationship notes.
-            For existing contacts, incorporate their current notes and add new insights.
-            Omit if there is nothing meaningful to say.
+            For existing contacts, write only what this email adds, starting with the email's
+            date; the text goes after their current notes, which stay as they are.
+            Omit if there is nothing meaningful to add, or the current notes already cover it,
+            even in other words.
             """
           }
         },
         required: ["account_id", "email", "full_name"]
       },
       call: fn %{"account_id" => account_id} = params, ctx ->
-        if ctx.assigns[:blocked_non_account] do
-          {:error, "matched identifiers are marked as not an account; submit ignored with reason not_account"}
-        else
-          case Inbox.upsert_contact(account_id, params) do
-            {:ok, :skipped} -> {:ok, %{skipped: true}}
-            {:ok, contact} -> {:ok, %{contact_id: contact.id}}
-            {:error, reason} -> {:error, inspect(reason)}
-          end
+        cond do
+          ctx.assigns[:blocked_non_account] ->
+            {:error, "matched identifiers are marked as not an account; submit ignored with reason not_account"}
+
+          account_id != ctx.assigns[:found_account_id] ->
+            {:error, "account_id mismatch - use the account_id returned by find_account"}
+
+          trusted(email, [params["email"]]) == [] ->
+            {:ok, %{skipped: true, reason: "address is not in a signed header of this email"}}
+
+          not Inbox.contact_allowed?(email, account_id, params["email"]) ->
+            {:ok, %{skipped: true, reason: "this email does not show that the address belongs to this account"}}
+
+          true ->
+            account_id |> Inbox.upsert_contact(params) |> EventRouting.contact_tool_result()
         end
       end
     )
@@ -210,7 +230,7 @@ defmodule Atlas.Accounts.Agents.EmailEventAgent do
           ctx.assigns[:blocked_non_account] ->
             {:error, "matched identifiers are marked as not an account; submit ignored with reason not_account"}
 
-          found_account_id && params["account_id"] != found_account_id ->
+          is_nil(found_account_id) or params["account_id"] != found_account_id ->
             {:error, "account_id mismatch - use the account_id returned by find_account"}
 
           true ->
@@ -248,8 +268,9 @@ defmodule Atlas.Accounts.Agents.EmailEventAgent do
           - title: their apparent job title or role if visible in the email
           - notes: sales-relevant context such as role, personality, tone, decision-making style,
             topics they own, commercial or technical signals, relationship observations.
-            For existing contacts, incorporate their current notes and layer in new insights.
-            Omit notes if there is nothing meaningful to say.
+            For existing contacts, write only what this email adds, starting with its date.
+            Omit notes if there is nothing meaningful to add, or the current notes already
+            cover it, even in other words.
        c. Call store_email_event with:
           - account_id: from find_account
           - title: concise event title, max 100 characters
@@ -268,6 +289,17 @@ defmodule Atlas.Accounts.Agents.EmailEventAgent do
 
     #{StyleGuide.prose_rules()}
     """
+  end
+
+  # Only addresses the email's DKIM signatures vouch for (see
+  # `Inbox.trusted_addresses/1`) are considered at all. A replayed signed
+  # message can carry an unsigned `Cc: attacker@...`.
+  defp trusted(email, addresses) do
+    allowed = Map.get(email, :trusted_addresses, [])
+
+    addresses
+    |> List.wrap()
+    |> Enum.filter(&(is_binary(&1) and String.downcase(String.trim(&1)) in allowed))
   end
 
   defp output_schema do

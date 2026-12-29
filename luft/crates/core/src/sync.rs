@@ -1,5 +1,5 @@
 //! Feature-registered read synchronization. The engine owns scheduling, not schemas.
-use crate::{Transport, client::Result, navigation::Navigation, store::Store};
+use crate::{Transport, navigation::Navigation, request::Result, store::Store};
 use serde_json::Value;
 use std::{
     collections::HashSet,
@@ -117,6 +117,9 @@ impl Default for Engine {
         engine
             .register(Arc::new(crate::home::Sync))
             .expect("home read registration");
+        engine
+            .register(Arc::new(crate::plugins::Sync))
+            .expect("plugins read registration");
         engine
     }
 }

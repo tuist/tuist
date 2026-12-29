@@ -1,0 +1,51 @@
+/* The New sandbox button sits beside the title and subtitle, which keep the
+   shared sandbox page-header styles in sandboxes.css. */
+#sandbox-instances > [data-part="page-header"] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: var(--noora-spacing-5);
+  row-gap: var(--noora-spacing-2);
+
+  & > [data-part="title"],
+  & > [data-part="subtitle"] {
+    grid-column: 1;
+  }
+
+  & > [data-part="actions"] {
+    grid-row: 1 / span 2;
+    grid-column: 2;
+    align-self: center;
+  }
+}
+
+/* While a create runs, the button keeps its colour and shows a spinner, but
+   takes no more clicks. */
+#sandbox-create-submit[aria-busy="true"] {
+  pointer-events: none;
+}
+
+#sandbox-create-modal {
+  & > [data-part="positioner"] > [data-part="content"] {
+    width: min(480px, 90vw);
+    max-width: 480px;
+  }
+
+  & [data-part="modal-body"] {
+    display: flex;
+    flex-direction: column;
+    gap: var(--noora-spacing-6);
+    padding: var(--noora-spacing-7) var(--noora-spacing-4);
+
+    & > [data-part="field"] {
+      display: flex;
+      flex-direction: column;
+      gap: var(--noora-spacing-3);
+    }
+
+    & > [data-part="toggle-field"] {
+      display: flex;
+      align-items: center;
+      gap: var(--noora-spacing-4);
+    }
+  }
+}

@@ -7,23 +7,14 @@ import (
 
 // PoolDemand is one pool's input to the compute allocation.
 // All pools in a single AllocateCompute call share one capacity budget
-// (the contention domain): the schedulable memory across the fleet's
-// nodes, for both Linux bare metal and macOS Mac minis.
+// (the contention domain): schedulable memory bytes or Linux CPU millicores.
 type PoolDemand struct {
 	Name string
 
-	// PerPodCost is what one Pod consumes from the shared budget,
-	// in the same unit as `fleetCapacity` — per-Pod memory request
-	// in bytes on both platforms, because memory is the only
-	// bin-packed dimension on either:
-	//   - Linux: kata microVMs pin memory per sandbox; CPU is
-	//     deliberately oversubscribed. Includes RuntimeClass
-	//     overhead, which is charged at admission.
-	//   - macOS: tart-kubelet advertises the host's usable RAM and
-	//     the guest is sized from the Pod's request, so the
-	//     quotient is how many Tart guests the host admits. Apple's
-	//     Virtualization.framework SLA caps that at 2 regardless,
-	//     and Tart enforces it.
+	// PerPodCost is one Pod's request in the same unit as fleetCapacity,
+	// including RuntimeClass overhead. Linux CPU grants bound the targets
+	// passed to the memory allocation; macOS uses only the memory budget
+	// and placement caps.
 	PerPodCost int64
 
 	// Floor is `WarmFloor`: `minWarmPoolFloor`, or load plus the learned
@@ -127,7 +118,7 @@ type PoolDemand struct {
 // A partially funded warm sub-tier leaves lower tiers unfunded.
 // Result per pool is in `[load_i, Target_i]`. The algorithm is
 // unit-agnostic: `fleetCapacity` and `PerPodCost` just need to be in
-// the same unit (allocatable memory bytes on both platforms today).
+// the same unit.
 //
 // `shapeCaps` is an optional per-ShapeKey ceiling on the number of Pods
 // the fleet can actually place for that shape, applied before the byte

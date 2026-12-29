@@ -53,6 +53,34 @@ defmodule Symptoms.Sources.PulseLogsTest do
     assert record.n == 1000
   end
 
+  test "reads Pulse with its CA only when one is configured" do
+    stub([count("k1", "info", 30)], [])
+    opts = pulse_opts(known?: known(["k1"]), baseline: baselines(%{{"log.template_share", "k1"} => %{p: 0.01, rho: 0.0}}))
+    %{cert: ca} = :public_key.pkix_test_root_cert(~c"pulse-ca", [])
+
+    assert {:ok, _} = PulseLogs.collect(@window, opts)
+    assert [_ | _] = plaintext = requests()
+    assert Enum.all?(plaintext, &(&1.url.scheme == "http" and &1.options.connect_options == [timeout: 10_000]))
+
+    tls = Keyword.update!(opts, :pulse, &Keyword.merge(&1, base_url: "https://pulse.test", cacerts: [ca]))
+    assert {:ok, _} = PulseLogs.collect(@window, tls)
+    assert [_ | _] = verified = requests()
+
+    assert Enum.all?(
+             verified,
+             &(&1.url.scheme == "https" and
+                 &1.options.connect_options == [timeout: 10_000, transport_opts: [verify: :verify_peer, cacerts: [ca]]])
+           )
+  end
+
+  defp requests do
+    receive do
+      {:sql, _sql, request} -> [request | requests()]
+    after
+      0 -> []
+    end
+  end
+
   test "an error-level template is request errors" do
     stub([count("k1", "info", 10), count("k1", "ERROR", 20)], [])
     opts = pulse_opts(known?: known(["k1"]), baseline: baselines(%{{"log.template_share", "k1"} => %{p: 0.01, rho: 0.0}}))

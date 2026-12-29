@@ -260,7 +260,7 @@ defmodule TuistWeb.ModuleCacheLive do
         )
         |> order_by([e], desc: e.ran_at)
         |> Tuist.ClickHouseRepo.all()
-        |> Enum.map(&Event.normalize_enums/1)
+        |> Enum.map(&Event.normalize/1)
 
       events = Tuist.ReportActor.preload(events)
       user_map = CommandEvents.get_user_account_names_for_runs(events)

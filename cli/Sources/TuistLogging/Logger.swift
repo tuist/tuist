@@ -89,7 +89,7 @@ public struct SimpleFileLogHandler: LogHandler, @unchecked Sendable {
         let timestamp = backend.timestamp(for: Date())
         let mergedMetadata = self.metadata.merging(metadata ?? [:]) { _, new in new }
         let metadataString = mergedMetadata.isEmpty ? "" : " \(mergedMetadata)"
-        let logMessage = lineTransformer("[\(timestamp)] [\(level)] [\(source)] \(message)\(metadataString)\n")
+        let logMessage = lineTransformer("[\(timestamp)] [\(level)] [\(source)] \(message)\(metadataString)") + "\n"
         if let data = logMessage.data(using: .utf8) {
             backend.write(data)
         }
@@ -247,9 +247,13 @@ extension JSONLogHandler: VerboseLogHandler {
 // MARK: - Logger extensions
 
 extension Logger {
-    public static func loggerHandlerForNoora(logFilePath: AbsolutePath) throws -> @Sendable (String) -> any LogHandler {
+    /// - Parameter redact: Applied to what the session's log file records, not to what the terminal shows.
+    public static func loggerHandlerForNoora(
+        logFilePath: AbsolutePath,
+        redact: @escaping @Sendable (String) -> String = { CredentialRedactor.redact(message: $0) }
+    ) throws -> @Sendable (String) -> any LogHandler {
         let fileURL = URL(fileURLWithPath: logFilePath.pathString)
-        let fileLogHandler = try SimpleFileLogHandler(label: "dev.tuist.cli", fileURL: fileURL)
+        let fileLogHandler = try SimpleFileLogHandler(label: "dev.tuist.cli", fileURL: fileURL, lineTransformer: redact)
         let isVerbose = Environment.current.isVerbose
         return { label in
             var handler = fileLogHandler
@@ -283,7 +287,11 @@ extension Logger {
         }
 
         let fileURL = URL(fileURLWithPath: logFilePath.pathString)
-        let fileLogHandler = try SimpleFileLogHandler(label: "dev.tuist.cli", fileURL: fileURL)
+        let fileLogHandler = try SimpleFileLogHandler(
+            label: "dev.tuist.cli",
+            fileURL: fileURL,
+            lineTransformer: { CredentialRedactor.redact(message: $0) }
+        )
 
         let baseLoggers = { (label: String) -> [any LogHandler] in
             var handler = fileLogHandler

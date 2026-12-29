@@ -565,6 +565,49 @@ func TestOnlyCredentialRefusalsAreRemembered(t *testing.T) {
 	}
 }
 
+func TestOnlyCacheWritesAreMarkedForTheControlPlane(t *testing.T) {
+	for _, tc := range []struct {
+		method, path string
+		grpc, write  bool
+	}{
+		{http.MethodGet, "/api/cache/cas/blob", false, false},
+		{http.MethodHead, "/api/cache/module/hash", false, false},
+		{http.MethodDelete, "/api/cache/clean", false, false},
+		{http.MethodPut, "/api/cache/keyvalue", false, true},
+		{http.MethodPost, "/api/cache/module/part", false, true},
+		{http.MethodPost, "/google.bytestream.ByteStream/Read", true, false},
+		{http.MethodPost, "/build.bazel.remote.execution.v2.ActionCache/GetActionResult", true, false},
+		{http.MethodPost, "/build.bazel.remote.execution.v2.ContentAddressableStorage/FindMissingBlobs", true, false},
+		{http.MethodPost, "/google.bytestream.ByteStream/Write", true, true},
+		{http.MethodPost, "/build.bazel.remote.execution.v2.ActionCache/UpdateActionResult", true, true},
+		{http.MethodPost, "/build.bazel.remote.execution.v2.ContentAddressableStorage/BatchUpdateBlobs", true, true},
+	} {
+		g := New(Servers{"production": "https://tuist.dev"}, 1)
+		var marked []string
+		g.Control.Transport = roundTripper(func(r *http.Request) (*http.Response, error) {
+			marked = append(marked, r.Header.Get("X-Tuist-Cache-Activation-Write"))
+			return &http.Response{StatusCode: 404, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(""))}, nil
+		})
+		r := request("acme.cache.tuist.dev")
+		r.Method, r.URL.Path = tc.method, tc.path
+		if tc.grpc {
+			r.Header.Set("Content-Type", "application/grpc")
+		}
+		w := httptest.NewRecorder()
+		g.ServeHTTP(w, r)
+		want := ""
+		if tc.write {
+			want = "1"
+		}
+		if len(marked) != 1 || marked[0] != want {
+			t.Errorf("%s %s: write markers %q", tc.method, tc.path, marked)
+		}
+		if tc.grpc && w.Header().Get("Grpc-Status") != "5" || !tc.grpc && w.Code != 404 {
+			t.Errorf("%s %s: %d grpc-status=%q", tc.method, tc.path, w.Code, w.Header().Get("Grpc-Status"))
+		}
+	}
+}
+
 func TestRefusalTableIsBounded(t *testing.T) {
 	c := NewRefusals(time.Minute, 2)
 	now := time.Unix(0, 0)

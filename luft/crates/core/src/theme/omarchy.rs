@@ -125,7 +125,7 @@ fn read(source: &str) -> HashMap<String, String> {
 }
 
 /// Omarchy's mix_color: a linear blend in 8-bit sRGB, rounded half up.
-fn mix(start: u32, end: u32, amount: f64) -> u32 {
+pub(super) fn mix(start: u32, end: u32, amount: f64) -> u32 {
     let channel = |shift: u32| {
         let (a, b) = (
             ((start >> shift) & 255) as f64,
@@ -162,10 +162,15 @@ fn contrast(color: u32) -> u32 {
 /// The candidate when it reaches WCAG AA (4.5:1) on the background, otherwise
 /// the palette's normal foreground, instead of inventing a color.
 fn readable(candidate: u32, background: u32, foreground: u32) -> u32 {
-    let (a, b) = (luminance(candidate), luminance(background));
-    if (a.max(b) + 0.05) / (a.min(b) + 0.05) >= 4.5 {
+    if contrast_ratio(candidate, background) >= 4.5 {
         candidate
     } else {
         foreground
     }
+}
+
+/// The WCAG contrast ratio between two colors, from 1 to 21.
+pub(super) fn contrast_ratio(a: u32, b: u32) -> f64 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }

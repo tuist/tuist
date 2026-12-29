@@ -118,6 +118,13 @@ public actor RunMetadataStorage {
         self.testImpactRunId = testImpactRunId
     }
 
+    /// The coverage scope the project's branch rules chose for the run (`test` or `run`, an open set), as the
+    /// impact run or the shard answered it; nil from a server without branch rules.
+    public private(set) var testImpactCoverageScope: String?
+    public func update(testImpactCoverageScope: String?) {
+        self.testImpactCoverageScope = testImpactCoverageScope
+    }
+
     /// The tests coverage-based test selection skipped, as `TestImpactSkipList` identifiers.
     public private(set) var testImpactSkip: [String]?
     public func update(testImpactSkip: [String]?) {
@@ -199,7 +206,8 @@ public actor RunMetadataStorage {
             targetContentHashSubhashes: targetContentHashSubhashes,
             buildRunId: buildRunId,
             testImpactRunId: testImpactRunId,
-            testImpactSkip: testImpactSkip
+            testImpactSkip: testImpactSkip,
+            testImpactCoverageScope: testImpactCoverageScope
         )
         let runMetadataPath = testProductsPath.appending(component: RunMetadata.fileName)
         do {
@@ -237,6 +245,7 @@ public actor RunMetadataStorage {
             if let testImpactRunId = runMetadata.testImpactRunId {
                 update(testImpactRunId: testImpactRunId)
                 update(testImpactSkip: runMetadata.testImpactSkip)
+                update(testImpactCoverageScope: runMetadata.testImpactCoverageScope)
             }
         } catch {
             Logger.current.warning("Failed to restore run metadata: \(error.localizedDescription)")

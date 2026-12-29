@@ -14,6 +14,8 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"log/slog"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
@@ -22,6 +24,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-logr/logr"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/fields"
@@ -41,6 +44,7 @@ import (
 
 	cachevolumes "github.com/tuist/tuist/infra/runner-cache"
 	"github.com/tuist/tuist/infra/tart-kubelet/internal/envresolver"
+	"github.com/tuist/tuist/infra/tart-kubelet/internal/guestnet"
 	"github.com/tuist/tuist/infra/tart-kubelet/internal/hostdisk"
 	"github.com/tuist/tuist/infra/tart-kubelet/internal/macosandbox"
 	"github.com/tuist/tuist/infra/tart-kubelet/internal/nodeagent"
@@ -83,6 +87,7 @@ func main() {
 		runnerCacheRoot      string
 		customCacheURL       string
 		actionsCacheStore    string
+		vmNetworkGuard       string
 		customCacheNamespace string
 		customCacheSA        string
 		customCacheMaxGB     int
@@ -90,6 +95,7 @@ func main() {
 		runnerCacheBudgetGiB int
 		imageMirrors         imageMirrorList
 		imageMirrorSync      time.Duration
+		imageMirrorOnly      bool
 	)
 	flag.StringVar(&nodeName, "node-name", envOr("TART_KUBELET_NODE_NAME", ""), "Node name to register as. Defaults to os.Hostname() when empty.")
 	flag.StringVar(&providerID, "provider-id", envOr("TART_KUBELET_PROVIDER_ID", ""),
@@ -158,15 +164,20 @@ func main() {
 	flag.StringVar(&customCacheURL, "custom-cache-url", envOr("TART_KUBELET_CUSTOM_CACHE_URL", ""), "Opt-in server /api/internal/runners/cache-volumes URL")
 	flag.StringVar(&actionsCacheStore, "actions-cache-store", envOr("TART_KUBELET_ACTIONS_CACHE_STORE", ""),
 		"Endpoint of the store holding this site's GitHub Actions cache entries. Set, with --custom-cache-url, it serves the Actions cache to this host's runner VMs on "+podagent.ActionsCacheGuestURL)
+	flag.StringVar(&vmNetworkGuard, "vm-network-guard", "off",
+		"Pin each VM to its own MAC and address on the vmnet bridge: off, observe (report only) or enforce. Enforcing, the Actions cache answers only a pinned VM; any other job uses GitHub's cache.")
 	flag.BoolVar(&blockCacheVolumes, "block-cache-volumes", false, "Serve the custom cache volumes guests ask for as USB disks Tart hot-plugs (needs a Tart built from infra/tart-build)")
 	flag.StringVar(&customCacheNamespace, "custom-cache-namespace", "tuist-runners", "Runner namespace")
 	flag.StringVar(&customCacheSA, "custom-cache-service-account", "tuist-runner-cache-volumes", "Trusted cache agent service account")
 	flag.IntVar(&customCacheMaxGB, "custom-cache-max-volume-gb", envIntOr("TART_KUBELET_CUSTOM_CACHE_MAX_VOLUME_GB", 100),
-		"Largest custom cache volume this host accepts, in decimal GB. Sent with every authorization; the server never allocates a larger volume to this host. At least 20.")
+		"Largest custom cache volume this host accepts, in decimal GB. Sent with every authorization; the server never allocates a larger volume to this host. From 20 to 135.")
 	flag.Var(&imageMirrors, "image-mirror",
 		"<upstream>=<endpoint> (e.g. ghcr.io=http://10.10.0.11:5000): a registry serving the upstream's images under the same "+
 			"repository names, tried in order before the upstream when a golden base is pulled. May be repeated. An http endpoint is "+
 			"pulled with `tart pull --insecure`. A mirror that is down, does not hold the image or fails the pull falls back to the upstream.")
+	flag.BoolVar(&imageMirrorOnly, "image-mirror-only", false,
+		"Never pull an image from a registry that has an --image-mirror: a pull no mirror serves fails and is retried, for CI goldens and macOS sandbox templates alike. "+
+			"For upstreams whose packages are private, such as ghcr.io's Xcode images, so the host needs no registry credential.")
 	flag.DurationVar(&imageMirrorSync, "image-mirror-sync-timeout", 30*time.Minute,
 		"How long a Pod waits for an --image-mirror that is still fetching its image before the host pulls from the upstream instead.")
 	flag.BoolVar(&disableVMGC, "disable-vm-gc", false,
@@ -324,8 +335,8 @@ func main() {
 
 	var images *podagent.ImageSources
 	if len(imageMirrors) > 0 {
-		images = &podagent.ImageSources{Mirrors: imageMirrors, SyncTimeout: imageMirrorSync}
-		setupLog.Info("pulling golden bases through image mirrors", "mirrors", imageMirrors.String())
+		images = &podagent.ImageSources{Mirrors: imageMirrors, MirrorOnly: imageMirrorOnly, SyncTimeout: imageMirrorSync}
+		setupLog.Info("pulling golden bases through image mirrors", "mirrors", imageMirrors.String(), "mirror_only", imageMirrorOnly)
 	}
 
 	resolver := &envresolver.Resolver{K8s: mgr.GetAPIReader()}
@@ -425,7 +436,14 @@ func main() {
 		home, _ := os.UserHomeDir()
 		ciStore = filepath.Join(home, ".tart")
 	}
-	sandboxService := &macosandbox.Service{Kube: typedClient, Node: nodeName, Root: filepath.Join(tartClient.UserDataDir, ".macos-sandboxes"), CIStore: ciStore}
+	sandboxRoot := filepath.Join(tartClient.UserDataDir, ".macos-sandboxes")
+	sandboxService := &macosandbox.Service{Kube: typedClient, Node: nodeName, Root: sandboxRoot, CIStore: ciStore,
+		Store: &macosandbox.Store{Root: sandboxRoot, Images: filepath.Join(tartClient.UserDataDir, ".macos-sandbox-images"), Runtimes: filepath.Join(tartClient.UserDataDir, ".macos-sandbox-runtimes"), Volumes: macosandbox.NewStoreVolumes(), Key: macosandbox.NodeKey(typedClient)}}
+	sandboxService.ImageMirrors.Only = imageMirrorOnly
+	for _, m := range imageMirrors {
+		sandboxService.ImageMirrors.List = append(sandboxService.ImageMirrors.List,
+			macosandbox.ImageMirror{Upstream: m.Upstream, Host: m.Endpoint.Host, Insecure: m.Endpoint.Scheme == "http"})
+	}
 	if sandboxPortRelayPort > 0 && nodeIP != "" {
 		port := strconv.Itoa(sandboxPortRelayPort)
 		sandboxService.PortRelayAddr = net.JoinHostPort(nodeIP, port)
@@ -437,11 +455,24 @@ func main() {
 		setupLog.Error(err, "add macOS sandbox service")
 		os.Exit(1)
 	}
+	networkGuard := &guestnet.Guard{Mode: guestnet.Mode(vmNetworkGuard), Log: slog.New(logr.ToSlogHandler(ctrl.Log.WithName("vm-network-guard"))),
+		Guests: podagent.NetworkGuests(store, tartClient, &tart.Client{HomeDir: filepath.Join(sandboxRoot, "tart")})}
+	switch networkGuard.Mode {
+	case guestnet.Off, guestnet.Observe, guestnet.Enforce:
+	default:
+		setupLog.Error(fmt.Errorf("--vm-network-guard=%q", vmNetworkGuard), "want off, observe or enforce")
+		os.Exit(1)
+	}
+	if err := mgr.Add(networkGuard); err != nil {
+		setupLog.Error(err, "add VM network guard")
+		os.Exit(1)
+	}
 	var customVolumes *podagent.CustomVolumes
 	var prefetch *podagent.PrefetchPoller
 	if customCacheURL != "" && space.Enabled() {
-		if customCacheMaxGB < 20 {
-			setupLog.Error(fmt.Errorf("--custom-cache-max-volume-gb=%d", customCacheMaxGB), "custom cache volumes need a maximum of at least the default 20 GB")
+		// internal/guestimage cannot grow an ASIF image past 135 GB.
+		if customCacheMaxGB < 20 || customCacheMaxGB > 135 {
+			setupLog.Error(fmt.Errorf("--custom-cache-max-volume-gb=%d", customCacheMaxGB), "custom cache volumes need a maximum between the default 20 GB and 135 GB")
 			os.Exit(1)
 		}
 		checkoutsRoot := filepath.Join(runnerCacheRoot, "custom", "checkouts")
@@ -484,7 +515,7 @@ func main() {
 			os.Exit(1)
 		}
 		if actionsCacheStore != "" {
-			if err := mgr.Add(&podagent.ActionsCache{Addr: ":8090", StoreURL: actionsCacheStore, Custom: customVolumes, Pods: mgr.GetClient()}); err != nil {
+			if err := mgr.Add(&podagent.ActionsCache{Addr: ":8090", StoreURL: actionsCacheStore, Custom: customVolumes, Pods: mgr.GetClient(), Network: networkGuard}); err != nil {
 				setupLog.Error(err, "add actions cache")
 				os.Exit(1)
 			}
@@ -559,7 +590,7 @@ func main() {
 	// disk has never held a runner image; see nodeagent.PrewarmGate.
 	prewarmGate := nodeagent.NewPrewarmGate()
 	prewarmGate.FreshDisk = hostDisk.Fresh
-	if err := mgr.Add(&podagent.Prewarmer{
+	prewarmer := &podagent.Prewarmer{
 		K8s:             mgr.GetAPIReader(),
 		Goldens:         reconciler,
 		Gate:            prewarmGate,
@@ -568,7 +599,8 @@ func main() {
 		RunnerNamespace: customCacheNamespace,
 		StageInterval:   time.Minute,
 		Disk:            func() (hostdisk.Stats, error) { return hostdisk.Root("/") },
-	}); err != nil {
+	}
+	if err := mgr.Add(prewarmer); err != nil {
 		setupLog.Error(err, "add runner image prewarmer")
 		os.Exit(1)
 	}
@@ -600,17 +632,34 @@ func main() {
 		},
 		DynamicLabels: []nodeagent.LabelAdvertisement{
 			{Name: "golden-images", Labels: goldenLabelProvider},
+			// The images this host's golden budget keeps, so a runner image
+			// rollout does not wait for a host to stage a line it never will.
+			{Name: "golden-budget", Labels: prewarmer.BudgetNodeLabels},
+			// A staging pull in flight, which the operator's host config
+			// push waits out.
+			{Name: "staging-pull", Labels: prewarmer.StagingNodeLabels},
 			// Warm sandbox Pods select hosts that can boot one now.
 			{Name: "macos-sandbox-warm-host", Labels: sandboxService.WarmHostLabels},
+			// ...and only hosts that prepared their image.
+			{Name: "macos-sandbox-images", Labels: sandboxService.ImageHostLabels},
+			// A repository's warm Pods select hosts holding its disk snapshot.
+			{Name: "macos-sandbox-snapshots", Labels: sandboxService.SnapshotHostLabels},
 			// CI prefers hosts holding no session that can resume only here.
 			{Name: "macos-sandbox-sessions", Labels: sandboxService.SessionHostLabels},
-			// The custom volume lineages this host holds a master of, so dispatch
-			// can prefer it for jobs that attach them.
+			// The sandbox encryption rollout waits for a host to convert.
+			{Name: "macos-sandbox-store", Labels: sandboxService.StoreLabels},
+			// The custom volume and checkout lineages this host holds a master
+			// of, so dispatch can prefer it for jobs that attach them.
 			{Name: "custom-cache-masters", Labels: func(context.Context) (map[string]string, error) {
 				if customVolumes == nil {
 					return map[string]string{}, nil
 				}
-				return cachevolumes.MasterNodeLabels(customVolumes.Root)
+				labels, err := cachevolumes.MasterNodeLabels(customVolumes.Root)
+				if err != nil {
+					return nil, err
+				}
+				maps.Copy(labels, customVolumes.Checkouts.NodeLabels())
+				return labels, nil
 			}},
 			// The cache disk capacity, so placement never prefers this host for a job
 			// whose volumes its remaining room cannot hold.
@@ -880,7 +929,7 @@ const hostDiskPressureFreePercent = 10.0
 // — one bad guest shouldn't blind the others. A List error propagates so
 // the maintainer keeps the previous condition instead of flapping.
 func diskPressureFromGuests(ctx context.Context, tartClient *tart.Client, threshold int) (bool, string, error) {
-	vms, err := tartClient.List(ctx)
+	vms, err := tartClient.ListLocal(ctx)
 	if err != nil {
 		return false, "", err
 	}
@@ -944,7 +993,7 @@ func recoverState(
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	vms, err := tartClient.List(ctx)
+	vms, err := tartClient.ListLocal(ctx)
 	if err != nil {
 		return err
 	}

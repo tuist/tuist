@@ -17,6 +17,7 @@ public struct CacheWarmPlan {
     public static func make(
         targets: [(GraphTarget, String)],
         fingerprints: [String: [String: String]],
+        architectures: [String: [String: [String]]] = [:],
         sdkSelection: BinaryCacheSDKSelection = .all,
         generateOnly: Bool = false,
         useSDKs: Bool = true,
@@ -37,13 +38,14 @@ public struct CacheWarmPlan {
             let requested = Set(candidates.map { target, hash in
                 CacheStorableItem(name: target.target.name, hash: hash, metadata: .init(
                     binaryCacheFingerprints: [variant.rawValue: fingerprints[hash]![variant.rawValue]!],
-                    requiresSDKSlices: true
+                    requiresSDKSlices: true,
+                    binaryCacheArchitectures: architectures[hash]?.filter { $0.key == variant.rawValue } ?? [:]
                 ))
             })
-            let hits = try await storage.fetch(requested, cacheCategory: .binaries, preserving: resolvedHashes)
+            let hits = try await storage.lookup(requested, cacheCategory: .binaries, preserving: resolvedHashes)
             foundSlice = foundSlice || !hits.isEmpty
-            let localPaths = Dictionary(uniqueKeysWithValues: hits.filter { $0.key.source == .local }.map {
-                (CacheStorableItem(name: $0.key.name, hash: $0.key.hash), $0.value)
+            let localPaths = Dictionary(uniqueKeysWithValues: hits.compactMap { item, path in
+                item.source == .local ? path.map { (CacheStorableItem(name: item.name, hash: item.hash), $0) } : nil
             })
             localHits.append(Dictionary(uniqueKeysWithValues: requested.compactMap { item in
                 localPaths[item].map { (item, $0) }

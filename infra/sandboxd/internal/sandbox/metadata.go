@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -52,6 +53,15 @@ type Metadata struct {
 	UpdatedAt         time.Time `json:"updated_at"`
 	Error             string    `json:"error,omitempty"`
 
+	// Egress is protocol.CreateArgs.Egress, applied again on every spawn and
+	// re-attach.
+	Egress *protocol.Egress `json:"egress,omitempty"`
+
+	// EgressResolved are the addresses Egress admitted at the last pause, by
+	// name (network.SetEgress): the guest in the memory image still holds
+	// them. A cold boot forgets them.
+	EgressResolved map[netip.Addr]string `json:"egress_resolved,omitempty"`
+
 	// CacheImage names the cache image cloned into the jail at create. Its
 	// clone is never archived, so a memory image that has it mounted must
 	// not travel either. Empty for no cache or the template's placeholder.
@@ -62,11 +72,24 @@ type Metadata struct {
 	// pages it changed on top of a clone of that file (Config.DiffSnapshots).
 	MemoryTracked bool `json:"memory_tracked,omitempty"`
 
+	// MemoryAnonymous records that the running VM's guest memory is
+	// anonymous (a cold boot, or a restore through userfaultfd), not a
+	// private mapping of a memory file: Firecracker then discards what the
+	// balloon takes with madvise, which adds no mappings, so its balloon
+	// re-inflates without reinflateBudgetMiB.
+	MemoryAnonymous bool `json:"memory_anonymous,omitempty"`
+
 	// Handover names the Firecracker process a daemon left running in the
 	// vmm container for the next daemon to attach (step 2b), with State
 	// still running. Without it, or when vmm no longer holds exactly that
 	// process, a running sandbox lost its VM.
 	Handover *Handover `json:"handover,omitempty"`
+
+	// FinishedWorkID is the work item of the last worker that exited, so
+	// the server can end its residency from a hello or report when it missed
+	// the worker_exited event, as for a worker a shutdown or handover stops
+	// after the server connection closed. Cleared when a worker starts.
+	FinishedWorkID string `json:"finished_work_id,omitempty"`
 }
 
 // Handover is a process by pid and start time, which together name one
@@ -99,7 +122,7 @@ func (m Metadata) Info(workerRunning bool) protocol.SandboxInfo {
 		ID: m.ID, State: m.State, Template: m.Template, TemplateTag: m.Tag,
 		VCPUs: m.VCPUs, MemoryMB: m.MemoryMB, WorkspaceGB: m.WorkspaceGB, Hostname: m.Hostname,
 		MemoryRequestMB: m.MemoryRequestMB,
-		WorkerRunning:   workerRunning, ColdBoot: m.ColdBoot, Generation: m.Generation, CreatedAt: m.CreatedAt, Error: m.Error,
+		WorkerRunning:   workerRunning, FinishedWorkID: m.FinishedWorkID, ColdBoot: m.ColdBoot, Generation: m.Generation, CreatedAt: m.CreatedAt, Error: m.Error,
 	}
 	if m.State == protocol.StatePaused {
 		info.CPUMs = m.PausedCPUMs

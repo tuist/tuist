@@ -54,13 +54,13 @@ defmodule Atlas.GTM.DirectEmailsTest do
                "recipient_name" => "  Riley  ",
                "subject" => "  A notice  ",
                "body_markdown" => "Hello.",
-               "from_email" => "  billing@tuist.dev  "
+               "from_email" => "  contact@tuist.dev  "
              })
 
     assert delivery.recipient_email == "recipient@example.com"
     assert delivery.recipient_name == "Riley"
     assert delivery.subject == "A notice"
-    assert delivery.metadata["from_email"] == "billing@tuist.dev"
+    assert delivery.metadata["from_email"] == "contact@tuist.dev"
   end
 
   test "accepts atom keys" do
@@ -194,12 +194,17 @@ defmodule Atlas.GTM.DirectEmailsTest do
              DirectEmails.queue(Map.delete(@attrs, "body_markdown"))
   end
 
-  test "rejects a malformed sender or reply-to" do
-    assert {:error, {:invalid, "from_email", "is not a valid email address"}} =
-             DirectEmails.queue(Map.put(@attrs, "from_email", "tuist.dev"))
+  test "sends only from, and takes replies only at, the configured addresses" do
+    for field <- ~w(from_email reply_to_email),
+        address <- ~w(pedro@tuist.dev contact@tuist.dev.evil.example contact@tuist.dev,x@evil.example tuist.dev) do
+      assert {:error, {:invalid, ^field, "must be contact@tuist.dev"}} =
+               DirectEmails.queue(Map.put(@attrs, field, address))
+    end
 
-    assert {:error, {:invalid, "reply_to_email", "is not a valid email address"}} =
-             DirectEmails.queue(Map.put(@attrs, "reply_to_email", "marek at tuist.dev"))
+    refute_enqueued(worker: DeliverDirectEmail)
+
+    assert {:ok, %{duplicate: false}} =
+             DirectEmails.queue(Map.merge(@attrs, %{"from_email" => " ", "reply_to_email" => "contact@tuist.dev"}))
   end
 
   test "get_delivery/1 ignores deliveries of another kind" do

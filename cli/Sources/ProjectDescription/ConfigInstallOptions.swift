@@ -46,12 +46,12 @@ extension Config {
             /// `OLDPWD`), the SSH agent socket (`SSH_AUTH_SOCK`, a new path at each macOS login),
             /// terminal and agent session identifiers, Tuist runner/cache settings, and the
             /// values a Tuist sandbox sets for each command (`TUIST_COMMAND_ID`, `TUIST_OIDC_TOKEN`,
-            /// `STRUO_PROGRESS`, `ONCE_PROGRESS`), and test-sharding identifiers (`TUIST_SHARD_*`) are
-            /// excluded everywhere.
+            /// `STRUO_PROGRESS`, `ONCE_PROGRESS`), the values a remote build sets for each job (`TUIST_TOKEN`,
+            /// `TUIST_REMOTE_BUILD_*`), and test-sharding identifiers (`TUIST_SHARD_*`) are excluded everywhere.
             /// Toolchain settings and application-defined inputs remain visible and fingerprinted.
             ///
-            /// Known GitHub/SSH credentials and `TUIST_OIDC_TOKEN` remain available to native dependency resolution, which
-            /// also evaluates manifests while fetching packages. Cached manifest evaluation excludes
+            /// Known GitHub/SSH credentials, `TUIST_OIDC_TOKEN` and `TUIST_TOKEN` remain available to native dependency
+            /// resolution, which also evaluates manifests while fetching packages. Cached manifest evaluation excludes
             /// them. Manifests that intentionally depend on CI metadata or credentials should restore
             /// those inputs with `automatic(including:)`, or use `all`, to use the same inputs on both paths.
             /// Explicit exclusions apply to native resolution too and can disable authentication.

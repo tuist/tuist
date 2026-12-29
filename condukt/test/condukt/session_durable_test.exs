@@ -748,10 +748,11 @@ defmodule Condukt.SessionDurableTest do
       assert length(tool_messages) == 2
 
       for message <- tool_messages do
-        assert [%{type: :text, text: text}] = message.content
-        assert text =~ Base.encode64(Images.png(2, 1))
-        refute text =~ Base.encode64(Images.png(9001, 1))
+        assert [%{type: :text, text: "Image (image/png) attached in the next user message." <> _}] = message.content
       end
+
+      images = for %{role: :user, content: parts} <- context.messages, %{type: :image} = part <- parts, do: part
+      assert Enum.map(images, & &1.data) == [Images.png(2, 1), Images.png(2, 1)]
     end
 
     test "enabling a policy rejects legacy history without rewriting it", %{key: key} do
@@ -1557,7 +1558,7 @@ defmodule Condukt.SessionDurableTest do
           end
 
         assert_receive {:waiting, tool_pid}
-        assert :ok = Condukt.abort(pid)
+        assert {:ok, _} = Condukt.abort(pid)
 
         case Task.await(resumed) do
           events when is_list(events) -> assert List.last(events) == {:error, :aborted}
@@ -1687,7 +1688,7 @@ defmodule Condukt.SessionDurableTest do
 
       case unquote(stop) do
         :session_dies -> kill(pid)
-        :aborted -> assert :ok = Condukt.abort(pid)
+        :aborted -> assert {:ok, _} = Condukt.abort(pid)
       end
 
       assert_receive {:DOWN, ^tool_ref, :process, ^tool_pid, _reason}, 1_000
@@ -1822,13 +1823,13 @@ defmodule Condukt.SessionDurableTest do
     assert_receive {:runtime_running, worker}, 5_000
     ref = Process.monitor(worker)
 
-    {abort_micros, :ok} = :timer.tc(fn -> Condukt.abort(pid) end)
+    {abort_micros, {:ok, _}} = :timer.tc(fn -> Condukt.abort(pid) end)
     assert_receive {:DOWN, ^ref, :process, ^worker, :killed}, 1_000
 
     Task.start(fn -> Condukt.run(pid, "again") end)
     assert_receive {:runtime_running, next_worker}, 5_000
     next_ref = Process.monitor(next_worker)
-    assert :ok = Condukt.abort(pid)
+    assert {:ok, _} = Condukt.abort(pid)
     Task.start(fn -> Condukt.run(pid, "once more") end)
     {history_micros, _history} = :timer.tc(fn -> Condukt.history(pid) end)
 
@@ -1940,7 +1941,7 @@ defmodule Condukt.SessionDurableTest do
 
     run = Task.async(fn -> Condukt.run(pid, "wait", request_id: "R") end)
     assert_receive {:waiting, tool_pid}
-    assert :ok = Condukt.abort(pid)
+    assert {:ok, _} = Condukt.abort(pid)
     assert Task.await(run) == {:error, :aborted}
     send(tool_pid, :release)
     settle(pid)
@@ -2136,7 +2137,7 @@ defmodule Condukt.SessionDurableTest do
 
     run = Task.async(fn -> Condukt.run(pid, "wait", request_id: "aborted") end)
     assert_receive {:waiting, tool_pid}
-    assert :ok = Condukt.abort(pid)
+    assert {:ok, _} = Condukt.abort(pid)
     assert Task.await(run) == {:error, :aborted}
     send(tool_pid, :release)
 

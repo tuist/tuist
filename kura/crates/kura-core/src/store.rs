@@ -10,11 +10,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use arc_swap::ArcSwapOption;
+use arc_swap::{ArcSwap, ArcSwapOption};
 use bytes::Bytes;
 use rocksdb::{
-    BlockBasedOptions, Cache, ColumnFamily, ColumnFamilyDescriptor, DB, IteratorMode, Options,
-    ReadOptions, WriteBatch, WriteBufferManager, WriteOptions,
+    BlockBasedOptions, Cache, ColumnFamily, ColumnFamilyDescriptor, CompactOptions, DB,
+    IteratorMode, Options, ReadOptions, WriteBatch, WriteBufferManager, WriteOptions,
 };
 use serde::{Deserialize, Serialize};
 use sha2::Digest as _;
@@ -25,6 +25,7 @@ use tokio::{
 use uuid::Uuid;
 
 use crate::{
+    action_cache_cascade::{self, EntryRead, Memo, RowStep},
     action_cache_refs::referenced_blob_keys,
     action_cache_removals::{
         ACTION_CACHE_REMOVAL_LOG_MAX, ActionCacheRemoval, ActionCacheRemovalLog,
@@ -42,30 +43,32 @@ use crate::{
         BACKFILL_INDEX_BUILD_CHUNK_ROWS, BACKFILL_SEQ_STAMP_SLACK_SEQS,
         CAS_CAPACITY_DEFAULT_DISK_PERCENT, CAS_CAPACITY_MAX_DISK_PERCENT, DESIRED_CURRENT_SEGMENTS,
         DESIRED_NEW_SEGMENTS, DESIRED_OLD_SEGMENTS, MAX_DESIRED_SEGMENTS, MAX_MODULE_TOTAL_BYTES,
-        MAX_PEER_PAGE_ITEMS, MAX_SEGMENT_BYTES, REAPI_ACTION_CACHE_REFRESH_DAMPING_MS,
-        ROCKSDB_BYTES_PER_SYNC, ROCKSDB_CF_ACTION_CACHE_INDEX, ROCKSDB_CF_ANALYTICS_OUTBOX,
-        ROCKSDB_CF_KEY_VALUE, ROCKSDB_CF_MANIFESTS, ROCKSDB_CF_MULTIPART_UPLOADS,
-        ROCKSDB_CF_NAMESPACE_ARTIFACTS, ROCKSDB_CF_NAMESPACE_TOMBSTONES, ROCKSDB_CF_OUTBOX,
-        ROCKSDB_CF_SEGMENT_ARTIFACTS, ROCKSDB_CF_SEGMENT_STATE, ROCKSDB_CF_USAGE_OUTBOX,
-        ROCKSDB_HARD_PENDING_COMPACTION_BYTES, ROCKSDB_LEVEL0_SLOWDOWN_TRIGGER,
-        ROCKSDB_LEVEL0_STOP_TRIGGER, ROCKSDB_MEMTABLE_MAX_RANGE_DELETIONS,
-        ROCKSDB_RECYCLE_LOG_FILE_NUM, ROCKSDB_SOFT_PENDING_COMPACTION_BYTES,
-        ROCKSDB_WAL_BYTES_PER_SYNC, SEGMENT_EVICTION_CANDIDATE_RUN,
-        SEGMENT_EVICTION_MAX_BATCH_BYTES, SEGMENT_EVICTION_YIELD_ROWS, SEGMENT_FREE_SPACE_MARGIN,
-        SEGMENT_RETIREMENT_HANDOFF_BACKLOG, SYNC_FEED_TRIM_BATCH_ROWS,
+        MAX_PEER_PAGE_ITEMS, MAX_REPLICATED_VERSION_AHEAD_MS, MAX_SEGMENT_BYTES,
+        REAPI_ACTION_CACHE_REFRESH_DAMPING_MS, ROCKSDB_BYTES_PER_SYNC,
+        ROCKSDB_CF_ACTION_CACHE_INDEX, ROCKSDB_CF_ANALYTICS_OUTBOX, ROCKSDB_CF_KEY_VALUE,
+        ROCKSDB_CF_MANIFESTS, ROCKSDB_CF_MULTIPART_UPLOADS, ROCKSDB_CF_NAMESPACE_ARTIFACTS,
+        ROCKSDB_CF_NAMESPACE_TOMBSTONES, ROCKSDB_CF_OUTBOX, ROCKSDB_CF_SEGMENT_ARTIFACTS,
+        ROCKSDB_CF_SEGMENT_STATE, ROCKSDB_CF_USAGE_OUTBOX, ROCKSDB_HARD_PENDING_COMPACTION_BYTES,
+        ROCKSDB_LEVEL0_SLOWDOWN_TRIGGER, ROCKSDB_LEVEL0_STOP_TRIGGER,
+        ROCKSDB_MEMTABLE_MAX_RANGE_DELETIONS, ROCKSDB_RECYCLE_LOG_FILE_NUM,
+        ROCKSDB_SOFT_PENDING_COMPACTION_BYTES, ROCKSDB_WAL_BYTES_PER_SYNC,
+        SEGMENT_EVICTION_CANDIDATE_RUN, SEGMENT_EVICTION_MAX_BATCH_BYTES,
+        SEGMENT_EVICTION_YIELD_ROWS, SEGMENT_FREE_SPACE_MARGIN, SEGMENT_RETIREMENT_HANDOFF_BACKLOG,
+        SYNC_FEED_TRIM_BATCH_ROWS,
     },
     failpoints::{FailpointName, FailpointSet},
     file_cache::{
         FOREGROUND_FILE_CACHE_DROP_INTERVAL_BYTES, FileCachePolicy, reserve_foreground_staging,
     },
     io::{IoController, PersistentFile, run_blocking_file_operation as run_segment_file_operation},
-    memory::{MemoryController, MemoryPressure, MmapRegion},
+    memory::{MemoryController, MemoryHold, MemoryPressure, MmapRegion},
     mmap::{map_file_region, mapped_span_bytes},
     multipart::{error::MultipartError, part::MultipartPart, upload::MultipartUpload},
     reapi::chunking::{canonical_blob_key, is_recipe_key, recipe_key, recipe_referenced_blob_keys},
+    request_observability::FailureLogThrottle,
     segment::{
         generation::SegmentGeneration,
-        reader::{FileChunk, SegmentReader, read_resident},
+        reader::{FileChunk, SegmentReader, append_resident, read_resident},
         reference::SegmentReference,
         state::SegmentState,
     },
@@ -82,7 +85,7 @@ use crate::{
         BackfillRecordKind, CHUNK_RECIPE_REF_PREFIX, IndexRowBranch, TempFileCleanup, TmpBudget,
         action_cache_blob_ref_key, action_cache_blob_ref_prefix, action_cache_index_key,
         action_cache_index_key_branch, action_cache_index_prefix, action_cache_manifest_hash,
-        artifact_storage_id, artifact_storage_id_in, backfill_index_key,
+        artifact_storage_id, artifact_storage_id_in, backfill_cursor, backfill_index_key,
         backfill_index_prefix_upper_bound, backfill_index_value, backfill_meta_key,
         backfill_wm_key, backfill_wm_prefix_upper_bound, chunk_recipe_ref_key,
         chunk_recipe_ref_prefix, decode_backfill_index_row, decode_backfill_watermark_value,
@@ -211,9 +214,26 @@ pub struct Store {
     /// Set while `run_segment_reclamation_worker` runs, so rotations know
     /// there is a worker to hand their retired segments to.
     segment_reclamation_worker_running: AtomicBool,
-    /// Set at shutdown so no eviction writes after the clean-shutdown stamp.
+    /// Set at shutdown so neither eviction nor a background batch writes
+    /// after the clean-shutdown stamp.
     segment_reclamation_quiesced: AtomicBool,
     disk_pressure_reclamation: Mutex<PressureReclamation>,
+    /// Bytes RocksDB's table files may take on the data volume, or `None` when
+    /// the volume's size is unknown.
+    index_budget_bytes: Option<u64>,
+    /// Newest version the index budget has deleted. Replicated inline records
+    /// at or below it are not stored again.
+    index_floor_ms: AtomicU64,
+    /// While the index is due a trim, the version below which backfill waits
+    /// before adding inline records, else 0. See `refresh_index_admission`.
+    index_hold_ms: AtomicU64,
+    /// Set while the index is over budget and the volume has no room left for
+    /// a segment, so inline writes are refused.
+    index_writes_refused: AtomicBool,
+    /// Read-held by each reverse-reference backfill step, index budget page
+    /// and backfill index build chunk while it writes; shutdown takes it for
+    /// writing to wait for the ones in flight.
+    background_batches: RwLock<()>,
     deferred_capacity_retirements: StdMutex<VecDeque<PressureRetirement>>,
     segment_pins: StdMutex<HashMap<String, Arc<SegmentPin>>>,
     #[cfg(test)]
@@ -315,14 +335,14 @@ pub struct Store {
     // Wrapped in `Arc` so readers clone the snapshot under a brief lock and then
     // use it without holding the mutex (unlike the sibling caches below, which
     // are read and mutated in place under their lock).
-    segment_state_cache: StdMutex<Arc<SegmentStateSnapshot>>,
+    segment_state_cache: ArcSwap<SegmentStateSnapshot>,
     // Running max effective `version_ms` of manifests committed into the
     // active segment, keyed by segment id; drained into the outgoing
     // `SegmentReference::max_version_ms` when the segment seals (rotation).
     // In-memory only — `rederive_active_segment_max_version` restores it at
     // boot so a restart mid-segment does not under-report the eventual seal.
     active_segment_max_versions: StdMutex<HashMap<String, u64>>,
-    segment_handles: Mutex<SegmentHandleCache>,
+    segment_handles: StdMutex<SegmentHandleCache>,
     segment_handle_hot: ArcSwapOption<SegmentHandleFastPath>,
     manifest_cache: StdMutex<ManifestCache>,
     existence_cache: ShardedExistenceCache,
@@ -451,6 +471,12 @@ impl PromotionQueue {
 /// is most aggressive, whereas serve-path promotion carries no promise: its
 /// read already succeeded and the refresh only speeds up future ones.
 /// Both stop at `Critical`, where a read-path write would compound the squeeze.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ManifestPresenceBatch {
+    pub present: Vec<bool>,
+    pub old_artifact_ids: Vec<[u8; 64]>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum RefreshTrigger {
     /// Background promotion of an artifact just served from an Old segment.
@@ -483,12 +509,6 @@ impl RefreshTrigger {
     /// sibling's is never echoed back.
     fn hints_siblings(self) -> bool {
         self != Self::Sibling
-    }
-
-    /// Whether this refresh may copy out of `generation`. Lifetime extension
-    /// only rescues Old data.
-    fn copies_from(self, generation: Option<SegmentGeneration>) -> bool {
-        generation == Some(SegmentGeneration::Old)
     }
 }
 
@@ -1019,6 +1039,36 @@ impl PersistArtifactSpec<'_> {
             self.version_ms
         }
     }
+
+    fn version_too_far_ahead(&self) -> bool {
+        !self.server_stamped && version_too_far_ahead(self.version_ms)
+    }
+}
+
+/// Whether a peer-supplied version is more than
+/// [`MAX_REPLICATED_VERSION_AHEAD_MS`] ahead of this node's clock. Stored,
+/// it would outrank every later write to its key or namespace, and nothing
+/// ever lowers a stored version, so it is skipped as converged: an error
+/// would make the pull link retry the same record forever.
+fn version_too_far_ahead(version_ms: u64) -> bool {
+    static SKIP_LOG: std::sync::LazyLock<StdMutex<FailureLogThrottle>> =
+        std::sync::LazyLock::new(|| {
+            StdMutex::new(FailureLogThrottle::new(Duration::from_secs(60)))
+        });
+    let too_far = version_ms > now_ms().saturating_add(MAX_REPLICATED_VERSION_AHEAD_MS);
+    if too_far
+        && let Some(suppressed) = SKIP_LOG
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .record_failure()
+    {
+        tracing::warn!(
+            version_ms,
+            suppressed,
+            "skipping a replicated version too far ahead of this node's clock"
+        );
+    }
+    too_far
 }
 
 /// Who stamps a namespace tombstone's version.
@@ -1161,6 +1211,9 @@ pub enum ArtifactApplyOutcome {
     IgnoredEqual,
     IgnoredStale,
     IgnoredTombstone,
+    /// The version is further ahead of this node's clock than
+    /// [`MAX_REPLICATED_VERSION_AHEAD_MS`]; see [`version_too_far_ahead`].
+    IgnoredFuture,
 }
 
 impl ArtifactApplyOutcome {
@@ -1170,6 +1223,7 @@ impl ArtifactApplyOutcome {
             Self::IgnoredEqual => "ignored_equal",
             Self::IgnoredStale => "ignored_stale",
             Self::IgnoredTombstone => "ignored_tombstone",
+            Self::IgnoredFuture => "ignored_future",
         }
     }
 
@@ -1182,6 +1236,8 @@ impl ArtifactApplyOutcome {
 pub enum NamespaceDeleteOutcome {
     Applied,
     IgnoredOlder,
+    /// See [`ArtifactApplyOutcome::IgnoredFuture`].
+    IgnoredFuture,
 }
 
 impl NamespaceDeleteOutcome {
@@ -1189,6 +1245,7 @@ impl NamespaceDeleteOutcome {
         match self {
             Self::Applied => "applied",
             Self::IgnoredOlder => "ignored_older",
+            Self::IgnoredFuture => "ignored_future",
         }
     }
 
@@ -1227,6 +1284,7 @@ enum PersistArtifactOutcome {
     IgnoredEqual(ArtifactManifest),
     IgnoredStale(ArtifactManifest),
     IgnoredTombstone,
+    IgnoredFuture,
 }
 
 // Result of a client-facing persist. `already_present` reports whether a live
@@ -1295,6 +1353,7 @@ impl PersistArtifactOutcome {
             Self::IgnoredEqual(_) => ArtifactApplyOutcome::IgnoredEqual,
             Self::IgnoredStale(_) => ArtifactApplyOutcome::IgnoredStale,
             Self::IgnoredTombstone => ArtifactApplyOutcome::IgnoredTombstone,
+            Self::IgnoredFuture => ArtifactApplyOutcome::IgnoredFuture,
         }
     }
 
@@ -1317,6 +1376,9 @@ impl PersistArtifactOutcome {
             }),
             Self::IgnoredTombstone => Err(format!(
                 "artifact write for {producer:?}/{namespace_id}/{key} was rejected by a newer tombstone"
+            )),
+            Self::IgnoredFuture => Err(format!(
+                "artifact write for {producer:?}/{namespace_id}/{key} carries a version too far ahead of this node's clock"
             )),
         }
     }
@@ -1359,6 +1421,11 @@ struct CascadeProgress {
     // commit, and clone it into blocking writes for cancellation safety.
     pressure_write_guards: BTreeMap<usize, Arc<OwnedMutexGuard<()>>>,
     seen: HashSet<String>,
+    /// Entries another region wrote that the cascade left for on-demand
+    /// backfill since the last commit. Without it a kept entry is re-read
+    /// once per referenced blob in the segment, quadratic in its fanout
+    /// (`laws/CascadeLaws.lean` proves the bound and the unchanged outcome).
+    kept: HashSet<String>,
     seen_recipes: HashSet<String>,
     pending_entries: Vec<String>,
     pending_namespaces: HashSet<String>,
@@ -1382,8 +1449,14 @@ struct EvictionCandidate {
 }
 
 impl CascadeProgress {
-    fn contains(&self, entry_id: &str) -> bool {
-        self.seen.contains(entry_id)
+    fn memo(&self, entry_id: &str) -> Memo {
+        if self.seen.contains(entry_id) {
+            Memo::Cascaded
+        } else if self.kept.contains(entry_id) {
+            Memo::Kept
+        } else {
+            Memo::Unseen
+        }
     }
 
     fn record(&mut self, namespace_id: &str, entry_id: String) {
@@ -1567,10 +1640,23 @@ impl Store {
         );
 
         let sync_feed = load_sync_feed_state(&db, config.sync_feed_max_rows)?;
-        let segment_ring_limits = resolve_segment_ring_limits(
-            config.cas_capacity_bytes,
-            total_disk_bytes(&config.data_dir),
-        );
+        let disk_total_bytes = total_disk_bytes(&config.data_dir);
+        let segment_ring_limits =
+            resolve_segment_ring_limits(config.cas_capacity_bytes, disk_total_bytes);
+        let index_budget_bytes = disk_total_bytes
+            .map(|total| resolve_index_budget_bytes(total, segment_ring_limits.capacity_bytes()));
+        let index_floor_ms = db
+            .get_cf(
+                db.cf_handle(ROCKSDB_CF_KEY_VALUE)
+                    .ok_or_else(|| "missing key_value column family".to_string())?,
+                INDEX_FLOOR_KEY,
+            )
+            .map_err(|error| format!("failed to read index floor: {error}"))?
+            .and_then(|value| value.as_slice().try_into().ok().map(u64::from_be_bytes))
+            .unwrap_or(0);
+        io.metrics()
+            .update_index_budget_bytes(index_budget_bytes.unwrap_or(0));
+        io.metrics().update_index_floor_ms(index_floor_ms);
         tracing::info!(
             desired_old_segments = segment_ring_limits.desired_old_segments,
             desired_current_segments = segment_ring_limits.desired_current_segments,
@@ -1593,6 +1679,11 @@ impl Store {
             segment_reclamation_worker_running: AtomicBool::new(false),
             segment_reclamation_quiesced: AtomicBool::new(false),
             disk_pressure_reclamation: Mutex::new(PressureReclamation::default()),
+            index_budget_bytes,
+            index_floor_ms: AtomicU64::new(index_floor_ms),
+            index_hold_ms: AtomicU64::new(0),
+            index_writes_refused: AtomicBool::new(false),
+            background_batches: RwLock::new(()),
             deferred_capacity_retirements: StdMutex::new(VecDeque::new()),
             segment_pins: StdMutex::new(HashMap::new()),
             #[cfg(test)]
@@ -1653,9 +1744,11 @@ impl Store {
             point_read_options: ReadOptions::default(),
             segment_refresh_lock: Mutex::new(()),
             segment_state_lock: Mutex::new(()),
-            segment_state_cache: StdMutex::new(Arc::new(SegmentStateSnapshot::default())),
+            segment_state_cache: ArcSwap::from_pointee(SegmentStateSnapshot::default()),
             active_segment_max_versions: StdMutex::new(HashMap::new()),
-            segment_handles: Mutex::new(SegmentHandleCache::new(config.segment_handle_cache_size)),
+            segment_handles: StdMutex::new(SegmentHandleCache::new(
+                config.segment_handle_cache_size,
+            )),
             segment_handle_hot: ArcSwapOption::const_empty(),
             manifest_cache: StdMutex::new(ManifestCache::new(config.manifest_cache_max_bytes)),
             existence_cache: ShardedExistenceCache::new(
@@ -1872,6 +1965,25 @@ impl Store {
             namespace_id,
             key,
         ))
+    }
+
+    /// The stored manifest for a logical artifact key, shared from the cache
+    /// without cloning its strings.
+    pub fn manifest_retained_for_key(
+        &self,
+        producer: ArtifactProducer,
+        namespace_id: &str,
+        key: &str,
+    ) -> Result<Option<Arc<ArtifactManifest>>, String> {
+        let mut artifact_id = [0_u8; 64];
+        let artifact_id = artifact_storage_id_in(
+            &mut artifact_id,
+            producer,
+            &self.tenant_id,
+            namespace_id,
+            key,
+        );
+        self.manifest_retained(artifact_id)
     }
 
     pub fn manifest(&self, artifact_id: &str) -> Result<Option<ArtifactManifest>, String> {
@@ -2162,6 +2274,12 @@ impl Store {
             Some(existing) => self.storage_exists(existing).await?,
             None => false,
         };
+        if spec.version_too_far_ahead() {
+            return Ok(SegmentApplyPrecheck::Ignored {
+                outcome: PersistArtifactOutcome::IgnoredFuture,
+                already_present,
+            });
+        }
         let version_ms = spec.precheck_version_ms();
         if let Some(existing_manifest) = &existing
             && already_present
@@ -2589,6 +2707,93 @@ impl Store {
         }
     }
 
+    /// `len` bytes of a segment-backed artifact from `start` on, as a slice
+    /// of its mapped segment when all of them are in the page cache, for a
+    /// caller whose transport passes the slice to a socket write unread (see
+    /// [`crate::segment::mapping::MappedWrites`]). `None` for anything else:
+    /// an inline artifact, one in a blob file, a cold range, or no memory for
+    /// mapping. The caller then reads the bytes as it would have without
+    /// mapping. The slices rely on segments being append-only, as
+    /// [`Self::try_mmap_artifact_bytes`] does.
+    pub async fn resident_artifact_slice(
+        &self,
+        manifest: &ArtifactManifest,
+        start: u64,
+        len: u64,
+    ) -> Option<bytes::Bytes> {
+        if start.checked_add(len)? > manifest.size {
+            return None;
+        }
+        let segment_id = manifest.segment_id.as_ref()?;
+        let offset = manifest.segment_offset?.checked_add(start)?;
+        let region = MmapRegion {
+            source: Arc::from(segment_id.as_str()),
+            offset,
+            len,
+        };
+        let permit = self
+            .memory
+            .try_acquire_resident_mapping(region, mapped_span_bytes(offset, len)?)?;
+        let handle = self.segment_handle(segment_id).await.ok()?;
+        let slice = crate::segment::mapping::resident_slice(
+            &handle,
+            offset,
+            usize::try_from(len).ok()?,
+            permit,
+        )
+        .await?;
+        self.note_artifact_exists(&manifest.artifact_id);
+        Some(slice)
+    }
+
+    /// Appends an artifact's bytes to `dst` when they can be had without
+    /// waiting for disk, and returns whether it did. On `false`, `dst` is as
+    /// it was, and [`Store::read_artifacts_bytes`] decides what the artifact
+    /// is and reports any failure.
+    pub async fn append_resident_artifact_bytes(
+        &self,
+        manifest: &ArtifactManifest,
+        dst: &mut bytes::BytesMut,
+    ) -> bool {
+        let start = dst.len();
+        if manifest.inline {
+            let Ok(Some(bytes)) = self.inline_bytes(&manifest.artifact_id) else {
+                return false;
+            };
+            dst.extend_from_slice(&bytes);
+        } else {
+            let Ok(len) = usize::try_from(manifest.size) else {
+                return false;
+            };
+            let target = if let Some(segment_id) = &manifest.segment_id {
+                match manifest.segment_offset {
+                    Some(offset) => self.segment_handle(segment_id).await.map(|h| (h, offset)),
+                    None => return false,
+                }
+            } else if let Some(blob_path) = &manifest.blob_path {
+                self.blob_handle(blob_path).await.map(|h| (h, 0))
+            } else {
+                return false;
+            };
+            let Ok((handle, offset)) = target else {
+                return false;
+            };
+            if !append_resident(&handle, offset, len, dst).await {
+                return false;
+            }
+        }
+        if self
+            .hit_failpoint(FailpointName::AfterReadArtifactBytesBeforeReturn)
+            .await
+            .is_err()
+        {
+            dst.truncate(start);
+            return false;
+        }
+        self.note_artifact_exists(&manifest.artifact_id);
+        true
+    }
+
     /// Reads several artifacts with at most one blocking-pool task, returning
     /// one result per manifest in order. Small blobs that are in the page
     /// cache are copied out on the calling thread; the rest share
@@ -2634,9 +2839,10 @@ impl Store {
             }
         }
         if !reads.is_empty() {
-            let read = tokio::task::spawn_blocking(move || {
+            let read = spawn_blocking_read(move |wanted| {
                 reads
                     .into_iter()
+                    .take_while(|_| wanted())
                     .map(|(index, handle, offset, size)| {
                         (index, read_bytes_at(handle.as_std(), offset, size))
                     })
@@ -2901,13 +3107,9 @@ impl Store {
     }
 
     /// Queues this node's copy of `artifact_id` for promotion when it holds
-    /// `version_ms` or newer in an Old segment: the counterpart of a
-    /// sibling's promotion hint.
+    /// `version_ms` or newer outside the active segment: the counterpart of a
+    /// sibling's promotion hint (see [`Store::refresh_copies_from`]).
     pub fn refresh_from_sibling_hint(&self, artifact_id: &str, version_ms: u64) {
-        let segment_state = self.segment_state_snapshot();
-        if segment_state.state.old.is_empty() {
-            return;
-        }
         let Ok(Some(manifest)) = self.manifest(artifact_id) else {
             return;
         };
@@ -2917,8 +3119,29 @@ impl Store {
         let Some(segment_id) = manifest.segment_id.as_deref() else {
             return;
         };
-        if segment_state.generations.get(segment_id).copied() == Some(SegmentGeneration::Old) {
+        if self.refresh_copies_from(RefreshTrigger::Sibling, segment_id) {
             self.enqueue_promotion(artifact_id, RefreshTrigger::Sibling);
+        }
+    }
+
+    /// Whether a `trigger` refresh may copy an artifact out of `segment_id`.
+    /// Lifetime extension only rescues Old data. A sibling's hint means its
+    /// copy just became the newest; this node's copy was written at another
+    /// time and may sit in a younger band, and the sibling hints again only
+    /// once its copy is Old again, after this one would be evicted. So a hint
+    /// moves any copy outside the active segment.
+    fn refresh_copies_from(&self, trigger: RefreshTrigger, segment_id: &str) -> bool {
+        let segment_state = self.segment_state_snapshot();
+        match segment_state.generations.get(segment_id) {
+            Some(SegmentGeneration::Old) => true,
+            Some(_) => {
+                trigger == RefreshTrigger::Sibling
+                    && segment_state
+                        .state
+                        .active()
+                        .is_none_or(|active| active.segment_id != segment_id)
+            }
+            None => false,
         }
     }
 
@@ -2938,7 +3161,7 @@ impl Store {
     /// state-snapshot read for a whole request instead of a manifest lookup per
     /// blob.
     pub fn segment_ring_is_aging(&self) -> bool {
-        !self.segment_state_snapshot().state.old.is_empty()
+        !self.segment_state_cache.load().state.old.is_empty()
     }
 
     /// Presence check that extends the blob's lifetime from the *same* manifest
@@ -3005,15 +3228,44 @@ impl Store {
         let mut present = vec![false; keys.len()];
         // The existence cache carries no segment, so it cannot tell whether a
         // present blob needs promoting; it only answers while nothing has aged.
-        let pending: Vec<usize> = if self.segment_ring_is_aging() {
-            (0..keys.len()).collect()
-        } else {
-            self.existence_cache.contains_many(id, &mut present);
-            (0..keys.len()).filter(|&index| !present[index]).collect()
-        };
+        // While aging, skip both probing and re-seeding the existence cache
+        // (avoiding one shard lock and `Instant::now()` per digest in a
+        // 50–1024 digest `FindMissingBlobs` batch).
+        if self.segment_ring_is_aging() {
+            let manifests = self.manifests_retained_batch(ids.iter().map(artifact_id_str))?;
+            let segment_state = self.segment_state_cache.load();
+            for (index, manifest) in manifests.into_iter().enumerate() {
+                let Some(manifest) = manifest else {
+                    continue;
+                };
+                let generation = manifest
+                    .segment_id
+                    .as_deref()
+                    .and_then(|segment_id| segment_state.generations.get(segment_id).copied());
+                let exists = if manifest.is_segment_backed() && !manifest.inline {
+                    generation.is_some()
+                } else {
+                    self.storage_present(&manifest).await?
+                };
+                if !exists {
+                    continue;
+                }
+                present[index] = true;
+                if generation == Some(SegmentGeneration::Old) {
+                    self.enqueue_promotion(id(index), trigger);
+                }
+            }
+            return Ok(present);
+        }
+
+        self.existence_cache.contains_many(id, &mut present);
+        let pending: Vec<usize> = (0..keys.len()).filter(|&index| !present[index]).collect();
+        if pending.is_empty() {
+            return Ok(present);
+        }
 
         let manifests = self.manifests_retained_batch(pending.iter().map(|&index| id(index)))?;
-        let segment_state = self.segment_state_snapshot();
+        let segment_state = self.segment_state_cache.load();
         for (index, manifest) in pending.into_iter().zip(manifests) {
             let Some(manifest) = manifest else {
                 continue;
@@ -3220,6 +3472,91 @@ impl Store {
         Ok(manifests)
     }
 
+    /// Batched metadata-only presence check for `GetActionResult`'s output gate.
+    ///
+    /// Resolves every key in one pass — one existence-cache pass when
+    /// `collect_old_ids` is false, one manifest-cache lock, one RocksDB
+    /// multi-get for cache misses (without admitting them to the manifest
+    /// cache), and one segment-state snapshot when `collect_old_ids` is true.
+    /// Returning the `Old`-segment artifact ids lets `GetActionResult` enqueue
+    /// promotions after the gate succeeds without repeating every lookup in
+    /// [`Store::extend_artifact_lifetimes`].
+    pub fn manifests_exist_checking_aging(
+        &self,
+        producer: ArtifactProducer,
+        namespace_id: &str,
+        keys: &[&str],
+        collect_old_ids: bool,
+    ) -> Result<ManifestPresenceBatch, String> {
+        if keys.is_empty() {
+            return Ok(ManifestPresenceBatch {
+                present: Vec::new(),
+                old_artifact_ids: Vec::new(),
+            });
+        }
+        let ids: Vec<[u8; 64]> = keys
+            .iter()
+            .map(|key| {
+                let mut id = [0_u8; 64];
+                artifact_storage_id_in(&mut id, producer, &self.tenant_id, namespace_id, key);
+                id
+            })
+            .collect();
+        let id = |index: usize| artifact_id_str(&ids[index]);
+
+        let mut present = vec![false; keys.len()];
+        let mut old_artifact_ids = Vec::new();
+        if !collect_old_ids {
+            self.existence_cache.contains_many(id, &mut present);
+            let pending: Vec<usize> = (0..keys.len()).filter(|&index| !present[index]).collect();
+            if pending.is_empty() {
+                return Ok(ManifestPresenceBatch {
+                    present,
+                    old_artifact_ids,
+                });
+            }
+            let manifests =
+                self.manifests_retained_batch(pending.iter().map(|&index| id(index)))?;
+            for (index, manifest) in pending.into_iter().zip(manifests) {
+                if manifest.is_some() {
+                    present[index] = true;
+                    self.note_artifact_exists(id(index));
+                }
+            }
+            return Ok(ManifestPresenceBatch {
+                present,
+                old_artifact_ids,
+            });
+        }
+
+        let manifests = self.manifests_retained_batch(ids.iter().map(artifact_id_str))?;
+        let segment_state = self.segment_state_cache.load();
+        for (index, manifest) in manifests.into_iter().enumerate() {
+            let Some(manifest) = manifest else {
+                continue;
+            };
+            present[index] = true;
+            if let Some(segment_id) = manifest.segment_id.as_deref()
+                && segment_state.generations.get(segment_id).copied()
+                    == Some(SegmentGeneration::Old)
+            {
+                old_artifact_ids.push(ids[index]);
+            }
+        }
+        Ok(ManifestPresenceBatch {
+            present,
+            old_artifact_ids,
+        })
+    }
+
+    /// Enqueues read-path promotion for already-resolved storage artifact ids
+    /// sitting in `Old` segments.
+    pub fn enqueue_artifact_promotions(&self, artifact_ids: &[[u8; 64]], trigger: RefreshTrigger) {
+        for artifact_id in artifact_ids {
+            self.enqueue_promotion(artifact_id_str(artifact_id), trigger);
+        }
+    }
+
     /// Extends the lifetimes of blobs a REAPI read path has just vouched for.
     ///
     /// `GetActionResult` presence-gates an entry and `FindMissingBlobs` reports
@@ -3285,9 +3622,10 @@ impl Store {
         }
     }
 
-    /// Promotes one artifact out of an Old segment, re-validating that the
-    /// manifest still exists and still lives in an Old segment (it may have
-    /// been promoted by a writer, replaced, or reclaimed since it was queued).
+    /// Promotes one artifact out of an Old segment (or, for a sibling hint,
+    /// any segment but the active one), re-validating that the manifest still
+    /// exists and still lives where `trigger` may copy from (it may have been
+    /// promoted by a writer, replaced, or reclaimed since it was queued).
     async fn promote_artifact(
         &self,
         artifact_id: &str,
@@ -3299,7 +3637,7 @@ impl Store {
         let Some(segment_id) = manifest.segment_id.as_deref() else {
             return Ok(());
         };
-        if self.segment_generation(segment_id)? != Some(SegmentGeneration::Old) {
+        if !self.refresh_copies_from(trigger, segment_id) {
             return Ok(());
         }
         self.maybe_refresh_manifest(manifest, trigger)
@@ -3329,7 +3667,7 @@ impl Store {
         let Some(segment_id) = manifest.segment_id.as_deref() else {
             return Ok(Some(manifest));
         };
-        if !trigger.copies_from(self.segment_generation(segment_id)?) {
+        if !self.refresh_copies_from(trigger, segment_id) {
             return Ok(Some(manifest));
         }
 
@@ -3341,7 +3679,7 @@ impl Store {
         let Some(current_segment_id) = current.segment_id.as_deref() else {
             return Ok(Some(current));
         };
-        if !trigger.copies_from(self.segment_generation(current_segment_id)?) {
+        if !self.refresh_copies_from(trigger, current_segment_id) {
             return Ok(Some(current));
         }
         if !self.storage_exists(&current).await? {
@@ -3468,6 +3806,7 @@ impl Store {
         spec: PersistArtifactSpec<'_>,
         bytes: &[u8],
     ) -> Result<PersistArtifactOutcome, String> {
+        self.check_index_headroom()?;
         // Read side of the namespace lock, held across this apply's tombstone
         // precheck and its commit. A delete taking the write side therefore
         // cannot commit its snapshot-scanned batch in between and leave this
@@ -3566,6 +3905,11 @@ impl Store {
         // Widens the read-to-commit window a racing writer would have to hit.
         self.hit_failpoint(FailpointName::AfterInlineManifestReadBeforeCommit)
             .await?;
+        if spec.version_too_far_ahead() {
+            return Ok(InlineApplyPrecheck::Ignored {
+                outcome: PersistArtifactOutcome::IgnoredFuture,
+            });
+        }
         let version_ms = spec.precheck_version_ms();
         if let Some(existing_manifest) = &existing
             && existing_manifest.inline
@@ -3608,7 +3952,12 @@ impl Store {
                 });
             }
         }
-        if self.namespace_tombstone_blocks(spec.namespace_id, version_ms)? {
+        // The index budget's floor deletes by age as a tombstone does. Recipes
+        // are exempt because it never deletes them.
+        let trimmed = !spec.server_stamped
+            && self.below_index_floor(version_ms)
+            && !(spec.producer == ArtifactProducer::Reapi && is_recipe_key(spec.key));
+        if trimmed || self.namespace_tombstone_blocks(spec.namespace_id, version_ms)? {
             return Ok(InlineApplyPrecheck::Ignored {
                 outcome: PersistArtifactOutcome::IgnoredTombstone,
             });
@@ -4785,7 +5134,7 @@ impl Store {
     // for reclamation while holding the writer barrier (or a promotion pin).
     fn check_segment_headroom(&self, incoming_size: u64) -> Result<(), String> {
         let required = segment_rotation_required_bytes(incoming_size);
-        let target = required.saturating_add(2 * MAX_SEGMENT_BYTES);
+        let target = segment_headroom_target_bytes(incoming_size);
         let Some(available) = self.available_segment_disk_bytes() else {
             return Ok(());
         };
@@ -4813,10 +5162,11 @@ impl Store {
         Ok(())
     }
 
-    /// Stops segment eviction for shutdown and waits, up to `budget`, for
-    /// the chunk in flight to commit, so the clean-shutdown stamp stays the
-    /// store's last write: a write after it reads as an index-unaware binary
-    /// at the next boot and rebuilds the backfill index.
+    /// Stops segment eviction and background batches for shutdown and waits,
+    /// up to `budget`, for the eviction chunk, reverse-reference backfill
+    /// steps and index build chunk in flight to commit, so the clean-shutdown
+    /// stamp stays the store's last write: a write after it reads as an
+    /// index-unaware binary at the next boot and rebuilds the backfill index.
     ///
     /// Retired segments still queued are evicted first, within half the
     /// budget, so the next boot (possibly an older binary after a rollback,
@@ -4857,9 +5207,322 @@ impl Store {
         {
             return false;
         }
-        tokio::time::timeout_at(deadline, self.disk_pressure_reclamation.lock())
-            .await
-            .is_ok()
+        tokio::time::timeout_at(deadline, async {
+            let _reclamation = self.disk_pressure_reclamation.lock().await;
+            let _batches = self.background_batches.write().await;
+        })
+        .await
+        .is_ok()
+    }
+
+    /// Admits one background batch, or `None` once shutdown quiesced them. The
+    /// flag is read under the lock shutdown waits on, so an admitted batch
+    /// always commits before the clean-shutdown stamp.
+    fn begin_background_batch(&self) -> Option<tokio::sync::RwLockReadGuard<'_, ()>> {
+        let batch = self.background_batches.try_read().ok()?;
+        (!self.segment_reclamation_quiesced.load(Ordering::Acquire)).then_some(batch)
+    }
+
+    /// Bytes of RocksDB's table files, including rows already deleted but not
+    /// yet compacted away.
+    fn index_file_bytes(&self) -> Result<u64, String> {
+        INDEX_COLUMN_FAMILIES.iter().try_fold(0_u64, |total, name| {
+            let bytes = self
+                .db
+                .property_int_value_cf(self.cf(name), "rocksdb.total-sst-files-size")
+                .map_err(|error| format!("failed to read index size: {error}"))?;
+            Ok(total.saturating_add(bytes.unwrap_or(0)))
+        })
+    }
+
+    /// Whether a replicated inline record is no newer than what the index
+    /// budget already deleted.
+    fn below_index_floor(&self, version_ms: u64) -> bool {
+        version_ms != 0 && version_ms <= self.index_floor_ms.load(Ordering::Acquire)
+    }
+
+    fn check_index_headroom(&self) -> Result<(), String> {
+        if !self.index_writes_refused.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        self.io
+            .metrics()
+            .record_capacity_shed(crate::metrics::shed_kind::DISK_FULL);
+        Err(format!(
+            "{DISK_FULL_MARKER}: the metadata index is over its budget and the volume is full"
+        ))
+    }
+
+    /// The oldest inline record's version, or 0 when the oldest rows of the
+    /// backfill index hold none.
+    fn oldest_inline_version_ms(&self) -> Result<u64, String> {
+        let page = self.backfill_index_page_ascending(
+            self.index_floor_ms.load(Ordering::Acquire),
+            None,
+            MAX_PEER_PAGE_ITEMS,
+            u64::MAX,
+            None,
+        )?;
+        Ok(page
+            .entries
+            .iter()
+            .find(|row| row.kind == BackfillRecordKind::InlineArtifact)
+            .map_or(0, |row| row.version_ms))
+    }
+
+    /// Paces a backfill that would add to an index due a trim. Only slows it:
+    /// skipping the record would lose it for good if compaction alone turns
+    /// out to make the room.
+    async fn wait_for_index_room(&self, version_ms: u64) {
+        let deadline = tokio::time::Instant::now() + INDEX_BACKFILL_WAIT;
+        while (self.index_writes_refused.load(Ordering::Acquire)
+            || version_ms < self.index_hold_ms.load(Ordering::Acquire))
+            && !self.below_index_floor(version_ms)
+            && tokio::time::Instant::now() < deadline
+        {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    }
+
+    /// Decides whether backfill waits and inline writes are refused. Returns
+    /// whether the index is due a trim. Cheap enough to call every second.
+    pub fn refresh_index_admission(&self) -> Result<bool, String> {
+        let Some(budget) = self.index_budget_bytes else {
+            return Ok(false);
+        };
+        let index_bytes = self.index_file_bytes()?;
+        let over = index_bytes > index_trim_threshold(budget);
+        if !over {
+            self.index_hold_ms.store(0, Ordering::Release);
+        } else if self.index_hold_ms.load(Ordering::Acquire) == 0 {
+            // Older than everything held is not enough: a node refills from
+            // several peers at different depths, and the one behind adds
+            // records between the oldest held and now as fast as the trim
+            // deletes.
+            let history = now_ms().saturating_sub(INDEX_HOLD_HISTORY.as_millis() as u64);
+            self.index_hold_ms.store(
+                self.oldest_inline_version_ms()?.max(history),
+                Ordering::Release,
+            );
+        }
+        let refused = over
+            && self
+                .available_segment_disk_bytes()
+                .is_some_and(|available| available < segment_rotation_required_bytes(1));
+        if self.index_writes_refused.swap(refused, Ordering::AcqRel) != refused {
+            tracing::warn!(
+                refused,
+                index_bytes,
+                budget,
+                "index write admission changed"
+            );
+        }
+        Ok(over)
+    }
+
+    /// Keeps RocksDB within its share of the volume by deleting the oldest
+    /// inline records. Segment eviction bounds only the rows that belong to
+    /// segments, so without this the inline records grow until they fill the
+    /// disk.
+    ///
+    /// Deleting a row frees nothing until compaction drops it, so a round
+    /// compacts after it deletes. It also compacts first when earlier
+    /// deletions are still outstanding (a round cut short by a restart, or
+    /// segment evictions): measured with them included, the index would look
+    /// fuller than it is and lose more records than it has to.
+    ///
+    /// Blocking, for minutes on a large index. Returns the records deleted.
+    pub fn enforce_index_budget(&self) -> Result<u64, String> {
+        let Some(budget) = self.index_budget_bytes else {
+            return Ok(0);
+        };
+        let threshold = index_trim_threshold(budget);
+        let mut index_bytes = self.index_file_bytes()?;
+        // The trim walks the backfill index, which has to list every record.
+        if index_bytes <= threshold || !self.backfill_index_built() {
+            return Ok(0);
+        }
+        if self.index_has_outstanding_deletions()? {
+            self.compact_index()?;
+            index_bytes = self.index_file_bytes()?;
+            if index_bytes <= threshold {
+                return Ok(0);
+            }
+        }
+        let deleted = self.trim_oldest_inline_records(budget / 100 * INDEX_TRIM_TARGET_PERCENT)?;
+        if deleted > 0 {
+            self.compact_index()?;
+            tracing::info!(
+                deleted,
+                budget,
+                index_bytes_before = index_bytes,
+                index_bytes_after = self.index_file_bytes()?,
+                floor_ms = self.index_floor_ms.load(Ordering::Acquire),
+                "trimmed the metadata index to its budget"
+            );
+        }
+        Ok(deleted)
+    }
+
+    /// Deletes inline records oldest first until compacting them away would
+    /// leave the index at about `target` bytes, counting what is written while
+    /// it runs. Chunk recipes stay: they leave with their chunks.
+    fn trim_oldest_inline_records(&self, target: u64) -> Result<u64, String> {
+        let mut after: Option<Vec<u8>> = None;
+        let mut freed = 0_u64;
+        let mut deleted = 0_u64;
+        while self.index_file_bytes()? > target.saturating_add(freed) {
+            // Everything older was deleted by an earlier round.
+            let page = self.backfill_index_page_ascending(
+                self.index_floor_ms.load(Ordering::Acquire),
+                after.as_deref(),
+                INDEX_TRIM_PAGE_ROWS,
+                u64::MAX,
+                None,
+            )?;
+            let Some(next) = page.next_after else {
+                break;
+            };
+            after = Some(next);
+            let rows: Vec<_> = page
+                .entries
+                .into_iter()
+                .filter(|row| row.kind == BackfillRecordKind::InlineArtifact)
+                .collect();
+            if rows.is_empty() {
+                continue;
+            }
+            // Read from disk before taking the write locks, not under them.
+            for row in &rows {
+                self.manifest_from_db(&row.record_id)?;
+                self.inline_bytes(&row.record_id)?;
+            }
+            let Some(admitted) = self.begin_background_batch() else {
+                break;
+            };
+            let batch_started = std::time::Instant::now();
+            let mut stripes: Vec<_> = rows
+                .iter()
+                .map(|row| self.artifact_write_lock_index(&row.record_id))
+                .collect();
+            stripes.sort_unstable();
+            stripes.dedup();
+            // Ascending, like the backfill group commit.
+            let guards: Vec<_> = stripes
+                .into_iter()
+                .map(|stripe| self.artifact_write_locks[stripe].blocking_lock())
+                .collect();
+            let mut batch = WriteBatch::default();
+            let mut manifests = Vec::with_capacity(rows.len());
+            let mut floor = self.index_floor_ms.load(Ordering::Acquire);
+            for row in &rows {
+                floor = floor.max(row.version_ms.min(now_ms()));
+                match self.manifest_from_db(&row.record_id)? {
+                    Some(manifest)
+                        if manifest_version_ms(&manifest) == row.version_ms
+                            && backfill_record_kind(&manifest) == row.kind =>
+                    {
+                        freed = freed.saturating_add(manifest.size);
+                        manifests.push(manifest);
+                    }
+                    // Superseded or already gone: only the row is left.
+                    _ => batch.delete_cf(
+                        self.cf(ROCKSDB_CF_KEY_VALUE),
+                        backfill_index_key(row.version_ms, row.kind, &row.record_id),
+                    ),
+                }
+            }
+            self.stage_artifact_metadata_deletes(&mut batch, &manifests)?;
+            // The keys being deleted stand in for the size of their rows.
+            freed = freed.saturating_add(batch.size_in_bytes() as u64);
+            // In the same batch, so a restart cannot forget the floor and
+            // let a refill bring back what this deletes.
+            batch.put_cf(
+                self.cf(ROCKSDB_CF_KEY_VALUE),
+                INDEX_FLOOR_KEY,
+                floor.to_be_bytes(),
+            );
+            self.write_batch_with_durability(
+                batch,
+                "index budget deletes",
+                ApplyDurability::DeferredBatch,
+            )?;
+            // Still under the locks, so a replicated copy waiting for one
+            // sees the floor that deleted its record.
+            self.index_floor_ms.store(floor, Ordering::Release);
+            self.note_artifact_metadata_deleted(&manifests);
+            drop(guards);
+            drop(admitted);
+            deleted += manifests.len() as u64;
+            self.io
+                .metrics()
+                .record_index_trimmed_records(manifests.len() as u64);
+            self.io.metrics().update_index_floor_ms(floor);
+            self.refresh_index_admission()?;
+            // Leaves writers the locks for as long as the batch wanted them.
+            std::thread::sleep(batch_started.elapsed());
+        }
+        Ok(deleted)
+    }
+
+    fn index_has_outstanding_deletions(&self) -> Result<bool, String> {
+        let files = self
+            .db
+            .live_files()
+            .map_err(|error| format!("failed to list index files: {error}"))?;
+        let (entries, deletions) = files.iter().fold((0_u64, 0_u64), |(entries, dels), file| {
+            (entries + file.num_entries, dels + file.num_deletions)
+        });
+        Ok(deletions > entries / 100)
+    }
+
+    /// Compacts the index so deleted rows give their space back. Runs in
+    /// slices of a few files, so it needs little spare disk, lets automatic
+    /// compactions run alongside, and stops soon after shutdown asks it to.
+    fn compact_index(&self) -> Result<(), String> {
+        let mut options = CompactOptions::default();
+        options.set_exclusive_manual_compaction(false);
+        for name in INDEX_COLUMN_FAMILIES {
+            self.db
+                .flush_cf(self.cf(name))
+                .map_err(|error| format!("failed to flush {name}: {error}"))?;
+            let files: Vec<_> = self
+                .db
+                .live_files()
+                .map_err(|error| format!("failed to list index files: {error}"))?
+                .into_iter()
+                .filter(|file| file.column_family_name == name)
+                .collect();
+            let bottom = files.iter().map(|file| file.level).max();
+            let mut starts: Vec<_> = files
+                .into_iter()
+                .filter(|file| Some(file.level) == bottom)
+                .filter_map(|file| file.start_key)
+                .collect();
+            starts.sort_unstable();
+            let mut bounds: Vec<Option<Vec<u8>>> = vec![None];
+            bounds.extend(
+                starts
+                    .into_iter()
+                    .step_by(INDEX_COMPACTION_SLICE_FILES)
+                    .skip(1)
+                    .map(Some),
+            );
+            bounds.push(None);
+            for slice in bounds.windows(2) {
+                if self.segment_reclamation_quiesced.load(Ordering::Acquire) {
+                    return Ok(());
+                }
+                self.db.compact_range_cf_opt(
+                    self.cf(name),
+                    slice[0].as_deref(),
+                    slice[1].as_deref(),
+                    &options,
+                );
+                self.refresh_index_admission()?;
+            }
+        }
+        Ok(())
     }
 
     /// A supervised, request-independent worker owns pressure cleanup. The
@@ -4880,6 +5543,16 @@ impl Store {
             tokio::select! {
                 _ = self.disk_pressure_notify.notified() => {},
                 _ = tokio::time::sleep(Duration::from_secs(1)) => {},
+            }
+            // Metadata shares the volume and can fill it without a rotation:
+            // a backfill of small records appends to RocksDB alone. Once the
+            // volume is full the retirement itself can no longer be written,
+            // so the worker watches free space instead of waiting to be asked.
+            if self
+                .available_segment_disk_bytes()
+                .is_some_and(|available| available < segment_headroom_target_bytes(1))
+            {
+                self.disk_pressure_requested.fetch_max(1, Ordering::AcqRel);
             }
             let requested = self.disk_pressure_requested.load(Ordering::Acquire);
             if requested == 0 {
@@ -4931,8 +5604,7 @@ impl Store {
     // At most one segment per pass. Returns true only when the headroom target
     // is met. Never wait for cleanup with either segment writer lock held.
     async fn reclaim_segment_headroom(&self, incoming_size: u64) -> Result<bool, String> {
-        let target =
-            segment_rotation_required_bytes(incoming_size).saturating_add(2 * MAX_SEGMENT_BYTES);
+        let target = segment_headroom_target_bytes(incoming_size);
         let mut recovery = self.disk_pressure_reclamation.lock().await;
         if self.segment_reclamation_quiesced.load(Ordering::Acquire) {
             return Ok(false);
@@ -4947,10 +5619,12 @@ impl Store {
                 recovery.no_progress_at = None;
                 return Ok(true);
             }
-            if recovery
-                .no_progress_at
-                .is_some_and(|previous| available <= previous)
-            {
+            // No net gain means either that readers still hold the unlinked
+            // file or that other writes took what it freed. Growing metadata
+            // looks like the second, so a further drop earns another segment.
+            if recovery.no_progress_at.is_some_and(|previous| {
+                available <= previous && previous - available < DISK_PRESSURE_RETRY_DROP_BYTES
+            }) {
                 return Ok(false);
             }
             recovery.no_progress_at = None;
@@ -5157,10 +5831,7 @@ impl Store {
     }
 
     fn segment_state_snapshot(&self) -> Arc<SegmentStateSnapshot> {
-        self.segment_state_cache
-            .lock()
-            .expect("segment state cache lock poisoned")
-            .clone()
+        self.segment_state_cache.load_full()
     }
 
     fn replace_segment_state_snapshot(&self, state: SegmentState) {
@@ -5172,10 +5843,7 @@ impl Store {
             .lock()
             .expect("segment pins lock")
             .retain(|segment_id, _| snapshot.generations.contains_key(segment_id));
-        *self
-            .segment_state_cache
-            .lock()
-            .expect("segment state cache lock poisoned") = snapshot;
+        self.segment_state_cache.store(snapshot);
     }
 
     /// Applies a mutation to the segment ring state and persists the result.
@@ -5244,7 +5912,8 @@ impl Store {
 
     fn segment_generation(&self, segment_id: &str) -> Result<Option<SegmentGeneration>, String> {
         Ok(self
-            .segment_state_snapshot()
+            .segment_state_cache
+            .load()
             .generations
             .get(segment_id)
             .copied())
@@ -5841,6 +6510,8 @@ impl Store {
         self.io
             .remove_file_if_exists_result(&self.segment_path(segment_id))
             .await?;
+        // Again, for a reader that opened the file before it was deleted.
+        self.remove_segment_handle(segment_id).await;
         self.mutate_segment_state(|state| state.remove_segment(segment_id))
             .await?;
         let mut total_artifacts = 0;
@@ -5961,6 +6632,8 @@ impl Store {
         .map_err(|error| format!("segment eviction commit task failed: {error}"))?
         .map_err(|error| format!("failed to evict segment metadata: {error}"))?;
         cascade.commits += 1;
+        // A kept entry was judged from a read the commit has now outdated.
+        cascade.kept.clear();
 
         // Again after the commit, which is what closes the window where a
         // concurrent read repopulated the cache from rows that were still
@@ -6051,21 +6724,39 @@ impl Store {
                 }
                 batch.delete_cf(self.cf(ROCKSDB_CF_KEY_VALUE), &ref_key);
 
-                if cascade.contains(&entry_id) {
+                if !action_cache_cascade::needs_read(cascade.memo(&entry_id)) {
                     continue;
                 }
                 let (entry_manifest, entry_bytes) =
                     self.eviction_candidate(&entry_id, true).await?;
-                let Some(entry_manifest) = entry_manifest else {
+                let read = match &entry_manifest {
                     // Entry already removed; the reverse row was stale.
-                    continue;
+                    None => EntryRead::Missing,
+                    Some(manifest)
+                        if manifest.producer != ArtifactProducer::Reapi
+                            || action_cache_manifest_hash(&manifest.key).is_none() =>
+                    {
+                        EntryRead::NotActionCache
+                    }
+                    // Another region wrote this entry and may still hold the
+                    // blob: its clients keep it alive there, never here, and
+                    // its warmer sees it present and never re-uploads. The
+                    // read-time gate pulls the blob back from that region or
+                    // deletes the entry.
+                    Some(manifest) if self.backfills_on_demand(manifest) => EntryRead::OtherRegion,
+                    Some(_) if entry_bytes.is_none() => EntryRead::LocalWithoutBytes,
+                    Some(_) => EntryRead::Local,
                 };
-                if entry_manifest.producer != ArtifactProducer::Reapi
-                    || action_cache_manifest_hash(&entry_manifest.key).is_none()
-                {
-                    continue;
+                match action_cache_cascade::step(read) {
+                    RowStep::RowOnly => continue,
+                    RowStep::Keep => {
+                        cascade.kept.insert(entry_id);
+                        continue;
+                    }
+                    RowStep::Decode => {}
                 }
-                let Some(entry_bytes) = entry_bytes else {
+                let (Some(entry_manifest), Some(entry_bytes)) = (entry_manifest, entry_bytes)
+                else {
                     continue;
                 };
                 let still_references = self
@@ -6075,14 +6766,6 @@ impl Store {
                 if !still_references {
                     // Stale pair from a re-publish that moved the entry off this
                     // blob; deleting the pair above is enough, leave the live entry.
-                    continue;
-                }
-                if self.backfills_on_demand(&entry_manifest) {
-                    // Another region wrote this entry and may still hold the
-                    // blob: its clients keep it alive there, never here, and
-                    // its warmer sees it present and never re-uploads. Leave
-                    // the entry for the read-time gate, which pulls the blob
-                    // back from that region or deletes the entry.
                     continue;
                 }
                 self.stage_action_cache_entry_delete(batch, &entry_manifest, &entry_bytes);
@@ -6355,12 +7038,24 @@ impl Store {
     }
 
     async fn segment_handle(&self, segment_id: &str) -> Result<Arc<PersistentFile>, String> {
+        if let Some(handle) = with_prefixed_key("segment:", segment_id, |key| {
+            self.segment_handle_cache_get(key)
+        }) {
+            self.io.metrics().record_segment_handle_cache_lookup("hit");
+            return Ok(handle);
+        }
         let path = self.segment_path(segment_id);
         self.persistent_file_handle(segment_handle_cache_key(segment_id), &path, "segment")
             .await
     }
 
     async fn blob_handle(&self, blob_path: &str) -> Result<Arc<PersistentFile>, String> {
+        if let Some(handle) =
+            with_prefixed_key("blob:", blob_path, |key| self.segment_handle_cache_get(key))
+        {
+            self.io.metrics().record_segment_handle_cache_lookup("hit");
+            return Ok(handle);
+        }
         self.persistent_file_handle(
             blob_handle_cache_key(blob_path),
             Path::new(blob_path),
@@ -6375,7 +7070,7 @@ impl Store {
         path: &Path,
         storage_kind: &'static str,
     ) -> Result<Arc<PersistentFile>, String> {
-        if let Some(handle) = self.segment_handle_cache_get(&cache_key).await {
+        if let Some(handle) = self.segment_handle_cache_get(&cache_key) {
             self.io.metrics().record_segment_handle_cache_lookup("hit");
             return Ok(handle);
         }
@@ -6392,13 +7087,24 @@ impl Store {
                     )
                 })?,
         );
-        let mut cache = self.segment_handles.lock().await;
+        let mut cache = self
+            .segment_handles
+            .lock()
+            .expect("segment handles lock poisoned");
         if let Some((retained_key, existing)) = cache.touch(&cache_key) {
             if cache.record_fast_path_miss(retained_key.clone()) {
                 self.set_segment_handle_fast_path(retained_key, existing.clone());
             }
             return Ok(existing);
         }
+        // Eviction may have deleted the file since it was opened. Caching the
+        // handle now would keep the disk space until the cache lets go of it.
+        // A file deleted from here on is dropped by the eviction itself, which
+        // clears the cache after the delete.
+        if handle.is_deleted() {
+            return Ok(handle);
+        }
+        // Closing a file also unmaps it, so let the evicted ones go unlocked.
         let (retained_key, evicted) = cache.insert(cache_key, handle.clone());
         if let Some(retained_key) = retained_key {
             cache.reset_fast_path_candidate();
@@ -6412,7 +7118,7 @@ impl Store {
         self.io.metrics().update_segment_handles_cached(cached);
         self.io
             .metrics()
-            .record_segment_handle_evictions("capacity", evicted as u64);
+            .record_segment_handle_evictions("capacity", evicted.len() as u64);
         Ok(handle)
     }
 
@@ -6427,19 +7133,22 @@ impl Store {
     }
 
     async fn remove_cached_file_handle(&self, cache_key: &str, reason: &str) {
-        let mut cache = self.segment_handles.lock().await;
+        let mut cache = self
+            .segment_handles
+            .lock()
+            .expect("segment handles lock poisoned");
         cache.reset_fast_path_candidate();
         self.segment_handle_hot.store(None);
         let removed = cache.remove(cache_key);
         let cached = cache.len();
         drop(cache);
         self.io.metrics().update_segment_handles_cached(cached);
-        if removed {
+        if removed.is_some() {
             self.io.metrics().record_segment_handle_evictions(reason, 1);
         }
     }
 
-    async fn segment_handle_cache_get(&self, cache_key: &str) -> Option<Arc<PersistentFile>> {
+    fn segment_handle_cache_get(&self, cache_key: &str) -> Option<Arc<PersistentFile>> {
         let hot = self.segment_handle_hot.load();
         if let Some(hot) = hot.as_ref()
             && hot.cache_key.as_ref() == cache_key
@@ -6448,7 +7157,10 @@ impl Store {
         }
         drop(hot);
 
-        let mut cache = self.segment_handles.lock().await;
+        let mut cache = self
+            .segment_handles
+            .lock()
+            .expect("segment handles lock poisoned");
         let (retained_key, handle) = cache.touch(cache_key)?;
         if cache.record_fast_path_miss(retained_key.clone()) {
             self.set_segment_handle_fast_path(retained_key, handle.clone());
@@ -6457,19 +7169,22 @@ impl Store {
     }
 
     pub async fn trim_segment_handle_cache_to(&self, target_entries: usize, reason: &str) -> usize {
-        let mut cache = self.segment_handles.lock().await;
+        let mut cache = self
+            .segment_handles
+            .lock()
+            .expect("segment handles lock poisoned");
         cache.reset_fast_path_candidate();
         self.segment_handle_hot.store(None);
         let evicted = cache.trim_to(target_entries);
         let cached = cache.len();
         drop(cache);
         self.io.metrics().update_segment_handles_cached(cached);
-        if evicted > 0 {
+        if !evicted.is_empty() {
             self.io
                 .metrics()
-                .record_segment_handle_evictions(reason, evicted as u64);
+                .record_segment_handle_evictions(reason, evicted.len() as u64);
         }
-        evicted
+        evicted.len()
     }
 
     fn set_segment_handle_fast_path(&self, cache_key: Arc<str>, handle: Arc<PersistentFile>) {
@@ -6876,6 +7591,9 @@ impl Store {
             PersistArtifactOutcome::IgnoredTombstone => Err(format!(
                 "artifact write for {producer:?}/{namespace_id}/{key} was rejected by a newer tombstone"
             )),
+            PersistArtifactOutcome::IgnoredFuture => Err(format!(
+                "artifact write for {producer:?}/{namespace_id}/{key} carries a version too far ahead of this node's clock"
+            )),
         }
     }
 
@@ -6977,6 +7695,9 @@ impl Store {
             | PersistArtifactOutcome::IgnoredStale(manifest) => Ok(manifest),
             PersistArtifactOutcome::IgnoredTombstone => Err(format!(
                 "artifact write for {producer:?}/{namespace_id}/{key} was rejected by a newer tombstone"
+            )),
+            PersistArtifactOutcome::IgnoredFuture => Err(format!(
+                "artifact write for {producer:?}/{namespace_id}/{key} carries a version too far ahead of this node's clock"
             )),
         }
     }
@@ -7107,6 +7828,8 @@ impl Store {
         origin_region: Option<&str>,
         content_sha256: Option<&str>,
     ) -> Result<BackfillStageOutcome, String> {
+        self.wait_for_index_room(version_ms).await;
+        self.check_index_headroom()?;
         let spec = PersistArtifactSpec {
             producer,
             namespace_id,
@@ -7590,7 +8313,12 @@ impl Store {
             TombstoneVersion::Local => ticket
                 .as_ref()
                 .map_or_else(now_ms, |ticket| ticket.stamp_ms()),
-            TombstoneVersion::At(version_ms) => version_ms,
+            TombstoneVersion::At(version_ms) => {
+                if version_too_far_ahead(version_ms) {
+                    return Ok((NamespaceDeleteOutcome::IgnoredFuture, version_ms));
+                }
+                version_ms
+            }
         };
         let prefix = format!("{namespace_id}\0");
         let mut batch = WriteBatch::default();
@@ -7768,6 +8496,7 @@ impl Store {
         for path in blob_paths {
             self.remove_blob_handle(&path).await;
             self.io.remove_file_if_exists(Path::new(&path)).await;
+            self.remove_blob_handle(&path).await;
         }
 
         self.hit_failpoint(FailpointName::AfterApplyReplicatedTombstone)
@@ -8719,7 +9448,17 @@ impl Store {
             return Ok(());
         }
         let mut batch = WriteBatch::default();
-        let mut ids = Vec::with_capacity(manifests.len());
+        self.stage_artifact_metadata_deletes(&mut batch, manifests)?;
+        self.write_batch_sync(batch, "artifact metadata deletes")?;
+        self.note_artifact_metadata_deleted(manifests);
+        Ok(())
+    }
+
+    fn stage_artifact_metadata_deletes(
+        &self,
+        batch: &mut WriteBatch,
+        manifests: &[ArtifactManifest],
+    ) -> Result<(), String> {
         for manifest in manifests {
             batch.delete_cf(
                 self.cf(ROCKSDB_CF_MANIFESTS),
@@ -8758,7 +9497,7 @@ impl Store {
                 // outlive it. Read before the KEY_VALUE delete above commits.
                 if let Some(action_result_bytes) = self.inline_bytes(&manifest.artifact_id)? {
                     self.stage_action_cache_blob_refs_delete(
-                        &mut batch,
+                        batch,
                         &manifest.namespace_id,
                         &manifest.artifact_id,
                         &action_result_bytes,
@@ -8770,7 +9509,7 @@ impl Store {
                 && let Some(recipe_bytes) = self.inline_bytes(&manifest.artifact_id)?
             {
                 self.stage_chunk_recipe_refs_delete(
-                    &mut batch,
+                    batch,
                     &manifest.namespace_id,
                     &manifest.artifact_id,
                     &manifest.key,
@@ -8783,10 +9522,16 @@ impl Store {
                     segment_artifact_index_key(segment_id, &manifest.artifact_id).as_bytes(),
                 );
             }
-            self.stage_backfill_index_delete(&mut batch, manifest);
-            ids.push(manifest.artifact_id.clone());
+            self.stage_backfill_index_delete(batch, manifest);
         }
-        self.write_batch_sync(batch, "artifact metadata deletes")?;
+        Ok(())
+    }
+
+    fn note_artifact_metadata_deleted(&self, manifests: &[ArtifactManifest]) {
+        let ids: Vec<_> = manifests
+            .iter()
+            .map(|manifest| manifest.artifact_id.clone())
+            .collect();
         self.remove_manifest_cache_keys(&ids);
         self.record_action_cache_removals(
             manifests
@@ -8797,7 +9542,6 @@ impl Store {
                         .map(|removal| (manifest.namespace_id.clone(), removal))
                 }),
         );
-        Ok(())
     }
 
     /// Walks the manifest keyspace and deletes action-cache records, plus
@@ -9395,6 +10139,12 @@ impl Store {
                 complete: true,
             });
         }
+        let Some(_admitted) = self.begin_background_batch() else {
+            return Ok(ActionCacheBlobRefsBackfillStep {
+                rows: 0,
+                complete: false,
+            });
+        };
 
         let after = self
             .db
@@ -9489,6 +10239,12 @@ impl Store {
                 complete: true,
             });
         }
+        let Some(_admitted) = self.begin_background_batch() else {
+            return Ok(ChunkRecipeRefsBackfillStep {
+                rows: 0,
+                complete: false,
+            });
+        };
         let after = self
             .db
             .get_cf(self.cf(ROCKSDB_CF_KEY_VALUE), CURSOR.as_bytes())
@@ -9843,6 +10599,10 @@ impl Store {
                 .namespace_tombstone_version(record_id)?
                 .is_some_and(|local_version_ms| local_version_ms >= version_ms));
         }
+        // Trimmed for the index budget: fetching it would only discard it.
+        if kind == BackfillRecordKind::InlineArtifact && self.below_index_floor(version_ms) {
+            return Ok(true);
+        }
         let Some(manifest) = self.manifest(record_id)? else {
             return Ok(false);
         };
@@ -10185,9 +10945,11 @@ impl Store {
         origin_region: &str,
         version_ms: u64,
     ) -> Result<bool, String> {
-        if self
-            .sync_watermark(origin_region)?
-            .is_some_and(|existing| existing >= version_ms)
+        // Every caller passes a peer's value, and a watermark only rises.
+        if version_too_far_ahead(version_ms)
+            || self
+                .sync_watermark(origin_region)?
+                .is_some_and(|existing| existing >= version_ms)
         {
             return Ok(false);
         }
@@ -10251,7 +11013,7 @@ impl Store {
         // Every key with version >= from sorts below prefix ++ !(from - 1),
         // i.e. below prefix ++ (!from + 1); `from == 0` wants the whole
         // keyspace.
-        let from_start = match (!from_version_ms).checked_add(1) {
+        let from_start = match backfill_cursor::ascending_ceiling(from_version_ms) {
             Some(bound) => {
                 let mut key = prefix.to_vec();
                 key.extend_from_slice(&bound.to_be_bytes());
@@ -10281,7 +11043,7 @@ impl Store {
         for item in iter {
             let (key, value) =
                 item.map_err(|error| format!("failed to iterate backfill index: {error}"))?;
-            if after.is_some_and(|after| key.as_ref() >= after) {
+            if !backfill_cursor::before_cursor(after.map(|after| key.as_ref().cmp(after))) {
                 continue;
             }
             if !key.starts_with(prefix) {
@@ -10445,7 +11207,9 @@ impl Store {
 
     /// One-off background build of the backfill index over a pre-existing
     /// dataset, run at startup when `backfill/meta/build_complete` is absent.
-    /// Returns whether a build ran.
+    /// Returns whether a build completed: `false` when the index was already
+    /// built, or when shutdown stopped the build between chunks. A stopped
+    /// build leaves `build_complete` absent, so the next boot starts it over.
     ///
     /// Always starts from a range-delete over `backfill/idx/`: a rebuild
     /// triggered by rollback-window staleness must also drop rows for entries
@@ -10460,17 +11224,25 @@ impl Store {
             return Ok(false);
         }
         let started = std::time::Instant::now();
-        self.db
-            .delete_range_cf(
-                self.cf(ROCKSDB_CF_KEY_VALUE),
-                BACKFILL_IDX_PREFIX.as_bytes(),
-                &backfill_index_prefix_upper_bound(),
-            )
-            .map_err(|error| format!("failed to clear backfill index keyspace: {error}"))?;
+        {
+            let Some(_admitted) = self.begin_background_batch() else {
+                return Ok(false);
+            };
+            self.db
+                .delete_range_cf(
+                    self.cf(ROCKSDB_CF_KEY_VALUE),
+                    BACKFILL_IDX_PREFIX.as_bytes(),
+                    &backfill_index_prefix_upper_bound(),
+                )
+                .map_err(|error| format!("failed to clear backfill index keyspace: {error}"))?;
+        }
 
         let mut indexed = 0_usize;
         let mut cursor: Option<Vec<u8>> = None;
         loop {
+            let Some(_admitted) = self.begin_background_batch() else {
+                return Ok(false);
+            };
             let (rows, next) = self.backfill_build_manifests_chunk(cursor.as_deref())?;
             indexed += rows;
             match next {
@@ -10480,6 +11252,9 @@ impl Store {
         }
         let mut cursor: Option<Vec<u8>> = None;
         loop {
+            let Some(_admitted) = self.begin_background_batch() else {
+                return Ok(false);
+            };
             let (rows, next) = self.backfill_build_tombstones_chunk(cursor.as_deref())?;
             indexed += rows;
             match next {
@@ -10488,6 +11263,9 @@ impl Store {
             }
         }
 
+        let Some(_admitted) = self.begin_background_batch() else {
+            return Ok(false);
+        };
         // Stamp completion and a fresh maintenance sequence together, so a
         // crash immediately after the build still has a stamp to check the
         // next boot's sequence gap against. A full build also resets the
@@ -10665,6 +11443,12 @@ impl Store {
         Ok(())
     }
 
+    /// Blocks until the metadata commits queued so far have run, including
+    /// those whose callers are gone. Must not be called from async code.
+    pub fn wait_for_queued_commits(&self) {
+        self.commit_threads.wait_for_queued();
+    }
+
     /// The cumulative crash-forgiveness ledger (`backfill/meta/forgiven_seqs`):
     /// the sum of sub-slack sequence gaps forgiven across unclean-shutdown
     /// boots. Without it, every crash→foreign-window→reboot cycle would get a
@@ -10818,6 +11602,9 @@ impl Store {
         version_ms: u64,
     ) -> Result<ArtifactApplyOutcome, String> {
         let artifact_id = artifact_storage_id(producer, &self.tenant_id, namespace_id, key);
+        if version_too_far_ahead(version_ms) {
+            return Ok(ArtifactApplyOutcome::IgnoredFuture);
+        }
         if self.namespace_tombstone_blocks(namespace_id, version_ms)? {
             return Ok(ArtifactApplyOutcome::IgnoredTombstone);
         }
@@ -12485,6 +13272,63 @@ fn segment_rotation_required_bytes(incoming_size: u64) -> u64 {
         .saturating_mul(SEGMENT_FREE_SPACE_MARGIN)
 }
 
+/// How far free space must fall after an eviction without a net gain before
+/// another segment is evicted. A quarter segment frees space faster than the
+/// writes consuming it, and bounds what is evicted while unlinked files stay
+/// open: at most one segment per step down to a full volume.
+const DISK_PRESSURE_RETRY_DROP_BYTES: u64 = MAX_SEGMENT_BYTES / 4;
+
+/// Free bytes reclamation restores: what a rotation requires plus two segments,
+/// so pressure is relieved before a rotation is refused.
+fn segment_headroom_target_bytes(incoming_size: u64) -> u64 {
+    segment_rotation_required_bytes(incoming_size).saturating_add(2 * MAX_SEGMENT_BYTES)
+}
+
+const INDEX_FLOOR_KEY: &str = "index_budget/floor";
+
+/// The column families `enforce_index_budget` counts and compacts. The others
+/// hold bounded queues and state.
+const INDEX_COLUMN_FAMILIES: [&str; 5] = [
+    ROCKSDB_CF_MANIFESTS,
+    ROCKSDB_CF_KEY_VALUE,
+    ROCKSDB_CF_NAMESPACE_ARTIFACTS,
+    ROCKSDB_CF_SEGMENT_ARTIFACTS,
+    ROCKSDB_CF_ACTION_CACHE_INDEX,
+];
+
+/// The least of the volume the index may take, for volumes too small to hold
+/// the ring, the eviction headroom and an index side by side. Segment eviction
+/// makes the room there.
+const INDEX_BUDGET_MIN_DISK_PERCENT: u64 = 10;
+/// Trimming starts a little below the budget, because the index keeps growing
+/// while a round deletes and compacts.
+const INDEX_TRIM_THRESHOLD_PERCENT: u64 = 95;
+/// Where a round stops. A compaction rewrites much of the index, so each round
+/// has to free enough to make the next one rare.
+const INDEX_TRIM_TARGET_PERCENT: u64 = 90;
+/// Records deleted per batch, and so per hold of their write locks.
+const INDEX_TRIM_PAGE_ROWS: usize = 64;
+const INDEX_COMPACTION_SLICE_FILES: usize = 8;
+/// Per record. A refused one then fails its pass, which lists the peer again
+/// from the start.
+const INDEX_BACKFILL_WAIT: Duration = Duration::from_secs(30);
+/// Records older than this wait for a trim to finish. Newer ones do not, so a
+/// round does not delay what other regions are writing.
+const INDEX_HOLD_HISTORY: Duration = Duration::from_secs(60 * 60);
+
+/// What the volume has left for RocksDB once the segment ring is full and
+/// eviction has its headroom.
+fn resolve_index_budget_bytes(disk_total_bytes: u64, ring_capacity_bytes: u64) -> u64 {
+    disk_total_bytes
+        .saturating_sub(ring_capacity_bytes)
+        .saturating_sub(segment_headroom_target_bytes(1))
+        .max(disk_total_bytes / 100 * INDEX_BUDGET_MIN_DISK_PERCENT)
+}
+
+fn index_trim_threshold(budget: u64) -> u64 {
+    budget / 100 * INDEX_TRIM_THRESHOLD_PERCENT
+}
+
 /// Components `Store::data_dir_usage_bytes` reports, in order.
 const DATA_DIR_USAGE_COMPONENTS: [&str; 7] = [
     "ring_segments",
@@ -12832,7 +13676,7 @@ impl SegmentHandleCache {
         &mut self,
         cache_key: String,
         handle: Arc<PersistentFile>,
-    ) -> (Option<Arc<str>>, usize) {
+    ) -> (Option<Arc<str>>, Vec<CachedSegmentHandle>) {
         let cache_key: Arc<str> = Arc::from(cache_key);
         let previous_order = self
             .entries
@@ -12854,13 +13698,10 @@ impl SegmentHandleCache {
         (retained_key, evicted)
     }
 
-    fn remove(&mut self, cache_key: &str) -> bool {
-        if let Some(removed) = self.entries.remove(cache_key) {
-            self.access.forget(removed.access_order);
-            true
-        } else {
-            false
-        }
+    fn remove(&mut self, cache_key: &str) -> Option<CachedSegmentHandle> {
+        let removed = self.entries.remove(cache_key)?;
+        self.access.forget(removed.access_order);
+        Some(removed)
     }
 
     fn record_fast_path_miss(&mut self, cache_key: Arc<str>) -> bool {
@@ -12885,7 +13726,7 @@ impl SegmentHandleCache {
         self.fast_path_candidate = None;
     }
 
-    fn trim_to(&mut self, target_entries: usize) -> usize {
+    fn trim_to(&mut self, target_entries: usize) -> Vec<CachedSegmentHandle> {
         let original_capacity = self.capacity;
         self.capacity = target_entries;
         let evicted = self.evict_over_capacity();
@@ -12893,16 +13734,32 @@ impl SegmentHandleCache {
         evicted
     }
 
-    fn evict_over_capacity(&mut self) -> usize {
-        let mut evicted = 0;
+    fn evict_over_capacity(&mut self) -> Vec<CachedSegmentHandle> {
+        let mut evicted = Vec::new();
         while self.entries.len() > self.capacity {
             let Some(lru_key) = self.access.pop_lru() else {
                 break;
             };
-            self.entries.remove(lru_key.as_ref());
-            evicted += 1;
+            evicted.extend(self.entries.remove(lru_key.as_ref()));
         }
         evicted
+    }
+}
+
+fn with_prefixed_key<R>(prefix: &str, value: &str, f: impl FnOnce(&str) -> R) -> R {
+    let total = prefix.len() + value.len();
+    if total <= 128 {
+        let mut buf = [0_u8; 128];
+        buf[..prefix.len()].copy_from_slice(prefix.as_bytes());
+        buf[prefix.len()..total].copy_from_slice(value.as_bytes());
+        let key = std::str::from_utf8(&buf[..total])
+            .expect("concatenation of two UTF-8 slices is valid UTF-8");
+        f(key)
+    } else {
+        let mut key = String::with_capacity(total);
+        key.push_str(prefix);
+        key.push_str(value);
+        f(&key)
     }
 }
 
@@ -13018,9 +13875,29 @@ async fn read_file_range(
     if let Some(bytes) = read_resident(&handle, offset, size).await {
         return Ok(bytes);
     }
-    tokio::task::spawn_blocking(move || read_bytes_at(handle.as_std(), offset, size))
-        .await
-        .map_err(|error| format!("failed to join artifact read task: {error}"))?
+    spawn_blocking_read(move |wanted| {
+        if !wanted() {
+            return Err("artifact read was abandoned".to_string());
+        }
+        read_bytes_at(handle.as_std(), offset, size)
+    })
+    .await
+    .map_err(|error| format!("failed to join artifact read task: {error}"))?
+}
+
+/// Runs `read` on the blocking pool, which finishes it even when the caller is
+/// dropped. So it keeps the caller's memory reservation until it returns, and
+/// `wanted` tells it whether anyone still waits for the result.
+async fn spawn_blocking_read<T: Send + 'static>(
+    read: impl FnOnce(&dyn Fn() -> bool) -> T + Send + 'static,
+) -> Result<T, tokio::task::JoinError> {
+    let hold = MemoryHold::current();
+    let (waiter, _waiting) = tokio::sync::oneshot::channel::<()>();
+    tokio::task::spawn_blocking(move || {
+        let _hold = hold;
+        read(&|| !waiter.is_closed())
+    })
+    .await
 }
 
 fn read_bytes_at(file: &std::fs::File, offset: u64, size: u64) -> Result<Vec<u8>, String> {
@@ -14208,6 +15085,7 @@ mod tests {
             node_url: "http://127.0.0.1:7443".into(),
             peer_gateway_url: None,
             peer_topology: None,
+            peer_dial_policy: None,
             peers: vec!["http://127.0.0.1:7443".into()],
             discovery_dns_name: None,
             global_discovery_dns_name: None,
@@ -14217,7 +15095,7 @@ mod tests {
             gateway_grpc_port: None,
             accelerated_file_serving: AcceleratedFileServingConfig {
                 enabled: true,
-                mode: AcceleratedFileServingMode::Splice,
+                mode: AcceleratedFileServingMode::Sendfile,
                 max_concurrent: 32,
                 chunk_bytes: 1024 * 1024,
             },
@@ -14268,6 +15146,7 @@ mod tests {
             otel_deployment_environment: "test".into(),
             sentry_dsn: None,
             sentry_pulse_dsn: None,
+            sentry_pulse_ca_pem: None,
             request_log_sample_rate: 0.0,
             slow_request_threshold_ms: 30_000,
             warning_log_interval_ms: 60_000,
@@ -15551,7 +16430,14 @@ mod tests {
         assert_eq!(fetched, manifest);
         assert!(manifest.is_segment_backed());
         assert_eq!(read_manifest_bytes(&store, &manifest).await, b"hello");
-        assert_eq!(store.segment_handles.lock().await.len(), 1);
+        assert_eq!(
+            store
+                .segment_handles
+                .lock()
+                .expect("segment handles lock")
+                .len(),
+            1
+        );
         let raw = store
             .db
             .get_cf(
@@ -18056,13 +18942,12 @@ mod tests {
                         let handle = if fast_path {
                             store
                                 .segment_handle_cache_get(&cache_key)
-                                .await
                                 .expect("benchmark handle should stay cached")
                         } else {
                             store
                                 .segment_handles
                                 .lock()
-                                .await
+                                .expect("segment handles lock")
                                 .touch(&cache_key)
                                 .expect("benchmark handle should stay cached")
                                 .1
@@ -18148,13 +19033,12 @@ mod tests {
                         let handle = if fast_path {
                             store
                                 .segment_handle_cache_get(cache_key)
-                                .await
                                 .expect("benchmark handle should stay cached")
                         } else {
                             store
                                 .segment_handles
                                 .lock()
-                                .await
+                                .expect("segment handles lock")
                                 .touch(cache_key)
                                 .expect("benchmark handle should stay cached")
                                 .1
@@ -18258,7 +19142,7 @@ mod tests {
             .expect("open third handle");
 
         {
-            let cache = store.segment_handles.lock().await;
+            let cache = store.segment_handles.lock().expect("segment handles lock");
             assert_eq!(cache.len(), 2);
             assert!(cache.entries.contains_key("a"));
             assert!(!cache.entries.contains_key("b"));
@@ -18268,15 +19152,58 @@ mod tests {
         assert_eq!(store.trim_segment_handle_cache_to(1, "test").await, 1);
         assert!(store.segment_handle_hot.load().is_none());
         for _ in 1..SEGMENT_HANDLE_FAST_PATH_PROMOTION_HITS {
-            assert!(store.segment_handle_cache_get("c").await.is_some());
+            assert!(store.segment_handle_cache_get("c").is_some());
         }
         assert!(store.segment_handle_hot.load().is_none());
-        assert!(store.segment_handle_cache_get("c").await.is_some());
+        assert!(store.segment_handle_cache_get("c").is_some());
         assert!(store.segment_handle_hot.load().is_some());
 
         store.remove_cached_file_handle("c", "test").await;
         assert!(store.segment_handle_hot.load().is_none());
-        assert!(store.segment_handle_cache_get("c").await.is_none());
+        assert!(store.segment_handle_cache_get("c").is_none());
+    }
+
+    // The one blocking thread opens the file for the reader before it deletes
+    // it for the eviction, and the reader resumes only once both are done.
+    #[cfg(unix)]
+    #[test]
+    fn a_segment_evicted_while_a_reader_opens_it_is_not_kept_open() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .max_blocking_threads(1)
+            .enable_all()
+            .build()
+            .expect("runtime");
+        runtime.block_on(async {
+            let (_temp_dir, _config, store) = temp_store();
+            let manifest = store
+                .persist_artifact_from_bytes(
+                    ArtifactProducer::Xcode,
+                    "ios",
+                    "artifact",
+                    "application/octet-stream",
+                    b"bytes",
+                )
+                .await
+                .expect("artifact should persist");
+            let segment_id = manifest.segment_id.as_deref().expect("segment-backed");
+            store.remove_segment_handle(segment_id).await;
+
+            let mut open = std::pin::pin!(store.segment_handle(segment_id));
+            assert!(futures_util::poll!(&mut open).is_pending());
+            store
+                .evict_segment(segment_id)
+                .await
+                .expect("segment should be evicted");
+            let handle = open.await.expect("the file was opened before the delete");
+            assert!(handle.is_deleted());
+            assert!(
+                store
+                    .segment_handle_cache_get(&segment_handle_cache_key(segment_id))
+                    .is_none(),
+                "the cache keeps a deleted segment open"
+            );
+        });
     }
 
     #[tokio::test]
@@ -18292,9 +19219,16 @@ mod tests {
             .await
             .expect("open uncached handle");
 
-        assert!(store.segment_handles.lock().await.entries.is_empty());
+        assert!(
+            store
+                .segment_handles
+                .lock()
+                .expect("segment handles lock")
+                .entries
+                .is_empty()
+        );
         assert!(store.segment_handle_hot.load().is_none());
-        assert!(store.segment_handle_cache_get("uncached").await.is_none());
+        assert!(store.segment_handle_cache_get("uncached").is_none());
     }
 
     #[tokio::test]
@@ -18326,7 +19260,7 @@ mod tests {
 
         let _ = read_manifest_bytes(&store, &xcode).await;
         {
-            let cache = store.segment_handles.lock().await;
+            let cache = store.segment_handles.lock().expect("segment handles lock");
             assert_eq!(cache.len(), 1);
             assert!(
                 cache.entries.contains_key(
@@ -18343,7 +19277,7 @@ mod tests {
 
         let _ = read_manifest_bytes(&store, &gradle).await;
         {
-            let cache = store.segment_handles.lock().await;
+            let cache = store.segment_handles.lock().expect("segment handles lock");
             assert_eq!(cache.len(), 1);
             assert!(
                 cache.entries.contains_key(
@@ -18426,7 +19360,7 @@ mod tests {
             b"legacy-blob-payload"
         );
         {
-            let cache = store.segment_handles.lock().await;
+            let cache = store.segment_handles.lock().expect("segment handles lock");
             assert_eq!(cache.len(), 1);
             assert!(
                 cache
@@ -18441,7 +19375,7 @@ mod tests {
             .expect("failed to delete namespace");
 
         {
-            let cache = store.segment_handles.lock().await;
+            let cache = store.segment_handles.lock().expect("segment handles lock");
             assert!(
                 !cache
                     .entries
@@ -18492,7 +19426,14 @@ mod tests {
                 .expect("refreshed manifest should still exist"),
             fetched
         );
-        assert_eq!(store.segment_handles.lock().await.len(), 2);
+        assert_eq!(
+            store
+                .segment_handles
+                .lock()
+                .expect("segment handles lock")
+                .len(),
+            2
+        );
     }
 
     #[tokio::test]
@@ -19074,6 +20015,48 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn quiesced_backfill_steps_write_nothing_after_the_shutdown_stamp() {
+        let (_temp_dir, _config, store) = temp_store();
+        for marker in [
+            "action_cache_blob_refs/backfilled",
+            "chunk_recipe_refs/backfilled_v1",
+        ] {
+            store
+                .db
+                .delete_cf(store.cf(ROCKSDB_CF_KEY_VALUE), marker.as_bytes())
+                .expect("clear backfill marker");
+        }
+
+        // Shutdown waits for a step in flight instead of stamping under it.
+        let batch = store.begin_background_batch().expect("admitted");
+        assert!(
+            !store
+                .quiesce_segment_reclamation(Duration::from_millis(50))
+                .await
+        );
+        drop(batch);
+        assert!(
+            store
+                .quiesce_segment_reclamation(Duration::from_secs(5))
+                .await
+        );
+        store
+            .stamp_backfill_maintained_seq_clean_shutdown()
+            .expect("stamp");
+        let stamped = store.db.latest_sequence_number();
+
+        let action = store
+            .backfill_action_cache_blob_refs_step()
+            .expect("blob-refs step");
+        let recipes = store
+            .backfill_chunk_recipe_refs_step()
+            .expect("chunk recipe refs step");
+        assert!(!action.complete);
+        assert!(!recipes.complete);
+        assert_eq!(store.db.latest_sequence_number(), stamped);
+    }
+
+    #[tokio::test]
     async fn capacity_eviction_report_falls_back_to_created_at_without_a_seal_stat() {
         let (_temp_dir, _config, store) = temp_store();
 
@@ -19451,7 +20434,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_hint_queues_only_a_copy_held_in_an_old_segment() {
+    async fn a_hint_queues_only_a_copy_held_outside_the_active_segment() {
         let (_temp_dir, _config, store) = temp_store();
         let aged_id = store_with_one_aged_blob(&store).await;
         let aged_version = manifest_version_ms(&store.manifest(&aged_id).unwrap().unwrap());
@@ -19482,6 +20465,58 @@ mod tests {
         );
         assert_eq!(store.pending_promotion(&live.artifact_id), None);
         assert_eq!(store.pending_promotion("absent"), None);
+    }
+
+    // A sibling promotes its copy when it reads it from an Old segment, and
+    // hints this node then. Both rings fill at about the same rate but were
+    // written at different times, so this node's copy can sit in a younger
+    // band at that moment. The sibling's next hint comes only once its fresh
+    // copy is Old again, four fifths of a ring later, by when this node has
+    // evicted its own copy along with every action-cache entry referencing it.
+    #[tokio::test]
+    async fn a_hint_promotes_a_copy_held_outside_the_active_segment() {
+        let (_temp_dir, _config, store) = temp_store();
+        let held = store
+            .persist_artifact_from_bytes(
+                ArtifactProducer::Reapi,
+                "ios",
+                "blob-held",
+                "application/octet-stream",
+                b"held",
+            )
+            .await
+            .expect("failed to persist artifact");
+        let held_segment = held
+            .segment_id
+            .clone()
+            .expect("segment-backed artifact should have a segment id");
+        store
+            .save_segment_state(&SegmentState {
+                old: Vec::new(),
+                current: vec![SegmentReference::new(held_segment.clone(), 1)],
+                new: vec![SegmentReference::new("fresh-segment".into(), 2)],
+            })
+            .expect("failed to seed segment state");
+
+        store.refresh_from_sibling_hint(&held.artifact_id, manifest_version_ms(&held));
+        assert_eq!(
+            store.pending_promotion(&held.artifact_id),
+            Some(RefreshTrigger::Sibling)
+        );
+
+        store
+            .promote_artifact(&held.artifact_id, RefreshTrigger::Sibling)
+            .await
+            .unwrap();
+        assert_ne!(
+            store
+                .manifest(&held.artifact_id)
+                .unwrap()
+                .unwrap()
+                .segment_id,
+            Some(held_segment),
+            "the copy leaves the band the sibling's copy just left"
+        );
     }
 
     #[tokio::test]
@@ -19762,6 +20797,96 @@ mod tests {
         assert_eq!(
             queue.pending.get(&aged_id),
             Some(&RefreshTrigger::FindMissing)
+        );
+    }
+
+    #[tokio::test]
+    async fn manifests_exist_checking_aging_collects_only_old_segments_from_cache_and_disk() {
+        let (_temp_dir, _config, store) = temp_store();
+        let aged_id = store_with_one_aged_blob(&store).await;
+        assert!(store.segment_ring_is_aging());
+
+        let live = store
+            .persist_artifact_from_bytes(
+                ArtifactProducer::Reapi,
+                "ios",
+                "blob-live",
+                "application/octet-stream",
+                b"live",
+            )
+            .await
+            .expect("failed to persist live artifact");
+        store
+            .apply_replicated_inline_artifact_from_bytes(
+                ArtifactProducer::Reapi,
+                "ios",
+                "blob-inline",
+                "application/octet-stream",
+                b"inline",
+                10,
+                None,
+                None,
+            )
+            .await
+            .expect("failed to persist inline artifact");
+        let inline_id = artifact_storage_id(
+            ArtifactProducer::Reapi,
+            &store.tenant_id,
+            "ios",
+            "blob-inline",
+        );
+
+        // Evict all three from the manifest cache so the first call exercises
+        // RocksDB `batched_multi_get_cf`, then warm two of them so the next
+        // call mixes cached and disk-backed lookups.
+        store.remove_manifest_cache_keys(&[aged_id.clone(), live.artifact_id.clone(), inline_id]);
+        let keys = ["blob-aged", "blob-absent", "blob-live", "blob-inline"];
+
+        let no_aging = store
+            .manifests_exist_checking_aging(ArtifactProducer::Reapi, "ios", &keys, false)
+            .expect("presence lookup should succeed");
+        assert_eq!(no_aging.present, vec![true, false, true, true]);
+        assert!(
+            no_aging.old_artifact_ids.is_empty(),
+            "check_aging=false must not collect promotions"
+        );
+
+        let from_disk = store
+            .manifests_exist_checking_aging(ArtifactProducer::Reapi, "ios", &keys, true)
+            .expect("disk-backed aging lookup should succeed");
+        assert_eq!(from_disk.present, vec![true, false, true, true]);
+        assert_eq!(from_disk.old_artifact_ids.len(), 1);
+        assert_eq!(
+            std::str::from_utf8(&from_disk.old_artifact_ids[0]).unwrap(),
+            aged_id
+        );
+
+        // Warm the manifest cache for `blob-aged` and `blob-live` only.
+        assert!(
+            store
+                .manifest_retained_for_key(ArtifactProducer::Reapi, "ios", "blob-aged")
+                .unwrap()
+                .is_some()
+        );
+        assert_eq!(
+            store
+                .manifest_retained_for_key(ArtifactProducer::Reapi, "ios", "blob-live")
+                .unwrap()
+                .map(|m| m.artifact_id.clone()),
+            Some(live.artifact_id)
+        );
+        let mixed = store
+            .manifests_exist_checking_aging(ArtifactProducer::Reapi, "ios", &keys, true)
+            .expect("mixed cache+disk aging lookup should succeed");
+        assert_eq!(mixed.present, vec![true, false, true, true]);
+        assert_eq!(mixed.old_artifact_ids, from_disk.old_artifact_ids);
+
+        store.enqueue_artifact_promotions(&mixed.old_artifact_ids, RefreshTrigger::ActionCache);
+        let queue = store.promotion_queue.lock().expect("queue lock");
+        assert_eq!(queue.depth(), 1);
+        assert_eq!(
+            queue.pending.get(&aged_id),
+            Some(&RefreshTrigger::ActionCache)
         );
     }
 
@@ -20185,7 +21310,14 @@ mod tests {
                 .is_none()
         );
         assert!(!segment_path.exists());
-        assert_eq!(store.segment_handles.lock().await.len(), 0);
+        assert_eq!(
+            store
+                .segment_handles
+                .lock()
+                .expect("segment handles lock")
+                .len(),
+            0
+        );
     }
 
     #[tokio::test]
@@ -23118,6 +24250,56 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn shutdown_stops_the_index_build_and_the_next_boot_rebuilds_it() {
+        let (_temp_dir, config, store) = temp_store();
+        populate_mixed_dataset(&store).await;
+        let live_rows = backfill_rows(&store);
+        let store = Arc::new(store);
+        let reached = Arc::new(Notify::new());
+        let resume = Arc::new(Notify::new());
+        store.failpoints().set_once(
+            FailpointName::AfterBackfillIndexBuildChunk,
+            FailpointAction::Pause {
+                reached: reached.clone(),
+                resume: resume.clone(),
+            },
+        );
+        let build = {
+            let store = store.clone();
+            tokio::task::spawn_blocking(move || store.run_backfill_index_build())
+        };
+        reached.notified().await;
+
+        // Shutdown waits for the chunk in flight, and only for that chunk.
+        let stopped_mid_chunk = store
+            .quiesce_segment_reclamation(Duration::from_millis(50))
+            .await;
+        resume.notify_one();
+        assert!(!stopped_mid_chunk);
+        assert!(
+            store
+                .quiesce_segment_reclamation(Duration::from_secs(5))
+                .await
+        );
+        store
+            .stamp_backfill_maintained_seq_clean_shutdown()
+            .expect("stamp");
+        let stamped = store.db.latest_sequence_number();
+        assert!(!build.await.expect("join").expect("build should stop"));
+        assert_eq!(store.db.latest_sequence_number(), stamped);
+        drop(store);
+
+        let store = reopen_store(&config);
+        assert!(!store.backfill_index_built());
+        assert!(
+            store
+                .run_backfill_index_build()
+                .expect("rebuild should succeed")
+        );
+        assert_eq!(backfill_rows(&store), live_rows);
+    }
+
+    #[tokio::test]
     async fn rollback_window_after_a_clean_shutdown_triggers_a_rebuild() {
         let (_temp_dir, config, store) = temp_store();
         populate_mixed_dataset(&store).await;
@@ -25129,6 +26311,136 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn replicated_version_far_ahead_of_the_clock_cannot_block_or_pin_a_namespace() {
+        let (_temp_dir, config, store) = temp_store();
+        let two_hours_ahead = now_ms() + 2 * 60 * 60 * 1000;
+
+        for version_ms in [u64::MAX, two_hours_ahead] {
+            assert_eq!(
+                store
+                    .apply_replicated_namespace_delete("ios", version_ms)
+                    .await
+                    .expect("a far-future delete is skipped, not an error"),
+                NamespaceDeleteOutcome::IgnoredFuture
+            );
+        }
+        assert_eq!(
+            store
+                .apply_replicated_artifact_from_bytes(
+                    ArtifactProducer::Xcode,
+                    "ios",
+                    "pinned",
+                    "application/octet-stream",
+                    b"ATTACKER PINNED",
+                    two_hours_ahead,
+                )
+                .await
+                .expect("a far-future segment apply is skipped, not an error"),
+            ArtifactApplyOutcome::IgnoredFuture
+        );
+        assert_eq!(
+            store
+                .apply_replicated_inline_artifact_from_bytes(
+                    ArtifactProducer::Xcode,
+                    "ios",
+                    "pinned-inline",
+                    "application/octet-stream",
+                    b"ATTACKER PINNED",
+                    u64::MAX,
+                    None,
+                    None,
+                )
+                .await
+                .expect("a far-future inline apply is skipped, not an error"),
+            ArtifactApplyOutcome::IgnoredFuture
+        );
+        // The batched backfill staging paths check on their own.
+        let mut batch = BackfillApplyBatch::new();
+        assert_eq!(
+            stage_deferred_inline(
+                &store,
+                &mut batch,
+                ArtifactProducer::Xcode,
+                "staged-inline",
+                b"ATTACKER PINNED",
+                u64::MAX,
+            )
+            .await,
+            BackfillStageOutcome::Converged
+        );
+        assert_eq!(
+            stage_deferred_segmented(
+                &store,
+                &config,
+                &mut batch,
+                "staged-segmented",
+                b"ATTACKER PINNED",
+                u64::MAX,
+            )
+            .await,
+            BackfillStageOutcome::Converged
+        );
+        assert!(
+            !store
+                .advance_sync_watermark("eu", u64::MAX)
+                .await
+                .expect("watermark advance")
+        );
+        assert_eq!(store.sync_watermark("eu").expect("watermark read"), None);
+
+        // A peer whose clock runs a minute fast is ordinary skew.
+        let minute_ahead = now_ms() + 60_000;
+        assert_eq!(
+            store
+                .apply_replicated_namespace_delete("android", minute_ahead)
+                .await
+                .expect("a delete a minute ahead should apply"),
+            NamespaceDeleteOutcome::Applied
+        );
+        assert_eq!(
+            store
+                .apply_replicated_inline_artifact_from_bytes(
+                    ArtifactProducer::Xcode,
+                    "macos",
+                    "skewed",
+                    "application/octet-stream",
+                    b"skewed",
+                    minute_ahead,
+                    None,
+                    None,
+                )
+                .await
+                .expect("an artifact a minute ahead should apply"),
+            ArtifactApplyOutcome::Applied
+        );
+
+        for key in ["fresh", "pinned", "pinned-inline"] {
+            store
+                .persist_artifact_from_bytes(
+                    ArtifactProducer::Xcode,
+                    "ios",
+                    key,
+                    "application/octet-stream",
+                    b"legitimate",
+                )
+                .await
+                .expect("a local write after the refused versions should succeed");
+            let manifest = store
+                .fetch_artifact(ArtifactProducer::Xcode, "ios", key)
+                .await
+                .expect("fetch should succeed")
+                .expect("the local write should be served");
+            assert_eq!(
+                store
+                    .read_artifact_bytes(&manifest)
+                    .await
+                    .expect("read should succeed"),
+                b"legitimate"
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn reordered_delivery_converges_to_the_same_winner() {
         let (_temp_dir_a, _config_a, first) = temp_store();
         let (_temp_dir_b, _config_b, second) = temp_store();
@@ -25365,21 +26677,326 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn metadata_growth_reclaims_segments_without_a_rotation() {
+        let (_temp, _config, mut store) = temp_store_with(|config| {
+            config.cas_capacity_bytes = Some(12 * MAX_SEGMENT_BYTES);
+        });
+        let manifests = seed_pressure_segments(&store, 8).await;
+        let oldest = store.segment_path(manifests[0].segment_id.as_ref().unwrap());
+        // One segment short of the headroom target, with rotation still allowed.
+        store.disk_available_override = Some(Arc::new(move || {
+            (3 + u64::from(!oldest.exists())) * MAX_SEGMENT_BYTES
+        }));
+        let evicted = async {
+            while store.manifest(&manifests[0].artifact_id).unwrap().is_some()
+                || store.disk_pressure_requested.load(Ordering::Acquire) != 0
+            {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        tokio::select! {
+            _ = store.run_segment_reclamation_worker() => unreachable!("the worker never returns"),
+            result = tokio::time::timeout(Duration::from_secs(30), evicted) => {
+                result.expect("the worker must reclaim without a rotation asking for it");
+            }
+        }
+        assert_eq!(store.segment_state_snapshot().generations.len(), 7);
+        for manifest in &manifests[1..] {
+            assert_eq!(read_manifest_bytes(&store, manifest).await, b"payload");
+        }
+    }
+
+    async fn apply_old_record(store: &Store, key: &str, version_ms: u64) -> ArtifactApplyOutcome {
+        let bytes: Vec<u8> = (0..4096).map(|_| rand::random()).collect();
+        store
+            .apply_replicated_inline_artifact_from_bytes(
+                ArtifactProducer::Xcode,
+                "budget",
+                key,
+                "application/octet-stream",
+                &bytes,
+                version_ms,
+                None,
+                None,
+            )
+            .await
+            .unwrap()
+    }
+
+    async fn index_budget_round(store: &Arc<Store>) -> u64 {
+        let store = store.clone();
+        tokio::task::spawn_blocking(move || store.enforce_index_budget())
+            .await
+            .unwrap()
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn index_budget_deletes_the_oldest_inline_records_and_keeps_refills_from_restoring_them()
+    {
+        const RECORDS: u64 = 3000;
+        let (_temp, config, mut store) = temp_store();
+        store.index_budget_bytes = Some(8 * 1024 * 1024);
+        let store = Arc::new(store);
+        store.run_backfill_index_build().unwrap();
+        let has = |store: &Store, key: &str| {
+            let id = artifact_storage_id(ArtifactProducer::Xcode, "test-tenant", "budget", key);
+            store.manifest(&id).unwrap().is_some() && store.inline_bytes(&id).unwrap().is_some()
+        };
+
+        // Older than every inline record, but neither is the budget's to delete.
+        let segment = store
+            .apply_replicated_artifact_from_bytes(
+                ArtifactProducer::Xcode,
+                "budget",
+                "file",
+                "application/octet-stream",
+                b"file",
+                1,
+            )
+            .await
+            .unwrap();
+        assert_eq!(segment, ArtifactApplyOutcome::Applied);
+        let chunk = reapi_digest(0xa1, 5);
+        persist_reapi_blob(&store, "acme", &chunk, b"hello").await;
+        let blob = reapi_digest(0xcc, 5);
+        let recipe_name = recipe_key(&format!("{}/{}", blob.hash, blob.size_bytes));
+        let recipe = ChunkedBlobRecipe::new(
+            &blob,
+            vec![chunk],
+            reapi::chunking_function::Value::Unknown as i32,
+        )
+        .unwrap()
+        .encode();
+        store
+            .apply_replicated_inline_artifact_from_bytes(
+                ArtifactProducer::Reapi,
+                "acme",
+                &recipe_name,
+                "application/x-protobuf",
+                &recipe,
+                2,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        for index in 0..RECORDS {
+            apply_old_record(&store, &format!("key-{index}"), 1000 + index).await;
+        }
+        // Written again since, with its old index row left behind.
+        apply_old_record(&store, "key-0", 1_000_000).await;
+        store
+            .insert_backfill_index_row_for_testing(
+                1000,
+                BackfillRecordKind::InlineArtifact,
+                &artifact_storage_id(ArtifactProducer::Xcode, "test-tenant", "budget", "key-0"),
+                Some(4096),
+            )
+            .unwrap();
+        for name in INDEX_COLUMN_FAMILIES {
+            store.db.flush_cf(store.cf(name)).unwrap();
+        }
+        assert!(store.refresh_index_admission().unwrap());
+
+        let deleted = index_budget_round(&store).await;
+        assert!(!store.refresh_index_admission().unwrap(), "still over");
+        assert_eq!(index_budget_round(&store).await, 0);
+        // About 12 MiB down to 7.2 MiB: neither a token trim nor a wipe.
+        assert!((900..1500).contains(&deleted), "deleted {deleted}");
+        assert!(has(&store, "key-0"), "the rewritten record must stay");
+        for index in 1..RECORDS {
+            assert_eq!(
+                has(&store, &format!("key-{index}")),
+                index > deleted,
+                "key-{index} of {deleted} deleted"
+            );
+        }
+        assert!(
+            store
+                .artifact_exists(ArtifactProducer::Xcode, "budget", "file")
+                .await
+                .unwrap()
+        );
+        assert!(
+            store
+                .artifact_exists(ArtifactProducer::Reapi, "acme", &recipe_name)
+                .await
+                .unwrap()
+        );
+
+        drop(store);
+        let reopened = reopen_store(&config);
+        let id = artifact_storage_id(ArtifactProducer::Xcode, "test-tenant", "budget", "key-9");
+        let covered = |kind, version_ms| {
+            reopened
+                .backfill_locally_covered(kind, &id, version_ms)
+                .unwrap()
+        };
+        assert!(covered(BackfillRecordKind::InlineArtifact, 1009));
+        assert!(!covered(BackfillRecordKind::SegmentArtifact, 1009));
+        assert!(!covered(BackfillRecordKind::InlineArtifact, 2_000_000));
+        apply_old_record(&reopened, "key-9", 1009).await;
+        assert!(!has(&reopened, "key-9"), "a refill restored a trimmed key");
+        apply_old_record(&reopened, "key-9", 2_000_000).await;
+        assert!(has(&reopened, "key-9"));
+    }
+
+    #[tokio::test]
+    async fn inline_writes_are_refused_only_while_the_index_is_over_budget_on_a_full_volume() {
+        let (_temp, _config, mut store) = temp_store();
+        let free = Arc::new(AtomicU64::new(0));
+        let observed = free.clone();
+        store.disk_available_override = Some(Arc::new(move || observed.load(Ordering::Acquire)));
+        store.index_budget_bytes = Some(1 << 30);
+        apply_old_record(&store, "first", 1000).await;
+        store.db.flush_cf(store.cf(ROCKSDB_CF_KEY_VALUE)).unwrap();
+        let write = || {
+            store.persist_inline_artifact_from_bytes(
+                ArtifactProducer::Xcode,
+                "budget",
+                "client",
+                "application/json",
+                b"{}",
+            )
+        };
+
+        store.refresh_index_admission().unwrap();
+        write().await.expect("the index is within its budget");
+        store.index_budget_bytes = Some(100);
+        let write = || {
+            store.persist_inline_artifact_from_bytes(
+                ArtifactProducer::Xcode,
+                "budget",
+                "client",
+                "application/json",
+                b"{}",
+            )
+        };
+        store.refresh_index_admission().unwrap();
+        assert!(write().await.unwrap_err().contains(DISK_FULL_MARKER));
+        free.store(
+            MAX_SEGMENT_BYTES * SEGMENT_FREE_SPACE_MARGIN,
+            Ordering::Release,
+        );
+        store.refresh_index_admission().unwrap();
+        write().await.expect("the volume has room again");
+    }
+
+    #[tokio::test]
+    async fn backfill_waits_to_add_history_to_an_over_budget_index() {
+        let (_temp, _config, mut store) = temp_store();
+        store.run_backfill_index_build().unwrap();
+        apply_old_record(&store, "held", 5000).await;
+        store.db.flush_cf(store.cf(ROCKSDB_CF_KEY_VALUE)).unwrap();
+        store.index_budget_bytes = Some(100);
+        assert!(store.refresh_index_admission().unwrap());
+        let stage = |key: &'static str, version_ms| {
+            let store = &store;
+            async move {
+                let mut batch = BackfillApplyBatch::default();
+                store
+                    .stage_backfill_inline_apply(
+                        &mut batch,
+                        ArtifactProducer::Xcode,
+                        "budget",
+                        key,
+                        "application/octet-stream",
+                        b"body",
+                        version_ms,
+                        None,
+                        None,
+                        None,
+                    )
+                    .await
+                    .unwrap()
+            }
+        };
+
+        let fresh = tokio::time::timeout(Duration::from_secs(5), stage("fresh", now_ms())).await;
+        assert_eq!(fresh.unwrap(), BackfillStageOutcome::Staged);
+        let mut older = std::pin::pin!(stage("older", 4999));
+        // Newer than the oldest held: another peer's pass got further back.
+        let mut behind = std::pin::pin!(stage("behind", 5001));
+        assert!(
+            tokio::time::timeout(Duration::from_secs(1), async {
+                tokio::select! { _ = &mut older => {}, _ = &mut behind => {} }
+            })
+            .await
+            .is_err(),
+            "history must wait for the trim"
+        );
+        store.index_floor_ms.store(5000, Ordering::Release);
+        let older = tokio::time::timeout(Duration::from_secs(5), older).await;
+        assert_eq!(older.unwrap(), BackfillStageOutcome::Converged);
+        // As `refresh_index_admission` does once the index is back under.
+        store.index_hold_ms.store(0, Ordering::Release);
+        let behind = tokio::time::timeout(Duration::from_secs(5), behind).await;
+        assert_eq!(behind.unwrap(), BackfillStageOutcome::Staged);
+    }
+
+    #[test]
+    fn index_budget_is_what_the_ring_leaves_and_never_vanishes_on_small_volumes() {
+        const GIB: u64 = 1 << 30;
+        assert_eq!(
+            resolve_index_budget_bytes(500 * GIB, 400 * GIB),
+            98 * GIB,
+            "the volume less the ring and two GiB of eviction headroom"
+        );
+        assert_eq!(
+            resolve_index_budget_bytes(8 * GIB, 6 * GIB),
+            8 * GIB / 100 * 10
+        );
+    }
+
+    #[tokio::test]
     async fn disk_pressure_stops_after_no_progress_until_available_space_increases() {
         let (_temp, _config, mut store) = temp_store_with(|config| {
-            config.cas_capacity_bytes = Some(20 * MAX_SEGMENT_BYTES);
+            config.cas_capacity_bytes = Some(12 * MAX_SEGMENT_BYTES);
         });
-        let manifests = seed_pressure_segments(&store, 16).await;
+        let manifests = seed_pressure_segments(&store, 8).await;
         let free = Arc::new(AtomicU64::new(0));
         let observed = free.clone();
         store.disk_available_override = Some(Arc::new(move || observed.load(Ordering::Acquire)));
         for _ in 0..10 {
             assert!(!store.reclaim_segment_headroom(1).await.unwrap());
         }
-        assert_eq!(store.segment_state_snapshot().generations.len(), 15);
+        assert_eq!(store.segment_state_snapshot().generations.len(), 7);
         free.store(MAX_SEGMENT_BYTES, Ordering::Release);
         assert!(!store.reclaim_segment_headroom(1).await.unwrap());
-        assert_eq!(store.segment_state_snapshot().generations.len(), 14);
+        assert_eq!(store.segment_state_snapshot().generations.len(), 6);
+        assert_eq!(
+            read_manifest_bytes(&store, manifests.last().unwrap()).await,
+            b"payload"
+        );
+    }
+
+    #[tokio::test]
+    async fn disk_pressure_keeps_evicting_while_other_writes_consume_the_freed_space() {
+        let (_temp, _config, mut store) = temp_store_with(|config| {
+            config.cas_capacity_bytes = Some(12 * MAX_SEGMENT_BYTES);
+        });
+        let manifests = seed_pressure_segments(&store, 8).await;
+        let free = Arc::new(AtomicU64::new(3 * MAX_SEGMENT_BYTES));
+        let observed = free.clone();
+        store.disk_available_override = Some(Arc::new(move || observed.load(Ordering::Acquire)));
+        let segments = |store: &Store| store.segment_state_snapshot().generations.len();
+
+        // Metadata growth takes what the eviction frees: no net gain.
+        assert!(!store.reclaim_segment_headroom(1).await.unwrap());
+        assert_eq!(segments(&store), 7);
+        // A small further drop must not cost a segment per pass.
+        free.fetch_sub(1024 * 1024, Ordering::AcqRel);
+        for _ in 0..10 {
+            assert!(!store.reclaim_segment_headroom(1).await.unwrap());
+        }
+        assert_eq!(segments(&store), 7);
+        // Sustained growth must be answered before the volume is full.
+        free.fetch_sub(MAX_SEGMENT_BYTES / 2, Ordering::AcqRel);
+        for _ in 0..10 {
+            assert!(!store.reclaim_segment_headroom(1).await.unwrap());
+        }
+        assert_eq!(segments(&store), 6);
         assert_eq!(
             read_manifest_bytes(&store, manifests.last().unwrap()).await,
             b"payload"

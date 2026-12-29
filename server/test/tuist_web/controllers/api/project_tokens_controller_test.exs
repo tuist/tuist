@@ -72,6 +72,23 @@ defmodule TuistWeb.API.ProjectTokensControllerTest do
              }
     end
 
+    test "returns forbidden when the creator's role doesn't hold everything a project token can do", %{conn: conn} do
+      user = AccountsFixtures.user_fixture()
+      organization = AccountsFixtures.organization_fixture()
+      Accounts.add_user_to_organization(user, organization, role: :user)
+      role = organization |> Accounts.organization_roles() |> Enum.find(&(&1.preset == :user))
+      permissions = ["account:tokens:write" | role.permissions] -- ["project:cache:write"]
+      {:ok, _} = Accounts.update_organization_role(role, %{permissions: permissions, agent_permissions: []})
+      project = ProjectsFixtures.project_fixture(account_id: organization.account.id, preload: [:account])
+      path = "/api/projects/#{project.account.name}/#{project.name}/tokens"
+      conn = conn |> TuistWeb.Authentication.put_current_user(user) |> put_req_header("content-type", "application/json")
+
+      assert conn |> post(path) |> json_response(:forbidden)
+
+      {:ok, _} = Accounts.update_organization_role(role, %{permissions: ["project:cache:write" | permissions]})
+      assert %{"token" => _} = conn |> post(path) |> json_response(:ok)
+    end
+
     test "returns forbidden when an organization member tries to create a project access token", %{conn: conn} do
       owner = AccountsFixtures.user_fixture()
       member = AccountsFixtures.user_fixture()

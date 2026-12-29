@@ -1,108 +1,120 @@
 ---
 {
-  "title": "映像",
+  "title": "映像檔",
   "titleTemplate": ":title · Runners · 功能 · 指南 · Tuist",
-  "description": "Tuist Runners 預裝內容：包含 Xcode、模擬器同 Metal 工具鏈嘅 macOS 映像，以及包含 Docker 同 Android SDK 嘅 Ubuntu 映像。"
+  "description": "Tuist Runners 預先安裝內容：配備 Xcode、模擬器及 Metal 工具鏈嘅 macOS 映像檔，以及配備 Docker 及 Android SDK 嘅 Ubuntu 映像檔。"
 }
 ---
-# 映像 {#images}
+# 映像檔 {#images}
 
-每個 Tuist Runners 工作都會在從執行器映像啟動的全新虛擬機器中開始。你的 <.localized_link href="/guides/features/runners/profiles">設定檔</.localized_link> 會選擇映像：包括平台、macOS 上的 Xcode 版本，以及 Linux 上的 Ubuntu 發行版。當工作結束時，虛擬機器會被捨棄，因此工作中安裝的任何內容在下一個工作中都會消失。
+每個 Tuist Runners 作業都喺從執行器映像檔啟動嘅全新虛擬機器中開始。你嘅 <.localized_link href="/guides/features/runners/profiles">設定檔</.localized_link> 會選擇映像檔：包括平台、macOS 上嘅 Xcode 版本，以及 Linux 上嘅 Ubuntu 版本。作業結束時虛擬機器會被丟棄，因此作業安裝嘅任何內容喺下一個作業中都會消失。
 
-這些映像遵循 GitHub 託管執行器的慣例，這對於工作流程至關重要：相同的使用者、主目錄和工作區路徑、`ImageOS`、無需密碼的 `sudo`，以及大多數 iOS、macOS 和 Linux 工作流程所期望的工具。它們刻意比 GitHub 的更小，因此下文列出了每個平台的差異。
+映像檔喺對工作流程重要嘅方面跟隨 GitHub 託管嘅執行器：相同嘅使用者、主目錄同工作區路徑、`ImageOS`、無密碼 `sudo`，以及大部分 iOS、macOS 同 Linux 工作流程預期嘅工具。佢哋刻意設計得比 GitHub 嘅細，因此以下列出咗每個平台嘅差異。
 
-## 選擇映像 {#choosing-an-image}
+## 選擇映像檔 {#choosing-an-image}
 
-- **Xcode、Apple SDK 或模擬器：** 使用鎖定至專案構建所用 Xcode 版本的 macOS 設定檔。
-- **Docker、Android 構建和模擬器，或其他 Linux 工具：** 使用 Ubuntu 24.04 上的 Linux 設定檔。
-- **尚未支援 Ubuntu 24.04 的依賴項：** 使用 Ubuntu 22.04 上的 Linux 設定檔。
+- **Xcode、Apple SDK 或模擬器：** 鎖定至你專案建置所用 Xcode 版本嘅 macOS 設定檔。
+- **Docker、Android 建置同模擬器，或其他 Linux 工具：** Ubuntu 24.04 上嘅 Linux 設定檔。
+- **尚未支援 Ubuntu 24.04 嘅相依套件：** Ubuntu 22.04 上嘅 Linux 設定檔。
+- **預先安裝你專屬嘅 Linux 工具鏈：** 喺<.localized_link href="/guides/features/runners/custom-images">自訂映像</.localized_link>上使用 Linux profile（早期存取）。
 
-在 macOS 上，你選擇的是 Xcode 而非映像：每個 Xcode 版本都有專屬的映像，而鎖定至 `26.4.1` 的設定檔始終會在基於 Xcode 26.4.1 構建的映像上運行。若要運行兩個 Xcode 版本，請為每個版本建立一個設定檔。
+喺 macOS 上，你選擇嘅係 Xcode 版本，而唔係映像檔：每個 Xcode 版本都有自己嘅映像檔，鎖定至 `26.4.1` 嘅設定檔永遠會喺使用 Xcode 26.4.1 建置嘅映像檔上執行。若要執行兩個 Xcode 版本，請為每個版本建立一個設定檔。
 
 ## macOS {#macos}
 
-macOS 執行器是運行 **macOS 26 Tahoe** 或 **macOS 27 Golden Gate** 的 Apple silicon (arm64) 虛擬機器，具體取決於設定檔中 **作業系統** 的名稱。在提供此選擇之前建立的設定檔將在 Tahoe 上運行。每個 Xcode 都是針對每個 macOS 發行版單獨構建的，因此設定檔可選擇的 Xcode 版本取決於其作業系統。執行器的名稱包含確切的 macOS 版本，例如 `tuist-macos-26.6-xcode-27.0-8vcpu-24gb-…`，並顯示在工作的 **設定工作** 步驟中。
+macOS 執行器係運行以下系統嘅 Apple Silicon (arm64) 虛擬機器： **macOS 26 Tahoe** 或 **macOS 27 Golden Gate**, 取決於設定檔嘅 **作業系統** 名稱。新設定檔（包括每個新帳戶獲得嘅 `macos` 設定檔）預設使用 Golden Gate。喺可以選擇之前建立嘅設定檔會喺 Tahoe 上執行。每個 Xcode 都係針對每個 macOS 版本獨立建置，因此設定檔可選擇嘅 Xcode 版本取決於其作業系統。執行器嘅名稱包含確實嘅 macOS 版本，例如 `tuist-macos-26.6-xcode-27.0-8vcpu-24gb-…`，並出現喺作業嘅 **設定作業** 步驟。
 
 ### Xcode {#xcode}
 
-每個映像包含 **恰好一個 Xcode**，透過 `xcode-select` 進行選擇，因此 `xcodebuild` 和 `xcrun` 無需設定步驟即可使用它。這是與 GitHub 託管映像的主要區別，後者提供多個 Xcode 版本以便在工作期間切換。可用版本：
+每個映像檔包含 **剛好一個 Xcode**, ，並透過 `xcode-select` 選取，因此 `xcodebuild` 同 `xcrun` 無需設定步驟即可使用佢。呢個係同 GitHub 託管映像檔嘅主要區別，後者會提供多個 Xcode 版本以便喺作業時切換。可用版本：
 
 {{runner_macos_xcode_versions}}
 
-- **路徑。** Xcode 位於 `/Applications/Xcode_<version>.app`。對於包含修訂版本的版本，`/Applications/Xcode_<major>.<minor>.app` 指向同一個套件，因此 `Xcode_26.4.app` 會解析為 `Xcode_26.4.1.app`。硬編碼 GitHub 風格路徑或使用 `xcode-select -s` 呼叫它的工作流程仍可正常運作。
-- **模擬器。** 隨該 Xcode 附帶的 iOS、tvOS、watchOS 和 visionOS 模擬器運行時已下載到映像中，因此首次 `xcodebuild test` 無須獲取它們。
-- **Metal 工具鏈。** 自 Xcode 26 起，Metal 編譯器不再與 Xcode 捆綁，必須單獨下載。每個映像都包含與其 Xcode 匹配的 Metal 工具鏈，並安裝為工作運行的使用者，因此 `xcrun metal` 和包含 `.metal` 原始碼的專案無需運行 `xcodebuild -downloadComponent MetalToolchain` 即可構建。
-- **Beta 版。** Beta 設定檔（例如 `27.3-beta`）會追蹤該發行版的最新 Beta 版。當 Apple 發布新的 Beta 版時，映像會重新構建，且設定檔會自動切換至新版本，無需你進行任何更改。
+每個 macOS 版本都提供以下 Xcode 版本。<.localized_link href="/guides/features/sandboxes#xcode">macOS 沙盒</.localized_link>提供相同嘅映像，預設設定亦都一樣：
 
-### 預裝軟體 {#macos-software}
+{{runner_macos_releases_table}}
 
-- **Apple 工具：** Xcode（每個映像一個）、模擬器運行時、Metal 工具鏈、`xcodes`、`xcbeautify`
-- **Swift 和 iOS 工具：** SwiftLint、SwiftFormat、SwiftGen、LicensePlist、Mint、Carthage、CocoaPods、fastlane
-- **裝置：**`libimobiledevice`、`ideviceinstaller`、`ios-deploy`
-- **語言和運行時：** 透過 `rbenv` 提供的 Ruby（2.7 及最新的兩個 3.x 版本，以最新版為預設值）搭配 Bundler、Node.js 24 搭配 npm、Yarn 和 pnpm、Go、Java 21（Temurin，設定為 `JAVA_HOME`）
-- **套件和版本管理器：** Homebrew、mise
-- **版本控制：** Git、Git LFS、Git Credential Manager、GitHub CLI (`gh`)
-- **實用工具：**`jq`、`yq`、`curl`、`wget`、`zip`/`unzip`、CMake、GCC、AWS CLI
-- **CI 代理：** GitHub Actions runner、Buildkite agent、Bitrise agent 和 CLI、GitLab job executor
-- **其他：** Rosetta 2、已啟用 `safaridriver`
+- **路徑。** Xcode 位於 `/Applications/Xcode_<version>.app`。對於包含修補程式元件嘅版本，`/Applications/Xcode_<major>.<minor>.app` 會指向同一個套件，因此 `Xcode_26.4.app` 會解析為 `Xcode_26.4.1.app`。硬編碼 GitHub 樣式路徑或使用該路徑呼叫 `xcode-select -s` 嘅工作流程仍可正常運作。
+- **模擬器。** 隨該 Xcode 提供嘅 iOS、tvOS、watchOS 同 visionOS 模擬器執行時間已下載至映像檔中，因此首次執行 `xcodebuild test` 時無需下載佢哋。
+- **Metal 工具鏈。** 由 Xcode 26 開始，Metal 編譯器唔再隨 Xcode 內建，需要另外下載。每個映像檔都包含與其 Xcode 匹配嘅 Metal 工具鏈，並安裝喺作業執行嘅使用者下，因此 `xcrun metal` 同包含 `.metal` 原始碼嘅專案無需執行 `xcodebuild -downloadComponent MetalToolchain` 即可建置.
+- **Beta 版同發佈候選版** 預先發佈設定（例如 `27.3-rc`）會追蹤該版本最新嘅 Beta 版或發佈候選版。當 Apple 推出新版本時，映像檔會重新建構，設定亦會自動切換至新版本，你無需作出任何更改。每個版本同時只提供一個預先發佈版本：當發佈候選版推出後，對應 Beta 版嘅設定就會切換至發佈候選版。
 
-工具版本來自映像構建時的 Homebrew，且映像會定期重新構建。若要查看執行器上的確切版本，請在步驟中列印，例如 `swiftlint version` 或 `xcodebuild -version`。
+### 預先啟動嘅模擬器 {#pre-booted-simulators}
+
+作業使用嘅大部分模擬器喺建置映像檔時已啟動过一次並關閉，因此喺你嘅作業中啟動模擬器可以跳過新模擬器喺首次啟動時嘅一次性設定。佢哋同其他模擬器一樣以關閉狀態啟動，除非你嘅作業啟動佢哋，否則唔會使用任何 CPU 或記憶體。你嘅作業自行建立嘅模擬器（例如使用 `xcrun simctl create`）仍會喺首次啟動時進行該設定。
+
+{{runner_macos_prebooted_simulators}}
+
+### 預裝軟件 {#macos-software}
+
+- **Apple 工具：** Xcode（每個映像檔一個）、模擬器執行環境、Metal 工具鏈、`xcodes`, `xcbeautify`
+- **Swift 及 iOS 工具：** SwiftLint、SwiftFormat、SwiftGen、LicensePlist、Mint、Carthage、CocoaPods、fastlane
+- **裝置：** `libimobiledevice`, `ideviceinstaller`, `ios-deploy`
+- **語言及執行環境：** 透過 `rbenv` 嘅 Ruby（2.7 及最新兩個 3.x 版本，最新者為預設）連同 Bundler、Node.js 24 連同 npm、Yarn 同 pnpm、Go、Java 21（Temurin，設為 `JAVA_HOME`)
+- **套件及版本管理器：** Homebrew、mise
+- **版本控制：** Git、Git LFS、Git Credential Manager、GitHub CLI（`gh`)
+- **實用工具：** `jq`, `yq`, `curl`, `wget`, `zip`/`unzip`、CMake、GCC、AWS CLI
+- **CI agent：** GitHub Actions runner、Buildkite agent、Bitrise agent 同 CLI、GitLab job executor
+- **其他：** Rosetta 2、啟用 `safaridriver`
+
+工具版本喺建立映像檔時來自 Homebrew，而映像檔會定期重新建立。要喺 runner 上查看確實版本，可以喺 step 入面印出嚟，例如 `swiftlint version` 或 `xcodebuild -version`.
 
 ### 環境 {#macos-environment}
 
-- **使用者和路徑。** 工作以 `runner` 身份運行，主目錄為 `/Users/runner`，工作區為 `/Users/runner/work`，與 GitHub 託管執行器的路徑相同，因此硬編碼這些路徑的動作可以正常運作。
-- **`sudo`。** 無需密碼。該虛擬機器專屬於你的工作。
-- **Homebrew。** 前綴 (`/opt/homebrew`) 由 `runner` 擁有，因此 `brew install <formula>` 無需 `sudo` 即可運作。`HOMEBREW_NO_AUTO_UPDATE` 已設定。
-- **Shell。** 步驟在登入 shell 中運行，因此 Homebrew、`rbenv` 和 Node.js 都在 `PATH` 中。`LANG` 為 `en_US.UTF-8`。
-- **`ImageOS`** 為 `macos26`，與 GitHub 託管執行器一樣，供依據此選擇預構建二進位檔案的設定動作使用。
-- **憑證。** Apple 的 WWDR (G3) 和 Developer ID (G2) 中繼憑證位於系統信任儲存區中，用於簽名和公證。
-- **隱私權限。** 與 GitHub 託管映像一樣，預先授予兩項 macOS 隱私批准：透過 Apple Events 腳本化 Finder（`create-dmg` 和 `osascript` 需要），以及 iOS 模擬器存取麥克風（在 UI 測試中錄製音訊的應用程式需要）。模擬器內部的權限（例如 `simctl privacy`）仍由你的工作負責。
-- **磁碟。** 每個工作開始時至少有 100 GB 的可用磁碟空間。
+- **用戶同路徑。** Job 以 `runner` 身分執行，home 目錄為 `/Users/runner`，工作區為 `/Users/runner/work`，同 GitHub-hosted runner 嘅路徑一樣，所以硬編碼呢啲路徑嘅 action 都可以正常運作。
+- **`sudo`.** 無需密碼。VM 只屬於你嘅 job。
+- **Homebrew。** prefix（`/opt/homebrew`）由 `runner` 擁有，所以 `brew install <formula>` 無需 `sudo` 都可以執行. 已設定 `HOMEBREW_NO_AUTO_UPDATE`。
+- **Shell。** Step 喺 login shell 入面執行，所以 Homebrew、`rbenv` 同 Node.js 都喺 `PATH` 入面. `LANG` 為 `en_US.UTF-8`.
+- **`ImageOS`** 為 `macos26`，同 GitHub-hosted runner 一樣，俾 setup action 用嚟揀選預先編譯好嘅 binary。
+- **憑證。** Apple 嘅 WWDR (G3) 同 Developer ID (G2) 中繼憑證已加入系統信任儲存區，用嚟簽名同公證。
+- **私隱權限。** 預先授予兩項 macOS 私隱權限，同 GitHub-hosted 映像檔一樣：透過 Apple Events 控制 Finder（`create-dmg` 同 `osascript` 需要），以及 iOS 模擬器存取麥克風（喺 UI 測試入面錄製聲音嘅 app 需要）。模擬器內部嘅權限，例如 `simctl privacy`，仍然由你嘅 job 負責。
+- **磁碟。** 每個 job 開始時都有至少 100 GB 嘅可用磁碟空間。
 
-### 未包含 {#macos-not-included}
+### 不包含 {#macos-not-included}
 
-- **Tuist CLI。** 在工作中安裝它（例如使用 mise），以便你的專案控制版本。
-- **其他 Xcode 版本。** 為每個 Xcode 版本使用一個設定檔，而不是使用 `xcode-select`。
-- **Docker。** macOS 執行器沒有 Docker 守護程序。請使用 Linux 設定檔；參見 <.localized_link href="/guides/features/runners/docker">Docker</.localized_link>。
-- **GitHub 在 macOS 上捆綁的工具鏈**（iOS 構建很少需要），例如其他 Java 版本、Android SDK、.NET、Rust、Python 版本或瀏覽器。請在步驟中使用 Homebrew、mise 或設定動作來安裝它們。
+- **Tuist CLI。** 喺 job 入面安裝佢，例如用 mise，咁你嘅專案就可以控制版本。
+- **其他 Xcode 版本。** 每個 Xcode 版本使用一個 profile，而唔係用 `xcode-select`.
+- **Docker。** macOS runner 冇 Docker daemon。請用 Linux profile；詳情請睇 <.localized_link href="/guides/features/runners/docker">Docker</.localized_link>.
+- **GitHub 喺 macOS 內建嘅 Toolchain** 呢啲係 iOS build 好少用到嘅，例如其他 Java 版本、Android SDK、.NET、Rust、Python 版本或瀏覽器。你可以喺 step 入面用 Homebrew、mise 或 setup action 安裝。
 
 ## Linux {#linux}
 
-Linux 執行器是運行於 **Ubuntu 24.04** 或 **Ubuntu 22.04** 的 x86_64 (amd64) 虛擬機器，由設定檔選擇。參見 <.localized_link href="/guides/features/runners/profiles#linux">設定檔</.localized_link> 了解如何選擇發行版。
+Linux runner 係運行於 **Ubuntu 24.04** 或 **Ubuntu 22.04**, ，由 profile 決定。請參閱 <.localized_link href="/guides/features/runners/profiles#linux">Profiles</.localized_link> 了解如何選擇版本。
 
-### 預裝軟體 {#linux-software}
+### 預裝軟件 {#linux-software}
 
-- **構建工具鏈：**`build-essential`（GCC、G++、make）、autoconf、automake、libtool、`pkg-config`、CMake、Ninja、m4、bison、flex、gettext
+- **Build toolchain：** `build-essential` (GCC, G++, make)、autoconf、automake、libtool、`pkg-config`、CMake、Ninja、m4、bison、flex、gettext
 - **開發標頭檔：** OpenSSL、libffi、zlib、bzip2、readline、SQLite、ncurses、libxml2、libxslt、libyaml、libcurl、uuid
-- **Python：** Python 3 附帶 `pip` 和 `venv`（Ubuntu 發行版的版本）
-- **容器：** Docker CLI 附帶 Buildx 和 Compose；守護程序與工作並行運行（參見 <.localized_link href="/guides/features/runners/docker">Docker</.localized_link>）
-- **Kubernetes：**`kubectl`、Helm
-- **Android：** Android SDK 位於 `/usr/local/lib/android/sdk`，包含命令列工具、平台工具，以及從 API 34 起的所有平台和構建工具發行版，已接受授權
-- **版本控制：** Git、Git LFS、OpenSSH 客戶端、GitHub CLI (`gh`)
+- **Java：** OpenJDK 21 (headless)，已設定 `JAVA_HOME` 同 `JAVA_HOME_21_X64`，同 GitHub 嘅 Ubuntu 映像一樣
+- **Python：** Python 3 附有 `pip` 同 `venv`（Ubuntu 發行版嘅版本）；`pip` 會喺唔使用 `--break-system-packages` 嘅情況下安裝到系統 Python，同 GitHub 嘅 Ubuntu 映像一樣
+- **容器：** 附帶 Buildx 同 Compose 嘅 Docker CLI；daemon 會同 job 一齊運行（請參閱 <.localized_link href="/guides/features/runners/docker">Docker</.localized_link>)
+- **Kubernetes：** `kubectl`、Helm
+- **Android：** 位於 `/usr/local/lib/android/sdk` 嘅 Android SDK，包含 command-line tools、platform-tools，以及 API 34 及以上所有 platform 同 build-tools 版本，並已接受授權
+- **版本控制：** Git、Git LFS、OpenSSH client、GitHub CLI (`gh`)
 - **資料庫客戶端：** PostgreSQL、MariaDB、Redis (`redis-cli`)、SQLite
-- **壓縮歸檔：**`tar`、`zip`/`unzip`、`xz`、`bzip2`、`p7zip`、`zstd`
-- **實用工具：**`curl`、`wget`、`jq`、ripgrep、`fd`、`tree`、`less`、`vim`、HTTPie、`netcat`、`dig`、`ip`、`ping`、`file`
-- **CI 代理：** GitHub Actions runner、Buildkite agent、Bitrise agent 和 CLI、GitLab job executor
+- **封存工具：** `tar`, `zip`/`unzip`, `xz`, `bzip2`, `p7zip`, `zstd`
+- **實用工具：** `curl`, `wget`, `jq`、ripgrep、`fd`, `tree`, `less`, `vim`、HTTPie、`netcat`, `dig`, `ip`, `ping`, `file`
+- **CI agent：** GitHub Actions runner、Buildkite agent、Bitrise agent 同 CLI、GitLab job executor
 
 ### 環境 {#linux-environment}
 
-- **使用者和路徑。** 工作以 `runner`（UID 1000）身份運行，主目錄為 `/home/runner`，屬於 `docker` 群組，並擁有無需密碼的 `sudo`。
-- **`ImageOS`** 為 `ubuntu24` 或 `ubuntu22`，與 GitHub 託管執行器一致。
-- **Android。**`ANDROID_HOME` 和 `ANDROID_SDK_ROOT` 指向 SDK。模擬器未預裝；參見 <.localized_link href="/guides/features/runners#android-emulators">Android 模擬器</.localized_link>。
-- **區域設定。**`LANG` 和 `LC_ALL` 為 `C.UTF-8`，且 `DEBIAN_FRONTEND` 為 `noninteractive`，因此 `sudo apt-get install` 不會提示輸入。
+- **用戶同路徑。** Job 會以 `runner`（UID 1000）身份運行，home 目錄為 `/home/runner`，屬於 `docker` 群組，並可使用免密碼 `sudo`.
+- **`ImageOS`** 係 `ubuntu24` 或 `ubuntu22`，同 GitHub-hosted runner 一致。
+- **Android。** `ANDROID_HOME` 同 `ANDROID_SDK_ROOT` 指向 SDK。模擬器未預先安裝；請參閱 <.localized_link href="/guides/features/runners/android-emulators">Android 模擬器</.localized_link>.
+- **區域設定。** `LANG` 同 `LC_ALL` 設為 `C.UTF-8`，`DEBIAN_FRONTEND` 設為 `noninteractive`，所以 `sudo apt-get install` 唔會提示。
 
-### 未包含 {#linux-not-included}
+### 不包含 {#linux-not-included}
 
-Linux 映像涵蓋構建基礎，而非 GitHub 預裝的每種語言工具鏈。使用常見的設定動作（`actions/setup-java`、`actions/setup-node`、`actions/setup-go`、`ruby/setup-ruby`）、mise 或 `apt-get` 安裝工作所需的內容：
+Linux 映像涵蓋基本構建需求，而非 GitHub 預先安裝的所有語言工具鏈。請使用常用嘅設定 action（`actions/setup-java`, `actions/setup-node`, `actions/setup-go`, `ruby/setup-ruby`）、mise 或 `apt-get`:
 
-- **語言運行時**，例如 Java、Node.js、Go、Ruby、.NET 和 Rust。
-- **Android NDK。** 使用 `"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;<version>"` 安裝你需要的版本。`ANDROID_NDK_HOME` 保持未設定狀態，以便在沒有 NDK 時構建明確失敗，而不是指向一個不存在的 NDK。
-- **瀏覽器**以及除 `kubectl`、Helm 和 `gh` 以外的雲端 CLI。
+- **其他語言執行環境** 例如其他 Java 版本、Node.js、Go、Ruby、.NET 同 Rust。
+- **Android NDK。** 請使用 `"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;<version>"` 安裝所需版本. `ANDROID_NDK_HOME` 會保持未設定狀態，令構建喺缺少 NDK 時明確失敗，而唔會指向唔存在嘅 NDK。
+- **瀏覽器** 以及 `kubectl`、Helm 同 `gh` 以外嘅雲端 CLI.
 
-若要在工作之間保留工具鏈而無需每次安裝，請將其放在 <.localized_link href="/guides/features/runners/cache-volumes">快取卷</.localized_link> 上。
+若果想喺工作之間保留工具鏈而唔係每次都重新安裝，請將佢放喺 <.localized_link href="/guides/features/runners/cache-volumes">快取磁碟區</.localized_link>.
 
 ## 映像更新 {#image-updates}
 
-當 Apple 發布新的 Xcode 或測試版、CI 代理更新，以及我們更改映像本身時，映像會重新構建。工作始終在完整且經過測試的映像上運行：新映像會逐步推送到集群，且在工作運行期間絕不會更改。
+當 Apple 發佈新版 Xcode 或測試版、更新 CI agent，或者我哋更改映像本身時，映像都會重新構建。工作永遠喺完整且經過測試嘅映像上運行：新映像會逐步推送到集群，並且喺工作運行期間絕不會更改。
 
-如果你的工作流程依賴的工具缺失，請 [聯絡我們](mailto:contact@tuist.dev) 或在 [社群 Slack](https://slack.tuist.dev) 中詢問。
+如果你嘅工作流程缺少所需工具， [請聯絡我哋](mailto:contact@tuist.dev) 或者喺 [Discord 社群](https://discord.gg/VDX5Tq8x99).

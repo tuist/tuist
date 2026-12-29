@@ -204,7 +204,10 @@ defmodule Condukt.Sessions do
   Aborts a session's running turn, as `Condukt.abort/1` does, and by default
   its children's.
 
-  Returns `:ok`, or `{:error, :not_found}` when no session runs under `id`.
+  Returns `{:ok, withdrawn}`, the steering and follow-up messages queued in
+  the session `id` that the abort withdrew (see `Condukt.Session.abort/1`),
+  or `{:error, :not_found}` when no session runs under `id`. What the abort
+  withdrew from children is not returned.
 
   Options:
 
@@ -219,14 +222,14 @@ defmodule Condukt.Sessions do
 
       pid ->
         abort_tree(id, pid, Keyword.get(opts, :children, true), MapSet.new([id]))
-        :ok
     end
   end
 
   # The parent first, so it starts no more work for the children meanwhile.
   defp abort_tree(id, pid, children?, seen) do
-    abort_session(pid)
+    result = abort_session(pid)
     if children?, do: each_child(id, seen, &abort_tree(&1, &2, true, &3))
+    result
   end
 
   # `seen` holds the ids on the way down, so a link that loops ends there.
@@ -241,7 +244,7 @@ defmodule Condukt.Sessions do
   defp abort_session(pid) do
     Session.abort(pid)
   catch
-    :exit, _reason -> :ok
+    :exit, _reason -> {:ok, []}
   end
 
   @doc """

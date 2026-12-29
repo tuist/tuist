@@ -6,6 +6,7 @@ defmodule Tuist.Alerts do
 
   alias Tuist.Alerts.Alert
   alias Tuist.Alerts.AlertRule
+  alias Tuist.Automations.Alerts.Alert, as: Automation
   alias Tuist.Builds.Analytics, as: BuildsAnalytics
   alias Tuist.Bundles
   alias Tuist.Bundles.Bundle
@@ -16,13 +17,25 @@ defmodule Tuist.Alerts do
 
   def get_project_alert_rules(%Project{id: project_id}) do
     AlertRule
-    |> where([a], a.project_id == ^project_id)
+    |> where([a], a.project_id == ^project_id and is_nil(a.migrated_automation_id))
     |> order_by([a], asc: a.inserted_at)
     |> Repo.all()
   end
 
+  @doc "Returns a map of legacy rule IDs to live automation IDs for this project."
+  def migrated_automation_ids(%Project{id: project_id}) do
+    from(rule in AlertRule,
+      join: automation in Automation,
+      on: automation.id == rule.migrated_automation_id and automation.project_id == rule.project_id,
+      where: rule.project_id == ^project_id,
+      select: {rule.id, automation.id}
+    )
+    |> Repo.all()
+    |> Map.new()
+  end
+
   def get_alert_rule(id) do
-    case Repo.get(AlertRule, id) do
+    case Repo.one(from(r in AlertRule, where: r.id == ^id and is_nil(r.migrated_automation_id), lock: "FOR SHARE")) do
       nil -> {:error, :not_found}
       alert_rule -> {:ok, alert_rule}
     end
@@ -35,17 +48,29 @@ defmodule Tuist.Alerts do
   end
 
   def update_alert_rule(%AlertRule{} = alert_rule, attrs) do
-    alert_rule
-    |> AlertRule.changeset(attrs)
-    |> Repo.update()
+    with_legacy_rule(alert_rule, fn rule ->
+      rule |> AlertRule.changeset(attrs) |> Repo.update()
+    end)
   end
 
   def delete_alert_rule(%AlertRule{} = alert_rule) do
-    Repo.delete(alert_rule)
+    with_legacy_rule(alert_rule, &Repo.delete/1)
+  end
+
+  defp with_legacy_rule(rule, operation) do
+    Repo.transact(fn ->
+      case Repo.one(
+             from(r in AlertRule, where: r.id == ^rule.id and is_nil(r.migrated_automation_id), lock: "FOR UPDATE")
+           ) do
+        nil -> {:error, Ecto.Changeset.add_error(Ecto.Changeset.change(rule), :id, "is stale")}
+        current -> operation.(current)
+      end
+    end)
   end
 
   def get_all_alert_rules do
     AlertRule
+    |> where([r], is_nil(r.migrated_automation_id))
     |> Repo.all()
     |> Repo.preload(project: [:account])
   end
@@ -57,11 +82,11 @@ defmodule Tuist.Alerts do
   end
 
   def cooldown_elapsed?(%AlertRule{id: alert_rule_id}) do
-    case get_latest_alert(alert_rule_id) do
-      nil -> true
-      alert -> DateTime.diff(DateTime.utc_now(), alert.inserted_at, :hour) >= 24
-    end
+    cooldown_elapsed?(get_latest_alert(alert_rule_id), DateTime.utc_now())
   end
+
+  def cooldown_elapsed?(nil, _now), do: true
+  def cooldown_elapsed?(alert, now), do: DateTime.diff(now, alert.inserted_at, :hour) >= 24
 
   @doc """
   Evaluates an alert rule and returns triggered data if deviation exceeded.
@@ -70,7 +95,15 @@ defmodule Tuist.Alerts do
   - `{:triggered, %{current: number, previous: number, deviation: float}}` if threshold exceeded
   - `:ok` if no alert needed
   """
-  def evaluate(%AlertRule{category: :build_run_duration} = alert_rule) do
+  def evaluate(rule) do
+    case measure(rule) do
+      {:triggered, _} = result -> result
+      _ -> :ok
+    end
+  end
+
+  @doc "Returns :no_data or a {:triggered | :healthy, measurements} comparison."
+  def measure(%AlertRule{category: :build_run_duration} = alert_rule) do
     opts =
       [limit: alert_rule.rolling_window_size, offset: 0]
       |> maybe_add_scheme(alert_rule.scheme)
@@ -85,10 +118,10 @@ defmodule Tuist.Alerts do
 
     previous = BuildsAnalytics.build_duration_metric_by_count(alert_rule.project_id, alert_rule.metric, previous_opts)
 
-    check_increase_regression(alert_rule, current, previous)
+    compare(alert_rule, current, previous)
   end
 
-  def evaluate(%AlertRule{category: :test_run_duration} = alert_rule) do
+  def measure(%AlertRule{category: :test_run_duration} = alert_rule) do
     opts =
       [limit: alert_rule.rolling_window_size, offset: 0]
       |> maybe_add_scheme(alert_rule.scheme)
@@ -103,10 +136,10 @@ defmodule Tuist.Alerts do
 
     previous = TestsAnalytics.test_duration_metric_by_count(alert_rule.project_id, alert_rule.metric, previous_opts)
 
-    check_increase_regression(alert_rule, current, previous)
+    compare(alert_rule, current, previous)
   end
 
-  def evaluate(%AlertRule{category: :bundle_size} = alert_rule) do
+  def measure(%AlertRule{category: :bundle_size} = alert_rule) do
     project = %Project{id: alert_rule.project_id}
 
     bundle_opts = maybe_add_bundle_name([git_branch: alert_rule.git_branch, fallback: false], alert_rule.bundle_name)
@@ -118,13 +151,13 @@ defmodule Tuist.Alerts do
       current_size = Map.get(current_bundle, size_field)
       previous_size = Map.get(previous_bundle, size_field)
 
-      check_increase_regression(alert_rule, current_size, previous_size)
+      compare(alert_rule, current_size, previous_size)
     else
-      nil -> :ok
+      nil -> :no_data
     end
   end
 
-  def evaluate(%AlertRule{category: :cache_hit_rate} = alert_rule) do
+  def measure(%AlertRule{category: :cache_hit_rate} = alert_rule) do
     current_opts =
       [limit: alert_rule.rolling_window_size, offset: 0]
       |> maybe_add_environment(alert_rule.environment)
@@ -143,35 +176,16 @@ defmodule Tuist.Alerts do
         previous_opts
       )
 
-    check_decrease_regression(alert_rule, current, previous)
+    compare(alert_rule, current, previous)
   end
 
-  defp check_increase_regression(_alert_rule, nil, _), do: :ok
-  defp check_increase_regression(_alert_rule, _, nil), do: :ok
-  defp check_increase_regression(_alert_rule, _, previous) when previous == 0, do: :ok
+  def compare(_, current, previous) when is_nil(current) or is_nil(previous) or previous == 0, do: :no_data
 
-  defp check_increase_regression(alert_rule, current, previous) do
-    deviation = (current - previous) / previous * 100
-
-    if deviation >= alert_rule.deviation_percentage do
-      {:triggered, %{current: current, previous: previous, deviation: Float.round(deviation, 1)}}
-    else
-      :ok
-    end
-  end
-
-  defp check_decrease_regression(_alert_rule, nil, _), do: :ok
-  defp check_decrease_regression(_alert_rule, _, nil), do: :ok
-  defp check_decrease_regression(_alert_rule, _, previous) when previous == 0, do: :ok
-
-  defp check_decrease_regression(alert_rule, current, previous) do
-    deviation = (previous - current) / previous * 100
-
-    if deviation >= alert_rule.deviation_percentage do
-      {:triggered, %{current: current, previous: previous, deviation: Float.round(deviation, 1)}}
-    else
-      :ok
-    end
+  def compare(rule, current, previous) do
+    delta = if rule.category == :cache_hit_rate, do: previous - current, else: current - previous
+    deviation = delta / previous * 100
+    status = if deviation >= rule.deviation_percentage, do: :triggered, else: :healthy
+    {status, %{current: current, previous: previous, deviation: Float.round(deviation, 1)}}
   end
 
   defp bundle_size_field(:install_size), do: :install_size
@@ -191,7 +205,7 @@ defmodule Tuist.Alerts do
   defp maybe_add_bundle_name(opts, ""), do: opts
   defp maybe_add_bundle_name(opts, bundle_name), do: Keyword.put(opts, :name, bundle_name)
 
-  defp get_latest_alert(alert_rule_id) do
+  def get_latest_alert(alert_rule_id) do
     Alert
     |> where([a], a.alert_rule_id == ^alert_rule_id)
     |> order_by([a], desc: a.inserted_at)

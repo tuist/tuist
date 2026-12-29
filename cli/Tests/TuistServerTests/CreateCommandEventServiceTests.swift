@@ -3,8 +3,10 @@ import Testing
 import TuistCore
 import TuistTesting
 
+import TestCoverageAttribution
 @testable import TuistServer
 
+@Suite(.coverageAttribution)
 struct CreateCommandEventServiceTests {
     @Test func serializes_individual_hash_inputs_without_replacing_declared_destinations() throws {
         let binary = TargetContentHashSubhashes.test(

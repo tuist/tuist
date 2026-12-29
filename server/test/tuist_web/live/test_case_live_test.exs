@@ -1093,6 +1093,37 @@ defmodule TuistWeb.TestCaseLiveTest do
       refute html =~ "Mark as flaky"
     end
 
+    test "names the credential behind a change only to people who can update the test", %{
+      conn: conn,
+      organization: organization,
+      account: account,
+      project: project,
+      test_case_id: test_case_id
+    } do
+      # Given
+      member = AccountsFixtures.user_fixture()
+      :ok = Accounts.add_user_to_organization(member, organization, role: :user)
+      viewer = AccountsFixtures.user_fixture()
+      :ok = Accounts.add_user_to_organization(viewer, organization, role: :viewer)
+
+      {:ok, _} =
+        Tests.update_test_case(test_case_id, %{state: "muted"},
+          actor_id: account.id,
+          credential: "account token release-bot"
+        )
+
+      path = ~p"/#{account.name}/#{project.name}/tests/test-cases/#{test_case_id}?tab=history"
+
+      # When
+      {:ok, _lv, member_html} = live(ConnCase.log_in_user(conn, member), path)
+      {:ok, _lv, viewer_html} = live(ConnCase.log_in_user(conn, viewer), path)
+
+      # Then
+      assert member_html =~ "By @#{account.name} using account token release-bot"
+      assert viewer_html =~ "Manually by @#{account.name}"
+      refute viewer_html =~ "release-bot"
+    end
+
     test "a viewer sees that a test case is flaky", %{
       conn: conn,
       organization: organization,

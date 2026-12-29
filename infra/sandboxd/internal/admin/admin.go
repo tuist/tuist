@@ -24,6 +24,7 @@ type Backend interface {
 	List() []protocol.SandboxInfo
 	Templates() []protocol.TemplateInfo
 	BuildTemplate(ctx context.Context, name, tag string, shape template.Shape) error
+	InstallTemplate(ctx context.Context, args protocol.InstallTemplateArgs) (protocol.InstallTemplateResult, error)
 }
 
 type createRequest struct {
@@ -55,6 +56,7 @@ type pauseRequest struct {
 
 type saveDisksRequest struct {
 	SnapshotID string `json:"snapshot_id"`
+	Memory     bool   `json:"memory"`
 }
 
 type execRequest struct {
@@ -69,6 +71,14 @@ type execResponse struct {
 	Stderr     string `json:"stderr"`
 	ExitCode   int    `json:"exit_code"`
 	DurationMs int64  `json:"duration_ms"`
+}
+
+// installRequest is protocol.InstallTemplateArgs without the name and tag,
+// which the path carries.
+type installRequest struct {
+	Image       string                     `json:"image"`
+	Artifact    *protocol.TemplateArtifact `json:"artifact"`
+	RootfsBytes int64                      `json:"rootfs_bytes"`
 }
 
 type buildRequest struct {
@@ -97,6 +107,7 @@ func NewHandler(backend Backend, log *slog.Logger) http.Handler {
 	mux.HandleFunc("POST /v1/sandboxes/{id}/worker/stop", h.stopWorker)
 	mux.HandleFunc("GET /v1/templates", h.templates)
 	mux.HandleFunc("POST /v1/templates/{name}/{tag}/build", h.build)
+	mux.HandleFunc("POST /v1/templates/{name}/{tag}/install", h.install)
 	return mux
 }
 
@@ -192,7 +203,7 @@ func (h *handler) create(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "boot_ms": res.BootMs})
+	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "boot_ms": res.BootMs, "memory_restored": res.MemoryRestored})
 }
 
 func (h *handler) status(w http.ResponseWriter, r *http.Request) {
@@ -243,7 +254,7 @@ func (h *handler) saveDisks(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": fmt.Sprintf("snapshot_id: %v", err)})
 		return
 	}
-	res, err := h.backend.SaveDisks(r.Context(), protocol.SaveDisksArgs{SandboxID: id, SnapshotID: req.SnapshotID})
+	res, err := h.backend.SaveDisks(r.Context(), protocol.SaveDisksArgs{SandboxID: id, SnapshotID: req.SnapshotID, Memory: req.Memory})
 	if err != nil {
 		writeError(w, err)
 		return
@@ -363,6 +374,32 @@ func (h *handler) stopWorker(w http.ResponseWriter, r *http.Request) {
 
 func (h *handler) templates(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"templates": h.backend.Templates()})
+}
+
+// install is the server's install_template: from a template image or from an
+// account image artifact.
+func (h *handler) install(w http.ResponseWriter, r *http.Request) {
+	name, ok := segment(w, r, "name")
+	if !ok {
+		return
+	}
+	tag, ok := segment(w, r, "tag")
+	if !ok {
+		return
+	}
+	var req installRequest
+	if err := decode(r, &req); err != nil {
+		writeError(w, err)
+		return
+	}
+	res, err := h.backend.InstallTemplate(r.Context(), protocol.InstallTemplateArgs{
+		Name: name, Tag: tag, Image: req.Image, Artifact: req.Artifact, RootfsBytes: req.RootfsBytes,
+	})
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 func (h *handler) build(w http.ResponseWriter, r *http.Request) {

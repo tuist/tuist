@@ -5,6 +5,7 @@ defmodule TuistWeb.Endpoint do
   # The session will be stored in the cookie and signed,
   # this means its contents can be read but not tampered with.
   # Set :encryption_salt if you would also like to encrypt it.
+  alias Tuist.Kura.AnalyticsSigning
   alias TuistWeb.CodeReloader
   alias TuistWeb.Plugs.GitHubWebhookLoggingPlug
   alias TuistWeb.Plugs.MarketingStaticAssetObservabilityPlug
@@ -28,8 +29,12 @@ defmodule TuistWeb.Endpoint do
   ]
 
   socket "/live", Phoenix.LiveView.Socket,
-    websocket: [connect_info: [:user_agent, session: @session_options]],
-    longpoll: [connect_info: [session: @session_options]]
+    # Join replies carry a view's whole rendered page (hundreds of KB). Unlike
+    # HTTP responses, websocket frames are not compressed unless the socket
+    # negotiates permessage-deflate, and on long round trips the uncompressed
+    # reply costs several extra round trips per navigation.
+    websocket: [compress: true, connect_info: [:user_agent, session: @session_options]],
+    longpoll: [connect_info: [:user_agent, session: @session_options]]
 
   socket "/socket", TuistWeb.Socket,
     websocket: true,
@@ -107,52 +112,52 @@ defmodule TuistWeb.Endpoint do
   plug WebhookPlug,
     at: "/webhooks/cache",
     handler: TuistWeb.Webhooks.CacheController,
-    secret: {Tuist.Environment, :cache_webhook_secrets, []},
+    secret: &AnalyticsSigning.webhook_secrets/1,
     signature_header: "x-cache-signature"
 
   plug WebhookPlug,
     at: "/webhooks/gradle-cache",
     handler: TuistWeb.Webhooks.GradleCacheController,
-    secret: {Tuist.Environment, :cache_webhook_secrets, []},
+    secret: &AnalyticsSigning.webhook_secrets/1,
     signature_header: "x-cache-signature"
 
   plug WebhookPlug,
     at: "/webhooks/reapi-cache",
     handler: TuistWeb.Webhooks.ReapiCacheController,
-    secret: {Tuist.Environment, :cache_webhook_secrets, []},
+    secret: &AnalyticsSigning.webhook_secrets/1,
     signature_header: "x-cache-signature"
 
   plug WebhookPlug,
     at: "/webhooks/bazel-invocations",
     handler: TuistWeb.Webhooks.BazelInvocationsController,
-    secret: {Tuist.Environment, :cache_webhook_secrets, []},
+    secret: &AnalyticsSigning.webhook_secrets/1,
     signature_header: "x-cache-signature"
 
   plug WebhookPlug,
     at: "/webhooks/bazel-actions/batch",
     handler: BazelActionsController,
-    secret: {Tuist.Environment, :cache_webhook_secrets, []},
+    secret: &AnalyticsSigning.webhook_secrets/1,
     signature_header: "x-cache-signature",
     body_length: 12_000_000
 
   plug WebhookPlug,
     at: "/webhooks/bazel-actions",
     handler: BazelActionsController,
-    secret: {Tuist.Environment, :cache_webhook_secrets, []},
+    secret: &AnalyticsSigning.webhook_secrets/1,
     signature_header: "x-cache-signature",
     body_length: 512_000
 
   plug WebhookPlug,
     at: "/webhooks/bazel-profiles",
     handler: TuistWeb.Webhooks.BazelProfilesController,
-    secret: {Tuist.Environment, :cache_webhook_secrets, []},
+    secret: &AnalyticsSigning.webhook_secrets/1,
     signature_header: "x-cache-signature",
     body_length: 45_000_000
 
   plug WebhookPlug,
     at: "/webhooks/bazel-test-artifacts",
     handler: TuistWeb.Webhooks.BazelTestArtifactsController,
-    secret: {Tuist.Environment, :cache_webhook_secrets, []},
+    secret: &AnalyticsSigning.webhook_secrets/1,
     signature_header: "x-cache-signature",
     body_length: 512_000
 
@@ -163,11 +168,34 @@ defmodule TuistWeb.Endpoint do
   # The /api/runs endpoint can receive large payloads (files, cacheable_tasks, cas_outputs)
   # for projects with thousands of files. 50MB should accommodate most projects.
   # TODO: Consider streaming large arrays instead of loading everything into memory.
-  plug Plug.Parsers,
-    parsers: [:urlencoded, :multipart, :json],
+  # Decoding dense JSON takes about 2.5M heap words per MB, so the heap limit
+  # admits a 50MB body; the default (4M words) would refuse bodies above 2MB.
+  # A compressed body inflates past 1MB only for an authenticated request
+  # (see `TuistWeb.Plugs.DeflateBodyReader`), and bodies past 1MB wait on
+  # disk for a share of a per-node budget before they are loaded and parsed (see
+  # `TuistWeb.LargeBodyLimiter`), under a cap on what a node keeps there (see
+  # `TuistWeb.BodyDiskLimiter`). The multipart parser does not use the body
+  # reader, so its `:length` keeps the text fields it holds in memory below the
+  # size that budget starts at. It would write files to disk outside that cap
+  # and keep them until the connection closes. No route takes one, so a file
+  # with any content is refused.
+  plug TuistWeb.Plugs.BoundedParsersPlug,
+    parsers: [
+      :urlencoded,
+      {:multipart, length: 1_000_000, file_length: 0},
+      {:json, max_parse_heap_size: 128_000_000}
+    ],
     pass: ["*/*"],
     json_decoder: Phoenix.json_library(),
-    body_reader: {TuistWeb.Plugs.DeflateBodyReader, :read_body, []},
+    body_reader:
+      {TuistWeb.Plugs.DeflateBodyReader, :read_body,
+       [
+         [
+           anonymous_inflated_length: 1_000_000,
+           large_body_limiter: TuistWeb.LargeBodyLimiter,
+           body_disk_limiter: TuistWeb.BodyDiskLimiter
+         ]
+       ]},
     length: 50_000_000
 
   plug Plug.MethodOverride
@@ -201,6 +229,7 @@ defmodule TuistWeb.Endpoint do
       "sec-websocket-protocol",
       "x-csrf-token",
       "x-tuist-actor-id",
+      "x-tuist-mcp-thread",
       "x-tuist-runner-grant" | TuistWeb.OperatorGrant.credential_headers()
     ])
   end

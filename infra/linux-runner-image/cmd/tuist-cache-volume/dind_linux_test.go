@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // fakeDaemon runs `sleep` as dockerd and answers every other command from
@@ -87,6 +88,84 @@ func TestSwitchKeepsASavedDataRootThatMounts(t *testing.T) {
 		if strings.HasPrefix(call, "mkfs") {
 			t.Fatalf("formatted a data root that mounted: %v", *calls)
 		}
+	}
+}
+
+// saveDockerState writes a saved data root with the cache a job may reuse and
+// what dockerd would start on its own.
+func saveDockerState(t *testing.T, root string) {
+	t.Helper()
+	for _, dir := range []string{"buildkit", "containers/left", "image/overlay2", "network/files", "overlay2/layer", "plugins/left", "swarm", "tuist", "volumes/kept"} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "engine-id"), []byte("id"), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func dataRootEntries(t *testing.T, root string) string {
+	t.Helper()
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	return strings.Join(names, " ")
+}
+
+const reusedDockerState = "buildkit engine-id image overlay2 tuist volumes"
+
+func TestSwitchStartsDockerdWithoutWhatAnEarlierJobLeftToRun(t *testing.T) {
+	d, source, _ := fakeDaemon(t, true)
+	saveDockerState(t, d.dataRoot)
+	seen := filepath.Join(t.TempDir(), "seen")
+	d.args = []string{"sh", "-c", `ls "$0" | xargs > "$1.tmp" && mv "$1.tmp" "$1" && exec sleep 60`, d.dataRoot, seen}
+	if _, err := d.handle(dockerMessage{Docker: "switch", Source: source}); err != nil {
+		t.Fatal(err)
+	}
+	var found []byte
+	for deadline := time.Now().Add(10 * time.Second); len(found) == 0 && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		found, _ = os.ReadFile(seen)
+	}
+	if got := strings.TrimSpace(string(found)); got != reusedDockerState {
+		t.Fatalf("dockerd started on %q, want %q", got, reusedDockerState)
+	}
+}
+
+func TestSwitchNeverStartsDockerdOnASavedRootItCannotLeave(t *testing.T) {
+	d, source, _ := fakeDaemon(t, true)
+	run, unmounts := d.run, 0
+	d.run = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		if name == "umount" {
+			if unmounts++; unmounts > 1 {
+				return []byte("target is busy"), errors.New("exit status 1")
+			}
+		}
+		return run(ctx, name, args...)
+	}
+	// Clearing the saved data root fails.
+	d.dataRoot = filepath.Join(t.TempDir(), "missing")
+	if _, err := d.handle(dockerMessage{Docker: "switch", Source: source}); err == nil {
+		t.Fatal("switched onto a data root it could not clear")
+	}
+	if d.cmd != nil {
+		t.Fatal("dockerd runs on the saved data root")
+	}
+}
+
+func TestMergeStartsNothingTheSavedHeadHolds(t *testing.T) {
+	d, _ := mergingDaemon(t, []dockerImage{internalImage("sha256:new", 1)}, nil, nil)
+	saveDockerState(t, d.mergeRoot)
+	if _, err := d.handle(dockerMessage{Docker: "teardown", Merge: dockerTestScope + "/" + dockerMergeImageName, Generation: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if got := dataRootEntries(t, d.mergeRoot); got != reusedDockerState {
+		t.Fatalf("the merge started dockerd on %q, want %q", got, reusedDockerState)
 	}
 }
 
@@ -342,6 +421,34 @@ func TestOOMVictimIsTheProcessWithItsNameThatVanished(t *testing.T) {
 	}
 	if _, ok := latestOOMKill("<6>[ 1.0] nothing to see\n"); ok {
 		t.Fatal("a log without an OOM kill named a victim")
+	}
+}
+
+// A container over its own memory limit is killed by its memory cgroup, which
+// /proc/vmstat counts like a kill of a full VM. The report tells them apart so
+// the job-completed hook does not say the runner ran out of memory.
+func TestOOMReportCountsContainerLimitKills(t *testing.T) {
+	limitKill := func(pid, task, anon string) string {
+		return "<3>[ 648.1] Memory cgroup out of memory: Killed process " + pid + " (" + task + ") total-vm:66700kB, anon-rss:" + anon +
+			"kB, file-rss:756kB, shmem-rss:0kB, UID:0 pgtables:176kB oom_score_adj:1000\n"
+	}
+	gone := []jobProcess{{pid: "9", name: "tail", anonKB: 1, container: "docker-build"}}
+	describe := func(string) string { return "" }
+	for _, tc := range []struct{ name, log, want string }{
+		{"a kill at the container's limit", limitKill("9", "tail", "65024"),
+			"oom.victim=tail oom.victim.anon.kb=65024 oom.victim.limit=1 oom.limit.kills=1 oom.victim.container=docker-build"},
+		{"a VM-wide kill after limit kills", limitKill("8", "java", "5") + limitKill("7", "java", "6") + killedLine("9", "tail", "4"),
+			"oom.victim=tail oom.victim.anon.kb=4 oom.limit.kills=2 oom.victim.container=docker-build"},
+		{"VM-wide kills only", killedLine("8", "java", "5") + killedLine("9", "tail", "4"),
+			"oom.victim=tail oom.victim.anon.kb=4 oom.victim.container=docker-build"},
+	} {
+		kill, ok := latestOOMKill(tc.log)
+		if !ok {
+			t.Fatalf("%s: no kill in the log", tc.name)
+		}
+		if got, _ := kill.fields(gone, nil, describe); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }
 

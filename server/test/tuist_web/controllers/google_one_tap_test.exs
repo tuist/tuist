@@ -440,6 +440,13 @@ defmodule TuistWeb.GoogleOneTapTest do
     assert html =~ "credential"
   end
 
+  test "static pages leave the credential token for the same-origin challenge", %{conn: conn} do
+    response = get(conn, "/about")
+    document = response |> html_response(200) |> Floki.parse_document!()
+    assert Floki.attribute(document, "#google-one-tap input[name=_csrf_token]", "value") == [""]
+    assert get_resp_header(response, "set-cookie") == []
+  end
+
   test "filters credentials from request logs" do
     assert Phoenix.Logger.filter_values(%{"credential" => "sensitive"}) == %{"credential" => "[FILTERED]"}
   end

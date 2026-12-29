@@ -9,10 +9,13 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -158,6 +161,33 @@ func TestWorkerLeavesCachePublicationToCaller(t *testing.T) {
 	}
 }
 
+func TestPublishedResultLeavesOutTheExecutorsUsage(t *testing.T) {
+	w, m := harness(t)
+	d := action(t, m, "true", &re.Directory{}, nil)
+	response, cacheable := w.Execute(context.Background(), d)
+	if !cacheable {
+		t.Fatalf("not cacheable: %v", response)
+	}
+	usage, err := usageMetadata(Usage{CPUMs: 7, VCPUs: 2, MemoryGB: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Result.ExecutionMetadata.AuxiliaryMetadata = append(response.Result.ExecutionMetadata.AuxiliaryMetadata, usage)
+	if err := w.CAS.PublishResult(context.Background(), d, response.Result); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := m.GetActionResult(context.Background(), &re.GetActionResultRequest{ActionDigest: d})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := ReadUsage(stored.ExecutionMetadata); ok || stored.ExitCode != 0 || stored.ExecutionMetadata.GetWorker() == "" {
+		t.Fatalf("stored result: %v", stored)
+	}
+	if _, ok := ReadUsage(response.Result.ExecutionMetadata); !ok {
+		t.Fatal("publishing changed the response the gateway still needs")
+	}
+}
+
 // publish stands in for the gateway, which stores cacheable results.
 func publish(t *testing.T, m *memoryCAS, d *re.Digest, response *re.ExecuteResponse, cacheable bool) {
 	t.Helper()
@@ -205,6 +235,101 @@ func TestMissingInputRetainsBazelRetryDetails(t *testing.T) {
 	if !ok || len(detail.Violations) != 1 || detail.Violations[0].Type != "MISSING" || detail.Violations[0].Subject != "blobs/"+missing.Hash+"/5" {
 		t.Fatalf("missing input details: %v", s.Details())
 	}
+}
+
+// The first connection reaches a cache that lacks an input the client
+// uploaded to another (a primary that moved); the worker reads it again on a
+// new connection and uploads its outputs there.
+func TestMissingInputIsReadAgainOnANewConnection(t *testing.T) {
+	for _, batched := range []bool{false, true} {
+		t.Run(fmt.Sprintf("batched=%v", batched), func(t *testing.T) {
+			w, stale := harness(t)
+			current := &memoryCAS{blobs: map[string][]byte{}, actions: map[string]*re.ActionResult{}}
+			if batched {
+				stale.batchRead = func(_ context.Context, r *re.BatchReadBlobsRequest) (*re.BatchReadBlobsResponse, error) {
+					return batchResponse(stale, r), nil
+				}
+				current.batchRead = func(_ context.Context, r *re.BatchReadBlobsRequest) (*re.BatchReadBlobsResponse, error) {
+					return batchResponse(current, r), nil
+				}
+			}
+			d := action(t, stale, "cat input > output", &re.Directory{Files: []*re.FileNode{{Name: "input", Digest: current.put([]byte("uploaded after the move\n"))}}}, []string{"output"})
+			for hash, b := range stale.blobs {
+				current.blobs[hash] = b
+			}
+			var reconnects atomic.Int32
+			w.CAS.Reconnect = func() (grpc.ClientConnInterface, error) {
+				reconnects.Add(1)
+				return serveMemory(t, current), nil
+			}
+			response, _ := w.Execute(context.Background(), d)
+			if response.Status.GetCode() != 0 || response.Result.GetExitCode() != 0 || len(response.Result.GetOutputFiles()) != 1 {
+				t.Fatalf("execute: %v", response)
+			}
+			if reconnects.Load() != 1 {
+				t.Fatalf("%d reconnects; want one", reconnects.Load())
+			}
+			if string(current.blobs[response.Result.OutputFiles[0].Digest.Hash]) != "uploaded after the move\n" {
+				t.Fatal("outputs were not uploaded on the new connection")
+			}
+		})
+	}
+	// An input the new primary receives from its replica after the reconnect
+	// is waited for.
+	t.Run("replicated later", func(t *testing.T) {
+		w, stale := harness(t)
+		current := &memoryCAS{blobs: map[string][]byte{}, actions: map[string]*re.ActionResult{}}
+		late := []byte("replicated after the move\n")
+		h := sha256.Sum256(late)
+		digest := &re.Digest{Hash: hex.EncodeToString(h[:]), SizeBytes: int64(len(late))}
+		d := action(t, stale, "cat input > output", &re.Directory{Files: []*re.FileNode{{Name: "input", Digest: digest}}}, []string{"output"})
+		for hash, b := range stale.blobs {
+			current.blobs[hash] = b
+		}
+		w.CAS.Reconnect = func() (grpc.ClientConnInterface, error) {
+			time.AfterFunc(400*time.Millisecond, func() { current.put(late) })
+			return serveMemory(t, current), nil
+		}
+		response, _ := w.Execute(context.Background(), d)
+		if response.Status.GetCode() != 0 || response.Result.GetExitCode() != 0 {
+			t.Fatalf("execute: %v", response)
+		}
+	})
+	// An input missing everywhere still fails the action, after one reconnect
+	// and at most the wait budget.
+	w, m := harness(t)
+	missing := &re.Digest{Hash: strings.Repeat("b", 64), SizeBytes: 5}
+	d := action(t, m, "true", &re.Directory{Files: []*re.FileNode{{Name: "missing", Digest: missing}}}, nil)
+	var reconnects atomic.Int32
+	w.CAS.Reconnect = func() (grpc.ClientConnInterface, error) {
+		reconnects.Add(1)
+		return serveMemory(t, m), nil
+	}
+	started := time.Now()
+	response, _ := w.Execute(context.Background(), d)
+	if status.FromProto(response.Status).Code() != codes.FailedPrecondition || reconnects.Load() != 1 {
+		t.Fatalf("input missing everywhere: %v after %d reconnects", response, reconnects.Load())
+	}
+	if took := time.Since(started); took > missingWaitBudget+time.Second {
+		t.Fatalf("input missing everywhere failed after %s", took)
+	}
+}
+
+func serveMemory(t *testing.T, m *memoryCAS) *grpc.ClientConn {
+	t.Helper()
+	listener := bufconn.Listen(1 << 20)
+	server := grpc.NewServer()
+	bs.RegisterByteStreamServer(server, m)
+	re.RegisterActionCacheServer(server, m)
+	re.RegisterContentAddressableStorageServer(server, m)
+	go server.Serve(listener)
+	t.Cleanup(server.Stop)
+	conn, err := grpc.NewClient("passthrough:///cas", grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return listener.Dial() }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	return conn
 }
 
 func TestWorkerCompilesAndRunsCProgram(t *testing.T) {
@@ -345,10 +470,55 @@ func TestWorkerRequiresImageAndExplicitEnvironment(t *testing.T) {
 	if r.Status.Code != 0 || string(m.blobs[r.Result.StdoutDigest.Hash]) != "unset" {
 		t.Fatalf("environment: %v", r)
 	}
-	w.Image = "other"
+	// An action pinned to the template's rootfs identity runs on a VM of a
+	// newer tag built from the same rootfs.
+	w.Image, w.RootfsImage = "other", "sha-test"
+	if r, _ = w.Execute(context.Background(), d); r.Status.Code != 0 {
+		t.Fatalf("rootfs pin: %v", r)
+	}
+	// Any other pin fails and says how to fix it.
+	w.RootfsImage = "sha-rootfs"
 	r, _ = w.Execute(context.Background(), d)
-	if r.Status.Code != int32(codes.FailedPrecondition) {
+	if r.Status.Code != int32(codes.FailedPrecondition) || !strings.Contains(r.Status.Message, `pinned to execution image "sha-test"`) || !strings.Contains(r.Status.Message, `runs "sha-rootfs"`) || !strings.Contains(r.Status.Message, "tuist bazel setup --remote-execution") {
+		t.Fatalf("stale pin: %v", r)
+	}
+	// A control plane that sends no rootfs identity keeps the exact tag.
+	w.RootfsImage = ""
+	if r, _ = w.Execute(context.Background(), d); r.Status.Code != int32(codes.FailedPrecondition) {
 		t.Fatalf("image: %v", r)
+	}
+}
+
+// A macOS worker runs only macOS actions for the Xcode its VM was chosen
+// for, and a Linux worker none of them.
+func TestWorkerRunsOnlyItsOwnPlatform(t *testing.T) {
+	darwin := func(m *memoryCAS, properties ...*re.Platform_Property) *re.Digest {
+		c := &re.Command{Arguments: []string{"/bin/sh", "-c", "true"}, EnvironmentVariables: []*re.Command_EnvironmentVariable{{Name: "PATH", Value: "/usr/bin:/bin"}}}
+		properties = append([]*re.Platform_Property{{Name: "OSFamily", Value: "Darwin"}, {Name: "Arch", Value: "arm64"}}, properties...)
+		return m.message(t, &re.Action{CommandDigest: m.message(t, c), InputRootDigest: m.message(t, &re.Directory{}), Platform: &re.Platform{Properties: properties}})
+	}
+	xcode := &re.Platform_Property{Name: XcodeProperty, Value: "27.2"}
+	for _, tc := range []struct {
+		name   string
+		darwin bool
+		xcode  string
+		action func(*memoryCAS) *re.Digest
+		code   codes.Code
+	}{
+		{"macOS action on macOS", true, "", func(m *memoryCAS) *re.Digest { return darwin(m) }, codes.OK},
+		{"its Xcode", true, "27.2", func(m *memoryCAS) *re.Digest { return darwin(m, xcode) }, codes.OK},
+		{"another Xcode", true, "27.3", func(m *memoryCAS) *re.Digest { return darwin(m, xcode) }, codes.FailedPrecondition},
+		{"no Xcode on a VM chosen for one", true, "27.2", func(m *memoryCAS) *re.Digest { return darwin(m) }, codes.FailedPrecondition},
+		{"Linux action on macOS", true, "", func(m *memoryCAS) *re.Digest { return action(t, m, "true", &re.Directory{}, nil) }, codes.FailedPrecondition},
+		{"macOS action on Linux", false, "", func(m *memoryCAS) *re.Digest { return darwin(m) }, codes.FailedPrecondition},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, m := harness(t)
+			w.Darwin, w.Xcode = tc.darwin, tc.xcode
+			if r, _ := w.Execute(context.Background(), tc.action(m)); r.Status.Code != int32(tc.code) {
+				t.Fatalf("status %v; want %v", r.Status, tc.code)
+			}
+		})
 	}
 }
 
@@ -555,6 +725,7 @@ func TestRepeatedInputBlobIsReadOnce(t *testing.T) {
 	w, m := harness(t)
 	shared := m.put(bytes.Repeat([]byte("libLLVM"), 100_000))
 	other := m.put([]byte("other\n"))
+	tool := m.put(bytes.Repeat([]byte("llvm"), 100_000))
 	var reads sync.Map
 	m.beforeRead = func(_ context.Context, hash string) error {
 		n, _ := reads.LoadOrStore(hash, new(atomic.Int32))
@@ -565,7 +736,11 @@ func TestRepeatedInputBlobIsReadOnce(t *testing.T) {
 	libDigest := m.message(t, lib)
 	// Two copies beside each other download concurrently; two more sit in sibling directories.
 	inputs := &re.Directory{
-		Files:       []*re.FileNode{{Name: "a.so", Digest: shared}, {Name: "b.so", Digest: shared, IsExecutable: true}, {Name: "other", Digest: other}},
+		Files: []*re.FileNode{
+			{Name: "a.so", Digest: shared}, {Name: "b.so", Digest: shared, IsExecutable: true},
+			{Name: "clang", Digest: tool, IsExecutable: true}, {Name: "clang++", Digest: tool, IsExecutable: true}, {Name: "ld.lld", Digest: tool, IsExecutable: true},
+			{Name: "other", Digest: other},
+		},
 		Directories: []*re.DirectoryNode{{Name: "exec", Digest: libDigest}, {Name: "target", Digest: libDigest}},
 	}
 	response, _ := w.Execute(context.Background(), action(t, m, "cat a.so b.so exec/lib.so target/lib.so other > output", inputs, []string{"output"}))
@@ -583,6 +758,20 @@ func TestRepeatedInputBlobIsReadOnce(t *testing.T) {
 		info, err := os.Stat(filepath.Join(w.Root, p))
 		if err != nil || (info.Mode()&0111 != 0) != executable {
 			t.Fatalf("mode of %s: %v %v", p, info, err)
+		}
+	}
+	// Copies of one mode are links to one file, so a multi-call toolchain
+	// binary takes its size once in the workspace, not once per name.
+	var inode uint64
+	for _, p := range []string{"clang", "clang++", "ld.lld"} {
+		info, err := os.Stat(filepath.Join(w.Root, p))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ino := info.Sys().(*syscall.Stat_t).Ino; inode == 0 {
+			inode = ino
+		} else if ino != inode {
+			t.Fatalf("%s is a separate copy", p)
 		}
 	}
 }
@@ -636,6 +825,18 @@ func TestInputDownloadFailureCancelsPeersAndDoesNotExecute(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(w.Root, "executed")); !os.IsNotExist(err) {
 		t.Fatal("command ran after input download failed")
+	}
+}
+
+// Bazel prints only the status message, so a refusal has to say which limit.
+func TestTransferBudgetRefusalNamesTheLimit(t *testing.T) {
+	w, m := harness(t)
+	input := m.put(bytes.Repeat([]byte("x"), 4096))
+	d := action(t, m, "true", &re.Directory{Files: []*re.FileNode{{Name: "input", Digest: input}}}, nil)
+	w.CAS.transferred = MaxTransfer - 2048
+	response, _ := w.Execute(context.Background(), d)
+	if response.Status.Code != int32(codes.ResourceExhausted) || response.Status.Message != "action transfer budget exceeded" {
+		t.Fatalf("budget refusal: %v", response.Status)
 	}
 }
 
@@ -697,6 +898,63 @@ func TestIdenticalOutputsUploadOnce(t *testing.T) {
 	// One file blob and one tree.
 	if got := m.writes.Load(); got != 2 {
 		t.Fatalf("uploaded %d blobs, want 2", got)
+	}
+}
+
+// A macOS worker reads outputs as root in a VM later actions share, so it
+// uploads only the action user's files and the inputs it linked itself.
+func TestDarwinOutputsOfAnotherUserAreRefused(t *testing.T) {
+	content := []byte("linked input")
+	for _, tc := range []struct {
+		name    string
+		command string
+		// foreign makes the command's files another user's: the test cannot
+		// change users, so the worker is told the action ran as someone else.
+		foreign bool
+		darwin  bool
+		code    codes.Code
+	}{
+		{"own files, linked to each other", "printf own > out; ln out twin; mkdir dir; ln out dir/f", false, true, codes.OK},
+		{"another user's file", "printf secret > out", true, true, codes.InvalidArgument},
+		{"another user's file in a directory", "mkdir dir; printf secret > dir/f", true, true, codes.InvalidArgument},
+		{"a linked input", "ln in out; mkdir dir; ln in dir/f", true, true, codes.OK},
+		{"a copy that is not the linked input", "cp in out", true, true, codes.InvalidArgument},
+		{"a Linux VM, which runs one action", "printf own > out", true, false, codes.OK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, m := harness(t)
+			sum := sha256.Sum256(content)
+			d := &re.Digest{Hash: hex.EncodeToString(sum[:]), SizeBytes: int64(len(content))}
+			w.Inputs = filepath.Join(filepath.Dir(w.Root), "blobs")
+			if err := os.Mkdir(w.Inputs, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(w.Inputs, d.Hash+"-"+strconv.FormatInt(d.SizeBytes, 10)), content, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			w.Darwin = tc.darwin
+			w.Credential = &syscall.Credential{Uid: uint32(os.Getuid()), Gid: uint32(os.Getgid())}
+			w.Start = func(cmd *exec.Cmd) error {
+				cmd.SysProcAttr.Credential = nil
+				if tc.foreign {
+					w.Credential = &syscall.Credential{Uid: uint32(os.Getuid()) + 1, Gid: uint32(os.Getgid())}
+				}
+				return cmd.Start()
+			}
+			platform := []*re.Platform_Property{{Name: "OSFamily", Value: "Darwin"}, {Name: "Arch", Value: "arm64"}}
+			if !tc.darwin {
+				platform = []*re.Platform_Property{{Name: "OSFamily", Value: "Linux"}, {Name: "Arch", Value: "amd64"}, {Name: "tuist-image", Value: "sha-test"}}
+			}
+			command := m.message(t, &re.Command{Arguments: []string{"/bin/sh", "-c", tc.command}, OutputPaths: []string{"out", "twin", "dir"}, EnvironmentVariables: []*re.Command_EnvironmentVariable{{Name: "PATH", Value: "/usr/bin:/bin"}}})
+			inputs := m.message(t, &re.Directory{Files: []*re.FileNode{{Name: "in", Digest: d}}})
+			response, _ := w.Execute(context.Background(), m.message(t, &re.Action{CommandDigest: command, InputRootDigest: inputs, Platform: &re.Platform{Properties: platform}}))
+			if response.Status.Code != int32(tc.code) {
+				t.Fatalf("status %v; want %v", response.Status, tc.code)
+			}
+			if tc.code != codes.OK && m.writes.Load() != 0 {
+				t.Fatalf("a refused action uploaded %d blobs", m.writes.Load())
+			}
+		})
 	}
 }
 

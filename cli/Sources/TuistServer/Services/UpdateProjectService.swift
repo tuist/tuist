@@ -9,7 +9,8 @@ public protocol UpdateProjectServicing {
         fullHandle: String,
         serverURL: URL,
         defaultBranch: String?,
-        visibility: ServerProject.Visibility?
+        visibility: ServerProject.Visibility?,
+        sandboxPrebuildIntervalHours: Int?
     ) async throws -> ServerProject
 }
 
@@ -32,6 +33,7 @@ enum UpdateProjectServiceError: LocalizedError {
 
 public struct UpdateProjectService: UpdateProjectServicing {
     private let fullHandleService: FullHandleServicing
+    private let makeClient: @Sendable (URL) -> Client
 
     public init() {
         self.init(
@@ -40,18 +42,21 @@ public struct UpdateProjectService: UpdateProjectServicing {
     }
 
     init(
-        fullHandleService: FullHandleServicing
+        fullHandleService: FullHandleServicing,
+        makeClient: @escaping @Sendable (URL) -> Client = { Client.authenticated(serverURL: $0) }
     ) {
         self.fullHandleService = fullHandleService
+        self.makeClient = makeClient
     }
 
     public func updateProject(
         fullHandle: String,
         serverURL: URL,
         defaultBranch: String?,
-        visibility: ServerProject.Visibility?
+        visibility: ServerProject.Visibility?,
+        sandboxPrebuildIntervalHours: Int? = nil
     ) async throws -> ServerProject {
-        let client = Client.authenticated(serverURL: serverURL)
+        let client = makeClient(serverURL)
 
         let handles = try fullHandleService.parse(fullHandle)
 
@@ -64,6 +69,15 @@ public struct UpdateProjectService: UpdateProjectServicing {
             .none
         }
 
+        let interval = try sandboxPrebuildIntervalHours.map { hours in
+            guard let value = Operations.updateProject.Input.Body.jsonPayload
+                .sandbox_prebuild_interval_hoursPayload(rawValue: hours)
+            else {
+                throw UpdateProjectServiceError.badRequest("Prebuild interval must be 0, 6, 24, or 168 hours.")
+            }
+            return value
+        }
+
         let response = try await client.updateProject(
             .init(
                 path: .init(
@@ -73,6 +87,7 @@ public struct UpdateProjectService: UpdateProjectServicing {
                 body: .json(
                     .init(
                         default_branch: defaultBranch,
+                        sandbox_prebuild_interval_hours: interval,
                         visibility: visibility
                     )
                 )

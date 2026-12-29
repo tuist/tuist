@@ -35,8 +35,11 @@ type Accounter struct {
 	CheckoutsDir string
 	// CacheImagesDir holds runner-cache masters copied for cache drives.
 	CacheImagesDir string
-	BudgetBytes    uint64
-	Exclusive      Exclusive
+	// HostDataDir, when set, is a directory on the host filesystem DataDir's
+	// volume sits on; its size and free space are reported as the host's.
+	HostDataDir string
+	BudgetBytes uint64
+	Exclusive   Exclusive
 }
 
 type inode struct {
@@ -54,6 +57,14 @@ func (a Accounter) Report() (protocol.DiskReport, error) {
 	}
 	report.TotalBytes = total
 	report.AvailableBytes = available
+	if a.HostDataDir != "" {
+		hostTotal, hostAvailable, err := Filesystem(a.HostDataDir)
+		if err != nil {
+			return report, err
+		}
+		report.HostTotalBytes = hostTotal
+		report.HostAvailableBytes = hostAvailable
+	}
 
 	exclusive := a.Exclusive
 	if exclusive == nil {

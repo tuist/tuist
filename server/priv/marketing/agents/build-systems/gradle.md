@@ -20,6 +20,7 @@ A correctly declared cacheable task can reuse outputs when its inputs match. Gra
 - **Diagnose the project.** [Build insights](/en/docs-markdown/guides/features/build-insights/gradle) reports tasks, durations, and recorded operations. Investigate invalidation, task inputs, and cache misses before increasing machine size.
 - **Track test reliability.** [Test insights](/en/docs-markdown/guides/features/test-insights/gradle) and [flaky-test management](/en/docs-markdown/guides/features/test-insights/flaky-tests/gradle) correlate runs, support quarantine workflows, and optionally stress-test newly introduced tests.
 - **Distribute supported tests.** [Test sharding](/en/docs-markdown/guides/features/test-sharding/gradle) uses historical durations to balance supported tasks across runners. This needs separate configuration, not just cache enablement.
+- **Select unaffected tests out of a run.** Early-access [coverage selection](/en/docs-markdown/guides/features/selective-testing/gradle) requires account enablement, uploaded coverage, JUnit Platform tests, Git, and regular full-test baselines. Until enabled, every test runs; coverage selection does not support Isolated Projects or configuration-on-demand.
 - **For Android apps, inspect and share artifacts.** Bundle insights and previews support Android app artifacts; these are not general JVM-project features.
 
 ## First experiment

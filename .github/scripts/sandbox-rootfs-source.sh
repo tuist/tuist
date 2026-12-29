@@ -8,9 +8,12 @@ set -euo pipefail
 # those snapshots unusable. Left out: documentation, tests, the Go code of the
 # binaries the tools drive binds over the rootfs (sbx-boot, sbx-init,
 # sbx-agent, sbx-worker, sbx-executor) and of other images (the remote
-# execution gateway, the macOS bridge), and the Tuist CLI pin the drive
-# carries. A guest binary that needs something new in the rootfs changes an
-# input below with it (usually the Dockerfile).
+# execution gateway, the macOS bridge), the remote execution benchmarks, which
+# never enter the image, and the Tuist CLI pin the drive carries. Remote
+# execution pins actions to this value too (`tuist-image`), so a change here
+# makes every customer rerun `tuist bazel setup --remote-execution`. A guest
+# binary that needs something new in the rootfs changes an input below with it
+# (usually the Dockerfile).
 source_sha=$(git log -1 --format=%H HEAD -- \
   infra/sandbox-image \
   .github/scripts/sandbox-rootfs-source.sh \
@@ -20,6 +23,7 @@ source_sha=$(git log -1 --format=%H HEAD -- \
   ':(exclude,glob)**/*_test.go' \
   ':(exclude)infra/sandbox-image/remote-execution.md' \
   ':(exclude)infra/sandbox-image/tuist-cli.env' \
+  ':(exclude)infra/sandbox-image/benchmarks' \
   ':(exclude)infra/sandbox-image/cmd/sbx-agent' \
   ':(exclude)infra/sandbox-image/cmd/sbx-boot' \
   ':(exclude)infra/sandbox-image/cmd/sbx-executor' \

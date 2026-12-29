@@ -31,6 +31,8 @@ defmodule Tuist.Kura.Telemetry do
       ring asked for more claim than its plan's ceiling allows while the claim
       already sat at it, tagged with the region that asked. Sizing writes no
       proposal then, so this is the only trace of a growth it cannot make.
+      `customer` is `"false"` for Tuist's own tenants, whose claims stay at
+      the ceiling on purpose, so alerts can leave them out.
 
   The two refusal counters are the only signal a refusal produces. A refused account keeps
   being served by whatever lane it is already on, raises nothing, and appears
@@ -39,10 +41,13 @@ defmodule Tuist.Kura.Telemetry do
   without it.
 
   `plan` and `region` are both bounded (four plans, a handful of regions), so
-  tagging by them is safe, as is `reason`. Account is never a tag.
+  tagging by them is safe, as are `reason` and the boolean `customer`. Account
+  is never a tag.
   """
 
   @prefix [:tuist, :kura, :lifecycle]
+  # Tuist's own Kura tenants. Their claims stay at the plan ceiling by choice.
+  @internal_tenants ~w(tuist tuistdev)
 
   def event_name_provisioned, do: @prefix ++ [:provisioned]
   def event_name_ready, do: @prefix ++ [:ready]
@@ -68,8 +73,12 @@ defmodule Tuist.Kura.Telemetry do
     })
   end
 
-  def claim_clamped_at_ceiling(plan, region) do
-    :telemetry.execute(event_name_claim_clamped_at_ceiling(), %{count: 1}, %{plan: to_string(plan), region: region})
+  def claim_clamped_at_ceiling(plan, region, tenant) do
+    :telemetry.execute(event_name_claim_clamped_at_ceiling(), %{count: 1}, %{
+      plan: to_string(plan),
+      region: region,
+      customer: to_string(tenant not in @internal_tenants)
+    })
   end
 
   def provision_refused(plan, region, reason, cold_return?) when is_atom(reason) do

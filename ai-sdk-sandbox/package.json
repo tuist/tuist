@@ -1,0 +1,75 @@
+{
+  "name": "@tuist/ai-sdk-sandbox",
+  "version": "0.0.0",
+  "type": "module",
+  "dependencies": {
+    "@ai-sdk/harness": "^1.0.203",
+    "@ai-sdk/provider-utils": "^5.0.88",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@ai-sdk/harness-pi": "^1.0.206",
+    "@ai-sdk/openai": "^4.0.130",
+    "@ai-sdk/tool-bash": "^2.0.1",
+    "@types/node": "22",
+    "@types/ws": "^8.18.2",
+    "ai": "7.1.1",
+    "typescript": "5",
+    "vitest": "^5.1.2",
+    "zod": "^4.6.7"
+  },
+  "aube": {
+    "allowBuilds": {
+      "@mongodb-js/zstd": false,
+      "node-liblzma": false,
+      "protobufjs": false
+    }
+  },
+  "description": "Tuist sandboxes (Linux and macOS) for AI SDK tools and HarnessAgent",
+  "license": "MIT",
+  "exports": {
+    "./package.json": "./package.json",
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "engines": {
+    "node": ">=22.15"
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "prepack": "aube run build",
+    "test:live": "vitest run test/live.test.ts --testTimeout 60000 --hookTimeout 120000"
+  },
+  "keywords": [
+    "ai",
+    "ai-sdk",
+    "sandbox",
+    "tuist",
+    "macos",
+    "xcode"
+  ],
+  "homepage": "https://docs.tuist.dev",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tuist/tuist.git",
+    "directory": "ai-sdk-sandbox"
+  },
+  "bugs": {
+    "url": "https://github.com/tuist/tuist/issues"
+  },
+  "sideEffects": false,
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  }
+}

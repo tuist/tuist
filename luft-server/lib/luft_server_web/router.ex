@@ -61,12 +61,20 @@ defmodule LuftServerWeb.Router do
     delete "/me/thread-live-activity-starter", NotificationsController, :delete_starter,
       log: false
 
+    get "/me/github-connection", GitHubConnectionController, :show
+    post "/me/github-connection/attempts", GitHubConnectionController, :start
+    # The body carries a one-time code and its PKCE verifier: never log it.
+    post "/me/github-connection", GitHubConnectionController, :create, log: false
+    delete "/me/github-connection", GitHubConnectionController, :delete
     get "/me/ai-subscriptions", AISubscriptionsController, :index
     # The body carries a subscription token: never log it.
     put "/me/ai-subscriptions/claude", AISubscriptionsController, :connect_claude, log: false
     post "/me/ai-subscriptions/chatgpt/login", AISubscriptionsController, :start_chatgpt_login
     post "/me/ai-subscriptions/chatgpt/login/poll", AISubscriptionsController, :poll_chatgpt_login
     delete "/me/ai-subscriptions/chatgpt/login", AISubscriptionsController, :cancel_chatgpt_login
+    get "/me/model-routing", ModelRoutingController, :index
+    put "/me/model-routing/:route", ModelRoutingController, :update
+    patch "/me/ai-subscriptions/:id", AISubscriptionsController, :update
     delete "/me/ai-subscriptions/:provider", AISubscriptionsController, :delete
 
     for prefix <- ["/me", "/accounts/:account_handle"] do
@@ -95,6 +103,13 @@ defmodule LuftServerWeb.Router do
     get "/accounts/:account_handle/prompts/:name", PromptsController, :show, log: false
     put "/accounts/:account_handle/prompts/:name", PromptsController, :update, log: false
     delete "/accounts/:account_handle/prompts/:name", PromptsController, :delete, log: false
+
+    get "/accounts/:account_handle/plugins", PluginsController, :index, log: false
+    get "/accounts/:account_handle/plugins/:id", PluginsController, :show, log: false
+    post "/accounts/:account_handle/plugins/:id/query", PluginsController, :query, log: false
+
+    post "/accounts/:account_handle/plugins/:id/actions/:action", PluginsController, :act,
+      log: false
 
     get "/accounts/:account_handle/collections", CollectionsController, :index, log: false
 

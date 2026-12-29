@@ -1,6 +1,8 @@
+import TestCoverageAttribution
 import Testing
 @testable import TuistSandboxCommand
 
+@Suite(.coverageAttribution)
 struct SandboxSyncTests {
     @Test
     func entries_parseTheIndexListingAndSkipSubmodules() {

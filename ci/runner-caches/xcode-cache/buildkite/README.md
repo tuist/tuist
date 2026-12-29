@@ -44,6 +44,18 @@ cache, keeping its contents, from its next build. A smaller one applies after
 the cache is next cleared or expires. Runner images without size support keep
 the current size and warn.
 
+Builds of one repository share one cache. Set `key` to give steps that build
+different apps their own, such as `rider`, up to 64 letters, digits, `.`, `_`
+or `-`. Each key is a separate volume with its own size, saves and retention:
+
+```yaml
+    plugins:
+      - tuist/xcode-cache#v1:
+          key: rider
+```
+
+Runner images without key support warn and use the shared cache.
+
 On agents that are not Tuist macOS runners the hook does nothing. If the runner
 could not restore the cache, the hook warns and the build runs with an empty
 one; it never fails the step.

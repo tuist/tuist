@@ -46,6 +46,7 @@
     </.sidebar>
     <div class="layout__content" data-part="account-content">
       <div data-part="account-settings-content">
+        <.refusal flash={@flash} />
         <.flash_group flash={@flash} />
         <div :if={@presence_here != []} id="also-here" data-part="also-here" role="status">
           <span>{gettext("Also here")}</span>

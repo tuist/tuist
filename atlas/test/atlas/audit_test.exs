@@ -36,6 +36,48 @@ defmodule Atlas.AuditTest do
     assert activity.metadata["changed"]["name"] == "Audit Account"
   end
 
+  # The action already happened when it is recorded, so caller-written text must
+  # not make the insert raise.
+  test "records an event whose label or target is too long or holds a NUL" do
+    metadata = %{"note" => "a\0b", "nested" => [%{"k" => "ran", "k\0" => "decoy"}], "count" => 1}
+
+    assert :ok =
+             Audit.record("test.recorded", %{
+               target_label: String.duplicate("e\u0301", 200),
+               target_id: String.duplicate("a", 256),
+               metadata: metadata
+             })
+
+    activity = Repo.get_by!(Activity, action: "test.recorded")
+    # Cut between characters: a 128th would end in a bare "e" at code point 255.
+    assert activity.target_label == String.duplicate("e\u0301", 127)
+    assert activity.target_id == String.duplicate("a", 255)
+
+    assert %{"note" => "a\uFFFDb", "nested" => [%{"k" => "ran", "k\uFFFD" => "decoy"}], "count" => 1} =
+             activity.metadata
+
+    # One character of 300 code points still leaves a label.
+    label = "a" <> String.duplicate("\u0301", 299)
+    assert {:ok, activity} = Audit.log("test.recorded", %{interface: "system", target_label: label})
+    assert length(String.codepoints(activity.target_label)) == 255
+  end
+
+  # An MCP request body can hold over a million of them.
+  test "replaces many NULs without a heap that grows with their number" do
+    text = String.duplicate("\0", 1_333_000)
+
+    {pid, ref} =
+      spawn_monitor(fn ->
+        # In words, so 8 MB.
+        Process.flag(:max_heap_size, %{size: 1_000_000, kill: true, error_logger: false})
+        attrs = %{action: "test.recorded", interface: "system", metadata: %{"note" => text}}
+        changeset = Activity.changeset(%Activity{}, attrs)
+        exit({:replaced, changeset.changes.metadata["note"] == String.duplicate("\uFFFD", 1_333_000)})
+      end)
+
+    assert_receive {:DOWN, ^ref, :process, ^pid, {:replaced, true}}, 5_000
+  end
+
   # Operators read customer accounts through proxied Tuist tools without a
   # grant, so this row is the record of what they looked at.
   test "records proxied tool calls with the caller and arguments" do

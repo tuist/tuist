@@ -42,15 +42,12 @@ defmodule Tuist.Accounts.Workers.DeleteAccountArtifactsWorker do
              max_keys: 500,
              continuation_token: args["continuation_token"]
            ),
-         keys = artifact_keys(Map.get(body, :contents, []), account.id),
+         {:ok, next} <- Storage.next_page(body, args["continuation_token"]),
+         keys = for(object <- body.contents, Package.publication_key(object.key, account.id), do: object.key),
          :ok <- Storage.delete_objects(keys, account) do
       cond do
-        Map.get(body, :is_truncated) in [true, "true"] ->
-          reschedule(
-            job,
-            Map.put(args, "continuation_token", body.next_continuation_token),
-            0
-          )
+        next ->
+          reschedule(job, Map.put(args, "continuation_token", next), 0)
 
         args["writers_present"] ->
           reschedule(job, Map.delete(args, "continuation_token"), 30)
@@ -72,21 +69,5 @@ defmodule Tuist.Accounts.Workers.DeleteAccountArtifactsWorker do
       {:snooze, 0} -> {:snooze, delay}
       _ -> {:snooze, 300}
     end
-  end
-
-  defp artifact_keys(objects, account_id) do
-    account_prefix = to_string(account_id)
-
-    objects
-    |> Enum.filter(fn %{key: object_key} ->
-      case String.split(object_key, "/") do
-        [^account_prefix, project_id, "artifacts", key, digest] ->
-          String.match?(project_id, ~r/\A[1-9][0-9]*\z/) and Package.valid_digest?(key) and Package.valid_digest?(digest)
-
-        _ ->
-          false
-      end
-    end)
-    |> Enum.map(& &1.key)
   end
 end

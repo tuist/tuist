@@ -158,7 +158,7 @@ struct Netrc: Sendable {
         return nil
     }
 
-    private static func validatedMachines(in content: String, allowEmpty: Bool = false) throws -> [NetrcMachine] {
+    static func validatedMachines(in content: String, allowEmpty: Bool = false) throws -> [NetrcMachine] {
         let machines = NetrcParser.machines(in: content)
         guard allowEmpty || !machines.isEmpty else {
             throw ToolError.message("netrc contains no machines")

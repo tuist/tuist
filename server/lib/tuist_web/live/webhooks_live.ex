@@ -7,11 +7,10 @@ defmodule TuistWeb.WebhooksLive do
 
   alias Tuist.Authorization
   alias Tuist.Webhooks
-  alias Tuist.Webhooks.WebhookEndpoint
 
   @impl true
   def mount(_params, _uri, %{assigns: %{selected_account: selected_account, current_user: current_user}} = socket) do
-    if Authorization.authorize(:account_update, current_user, selected_account) != :ok do
+    if Authorization.authorize(:account_webhooks_update, current_user, selected_account) != :ok do
       raise TuistWeb.Errors.UnauthorizedError,
             dgettext("dashboard_account", "You are not authorized to perform this action.")
     end
@@ -20,7 +19,7 @@ defmodule TuistWeb.WebhooksLive do
       socket
       |> assign(:selected_tab, "webhooks")
       |> assign(:head_title, "#{dgettext("dashboard_account", "Webhooks")} · #{selected_account.name} · Tuist")
-      |> assign(:event_groups, WebhookEndpoint.event_groups())
+      |> assign(:event_groups, event_groups(selected_account))
       |> assign_endpoints()
       |> reset_create_form()
       |> reset_disclosure()
@@ -89,11 +88,13 @@ defmodule TuistWeb.WebhooksLive do
   end
 
   def handle_event("create_endpoint", _params, %{assigns: assigns} = socket) do
-    case Webhooks.create_endpoint(assigns.selected_account.id, %{
-           "name" => assigns.create_form_name,
-           "url" => assigns.create_form_url,
-           "event_types" => assigns.create_form_event_types
-         }) do
+    attrs = %{
+      "name" => assigns.create_form_name,
+      "url" => assigns.create_form_url,
+      "event_types" => assigns.create_form_event_types
+    }
+
+    case Webhooks.create_endpoint(assigns.selected_account.id, attrs, assigns.current_user) do
       {:ok, endpoint, plaintext_secret} ->
         socket =
           socket
@@ -108,12 +109,15 @@ defmodule TuistWeb.WebhooksLive do
 
       {:error, %Ecto.Changeset{} = changeset} ->
         {:noreply, assign(socket, :create_form_error, humanize_errors(changeset))}
+
+      {:error, :credentials_revoked} ->
+        {:noreply, socket}
     end
   end
 
   def handle_event("rotate_endpoint_signing_secret", %{"id" => id}, %{assigns: %{selected_account: account}} = socket) do
     with {:ok, endpoint} <- Webhooks.get_account_endpoint(id, account.id),
-         {:ok, updated, plaintext} <- Webhooks.rotate_signing_secret(endpoint) do
+         {:ok, updated, plaintext} <- Webhooks.rotate_signing_secret(endpoint, socket.assigns.current_user) do
       socket =
         socket
         |> assign_endpoints()
@@ -128,7 +132,7 @@ defmodule TuistWeb.WebhooksLive do
 
   def handle_event("delete_endpoint", %{"id" => id}, %{assigns: %{selected_account: account}} = socket) do
     with {:ok, endpoint} <- Webhooks.get_account_endpoint(id, account.id),
-         {:ok, _} <- Webhooks.delete_endpoint(endpoint) do
+         {:ok, _} <- Webhooks.delete_endpoint(endpoint, socket.assigns.current_user) do
       {:noreply, assign_endpoints(socket)}
     else
       _ -> {:noreply, socket}

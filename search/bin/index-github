@@ -15,7 +15,7 @@ set -euo pipefail
 GITHUB_REPO="tuist/tuist"
 TYPESENSE_API_KEY="${TYPESENSE_API_KEY:?TYPESENSE_API_KEY is required}"
 TYPESENSE_HOST="${TYPESENSE_HOST:?TYPESENSE_HOST is required}"
-GITHUB_TOKEN="${GITHUB_TOKEN:-}"
+GITHUB_TOKEN="$("$(dirname "$0")/github-token")"
 ALIAS="github-issues"
 NEW_COLLECTION="github-issues-$(date +%s)"
 # Fraction of prepared documents that must import for the swap to happen. A

@@ -60,7 +60,7 @@ jobs:
     name: Release hetzner-robot-controller
     needs: check
     if: needs.check.outputs.should-release == 'true'
-    runs-on: tuist-linux
+    runs-on: tuist-linux-publish
     timeout-minutes: 30
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -71,7 +71,7 @@ jobs:
       - uses: ./.github/actions/mise
         with:
           install_args: "--locked git-cliff"
-          cache: "true"
+          cache: "false"
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
 
       - name: Get release notes

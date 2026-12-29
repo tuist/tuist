@@ -1,0 +1,12 @@
+{{- /* The Pulse CA for the evaluator (pulse.tls), never rendered empty. Public certificates only. */}}
+{{- if include "symptoms.pulseTLS" . }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "symptoms.fullname" . }}-pulse-ca
+  labels:
+    {{- include "symptoms.labels" . | nindent 4 }}
+data:
+  ca.crt: |
+    {{- include "symptoms.pulseCABundle" . | nindent 4 }}
+{{- end }}

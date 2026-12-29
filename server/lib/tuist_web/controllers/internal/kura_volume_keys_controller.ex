@@ -7,13 +7,16 @@ defmodule TuistWeb.Internal.KuraVolumeKeysController do
 
       Authorization: Bearer <ServiceAccount token>
       {"volume_id": "<PersistentVolume name>", "public_key": "<base64 X25519 public key>",
-       "server_public_key": "<base64 X25519 public key>", "key_version": 1}
+       "server_public_key": "<base64 X25519 public key>", "key_version": 1,
+       "mlkem_public_key": "<base64 ML-KEM-768 encapsulation key>"}
 
-  `public_key` is the raw 32-byte X25519 public key of a keypair the plugin
-  generated for this request. The token is a ServiceAccount token the plugin
-  minted for its own pod with the single audience
-  `kura-volume-keys.tuist.dev/v2/<lowercase hex SHA-256 of public_key>`, so a
-  TLS terminator replaying it cannot substitute its own key.
+  `public_key` is the raw 32-byte X25519 public key, and `mlkem_public_key`
+  the 1184-byte ML-KEM-768 encapsulation key, of keypairs the plugin generated
+  for this request. The token is a ServiceAccount token the plugin minted for
+  its own pod with the single audience
+  `kura-volume-keys.tuist.dev/v2/<lowercase hex SHA-256 of public_key || mlkem_public_key>`,
+  so a TLS terminator replaying it can neither substitute its own keys nor
+  drop the ML-KEM key.
   `server_public_key` is the transport key the plugin pins
   (`Tuist.Environment.kura_volume_transport_keys/1`).
   `key_version` is optional: without it the account's active tenant key is
@@ -21,19 +24,29 @@ defmodule TuistWeb.Internal.KuraVolumeKeysController do
 
   ## Response
 
-      200 {"key_version": 1, "ephemeral_public_key": "<base64>", "nonce": "<base64>", "ciphertext": "<base64>"}
+      200 {"key_version": 1, "ephemeral_public_key": "<base64>", "nonce": "<base64>", "ciphertext": "<base64>",
+           "mlkem_ciphertext": "<base64>"}
 
-  The 32-byte passphrase is sealed to `public_key` and authenticated by the
-  pinned transport key, so only the key service can produce a response that opens:
+  The 32-byte passphrase is sealed to both request keys and authenticated by
+  the pinned transport key (the hybrid v3 transport), so only the key service
+  can produce a response that opens, and recorded traffic stays secret unless
+  both X25519 and ML-KEM fall:
 
     1. The server generates an ephemeral X25519 keypair; `ephemeral_public_key`
        is its raw 32-byte public key.
     2. `ephemeral_shared = X25519(server_ephemeral_private, client_public)` and
        `static_shared = X25519(server_static_private, client_public)`. An
-       all-zero result is rejected as an invalid public key.
-    3. `sealing_key = HKDF-SHA256(ikm = ephemeral_shared || static_shared,
-       salt = ephemeral_public_key || client_public_key || server_public_key,
-       info = "kura-volume-key-transport/v2", length = 32)`.
+       all-zero result is rejected as an invalid public key. The server
+       encapsulates `mlkem_shared` to `mlkem_public_key`; `mlkem_ciphertext`
+       (1088 bytes) is the encapsulation.
+    3. The sealing key (`Tuist.Kura.VolumeKeys.hybrid_sealing_key/1`) is
+
+           sealing_key = HKDF-SHA256(
+             ikm = mlkem_shared || ephemeral_shared || static_shared,
+             salt = ephemeral_public_key || client_public_key || server_public_key
+                    || mlkem_public_key || mlkem_ciphertext,
+             info = "kura-volume-key-transport/v3", length = 32)
+
     4. `ciphertext || tag = AES-256-GCM(sealing_key, nonce, plaintext = passphrase,
        aad = volume_id || 0x00 || decimal key_version)` with a random 12-byte
        `nonce`; `ciphertext` carries the 32 encrypted bytes followed by the
@@ -42,12 +55,16 @@ defmodule TuistWeb.Internal.KuraVolumeKeysController do
   The plugin opens it with its private key against both server keys and the
   same derivation. All binary fields use standard base64 with padding.
 
+  v3 is the only transport: an authenticated request without
+  `mlkem_public_key` gets 400 `v2_transport_refused`.
+
   ## Errors
 
   Every error is `{"error": "<code>"}`:
 
     * 400 `invalid_volume_id`, `invalid_public_key`, `invalid_server_public_key`,
-      `unknown_server_public_key`, `invalid_key_version`
+      `unknown_server_public_key`, `invalid_mlkem_public_key`, `invalid_key_version`,
+      `v2_transport_refused` (never 401: older clients retried over v2 on 401)
     * 401 `unauthenticated`: the token is rejected, is not the node plugin's
       ServiceAccount, is not bound to a node, or was minted for another key
     * 403 `forbidden`: the volume is not a `kura-volumes` volume pinned to the
@@ -71,16 +88,13 @@ defmodule TuistWeb.Internal.KuraVolumeKeysController do
          {:ok, key_version} <- key_version(params),
          {:ok, public_key} <- public_key(params, "public_key", :invalid_public_key),
          {:ok, server_public_key} <- public_key(params, "server_public_key", :invalid_server_public_key),
+         {:ok, mlkem_public_key} <- mlkem_public_key(params),
          {:ok, sealed} <-
            VolumeKeys.issue(bearer_token(conn), params["volume_id"], public_key, server_public_key,
-             key_version: key_version
+             key_version: key_version,
+             mlkem_public_key: mlkem_public_key
            ) do
-      json(conn, %{
-        key_version: sealed.key_version,
-        ephemeral_public_key: Base.encode64(sealed.ephemeral_public_key),
-        nonce: Base.encode64(sealed.nonce),
-        ciphertext: Base.encode64(sealed.ciphertext)
-      })
+      json(conn, sealed_response(sealed))
     else
       {:deny, _retry_after} -> error(conn, :too_many_requests, "rate_limited")
       {:error, reason} -> error_response(conn, reason)
@@ -93,7 +107,9 @@ defmodule TuistWeb.Internal.KuraVolumeKeysController do
               :invalid_public_key,
               :invalid_server_public_key,
               :unknown_server_public_key,
-              :invalid_key_version
+              :invalid_mlkem_public_key,
+              :invalid_key_version,
+              :v2_transport_refused
             ], do: error(conn, :bad_request, Atom.to_string(reason))
 
   defp error_response(conn, :unauthenticated), do: error(conn, :unauthorized, "unauthenticated")
@@ -139,6 +155,35 @@ defmodule TuistWeb.Internal.KuraVolumeKeysController do
       {:ok, public_key}
     else
       _ -> {:error, error}
+    end
+  end
+
+  @doc false
+  # Shared with `SandboxNodeKeysController`: the optional hybrid key and the
+  # response, which carries `mlkem_ciphertext` only when the seal is hybrid.
+  def mlkem_public_key(%{"mlkem_public_key" => encoded}) when is_binary(encoded) do
+    case Base.decode64(encoded) do
+      {:ok, key} -> {:ok, key}
+      :error -> {:error, :invalid_mlkem_public_key}
+    end
+  end
+
+  def mlkem_public_key(%{"mlkem_public_key" => nil}), do: {:ok, nil}
+  def mlkem_public_key(%{"mlkem_public_key" => _key}), do: {:error, :invalid_mlkem_public_key}
+  def mlkem_public_key(_params), do: {:ok, nil}
+
+  @doc false
+  def sealed_response(sealed) do
+    response = %{
+      key_version: sealed.key_version,
+      ephemeral_public_key: Base.encode64(sealed.ephemeral_public_key),
+      nonce: Base.encode64(sealed.nonce),
+      ciphertext: Base.encode64(sealed.ciphertext)
+    }
+
+    case sealed do
+      %{mlkem_ciphertext: mlkem_ciphertext} -> Map.put(response, :mlkem_ciphertext, Base.encode64(mlkem_ciphertext))
+      _ -> response
     end
   end
 

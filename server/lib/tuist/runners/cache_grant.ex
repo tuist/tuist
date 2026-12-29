@@ -50,7 +50,7 @@ defmodule Tuist.Runners.CacheGrant do
 
         {_, token} =
           jwk
-          |> JOSE.JWT.sign(%{"alg" => "EdDSA"}, claims)
+          |> JOSE.JWT.sign(header(jwk), claims)
           |> JOSE.JWS.compact()
 
         token
@@ -66,6 +66,33 @@ defmodule Tuist.Runners.CacheGrant do
 
   def mint(_, _), do: nil
 
+  @doc """
+  Logs why a GitHub job gets no grant. The run and reason are in the message
+  because Loki's structured metadata has no field for the run.
+  """
+  def log_refusal(job, reason) do
+    Logger.warning(
+      "runners: cache-signing grant refused for run #{Map.get(job, :workflow_run_id)} of #{Map.get(job, :repository)}: #{reason}",
+      account_id: job.account_id,
+      workflow_job_id: job.workflow_job_id,
+      reason: reason
+    )
+  end
+
+  # `kid` lets a CLI that pins several keys pick the one that signed. It is
+  # the key's RFC 7638 thumbprint, which the CLI computes from its pinned key
+  # the same way. Released CLIs ignore it.
+  defp header(jwk), do: %{"alg" => "EdDSA", "kid" => JOSE.JWK.thumbprint(jwk)}
+
+  # A grant without `kid` predates the header; one with it must name this key.
+  defp key_id_matches?(jwk, token) do
+    case token |> JOSE.JWS.peek_protected() |> JSON.decode() do
+      {:ok, %{"kid" => kid}} -> kid == JOSE.JWK.thumbprint(jwk)
+      {:ok, %{}} -> true
+      _ -> false
+    end
+  end
+
   defp platform(value) when value in [:linux, :macos], do: Atom.to_string(value)
   defp platform(_), do: nil
 
@@ -78,6 +105,7 @@ defmodule Tuist.Runners.CacheGrant do
   def runner_site(token, account_id) when is_binary(token) and byte_size(token) <= 8192 do
     with {:ok, jwk} <- private_jwk(),
          {true, %JOSE.JWT{fields: claims}, _} <- JOSE.JWT.verify_strict(JOSE.JWK.to_public(jwk), ["EdDSA"], token),
+         true <- key_id_matches?(jwk, token),
          %{
            "scope" => scope,
            "iss" => @issuer,

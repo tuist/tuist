@@ -2,24 +2,24 @@
 {
   "title": "უწყვეტი ინტეგრაცია (CI)",
   "titleTemplate": ":title · ავტომატიზაცია · სახელმძღვანელოები · Tuist",
-  "description": "შეიტყვეთ, როგორ გამოიყენოთ Tuist თქვენს CI სამუშაო პროცესებში."
+  "description": "ისწავლეთ Tuist-ის გამოყენება თქვენს CI სამუშაო პროცესებში."
 }
 ---
 # უწყვეტი ინტეგრაცია (CI) {#continuous-integration-ci}
 
-იმისათვის, რომ Tuist-ის ბრძანებები შეასრულოთ თქვენს [უწყვეტი ინტეგრაციის](https://en.wikipedia.org/wiki/Continuous_integration) სამუშაო პროცესებში, უნდა დააინსტალიროთ ის თქვენს CI გარემოში. 
+Tuist-ის ბრძანებების გასაშვებად თქვენს [უწყვეტი ინტეგრაციის](https://en.wikipedia.org/wiki/Continuous_integration) სამუშაო პროცესებში, საჭიროა მისი ინსტალაცია თქვენს CI გარემოში. 
 
-ავტორიზაცია არის სურვილისამებრ, მაგრამ აუცილებელია, თუ გსურთ გამოიყენოთ სერვერის მხარეს არსებული ფუნქციები, როგორიცაა <.localized_link href="/guides/features/cache">ქეში</.localized_link>. CI გაშვებების ხანგრძლივობის შესამცირებლად და მათი ღირებულების დასაწევად Tuist-ის დაინსტალირების შემდეგ, იხილეთ [ნელი კომპილაციები](https://tuist.dev/solutions/slow-builds) და [CI ხარჯები](https://tuist.dev/solutions/ci-costs).
+ავთენტიფიკაცია არასავალდებულოა, მაგრამ საჭიროა, თუ გსურთ გამოიყენოთ სერვერის მხარის ფუნქციები, როგორიცაა <.localized_link href="/guides/features/cache">ქეში</.localized_link>. Tuist-ის ინსტალაციის შემდეგ CI გაშვებების შესამცირებლად და ხარჯების დასაკლებლად, იხილეთ [ნელი ბილდები](https://tuist.dev/solutions/slow-builds) და [CI ხარჯები](https://tuist.dev/solutions/ci-costs).
 
-შემდეგი სექციები მოიცავს მაგალითებს, თუ როგორ განახორციელოთ ეს სხვადასხვა CI პლატფორმაზე. Struo უკავშირდება საკუთარი ნატიური Tuist პროვაიდერის მეშვეობით; მას არ სჭირდება Tuist CLI. ამ სამუშაო პროცესისთვის იხილეთ [Struo](#struo).
+შემდეგი სექციები მოგაწვდით მაგალითებს, თუ როგორ გააკეთოთ ეს სხვადასხვა CI პლატფორმაზე. Struo უკავშირდება საკუთარი ნატიური Tuist პროვაიდერის საშუალებით; მას არ სჭირდება Tuist CLI. იხილეთ [Struo](#struo) ამ სამუშაო პროცესისთვის.
 
 ## Struo {#struo}
 
 <a id="once"></a>
 
-დააკომიტეთ პროვაიდერი და ქეშის მიბმა <.localized_link href="/guides/get-started/struo-project">Struo-სთან დაწყება</.localized_link>-დან. დააინსტალირეთ Struo ჯობში [Struo-ს დაინსტალირების ინსტრუქციების](https://struo.run/docs/guide/getting-started) გამოყენებით, შემდეგ კი გაიარეთ ავტორიზაცია ქეშირებადი სამუშაოს შესრულებამდე.
+დააკომიტეთ პროვაიდერი და ქეშის მიბმა <.localized_link href="/guides/get-started/struo-project">Struo-ს დაწყება</.localized_link>-დან. დააინსტალირეთ Struo ჯობში, გამოყენებით [Struo-ის ინსტალაციის ინსტრუქცია](https://struo.run/docs/guide/getting-started?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=docs-ci), შემდეგ კი გაიარეთ ავთენტიფიკაცია ქეშირებადი სამუშაოს გაშვებამდე.
 
-GitHub Actions, CircleCI და Bitrise მხარს უჭერენ Struo-ს უხილავ OpenID Connect შესვლას. დააკავშირეთ რეპოზიტორი თქვენს Tuist პროექტთან, როგორც აღწერილია <.localized_link href="/guides/server/authentication#oidc-tokens">OIDC ავტორიზაციაში</.localized_link>. GitHub Actions-ზე მიანიჭეთ identity-token ნებართვა:
+GitHub Actions-სა და CircleCI-ს აქვთ Struo-ს არაინტერაქტიული OpenID Connect შესვლის მხარდაჭერა. დააკავშირეთ რეპოზიტორია თქვენს Tuist-ის პროექტთან, როგორც ეს აღწერილია <.localized_link href="/guides/server/authentication#oidc-tokens">OIDC ავთენტიფიკაციაში</.localized_link>. GitHub Actions-ზე მიანიჭეთ identity-token ნებართვა:
 
 ```yaml
 permissions:
@@ -38,17 +38,22 @@ jobs:
       - run: struo test
 ```
 
-აირჩიეთ ოპერაციული სისტემა თქვენი ტარგეტებისთვის საჭირო ინსტრუმენტთა ჯაჭვებით. ჩაანაცვლეთ `MyTarget` თქვენი ტარგეტით და დააფიქსირეთ Struo თქვენი არსებული ინსტრუმენტების დაინსტალირების სამუშაო პროცესის მეშვეობით. მიღებული სესია ხელახლა გამოიყენება ქეშზე წვდომის, ანგარიშგებისა და არტეფაქტების გამოქვეყნებისთვის ჯობის განმავლობაში.
+აირჩიეთ ოპერაციული სისტემა თქვენი სამიზნეებისთვის საჭირო ტულჩეინებით. შეცვალეთ `MyTarget` თქვენი სამიზნით და დააპინეთ Struo თქვენი არსებული ინსტრუმენტების ინსტალაციის სამუშაო პროცესის საშუალებით. მიღებული სესია თავიდან გამოიყენება ქეშზე წვდომისთვის, ანგარიშგებისთვის და არტეფაქტების გამოქვეყნებისთვის ჯობის განმავლობაში.
 
-სხვა პროვაიდერებზე, დააყენეთ `TUIST_TOKEN` <.localized_link href="/guides/server/authentication#account-tokens">ანგარიშის ტოკენზე</.localized_link>, რომელიც ავტორიზებულია თქვენთვის საჭირო ოპერაციებისთვის. შეინახეთ ის CI საიდუმლოების საცავში, არასდროს `struo.toml`-ში ან სამუშაო პროცესის წყაროში. ამ ტოკენის გამოყენებისას ინტერაქტიული შესვლის ეტაპი არ არის საჭირო.
+სხვა პროვაიდერების შემთხვევაში, `TUIST_TOKEN`-ად დააყენეთ <.localized_link href="/guides/server/authentication#account-tokens">ანგარიშის ტოკენი</.localized_link>, რომელსაც აქვს თქვენთვის საჭირო ოპერაციების შესრულების ნებართვა. შეინახეთ იგი CI-ის საიდუმლოებების საცავში, არასდროს `struo.star`-ში ან ვორქფლოუს წყაროში. ამ ტოკენის გამოყენებისას ინტერაქტიული შესვლის ნაბიჯი არ არის საჭირო.
 
-მრავალმუშაკიანი ნაკრებებისთვის მიჰყევით <.localized_link href="/guides/features/test-sharding/struo">Struo ტესტების შარდინგს</.localized_link>. აპლიკაციების გამოქვეყნებისთვის დაამატეთ ცალსახა <.localized_link href="/guides/features/previews/struo">Struo პრივიუს გამოქვეყნების</.localized_link> ეტაპი. ჩვეულებრივი კომპილაციები არ აქვეყნებენ პრივიუსებს არაცხადი გზით.
+მრავალ-მუშაკიანი სუიტებისთვის, მიჰყევით <.localized_link href="/guides/features/test-sharding/struo">Struo ტესტების შარდინგს</.localized_link>. აპლიკაციების გამოსაქვეყნებლად, დაამატეთ <.localized_link href="/guides/features/previews/struo">Struo პრევიუების გამოქვეყნების</.localized_link> ცხადი ნაბიჯი. ჩვეულებრივი ბილდები პრევიუებს იმპლიციტურად არ აქვეყნებს.
 
 ## მაგალითები {#examples}
 
+> [!გაფრთხილება]
+> **საკუთარი Mac-ები, რომლებიც ერთზე მეტ დავალებას ასრულებენ**
+>
+> როდესაც დავალება ადგენს `TUIST_TOKEN`-ს, სერვისი, რომელსაც `tuist setup cache` უშვებს, ტოკენს ინახავს და ერთი და იგივე macOS მომხმარებლის სხვა დავალებებს მისი წაკითხვა შეუძლიათ. საკუთარ GitHub Actions რანერებზე, Tuist 4.222.0-იდან, სერვისი ჩერდება დავალების დასრულებისას, ამიტომ გაუშვით `tuist setup cache` თითოეულ დავალებაში. სხვა პროვაიდერებზე და Tuist-ის უფრო ადრეულ ვერსიებზე, გაუშვით `tuist teardown cache` თითოეული ამ დავალების ბოლოს, მაშინაც კი, თუ ისინი შეცდომით სრულდება. იხილეთ <.localized_link href="/guides/features/cache/xcode-cache#persistent-runners">რანერები, რომლებიც ინარჩუნებენ მდგომარეობას დავალებებს შორის</.localized_link>.
+
 ### GitHub Actions {#github-actions}
 
-[GitHub Actions-ზე](https://docs.github.com/en/actions) შეგიძლიათ გამოიყენოთ <.localized_link href="/guides/server/authentication#oidc-tokens">OIDC ავტორიზაცია</.localized_link> უსაფრთხო, საიდუმლოების გარეშე ავტორიზაციისთვის:
+პლატფორმაზე [GitHub Actions](https://docs.github.com/en/actions) შეგიძლიათ გამოიყენოთ <.localized_link href="/guides/server/authentication#oidc-tokens">OIDC ავთენტიფიკაცია</.localized_link> უსაფრთხო, უსაიდუმლო ავთენტიფიკაციისთვის:
 
 ::: code-group
 ```yaml [OIDC (Mise)]
@@ -141,18 +146,18 @@ jobs:
 :::
 
 > [!NOTE]
-> **OIDC დაყენება**
+> **OIDC-ის კონფიგურაცია**
 >
-> OIDC ავტორიზაციის გამოყენებამდე, უნდა <.localized_link href="/guides/integrations/gitforge/github">დააკავშიროთ თქვენი GitHub რეპოზიტორი</.localized_link> თქვენს Tuist პროექტთან. `permissions: id-token: write` აუცილებელია OIDC-ის მუშაობისთვის. Tuist 4.218.0-დან, CLI ცვლის იდენტობის ტოკენს თავის პირველ მოთხოვნაზე, ამიტომ სამუშაო პროცესს არ სჭირდება `tuist auth login` ეტაპი; უფრო ადრეულ ვერსიებზე, გაუშვით `tuist auth login` სხვა Tuist ბრძანებებამდე. ალტერნატიულად, შეგიძლიათ გამოიყენოთ <.localized_link href="/guides/server/authentication#account-tokens">ანგარიშის ტოკენი</.localized_link> `TUIST_TOKEN` საიდუმლოსთან ერთად.
+> OIDC ავთენტიფიკაციის გამოყენებამდე, თქვენი <.localized_link href="/guides/integrations/gitforge/github">GitHub რეპოზიტორი</.localized_link> უნდა დააკავშიროთ თქვენს Tuist პროექტთან. `permissions: id-token: write` აუცილებელია OIDC-ის მუშაობისთვის. Tuist 4.218.0-დან, CLI ცვლის იდენტობის ტოკენს თავისი პირველი მოთხოვნისას, ამიტომ სამუშაო პროცესს არ სჭირდება `tuist auth login` ნაბიჯი; უფრო ადრეულ ვერსიებზე, გაუშვით `tuist auth login` სხვა Tuist ბრძანებებზე ადრე. ალტერნატიულად, შეგიძლიათ გამოიყენოთ <.localized_link href="/guides/server/authentication#account-tokens">ანგარიშის ტოკენი</.localized_link> `TUIST_TOKEN` საიდუმლოსთან ერთად.
 
 
 > [!TIP]
-> ჩვენ გირჩევთ გამოიყენოთ `mise use --pin` თქვენს Tuist პროექტებში Tuist-ის ვერსიის დასაფიქსირებლად გარემოებს შორის. ბრძანება აფიქსირებს Tuist-ის ვერსიას თქვენს `mise.toml` ფაილში.
+> გირჩევთ გამოიყენოთ `mise use --pin` თქვენს Tuist პროექტებში, რათა დააფიქსიროთ Tuist-ის ვერსია გარემოებს შორის. ეს ბრძანება აფიქსირებს Tuist-ის ვერსიას თქვენს `mise.toml` ფაილში.
 
 
 ### Xcode Cloud {#xcode-cloud}
 
-[Xcode Cloud-ში](https://developer.apple.com/xcode-cloud/), რომელიც იყენებს Xcode პროექტებს როგორც სიმართლის ერთადერთ წყაროს, უნდა დაამატოთ [post-clone](https://developer.apple.com/documentation/xcode/writing-custom-build-scripts#Create-a-custom-build-script) სკრიპტი Tuist-ის დასაინსტალირებლად და საჭირო ბრძანებების შესასრულებლად, მაგალითად `tuist generate`:
+პლატფორმაზე [Xcode Cloud](https://developer.apple.com/xcode-cloud/), რომელიც იყენებს Xcode პროექტებს როგორც ჭეშმარიტების წყაროს, დაგჭირდებათ დაამატოთ [post-clone](https://developer.apple.com/documentation/xcode/writing-custom-build-scripts#Create-a-custom-build-script) სკრიპტი Tuist-ის დასაყენებლად და საჭირო ბრძანებების გასაშვებად, მაგალითად `tuist generate`:
 
 ::: code-group
 
@@ -179,14 +184,14 @@ tuist generate
 :::
 
 > [!NOTE]
-> **ავტორიზაცია**
+> **ავთენტიფიკაცია**
 >
-> გამოიყენეთ <.localized_link href="/guides/server/authentication#account-tokens">ანგარიშის ტოკენი</.localized_link> `TUIST_TOKEN` გარემოს ცვლადის დაყენებით თქვენს Xcode Cloud სამუშაო პროცესის პარამეტრებში.
+> გამოიყენეთ <.localized_link href="/guides/server/authentication#account-tokens">ანგარიშის ტოკენი</.localized_link> `TUIST_TOKEN` გარემო ცვლადის დაყენებით თქვენი Xcode Cloud-ის სამუშაო ნაკადის პარამეტრებში.
 
 
 ### CircleCI {#circleci}
 
-[CircleCI-ზე](https://circleci.com) შეგიძლიათ გამოიყენოთ <.localized_link href="/guides/server/authentication#oidc-tokens">OIDC ავტორიზაცია</.localized_link> უსაფრთხო, საიდუმლოების გარეშე ავტორიზაციისთვის:
+პლატფორმაზე [CircleCI](https://circleci.com) შეგიძლიათ გამოიყენოთ <.localized_link href="/guides/server/authentication#oidc-tokens">OIDC ავთენტიფიკაცია</.localized_link> უსაფრთხო, უსაიდუმლო ავთენტიფიკაციისთვის:
 
 ::: code-group
 ```yaml [OIDC (Mise)]
@@ -235,17 +240,20 @@ jobs:
 :::
 
 > [!NOTE]
-> **ავტორიზაცია**
+> **ავთენტიფიკაცია**
 >
-> OIDC ავტორიზაციის გამოყენებამდე, უნდა <.localized_link href="/guides/integrations/gitforge/github">დააკავშიროთ თქვენი GitHub რეპოზიტორი</.localized_link> თქვენს Tuist პროექტთან. CircleCI OIDC ტოკენები მოიცავს თქვენს დაკავშირებულ GitHub რეპოზიტორს, რომელსაც Tuist იყენებს თქვენს პროექტებზე წვდომის ავტორიზაციისთვის. Tuist 4.218.0-დან, CLI ცვლის იდენტობის ტოკენს თავის პირველ მოთხოვნაზე, ამიტომ `tuist auth login` ეტაპი არ არის საჭირო; უფრო ადრეულ ვერსიებზე, გაუშვით `mise exec -- tuist auth login` სხვა Tuist ბრძანებებამდე. ალტერნატიულად, შეგიძლიათ გამოიყენოთ <.localized_link href="/guides/server/authentication#account-tokens">ანგარიშის ტოკენი</.localized_link> `TUIST_TOKEN` გარემოს ცვლადთან ერთად.
+> OIDC ავთენტიფიკაციის გამოყენებამდე, თქვენ უნდა <.localized_link href="/guides/integrations/gitforge/github">დააკავშიროთ თქვენი GitHub რეპოზიტორია</.localized_link> თქვენს Tuist პროექტთან. CircleCI-ის OIDC ტოკენები შეიცავს თქვენს დაკავშირებულ GitHub რეპოზიტორიას, რომელსაც Tuist იყენებს თქვენს პროექტებზე წვდომის ავტორიზაციისთვის. Tuist 4.218.0-დან, CLI ცვლის იდენტობის ტოკენს თავისი პირველი მოთხოვნისას, ასე რომ `tuist auth login` ნაბიჯი არ არის საჭირო; უფრო ადრეულ ვერსიებზე, გაუშვით `mise exec -- tuist auth login` სხვა Tuist ბრძანებებამდე. ალტერნატიულად, შეგიძლიათ გამოიყენოთ <.localized_link href="/guides/server/authentication#account-tokens">ანგარიშის ტოკენი</.localized_link> `TUIST_TOKEN` გარემო ცვლადთან ერთად.
 
 
 ### Bitrise {#bitrise}
 
-[Bitrise-ზე](https://bitrise.io) შეგიძლიათ გამოიყენოთ <.localized_link href="/guides/server/authentication#oidc-tokens">OIDC ავტორიზაცია</.localized_link> უსაფრთხო, საიდუმლოების გარეშე ავტორიზაციისთვის:
+პლატფორმაზე [Bitrise](https://bitrise.io) შეგიძლიათ გამოიყენოთ <.localized_link href="/guides/server/authentication#bitrise">Bitrise-ის ნდობის პოლიტიკა</.localized_link> უსაფრთხო, საიდუმლო კოდების გარეშე ავთენტიფიკაციისთვის:
 
 ::: code-group
 ```yaml [OIDC (Mise)]
+app:
+  envs:
+    - TUIST_OIDC_ACCOUNT: <account-handle>
 workflows:
   build:
     steps:
@@ -292,14 +300,14 @@ workflows:
 :::
 
 > [!NOTE]
-> **ავტორიზაცია**
+> **ავთენტიფიკაცია**
 >
-> OIDC ავტორიზაციის გამოყენებამდე, უნდა <.localized_link href="/guides/integrations/gitforge/github">დააკავშიროთ თქვენი GitHub რეპოზიტორი</.localized_link> თქვენს Tuist პროექტთან. Bitrise OIDC ტოკენები მოიცავს თქვენს დაკავშირებულ GitHub რეპოზიტორს, რომელსაც Tuist იყენებს თქვენს პროექტებზე წვდომის ავტორიზაციისთვის. Tuist 4.218.0-დან, CLI ცვლის იდენტობის ტოკენს თავის პირველ მოთხოვნაზე, ამიტომ `tuist auth login` ეტაპი არ არის საჭირო; უფრო ადრეულ ვერსიებზე, გაუშვით `mise exec -- tuist auth login` სხვა Tuist ბრძანებებამდე. ალტერნატიულად, შეგიძლიათ გამოიყენოთ <.localized_link href="/guides/server/authentication#account-tokens">ანგარიშის ტოკენი</.localized_link> `TUIST_TOKEN` გარემოს ცვლადთან ერთად.
+> OIDC ავთენტიფიკაციის გამოყენებამდე, შექმენით <.localized_link href="/guides/server/authentication#bitrise">ნდობის პოლიტიკა</.localized_link>, რომელიც მოიცავს თქვენი Bitrise-ის სამუშაო სივრცის ან აპის სახელს, და დააყენეთ `TUIST_OIDC_ACCOUNT` თქვენი Tuist-ის ანგარიშის იდენტიფიკატორზე. Tuist არ ავტორიზებს Bitrise-ის ბილდებს იმ რეპოზიტორიის მიხედვით, რომელსაც მათი ტოკენი ასახელებს, რადგან ამას Bitrise-ის აპის პარამეტრები განსაზღვრავს. Tuist 4.218.0-იდან, CLI ახდენს იდენტიფიკაციის ტოკენის გაცვლას პირველივე მოთხოვნისას, რის გამოც `tuist auth login` ნაბიჯი საჭირო აღარ არის; უფრო ადრინდელ ვერსიებზე, გაუშვით `mise exec -- tuist auth login` სხვა Tuist-ის ბრძანებებამდე. ალტერნატიულად, შეგიძლიათ გამოიყენოთ <.localized_link href="/guides/server/authentication#account-tokens">ანგარიშის ტოკენი</.localized_link> `TUIST_TOKEN` გარემოს ცვლადთან ერთად.
 
 
 ### Codemagic {#codemagic}
 
-[Codemagic-ში](https://codemagic.io), შეგიძლიათ დაამატოთ დამატებითი ეტაპი თქვენს სამუშაო პროცესში Tuist-ის დასაინსტალირებლად:
+პლატფორმაზე [Codemagic](https://codemagic.io), შეგიძლიათ დაამატოთ დამატებითი ნაბიჯი თქვენს სამუშაო ნაკადში Tuist-ის დასაყენებლად:
 
 ::: code-group
 ```yaml [Mise]
@@ -339,13 +347,13 @@ workflows:
 :::
 
 > [!NOTE]
-> **ავტორიზაცია**
+> **ავთენტიფიკაცია**
 >
-> შექმენით <.localized_link href="/guides/server/authentication#account-tokens">ანგარიშის ტოკენი</.localized_link> და დაამატეთ ის როგორც საიდუმლო გარემოს ცვლადი სახელით `TUIST_TOKEN`.
+> შექმენით <.localized_link href="/guides/server/authentication#account-tokens">ანგარიშის ტოკენი</.localized_link> და დაამატეთ ის საიდუმლო გარემო ცვლადის სახით, სახელად `TUIST_TOKEN`.
 
 ### Appcircle {#appcircle}
 
-[Appcircle-ში](https://appcircle.io), შეგიძლიათ გამოიყენოთ ჩაშენებული [Tuist Install](https://docs.appcircle.io/workflows/ios-specific-workflow-steps/tuist-install) და [Tuist Commands](https://docs.appcircle.io/workflows/ios-specific-workflow-steps/tuist-commands) სამუშაო პროცესის ეტაპები, ან დაამატოთ **Custom Script** ეტაპი **Git Clone** ეტაპის შემდეგ Tuist-ის დამოუკიდებლად დასაინსტალირებლად:
+პლატფორმაზე [Appcircle](https://appcircle.io), შეგიძლიათ გამოიყენოთ ჩაშენებული [Tuist Install](https://docs.appcircle.io/workflows/ios-specific-workflow-steps/tuist-install) და [Tuist Commands](https://docs.appcircle.io/workflows/ios-specific-workflow-steps/tuist-commands) სამუშაო ნაკადის ნაბიჯები, ან დაამატეთ **Custom Script** ნაბიჯი **Git Clone** ნაბიჯი Tuist-ის ხელით დასაყენებლად:
 
 ::: code-group
 ```bash [Mise]
@@ -364,22 +372,22 @@ tuist setup cache
 :::
 
 > [!NOTE]
-> **სამუშაო პროცესის ეტაპები**
+> **სამუშაო ნაკადის ნაბიჯები**
 >
-> Tuist Install ეტაპი აინსტალირებს Tuist-ს Homebrew-ით და ასრულებს `tuist generate`. დააყენეთ **Tuist Version** შეყვანა ვერსიის ფიქსაციისთვის, შემდეგ დაამატეთ Tuist Commands ეტაპი ისეთი ბრძანებების შესასრულებლად, როგორიცაა `tuist test` ან `tuist build`.
+> Tuist Install ნაბიჯი აყენებს Tuist-ს Homebrew-ის საშუალებით და უშვებს `tuist generate`-ს. დააყენეთ **Tuist-ის ვერსია** შეყვანა ვერსიის დასაფიქსირებლად, შემდეგ კი დაამატეთ Tuist Commands ნაბიჯი ისეთი ბრძანებების გასაშვებად, როგორიცაა `tuist test` ან `tuist build`.
 
 > [!NOTE]
-> **ავტორიზაცია**
+> **ავთენტიფიკაცია**
 >
-> შექმენით <.localized_link href="/guides/server/authentication#account-tokens">ანგარიშის ტოკენი</.localized_link>, დაამატეთ ის როგორც ცვლადი სახელით `TUIST_TOKEN` [გარემოს ცვლადების ჯგუფში](https://docs.appcircle.io/build/build-environment-variables) და აირჩიეთ ეს ჯგუფი თქვენს აწყობის კონფიგურაციაში. მონიშნეთ ცვლადი როგორც საიდუმლო ჩაკეტვის ხატულით.
+> შექმენით <.localized_link href="/guides/server/authentication#account-tokens">ანგარიშის ტოკენი</.localized_link>, დაამატეთ ის როგორც ცვლადი სახელით `TUIST_TOKEN` [გარემოს ცვლადების ჯგუფში](https://docs.appcircle.io/build/build-environment-variables), და აირჩიეთ ეს ჯგუფი თქვენი ბილდის კონფიგურაციაში. მონიშნეთ ცვლადი როგორც საიდუმლო ჩაკეტილი ხატულის მეშვეობით.
 
-## xcodebuild გამოტანის ფორმატირება {#xcodebuild-output-formatting}
+## xcodebuild-ის გამოტანის ფორმატირება {#xcodebuild-output-formatting}
 
-`tuist build`, `tuist test`, `tuist xcodebuild build` და `tuist xcodebuild test` აფორმატებენ `xcodebuild`-ის გამოტანას [xcbeautify](https://github.com/cpisciotta/xcbeautify)-ის ფორმატერით, ამიტომ არ გჭირდებათ ამ ბრძანებების xcbeautify-ში გატარება. GitHub Actions-ზე, რომელიც აღმოჩენილია `GITHUB_ACTIONS` გარემოს ცვლადით, Tuist იყენებს xcbeautify-ის GitHub Actions რენდერს, რომელიც აჩენს კომპილატორის გაფრთხილებებს, შეცდომებს და ტესტების ჩავარდნებს როგორც ანოტაციებს გაშვების შეჯამებაში და pull request-ზე. ყველა სხვა ადგილას ის იყენებს ტერმინალის რენდერს, ფერადს, თუ გამოტანა არ არის მილში გატარებული ან `NO_COLOR` არ არის დაყენებული.
+`tuist build`, `tuist test`, `tuist xcodebuild build` და `tuist xcodebuild test` აფორმატებენ `xcodebuild`-ის გამოტანას ფორმატერით, რომელიც მოდის [xcbeautify](https://github.com/cpisciotta/xcbeautify), ასე რომ თქვენ არ გჭირდებათ ამ ბრძანებების xcbeautify-ში გატარება. GitHub Actions-ზე, რომელსაც Tuist ამოიცნობს `GITHUB_ACTIONS` გარემოს ცვლადით, Tuist იყენებს xcbeautify-ის GitHub Actions რენდერერს, რომელიც აჩენს კომპილატორის გაფრთხილებებს, შეცდომებს და ტესტების წარუმატებლობებს ანოტაციების სახით გაშვების შეჯამებასა და პულ-რეკვესტზე. ყველა სხვა ადგილას ის იყენებს ტერმინალის რენდერერს, შეფერილს, თუ გამოტანა არ გადის პაიპში ან `NO_COLOR` არ არის დაყენებული.
 
-გადაეცით `--verbose` `xcodebuild`-ის დაუფორმატებელი გამოტანის დასაბეჭდად, მაგალითად, როდესაც აწყობა ვერ ხერხდება ცხადი შეცდომის გარეშე.
+გადაეცით `--verbose` `xcodebuild`-ის დაუფორმატებელი გამოტანის დასაბეჭდად, მაგალითად, როდესაც ბილდი წყდება ცალსახა შეცდომის გარეშე.
 
-თუ სამუშაო პირდაპირ უწოდებს `xcodebuild`-ს Tuist-ის ნაცვლად, გაატარეთ ის xcbeautify-ში და დააყენეთ `pipefail`, რათა ჩავარდნილმა აწყობამ მაინც ჩააგდოს ეტაპი:
+თუ ჯობი `xcodebuild`-ს პირდაპირ იძახებს Tuist-ის ნაცვლად, გაატარეთ ის xcbeautify-ში თავად და დააყენეთ `pipefail`, რომ წარუმატებელმა ბილდმა მაინც ჩაშალოს ნაბიჯი:
 
 ```bash
 set -o pipefail
@@ -388,7 +396,7 @@ xcodebuild test -scheme App | xcbeautify --renderer github-actions
 
 ## გაშვების ანგარიში {#run-report}
 
-როდესაც Tuist ატვირთავს გაშვებას, მისი დაფის URL-ები იბეჭდება ლოგებში. მათ მისაღებად ლოგების სკრეპინგის გარეშე — მაგალითად, ტესტის ანგარიშის ბმულის Slack-ზე გასაგზავნად სამუშაოს ჩავარდნისას, ან გაშვების თქვენს ინსტრუმენტებში გადასაცემად — გადაეცით `--run-report-path` (ან დააყენეთ `TUIST_RUN_REPORT_PATH`) `tuist test`, `tuist xcodebuild test` ან `tuist xcodebuild build`-ს. Tuist წერს JSON ანგარიშს ამ გზაზე მას შემდეგ, რაც გაშვება აიტვირთება:
+როდესაც Tuist ტვირთავს გაშვებას, მისი dashboard-ის URL-ები იბეჭდება ჟურნალებში. მათ მისაღებად ჟურნალების გარჩევის გარეშე - მაგალითად, ტესტის ანგარიშის ბმულის Slack-ში გასაგზავნად ჯობის ჩაშლისას, ან გაშვების თქვენს საკუთარ ხელსაწყოებში გადასაცემად - გადაეცით `--run-report-path` (ან დააყენეთ `TUIST_RUN_REPORT_PATH`) `tuist test`-სთვის, `tuist xcodebuild test` ან `tuist xcodebuild build`. Tuist წერს JSON ანგარიშს მითითებულ ბილიკზე გაშვების ატვირთვის შემდეგ:
 
 ```json
 {
@@ -417,22 +425,22 @@ xcodebuild test -scheme App | xcbeautify --renderer github-actions
 
 | ველი | ტიპი | აღწერა |
 | - | - | - |
-| `runId` | სტრიქონი | გაშვების უნიკალური იდენტიფიკატორი. |
-| `status` | სტრიქონი | `"success"` ან `"failure"`. |
-| `runURL` | სტრიქონი | დაფის URL გაშვებისთვის. ყოველთვის არსებობს. |
-| `testRunURL` | სტრიქონი? | დაფის URL ტესტების გაშვებისთვის, არსებობს, როდესაც ბრძანებამ გაუშვა ტესტები. |
-| `buildRunURL` | სტრიქონი? | დაფის URL აწყობის გაშვებისთვის, არსებობს, როდესაც ბრძანებამ ააწყო. |
-| `testRuns` | მასივი | სქემის მიხედვით ტესტის შედეგები: `scheme`, `succeeded`, `totalTests`, `skippedTests`, `ranTests`, `failedTestNames`, `ranTestModules` და `skippedTestModules`. ტესტების რაოდენობა არის ტესტის საქმეები, და `skippedTests` ითვლის მათ, რომლებიც შედეგების პაკეტში მოხსენებულია როგორც გამოტოვებული. `skippedTestModules` ითვლის ტესტის მოდულებს, რომლებიც <.localized_link href="/guides/features/selective-testing">შერჩევითმა ტესტირებამ</.localized_link> გამოტოვა, და გამოტოვებულია, როდესაც შერჩევითი ტესტირება არ გამოიყენებოდა ან გაშვება არის ტესტის ნაწილი. |
-| `buildRuns` | მასივი | სქემის მიხედვით აწყობის შედეგები: `scheme`, `succeeded`, `durationInSeconds`. |
+| `runId` | string | გაშვების უნიკალური იდენტიფიკატორი. |
+| `status` | string | `"success"` ან `"failure"`. |
+| `runURL` | string | dashboard-ის URL გაშვებისთვის. ყოველთვის არსებობს. |
+| `testRunURL` | string? | dashboard-ის URL ტესტების გაშვებისთვის. არსებობს, როცა ბრძანებამ გაუშვა ტესტები. |
+| `buildRunURL` | string? | dashboard-ის URL ბილდის გაშვებისთვის. არსებობს, როცა ბრძანებამ შეასრულა ბილდი. |
+| `testRuns` | array | თითოეული სქემის ტესტის შედეგები: `scheme`, `succeeded`, `totalTests`, `skippedTests`, `ranTests`, `failedTestNames`, `ranTestModules` და `skippedTestModules`. ტესტების რაოდენობა არის სატესტო შემთხვევები, ხოლო `skippedTests` ითვლის მათ, რომლებსაც შედეგების ბანდლი აჩვენებს როგორც გამოტოვებულს. `skippedTestModules` ითვლის ტესტის მოდულებს, რომლებიც <.localized_link href="/guides/features/selective-testing">შერჩევითმა ტესტირებამ</.localized_link> გამოტოვა და იგი არ შედის, როცა შერჩევითი ტესტირება არ გამოყენებულა ან გაშვება არის ტესტის შარდი. |
+| `buildRuns` | array | თითოეული სქემის ბილდის შედეგები: `scheme`, `succeeded`, `durationInSeconds`. |
 
-`testRunURL` და `buildRunURL` დამოუკიდებელია: ბრძანება, რომელიც ერთდროულად აწყობს და ტესტავს, წერს ორივეს, რასაც ლოგები ვერ აკეთებენ — ისინი ბეჭდავენ მხოლოდ ერთ URL-ს გაშვებაზე.
+`testRunURL` და `buildRunURL` დამოუკიდებელია: ბრძანება, რომელიც ასრულებს ბილდს და ტესტს, წერს ორივეს, რაც ჟურნალებს არ შეუძლიათ - ისინი ბეჭდავენ მხოლოდ ერთ URL-ს თითოეულ გაშვებაზე.
 
 > [!NOTE]
 > **როდის იწერება ანგარიში**
 >
-> ანგარიში იწერება მხოლოდ იმ გაშვებებისთვის, რომლებიც აიტვირთება სერვერზე, რაც მოითხოვს ავტორიზაციას და ხდება ავტომატურად CI-ზე. გზა იწმინდება ყოველი გაშვების დასაწყისში, ამიტომ გაშვება, რომელიც არ ქმნის ანგარიშს, არაფერს ტოვებს, ვიდრე ძველს წინა გაშვებიდან.
+> ანგარიში იწერება მხოლოდ იმ გაშვებებისთვის, რომლებიც აიტვირთება სერვერზე, რაც მოითხოვს ავთენტიფიკაციას და ავტომატურად ხდება CI-ზე. ბილიკი იწმინდება ყოველი გაშვების დასაწყისში, ასე რომ გაშვება, რომელიც არ ქმნის ანგარიშს, არ ტოვებს არაფერს, ნაცვლად იმისა, რომ დატოვოს ძველი ანგარიში წინა გაშვებიდან.
 
-GitLab CI-ზე, ჩვეულებრივი გამოყენებაა URL-ის გამოჩენა მოგვიანებითი სამუშაოებისთვის [`dotenv` ანგარიშის](https://docs.gitlab.com/ci/yaml/artifacts_reports/#artifactsreportsdotenv) მეშვეობით:
+GitLab CI-ზე, გავრცელებული გამოყენებაა URL-ის გადაცემა მომდევნო ჯობებისთვის [`dotenv` ანგარიში](https://docs.gitlab.com/ci/yaml/artifacts_reports/#artifactsreportsdotenv):
 
 ```yaml
 test:

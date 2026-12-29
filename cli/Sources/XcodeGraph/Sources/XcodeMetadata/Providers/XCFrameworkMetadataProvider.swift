@@ -89,6 +89,9 @@ public final class XCFrameworkMetadataProvider: PrecompiledMetadataProvider,
             xcframeworkPath: path,
             libraries: infoPlist.libraries
         )
+        let modulePaths = try await fileSystem.glob(directory: path, include: ["**/*.swiftmodule", "**/*.modulemap"])
+            .collect()
+            .sorted()
         return XCFrameworkMetadata(
             path: path,
             infoPlist: infoPlist,
@@ -96,8 +99,8 @@ public final class XCFrameworkMetadataProvider: PrecompiledMetadataProvider,
             mergeable: infoPlist.libraries.allSatisfy(\.mergeable),
             status: status,
             macroPath: try await macroPath(xcframeworkPath: path),
-            swiftModules: try await fileSystem.glob(directory: path, include: ["**/*.swiftmodule"]).collect().sorted(),
-            moduleMaps: try await fileSystem.glob(directory: path, include: ["**/*.modulemap"]).collect().sorted(),
+            swiftModules: modulePaths.filter { $0.extension == "swiftmodule" },
+            moduleMaps: modulePaths.filter { $0.extension == "modulemap" },
             expectedSignature: expectedSignature
         )
     }

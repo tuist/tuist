@@ -24,7 +24,7 @@ struct PromptAttachment: Decodable, Identifiable, Sendable {
         // Read one byte beyond the limit, never an unbounded security-scoped file.
         let bytes = try handle.read(upToCount: 1_048_577) ?? Data()
         guard !bytes.isEmpty, bytes.count <= 1_048_576 else {
-            throw AppClientError(message: String(localized: "Files must be between 1 byte and 1 MiB."))
+            throw AppClientError(message: String(localized: "Choose a file smaller than 1 MB."))
         }
         let type = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
         return Self(name: url.lastPathComponent, mime_type: type, data_base64: bytes.base64EncodedString())

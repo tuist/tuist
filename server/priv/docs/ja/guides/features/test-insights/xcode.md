@@ -1,26 +1,26 @@
 ---
 {
-  "title": "Xcode テストインサイト",
+  "title": "Xcodeテストインサイト",
   "titleTemplate": ":title · テストインサイト · 機能 · ガイド · Tuist",
-  "description": "Tuist Test Insights を使用して Xcode のテスト分析を追跡し、低速なテストや不安定なテストを特定します。"
+  "description": "Tuist Test InsightsでXcodeのテスト分析を追跡し、遅いテストや不安定なテストを特定します。"
 }
 ---
-# Xcode テストインサイト {#xcode-test-insights}
+# Xcodeテストインサイト {#xcode-test-insights}
 
-Tuist Test Insights は、遅いテストの特定や CI 実行の失敗原因を迅速に把握することで、テストスイートの健全性を監視するための Xcode テスト分析を提供します。テストスイートが大きくなると、徐々に遅くなるテストや断続的な失敗といった傾向を見極めることが難しくなります。Tuist Test Insights は、高速で信頼性の高いテストスイートを維持するために必要な可視性を実現します。
+Tuist Test Insightsは、Xcodeのテスト分析機能を提供し、遅いテストの特定や失敗したCI実行の迅速な理解を通じて、テストスイートの健全性を監視します。テストスイートが成長するにつれ、テストの徐々に遅くなる傾向や断続的な失敗などのトレンドを発見することがますます難しくなります。Tuist Test Insightsは、高速で信頼性の高いテストスイートを維持するために必要な可視性を提供します。
 
-Test Insights を使用すると、以下のような疑問に答えられます。
-- テストが遅くなっていませんか？どのテストですか？
-- 不安定なテストはどれで、注意が必要ですか？
-- CI 実行が失敗したのはなぜですか？
+Test Insightsを使用すると、次のような疑問に答えることができます。
+- テストは遅くなっているか？どれが遅いのか？
+- どのテストが不安定で、注意が必要か？
+- なぜCI実行は失敗したのか？
 
 ## セットアップ {#setup}
 
-テストの追跡を開始するには、スキームのテスト後処理アクションに `tuist inspect test` コマンドを追加して活用できます。
+テストの追跡を開始するには、スキーマのテストポストアクションに `tuist inspect test` コマンドを追加して利用します。
 
-![テストを検査する後処理アクション](/images/guides/features/build-insights/inspect-test-scheme-post-action.png)
+![テストを検査するためのポストアクション](/images/guides/features/build-insights/inspect-test-scheme-post-action.png)
 
-[Mise](https://mise.jdx.dev/) を使用している場合、スクリプトは後処理アクション環境で `tuist` を有効にする必要があります。
+もし [Mise](https://mise.jdx.dev/)を使用している場合、スクリプトはポストアクション環境で `tuist` を有効化する必要があります。
 ```sh
 # -C ensures that Mise loads the configuration from the Mise configuration
 # file in the project's root directory.
@@ -28,26 +28,28 @@ $HOME/.local/bin/mise x -C $SRCROOT -- tuist inspect test
 ```
 
 > [!TIP]
-> **Mise とプロジェクトパス**
+> **Miseとプロジェクトパス**
 >
-> 環境の `PATH` 環境変数はスキームの後処理アクションには継承されないため、Mise のインストール方法に応じた Mise の絶対パスを使用する必要があります。さらに、$SRCROOT が指すディレクトリから Mise を実行できるように、プロジェクト内のターゲットからビルド設定を継承することを忘れないでください。
+> 環境の `PATH` 環境変数はスキーマのポストアクションに継承されないため、Miseの絶対パスを使用する必要があります。
+> これはMiseのインストール方法によって異なります。さらに、プロジェクト内のターゲットからビルド設定を継承することを忘れないでください。そうすることで
+> $SRCROOTで指定されるディレクトリからMiseを実行できます。
 
-Tuist アカウントにログインしていれば、テスト実行が追跡されます。Tuist ダッシュボードでテストインサイトにアクセスし、時間経過とともにどのように変化するかを確認できます。
+Tuistアカウントにログインしている限り、テスト実行が追跡されます。Tuistダッシュボードでテストインサイトにアクセスし、その経時変化を確認できます。
 
-![テストインサイト付きダッシュボード](/images/guides/features/build-insights/tests-dashboard.png)
+![テストインサイトを含むダッシュボード](/images/guides/features/build-insights/tests-dashboard.png)
 
-全体的な傾向だけでなく、CI での失敗や遅いテストのデバッグ時など、個々のテストの詳細を深く掘り下げることもできます。
+全体的なトレンドに加えて、CIでの失敗や遅いテストのデバッグ時など、各テストの詳細を深く掘り下げることもできます。
 
-![テスト詳細](/images/guides/features/build-insights/test-detail.png)
+![テストの詳細](/images/guides/features/build-insights/test-detail.png)
 
 ## 生成されたプロジェクト {#generated-projects}
 
 > [!NOTE]
-> 自動生成されたスキームには、`tuist inspect test` 後処理アクションが自動的に含まれます。
+> 自動生成されたスキーマには、 `tuist inspect test` ポストアクションが自動的に含まれます。
 >
-> 自動生成されたスキームでテストインサイトの追跡に関心がない場合は、[testInsightsDisabled](https://projectdescription.tuist.dev/documentation/projectdescription/tuist) 生成オプションを使用して無効にしてください。
+> 自動生成されたスキーマでテストインサイトの追跡が必要ない場合は、 [testInsightsDisabled](https://projectdescription.tuist.dev/documentation/projectdescription/tuist) 生成オプションを使用して無効にします。
 
-カスタムスキームを持つ生成されたプロジェクトを使用している場合、テストインサイトのために後処理アクションを設定できます。
+カスタムスキーマを持つ生成済みプロジェクトを使用している場合は、テストインサイト用のポストアクションを設定できます。
 
 ```swift
 let project = Project(
@@ -79,7 +81,7 @@ let project = Project(
 )
 ```
 
-Mise を使用していない場合、スクリプトは次のように簡略化できます。
+Miseを使用していない場合、スクリプトは次のように簡略化できます。
 
 ```swift
 testAction: .testAction(
@@ -95,20 +97,20 @@ testAction: .testAction(
 
 ## 継続的インテグレーション {#continuous-integration}
 
-CI でテストインサイトを追跡するには、CI が <.localized_link href="/guides/server/authentication#continuous-integration">認証済み</.localized_link> であることを確認する必要があります。
+CIでテストインサイトを追跡するには、CIが<.localized_link href="/guides/server/authentication#continuous-integration">認証済み</.localized_link>であることを確認する必要があります。.
 
-さらに、以下のいずれかを行う必要があります。
+さらに、次のいずれかが必要です。
 - `xcodebuild` アクションを呼び出す際に、<.localized_link href="/cli/xcodebuild#tuist-xcodebuild">`tuist xcodebuild`</.localized_link> コマンドを使用する。
-- `xcodebuild` 呼び出しに `-resultBundlePath` を追加する。
+- `xcodebuild` の呼び出しに `-resultBundlePath` を追加する。
 
-`xcodebuild` が `-resultBundlePath` なしでプロジェクトをテストする場合、必要な結果バンドルファイルは生成されません。`tuist inspect test` 後処理アクションは、テストを分析するためにこれらのファイルを必要とします。
+`xcodebuild` が `-resultBundlePath` なしでプロジェクトをテストする場合、必要な結果バンドルファイルは生成されません。 `tuist inspect test` ポストアクションは、テストを分析するためにこれらのファイルを必要とします。
 
-### Git ヒストリー {#git-history}
+### Git履歴 {#git-history}
 
-CI では、Tuist はチェックアウトのコミット履歴（コミット SHA、その親、コミット日時、および実行とそのプルリクエストのベースブランチが属していたブランチ）もアップロードします。ファイルの内容、コミットメッセージ、または作成者はアップロードされません。これは、マージキューがテストしたコミットなど、どのコミットがデフォルトブランチに取り込まれたかを Tuist に伝えます。Tuist はチェックアウトがすでに持っている履歴を読み取り、チェックアウトにベースブランチがない場合は、リモートに対して最新のコミットを要求します（`git ls-remote`）。コードカバレッジ以外では、履歴を取得しません。コードカバレッジがある場合、ファイルの内容なしで浅いチェックアウトが深化され、プルリクエストが分岐した場所を見つけ、Tuist がすでに持っているコミットに到達するため、コミットはそれが依存する親コミットなしでアップロードされることはありません。
+CI上で、Tuistはチェックアウトのコミット履歴（コミットSHA、その親、コミット日付、および実行とそのプルリクエストのベースブランチが属していたブランチ）もアップロードします。ファイルの内容、コミットメッセージ、または作成者はアップロードされません。これは、Tuistにどのコミットがデフォルトブランチにマージされたか、たとえばマージキューがテストしたコミットなどを伝えます。Tuistはチェックアウトがすでに持っている履歴を読み取り、チェックアウトにベースブランチがない場合は、リモートに最新のコミットを要求します（`git ls-remote`）。コードカバレッジ以外では、履歴を取得しません。コードカバレッジを使用する場合、プルリクエストが分岐した場所を見つけ、Tuistがすでに持っているコミットに到達するために、ファイルの内容なしで浅いチェックアウトが深くされます。そのため、コミットはその親なしでアップロードされることはありません。
 
 | 変数 | 効果 |
 | --- | --- |
-| `TUIST_GIT_UPLOAD_ENABLED=false` | Git 履歴を読み取ったりアップロードしたりしません。 |
-| `TUIST_GIT_UNSHALLOW_ENABLED=false` | リモートに連絡せずに、チェックアウトのみを読み取ります。 |
-| `TUIST_GIT_BRANCH=<branch>` | CI プロバイダーやチェックアウトの情報よりも優先して、実行のブランチ名を指定します。ブランチではなくコミットをチェックアウトし、そうでなければブランチ情報を持たない実行となる、Tuist が認識しない CI システムで設定してください。 |
+| `TUIST_GIT_UPLOAD_ENABLED=false` | Git履歴の読み取りやアップロードは一切行いません。 |
+| `TUIST_GIT_UNSHALLOW_ENABLED=false` | リモートに接続せず、チェックアウトのみを読み取ります。 |
+| `TUIST_GIT_BRANCH=<branch>` | 実行のブランチ名を、CIプロバイダーやチェックアウトの情報よりも優先して指定します。Tuistが認識しないCIシステムで、ブランチではなくコミットをチェックアウトするため、そのままでは実行のブランチ名が取得できない場合に設定します。 |

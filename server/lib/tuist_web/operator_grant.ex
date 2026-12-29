@@ -77,44 +77,103 @@ defmodule TuistWeb.OperatorGrant do
 
   # --- verification ------------------------------------------------------
 
+  # JWS algorithms this release can verify, mapped from the key types that
+  # carry them. An ML-DSA entry joins once JOSE (or a NIF) can verify it.
+  @algorithms ["EdDSA"]
+
+  @doc """
+  The algorithms a grant may use: every one this release knows, narrowed by
+  `TUIST_OPERATOR_GRANT_ALGORITHMS`. Unknown names are dropped, so a list of
+  only unknown names accepts nothing.
+  """
+  def accepted_algorithms do
+    case Environment.operator_grant_algorithms() do
+      nil -> @algorithms
+      names -> Enum.filter(@algorithms, &(&1 in names))
+    end
+  end
+
   @doc """
   Verifies a grant token and returns its normalised claims, or
   `{:error, reason}`. Fail-closed: an unconfigured public key, a wrong
   algorithm, a bad signature, a missing/over-long TTL, or a wrong
   `iss`/`aud` all reject.
+
+  The configured keys may be several (a rollover). A grant's header `alg`
+  must be accepted and match the algorithm of the key that verifies it, and
+  that algorithm comes from the key's type, never from the token: the classic
+  JWT confusion attack (`none`, or `HS256` signed with the public key) has no
+  key to land on. A `kid` must name one of the keys (its RFC 7638
+  thumbprint); grants minted before ops stamped it are tried against each.
   """
   def verify(token) when is_binary(token) and byte_size(token) > 0 do
-    case public_jwk() do
-      {:ok, jwk} ->
-        # EdDSA-strict: never honour the token's own `alg`, which is the
-        # classic JWT confusion attack (`none`/`HS256` signed with the
-        # public key). This grants admin, so the allowlist is exactly
-        # `["EdDSA"]`.
-        case JOSE.JWT.verify_strict(jwk, ["EdDSA"], token) do
-          {true, %JOSE.JWT{fields: fields}, _jws} -> validate_claims(fields)
+    case public_jwks() do
+      [] ->
+        {:error, :no_public_key}
+
+      keys ->
+        with {:ok, %{"alg" => alg} = header} when is_binary(alg) <- protected_header(token),
+             false <- Map.has_key?(header, "crit"),
+             true <- alg in accepted_algorithms(),
+             {true, %JOSE.JWT{fields: fields}, _jws} <- verify_with_any(candidates(keys, alg, header), alg, token) do
+          validate_claims(fields)
+        else
           _ -> {:error, :invalid_signature}
         end
-
-      :error ->
-        {:error, :no_public_key}
     end
   end
 
   def verify(_), do: {:error, :invalid_token}
 
-  defp public_jwk do
+  defp protected_header(token) do
+    token |> JOSE.JWS.peek_protected() |> JSON.decode()
+  rescue
+    _ -> :error
+  end
+
+  defp candidates(keys, alg, header) do
+    Enum.filter(keys, fn {key_alg, kid, _jwk} ->
+      key_alg == alg and (not Map.has_key?(header, "kid") or header["kid"] == kid)
+    end)
+  end
+
+  defp verify_with_any(candidates, alg, token) do
+    Enum.find_value(candidates, :error, fn {_alg, _kid, jwk} ->
+      case JOSE.JWT.verify_strict(jwk, [alg], token) do
+        {true, _jwt, _jws} = verified -> verified
+        _ -> nil
+      end
+    end)
+  end
+
+  # Every PEM block in the pinned key and the additional keys, as
+  # `{alg, kid, jwk}`. A block that doesn't parse, or whose key type no
+  # accepted algorithm uses, is left out: a misconfigured key must fail
+  # closed, not crash the request. Additional keys only count beside a pinned
+  # one, so they can't stand in for an unconfigured verifier.
+  defp public_jwks do
     case Environment.operator_grant_public_key() do
       pem when is_binary(pem) and byte_size(pem) > 0 ->
-        # A misconfigured key must fail closed, not crash the request.
-        try do
-          {:ok, JOSE.JWK.from_pem(pem)}
-        rescue
-          _ -> :error
-        end
+        additional = Environment.operator_grant_additional_public_keys() || ""
+
+        ~r/-----BEGIN PUBLIC KEY-----.*?-----END PUBLIC KEY-----/s
+        |> Regex.scan(pem <> "\n" <> additional)
+        |> Enum.flat_map(fn [block] -> public_jwk(block) end)
 
       _ ->
-        :error
+        []
     end
+  end
+
+  defp public_jwk(block) do
+    jwk = JOSE.JWK.from_pem(block)
+
+    case JOSE.JWK.to_map(jwk) do
+      {_, %{"kty" => "OKP", "crv" => "Ed25519"}} -> [{"EdDSA", JOSE.JWK.thumbprint(jwk), jwk}]
+      _ -> []
+    end
+  rescue
+    _ -> []
   end
 
   defp validate_claims(fields) do
@@ -415,9 +474,14 @@ defmodule TuistWeb.OperatorGrant do
   @doc """
   Controller plug: attach the session grant for the current
   `account_handle` onto `current_user.operator_grant`.
+
+  Grants live in the ordinary session cookie, which a slow response from
+  before a new sign-in can write back, so loading one checks the session
+  token again (`Accounts.operator_session?/1`), as accepting it did.
   """
   def load_operator_grant(conn, _opts) do
     with %User{} = user <- conn.assigns[:current_user],
+         true <- Accounts.operator_session?(conn.assigns[:current_user_session]),
          account_handle when is_binary(account_handle) <- conn.params["account_handle"],
          %{} = claims <- active_session_grant(get_session(conn, @session_key), account_handle) do
       log_grant_context(claims)
@@ -447,7 +511,8 @@ defmodule TuistWeb.OperatorGrant do
     claims = active_session_grant(session[@session_key], account_handle)
 
     socket =
-      if match?(%User{}, current_user) and is_binary(account_handle) and is_map(claims) do
+      if match?(%User{}, current_user) and is_binary(account_handle) and is_map(claims) and
+           Accounts.operator_session?(socket.assigns[:current_user_session]) do
         log_grant_context(claims)
         log_live_grant_view(socket, params)
         Phoenix.Component.assign(socket, :current_user, %{current_user | operator_grant: claims})
@@ -555,9 +620,15 @@ defmodule TuistWeb.OperatorGrant do
   end
 
   # The "google sso identity under the @tuist.dev org" signal from the
-  # requirement: only auto-route operators who actually authenticated
-  # via Google Workspace. Keeps password sessions on the normal path.
-  defp google_authenticated?(conn), do: get_session(conn, :auth_method) == :google
+  # requirement: only operators whose session signed in through Google
+  # Workspace accept grants or are auto-routed. Password and passkey
+  # sessions stay on the normal path. The cookie's sign-in method alone
+  # would accept a Google account outside the Workspace, so on Tuist-hosted
+  # the session token must also carry the operator domain's hosted-domain
+  # claim (`Accounts.operator_session?/1`), the same rule `/ops` applies.
+  defp google_authenticated?(conn) do
+    get_session(conn, :auth_method) == :google and Accounts.operator_session?(conn.assigns[:current_user_session])
+  end
 
   defp redirect_to_ops?(%User{operator_grant: grant} = user, account_handle, project_handle)
        when is_binary(account_handle) do

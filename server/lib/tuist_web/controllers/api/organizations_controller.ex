@@ -17,6 +17,10 @@ defmodule TuistWeb.API.OrganizationsController do
   alias TuistWeb.API.Schemas.OrganizationUsage
   alias TuistWeb.Authentication
 
+  @last_admin_message "The organization needs at least one admin. Make another member an admin first."
+  @admin_required_message "Only an admin can change another admin's role or remove them."
+  @account_owner_message "The organization is this person's own account, so they always administer it."
+
   plug(TuistWeb.Plugs.CastAndValidate,
     json_render_error_v2: true,
     render_message: TuistWeb.RenderAPIErrorPlug
@@ -323,16 +327,20 @@ defmodule TuistWeb.API.OrganizationsController do
 
   defp invitations(organization, subject) do
     if Authorization.authorize(:invitation_read, subject, organization.account) == :ok do
+      may_assign_admin? = Authorization.authorize(:admin_role_assign, subject, organization.account) == :ok
+
       organization
       |> Tuist.Repo.preload(invitations: [inviter: :account])
       |> Map.fetch!(:invitations)
-      |> Enum.map(&serialize_invitation/1)
+      |> Enum.map(&serialize_invitation(&1, may_assign_admin?))
     else
       []
     end
   end
 
-  defp serialize_invitation(invitation) do
+  # Whoever holds an Admin invitation's token can accept it, so only those who
+  # may make someone an admin see it. Clients require the field to be a string.
+  defp serialize_invitation(invitation, may_assign_admin?) do
     %{
       id: invitation.id,
       invitee_email: invitation.invitee_email,
@@ -341,7 +349,7 @@ defmodule TuistWeb.API.OrganizationsController do
         email: invitation.inviter.email,
         name: invitation.inviter.account.name
       },
-      token: invitation.token,
+      token: if(invitation.role != "admin" or may_assign_admin?, do: invitation.token, else: ""),
       organization_id: invitation.organization_id,
       role: invitation.role
     }
@@ -497,10 +505,15 @@ defmodule TuistWeb.API.OrganizationsController do
         |> put_status(:not_found)
         |> json(%{message: "Organization #{organization_name} was not found."})
 
-      Authorization.authorize(:organization_update, user, organization.account) != :ok ->
+      Authorization.authorize(:account_authentication_update, user, organization.account) != :ok ->
         conn
         |> put_status(:forbidden)
         |> json(%{message: "The authenticated subject is not authorized to perform this action."})
+
+      not Accounts.can_manage_sso?(user, organization) ->
+        conn
+        |> put_status(:forbidden)
+        |> json(%{message: "Only #{organization_name} can change single sign-on for their own organization."})
 
       sso_provider == "none" ->
         {:ok, organization} =
@@ -673,11 +686,19 @@ defmodule TuistWeb.API.OrganizationsController do
         member = Accounts.get_user_by_id(member_account.user_id)
 
         if Accounts.belongs_to_organization?(member, organization) do
-          Accounts.remove_user_from_organization(member, organization)
+          case Accounts.remove_user_from_organization(member, organization,
+                 actor: actor(subject),
+                 source: :api,
+                 may_change_admins: may_change_admins?(subject, organization.account)
+               ) do
+            :ok ->
+              conn
+              |> put_status(:no_content)
+              |> json(%{})
 
-          conn
-          |> put_status(:no_content)
-          |> json(%{})
+            {:error, reason} ->
+              role_error(conn, reason)
+          end
         else
           conn
           |> put_status(:bad_request)
@@ -748,7 +769,7 @@ defmodule TuistWeb.API.OrganizationsController do
         |> put_status(:not_found)
         |> json(%{message: "User #{user_name} not found."})
 
-      Authorization.authorize(:member_update, subject, organization.account) != :ok ->
+      not may_give_role?(subject, organization.account, role) ->
         conn
         |> put_status(:forbidden)
         |> json(%{message: "The authenticated subject is not authorized to perform this action"})
@@ -761,14 +782,15 @@ defmodule TuistWeb.API.OrganizationsController do
 
         if is_nil(current_user_role) and
              Accounts.belongs_to_sso_organization?(member, organization) do
-          Accounts.add_user_to_organization(member, organization, role: String.to_atom(role))
+          Accounts.add_user_to_organization(member, organization,
+            role: String.to_atom(role),
+            actor: actor(subject),
+            source: :api
+          )
         end
 
         if Accounts.belongs_to_organization?(member, organization) do
-          {:ok, _} =
-            Accounts.update_user_role_in_organization(member, organization, String.to_atom(role))
-
-          json(conn, %{id: member.id, email: member.email, name: member_account.name, role: role})
+          update_member_role(conn, subject, member, member_account, organization, role)
         else
           conn
           |> put_status(:bad_request)
@@ -778,4 +800,35 @@ defmodule TuistWeb.API.OrganizationsController do
         end
     end
   end
+
+  defp may_give_role?(subject, account, role) do
+    Authorization.authorize(:member_update, subject, account) == :ok and
+      (role != "admin" or may_change_admins?(subject, account))
+  end
+
+  defp may_change_admins?(subject, account), do: Authorization.authorize(:admin_role_assign, subject, account) == :ok
+
+  defp update_member_role(conn, subject, member, member_account, organization, role) do
+    case Accounts.update_user_role_in_organization(member, organization, String.to_atom(role),
+           actor: actor(subject),
+           source: :api,
+           may_change_admins: may_change_admins?(subject, organization.account)
+         ) do
+      {:ok, _} ->
+        json(conn, %{id: member.id, email: member.email, name: member_account.name, role: role})
+
+      {:error, reason} ->
+        role_error(conn, reason)
+    end
+  end
+
+  defp role_error(conn, :admin_required), do: conn |> put_status(:forbidden) |> json(%{message: @admin_required_message})
+  defp role_error(conn, :last_admin), do: conn |> put_status(:bad_request) |> json(%{message: @last_admin_message})
+  defp role_error(conn, :account_owner), do: conn |> put_status(:bad_request) |> json(%{message: @account_owner_message})
+
+  # The user a membership change is attributed to in the audit log: the
+  # signed-in user, or the user a token was issued for.
+  defp actor(%User{} = user), do: user
+  defp actor(%AuthenticatedAccount{issued_by: %User{} = user}), do: user
+  defp actor(_subject), do: nil
 end

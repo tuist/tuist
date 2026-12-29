@@ -130,6 +130,37 @@ func TestExecuteAndReconnectAcrossGateways(t *testing.T) {
 	}
 }
 
+func TestCredentialExpiringWhileWaitingAsksTheClientToReconnect(t *testing.T) {
+	for _, refusal := range []int{401, 403} {
+		polls := 0
+		client, _ := gateway(t, func(r *http.Request) (*http.Response, error) {
+			if r.Method == http.MethodPost {
+				return response(202, `{"id":"`+id+`","state":"executing"}`), nil
+			}
+			polls++
+			return response(refusal, `{}`), nil
+		})
+		stream, err := client.Execute(authenticated(), &re.ExecuteRequest{InstanceName: "app", ActionDigest: &re.Digest{Hash: strings.Repeat("a", 64), SizeBytes: 5}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if first, err := stream.Recv(); err != nil || first.Name != "accounts/tuist/projects/app/operations/"+id {
+			t.Fatalf("first message: %v %v", first, err)
+		}
+		if _, err = stream.Recv(); status.Code(err) != codes.Unavailable || polls != 1 {
+			t.Fatalf("%d while waiting: %v after %d polls", refusal, err, polls)
+		}
+		// Reconnecting with the same refused credential fails instead of looping.
+		wait, err := client.WaitExecution(authenticated(), &re.WaitExecutionRequest{Name: "accounts/tuist/projects/app/operations/" + id})
+		if err == nil {
+			_, err = wait.Recv()
+		}
+		if code := status.Code(err); code != codes.PermissionDenied && code != codes.Unauthenticated {
+			t.Fatalf("%d on reconnect: %v", refusal, err)
+		}
+	}
+}
+
 func TestQueueTimePreservesCachedAndLegacyMetadata(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -301,6 +332,21 @@ func TestExecuteUsesBoundedStateChangeWait(t *testing.T) {
 	op, err := stream.Recv()
 	if err != nil || !op.Done {
 		t.Fatalf("completion: %v, %v", op, err)
+	}
+}
+
+func TestRefusalsCarryTheServersReason(t *testing.T) {
+	for _, c := range []struct {
+		status int
+		code   codes.Code
+	}{{402, codes.FailedPrecondition}, {429, codes.ResourceExhausted}} {
+		_, caps := gatewayWith(t, New("https://control.example"), func(*http.Request) (*http.Response, error) {
+			return response(c.status, `{"message":"Upgrade to Tuist Pro."}`), nil
+		})
+		_, err := caps.GetCapabilities(authenticated(), &re.GetCapabilitiesRequest{InstanceName: "app"})
+		if status.Code(err) != c.code || status.Convert(err).Message() != "Tuist remote execution: Upgrade to Tuist Pro." {
+			t.Fatalf("%d: %v", c.status, err)
+		}
 	}
 }
 

@@ -9,6 +9,7 @@
 #               tagged `sha-<first 12 characters>`, plus the Kura runtime the
 #               deploy pins for it: the newest published `kura@X.Y.Z-canary.N`
 #               tag the commit contains, as server-deployment.yml resolves it.
+#               The server's `-trixie` build is included when it exists.
 #   RELEASES=1  The `:latest` images self-hosting customers pull.
 #
 # An empty SERVER_SHA with RESOLVE_DEPLOYED=1 resolves the newest successful
@@ -31,7 +32,7 @@ if [ "${RESOLVE_DEPLOYED:-0}" = "1" ] && [ -z "$server_sha" ]; then
   shas="$(gh run list -R "$repo" --workflow server-production-deployment.yml --branch main \
     --status success --limit 30 --json headSha --jq '.[].headSha')"
   for sha in $shas; do
-    if published tuist/tuist "sha-${sha:0:12}"; then server_sha="$sha"; break; fi
+    if published tuist/tuist "sha-${sha:0:12}" || published tuist/tuist "sha-${sha:0:12}-trixie"; then server_sha="$sha"; break; fi
   done
 fi
 
@@ -42,12 +43,19 @@ add() {
 
 if [ -n "$server_sha" ]; then
   tag="sha-${server_sha:0:12}"
-  if published tuist/tuist "$tag"; then
+  # A deploy builds the server only in the Debian suites its environments
+  # run, so either build marks the cascade as having built this commit.
+  if published tuist/tuist "$tag" || published tuist/tuist "$tag-trixie"; then
     for name in tuist registry codebase-search kura-controller; do
       if published "tuist/$name" "$tag"; then
         add "$name" "ghcr.io/tuist/$name:$tag" "$server_sha"
       fi
     done
+    # The Debian trixie build of the server (OpenSSL 3.5), which the
+    # environments with server.image.debianSuite: trixie run.
+    if published tuist/tuist "$tag-trixie"; then
+      add tuist-trixie "ghcr.io/tuist/tuist:$tag-trixie" "$server_sha"
+    fi
     versions="$(git tag --list 'kura@*' --merged "$server_sha" | sed 's|^kura@||' |
       grep -E '^[0-9]+\.[0-9]+\.[0-9]+-canary\.[0-9]+$' | sort -rV || true)"
     for version in $versions; do

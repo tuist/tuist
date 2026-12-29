@@ -10,11 +10,14 @@ defmodule Tuist.Builds.Workers.ProcessBuildWorker do
 
   ## Uniqueness
 
-  Jobs are unique on `build_id` over `available | scheduled | executing |
-  retryable` with `period: :infinity` to absorb the duplicate enqueues from
-  the race in `get_or_create_build`. A re-enqueue while a previous job is
-  still in-flight (or sitting in retryable) is silently dropped — to manually
-  requeue a stuck job, cancel the existing one first.
+  Jobs are unique on `build_id` over the incomplete states and `completed`,
+  with `period: :infinity`, to absorb the duplicate enqueues from the race in
+  `get_or_create_build`. `completed` covers a duplicate request that arrives
+  while the result is still buffered: processing again would duplicate the
+  build's targets, files and issues. A re-enqueue is silently dropped while
+  such a job exists. To requeue by hand, cancel an in-flight job first, or
+  insert with `unique: false` when the previous one completed and has not been
+  pruned yet.
   """
 
   use Oban.Worker,
@@ -22,11 +25,12 @@ defmodule Tuist.Builds.Workers.ProcessBuildWorker do
     max_attempts: 5,
     unique: [
       keys: [:build_id],
-      states: :incomplete,
+      states: :successful,
       period: :infinity
     ]
 
   alias Tuist.Builds
+  alias Tuist.Oban.Run
   alias Tuist.Projects
   alias Tuist.Storage
 
@@ -36,8 +40,9 @@ defmodule Tuist.Builds.Workers.ProcessBuildWorker do
   # enqueues this job, and object storage occasionally needs a few more seconds
   # to make the completed object readable. Those first misses are expected and
   # clear on their own, so snooze instead of failing: a snooze records no
-  # exception, keeping Sentry for artifacts that are genuinely gone. Oban bumps
-  # `max_attempts` per snooze, so the processing attempts below stay intact.
+  # exception, keeping Sentry for artifacts that are genuinely gone. A snooze
+  # spends no attempt, so the snoozes are bounded by counting runs instead
+  # (`Tuist.Oban.Run`), and the processing attempts below stay intact.
   @not_visible_snoozes 2
   @not_visible_snooze_seconds 15
 
@@ -62,41 +67,53 @@ defmodule Tuist.Builds.Workers.ProcessBuildWorker do
   def timeout(_job), do: to_timeout(minute: 5)
 
   @impl Oban.Worker
-  def perform(%Oban.Job{
-        args:
-          %{"build_id" => build_id, "storage_key" => storage_key, "account_id" => account_id, "project_id" => project_id} =
-            args,
-        attempt: attempt,
-        max_attempts: max_attempts
-      }) do
+  def perform(
+        %Oban.Job{
+          args:
+            %{
+              "build_id" => build_id,
+              "storage_key" => storage_key,
+              "account_id" => account_id,
+              "project_id" => project_id
+            } = args,
+          attempt: attempt,
+          max_attempts: max_attempts,
+          meta: meta
+        } = job
+      ) do
+    run = Run.number(job)
     xcode_cache_upload_enabled = Map.get(args, "xcode_cache_upload_enabled", false)
-    build_metadata = Map.get(args, "build_metadata", %{})
+    build_metadata = from_meta(meta, args, "build_metadata")
 
     consume = fn parsed_data ->
       parsed_data = Map.put(parsed_data, "project_id", project_id)
-      :ok = replace_build_run(build_id, parsed_data, account_id, project_id, build_metadata)
-      {:ok, :processed}
+
+      with :ok <- replace_build_run(build_id, parsed_data, account_id, project_id, build_metadata) do
+        {:ok, :processed}
+      end
     end
 
     case process_build(build_id, storage_key, project_id, xcode_cache_upload_enabled, consume) do
       {:ok, :processed} ->
-        case Map.get(args, "vcs_comment_params", %{}) do
+        case from_meta(meta, args, "vcs_comment_params") do
           params when params != %{} -> Tuist.VCS.enqueue_vcs_pull_request_comment(params)
           _ -> :ok
         end
 
-      {:error, :project_not_found} ->
-        Logger.warning("Build processing skipped: project #{project_id} not found for build #{build_id}")
-        {:discard, :project_not_found}
+      # `:id_conflict`: another project reported the build id first.
+      {:error, reason} when reason in [:project_not_found, :id_conflict] ->
+        Logger.warning("Build processing skipped: #{reason} for project #{project_id} and build #{build_id}")
+        {:discard, reason}
 
       # A corrupt archive, or one that extracts past the size limits, is a bad
-      # upload that retries won't heal.
-      {:error, reason} when reason in [:corrupt_archive, :archive_too_large] ->
-        Logger.warning("Build processing discarded: build #{build_id} archive is unusable (#{reason})")
+      # upload that retries won't heal. So is a damaged activity log: extraction
+      # verified its checksum, so the client uploaded it that way.
+      {:error, reason} when reason in [:corrupt_archive, :archive_too_large, :corrupt_activity_log] ->
+        Logger.warning("Build processing discarded: build #{build_id} upload is unusable (#{reason})")
         mark_failed_build_processing(build_id, project_id, account_id, build_metadata)
         {:discard, reason}
 
-      {:error, :object_not_found} when attempt <= @not_visible_snoozes ->
+      {:error, :object_not_found} when run <= @not_visible_snoozes ->
         {:snooze, @not_visible_snooze_seconds}
 
       {:error, reason} ->
@@ -107,6 +124,14 @@ defmodule Tuist.Builds.Workers.ProcessBuildWorker do
 
         {:error, reason}
     end
+  end
+
+  # The build's metadata and comment parameters travel in the job's `meta`,
+  # which has no index, rather than its `args`, whose GIN index records every
+  # key and value of every row; `custom_values` alone is open-ended. Jobs
+  # enqueued before that carry them in `args`.
+  defp from_meta(meta, args, key) do
+    Map.get(meta || %{}, key) || Map.get(args, key) || %{}
   end
 
   # Storage routes per account, so the download backend must be the project's
@@ -166,8 +191,14 @@ defmodule Tuist.Builds.Workers.ProcessBuildWorker do
         build_steps: Stream.map(Map.get(parsed, :build_steps, []), &atomize_keys/1)
       })
 
-    {:ok, _build} = Builds.create_build(attrs)
-    :ok
+    store_build(attrs)
+  end
+
+  defp store_build(attrs) do
+    case Builds.create_build(attrs) do
+      {:ok, _build} -> :ok
+      {:error, %Ecto.Changeset{errors: [id: _]}} -> {:error, :id_conflict}
+    end
   end
 
   defp mark_failed_build_processing(build_id, project_id, account_id, build_metadata) do
@@ -185,15 +216,17 @@ defmodule Tuist.Builds.Workers.ProcessBuildWorker do
   # build's own timestamp and the table's partition key, and moving it would
   # both misreport when the build ran and risk landing the replacement in a
   # different monthly partition, where it could never dedup. Ordering the two
-  # rows is `updated_at`'s job, and the version to beat is the one on the row
-  # this write replaces, not this pod's clock — the placeholder is written by a
-  # server pod and this runs on a processor pod.
+  # rows is `updated_at`'s job: a placeholder has the lowest version, and a row
+  # this write can see is beaten by its own version, not by this pod's clock.
+  # The job's metadata carries it for a placeholder that isn't readable yet. A
+  # merge drops the placeholder, and its timestamp says which project reported
+  # the id first (`Builds.get_build/2`).
   defp base_build_attrs(build_id, project_id, account_id, build_metadata) do
     case Builds.get_build(build_id, project_id: project_id) do
       {:error, :not_found} ->
         Map.merge(
           %{id: build_id, account_id: account_id, is_ci: false},
-          atomize_keys(build_metadata)
+          build_metadata |> atomize_keys() |> Map.replace_lazy(:inserted_at, &NaiveDateTime.from_iso8601!/1)
         )
 
       {:ok, existing_build} ->

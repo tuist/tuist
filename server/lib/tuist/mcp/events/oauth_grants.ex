@@ -17,6 +17,37 @@ defmodule Tuist.MCP.Events.OAuthGrants do
     )
   end
 
+  @doc """
+  The live access token `bearer` is, refreshable or not: `find_bearer/3`
+  only finds the ones a refresh token keeps going.
+  """
+  def find_access_token(bearer, client_id, user_id) do
+    Repo.one(
+      from token in Token,
+        where:
+          token.value == ^bearer and token.client_id == ^client_id and token.sub == ^to_string(user_id) and
+            token.type == "access_token" and is_nil(token.revoked_at) and is_nil(token.refresh_token_revoked_at)
+    )
+  end
+
+  @doc """
+  Whether the grant `grant_id` (`root_id/1`) still stands: one with a refresh
+  token while `active_scope/4` finds it, one without while its only access
+  token is neither revoked nor expired.
+  """
+  def active?(grant_id, client_id, user_id, refresh_token_ttl) do
+    now = System.system_time(:second)
+
+    (is_integer(refresh_token_ttl) and match?({:ok, _}, active_scope(grant_id, client_id, user_id, refresh_token_ttl))) or
+      Repo.exists?(
+        from token in Token,
+          where:
+            token.id == ^grant_id and token.client_id == ^client_id and token.sub == ^to_string(user_id) and
+              token.type == "access_token" and is_nil(token.refresh_token) and is_nil(token.revoked_at) and
+              token.expires_at > ^now
+      )
+  end
+
   def root_id(%Token{previous_token: nil, id: id}), do: {:ok, id}
 
   def root_id(%Token{id: id, client_id: client_id, sub: user_id}) do

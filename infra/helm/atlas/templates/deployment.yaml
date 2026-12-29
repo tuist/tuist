@@ -1,5 +1,6 @@
 {{- $appSecret := include "atlas.appSecretName" . -}}
 {{- $pgSecret := include "atlas.postgresAppSecret" . -}}
+{{- $verifyPostgresCA := include "atlas.postgresVerifiesCA" . -}}
 {{- if ne (toString .Values.env.ATLAS_DEMO_MODE) (toString .Values.demo.enabled) -}}
 {{- fail "Atlas env.ATLAS_DEMO_MODE must match demo.enabled (true or false)" -}}
 {{- end -}}
@@ -111,11 +112,21 @@ spec:
                   key: dbname
             {{- end }}
             {{- include "atlas.clickhouseEnv" . | nindent 12 }}
+            {{- if $verifyPostgresCA }}
+            - name: DATABASE_SSL_CA_CERT_FILE
+              value: {{ printf "%s/ca.crt" (include "atlas.postgresCAMountPath" .) | quote }}
+            {{- end }}
           envFrom:
             - secretRef:
                 name: {{ .Values.migrationJob.appSecretName | default $appSecret }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
+          {{- if $verifyPostgresCA }}
+          volumeMounts:
+            - name: postgresql-ca
+              mountPath: {{ include "atlas.postgresCAMountPath" . }}
+              readOnly: true
+          {{- end }}
       {{- end }}
       containers:
         - name: atlas
@@ -185,6 +196,10 @@ spec:
                   key: dbname
             {{- end }}
             {{- include "atlas.clickhouseEnv" . | nindent 12 }}
+            {{- if $verifyPostgresCA }}
+            - name: DATABASE_SSL_CA_CERT_FILE
+              value: {{ printf "%s/ca.crt" (include "atlas.postgresCAMountPath" .) | quote }}
+            {{- end }}
           envFrom:
             - secretRef:
                 name: {{ $appSecret }}
@@ -220,8 +235,13 @@ spec:
                 command: ["sh", "-c", "sleep 10"]
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
-          {{- if or .Values.tuistServer.enabled .Values.tuistOps.enabled }}
+          {{- if or .Values.tuistServer.enabled .Values.tuistOps.enabled $verifyPostgresCA }}
           volumeMounts:
+            {{- if $verifyPostgresCA }}
+            - name: postgresql-ca
+              mountPath: {{ include "atlas.postgresCAMountPath" . }}
+              readOnly: true
+            {{- end }}
             {{- if .Values.tuistServer.enabled }}
             - name: tuist-server-token
               mountPath: {{ .Values.tuistServer.tokenMountPath }}
@@ -233,8 +253,17 @@ spec:
               readOnly: true
             {{- end }}
           {{- end }}
-      {{- if or .Values.tuistServer.enabled .Values.tuistOps.enabled }}
+      {{- if or .Values.tuistServer.enabled .Values.tuistOps.enabled $verifyPostgresCA }}
       volumes:
+        {{- if $verifyPostgresCA }}
+        # No subPath, so the kubelet refreshes the file when CNPG renews the CA.
+        - name: postgresql-ca
+          secret:
+            secretName: {{ include "atlas.postgresClusterName" . }}-ca
+            items:
+              - key: ca.crt
+                path: ca.crt
+        {{- end }}
         {{- if .Values.tuistServer.enabled }}
         # Projected ServiceAccount token scoped to the Tuist server audience.
         # The Tuist server verifies it offline against Atlas' pinned JWKS

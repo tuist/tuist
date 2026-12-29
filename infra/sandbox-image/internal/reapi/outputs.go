@@ -7,6 +7,9 @@ import (
 	"encoding/hex"
 	"io"
 	"os"
+	"path/filepath"
+	"strconv"
+	"syscall"
 
 	re "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
 	"golang.org/x/sync/errgroup"
@@ -21,13 +24,40 @@ const outputUploadConcurrency = 8
 // writes share that cost. Outputs are hashed while the result is assembled and
 // uploaded together afterwards, each distinct blob once.
 type outputUploads struct {
-	cas  *CAS
-	seen map[string]bool
-	jobs []func(context.Context) error
+	cas *CAS
+	// admit refuses a file that must not leave the VM (Worker.admitOutput).
+	admit func(*os.File, *re.Digest) error
+	seen  map[string]bool
+	jobs  []func(context.Context) error
 }
 
-func newOutputUploads(cas *CAS) *outputUploads {
-	return &outputUploads{cas: cas, seen: map[string]bool{}}
+func (w *Worker) newOutputUploads() *outputUploads {
+	return &outputUploads{cas: w.CAS, admit: w.admitOutput, seen: map[string]bool{}}
+}
+
+// admitOutput refuses an output file of a macOS action that is neither the
+// action user's nor an input linked from the VM's blob store (linkInputs).
+// The worker reads outputs as root, so a hard link to a file only root can
+// read would otherwise leave the shared VM through the cache. The link count
+// decides nothing: the action may link its own files, and inputs are links.
+func (w *Worker) admitOutput(f *os.File, d *re.Digest) error {
+	if !w.Darwin || w.Credential == nil {
+		return nil
+	}
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if st, ok := info.Sys().(*syscall.Stat_t); ok && st.Uid == w.Credential.Uid {
+		return nil
+	}
+	if w.Inputs != "" {
+		blob, err := os.Lstat(filepath.Join(w.Inputs, d.Hash+"-"+strconv.FormatInt(d.SizeBytes, 10)))
+		if err == nil && os.SameFile(info, blob) {
+			return nil
+		}
+	}
+	return status.Error(codes.InvalidArgument, "output file belongs to another user")
 }
 
 func (u *outputUploads) file(root *os.Root, p string) (*re.Digest, error) {
@@ -40,12 +70,19 @@ func (u *outputUploads) file(root *os.Root, p string) (*re.Digest, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err = u.admit(f, d); err != nil {
+		return nil, err
+	}
 	u.add(d, func(ctx context.Context) (*re.Digest, error) {
 		f, err := root.Open(p)
 		if err != nil {
 			return nil, err
 		}
 		defer f.Close()
+		// The path may name another file by now.
+		if err = u.admit(f, d); err != nil {
+			return nil, err
+		}
 		return u.cas.Write(ctx, f)
 	})
 	return d, nil

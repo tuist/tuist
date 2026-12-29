@@ -153,6 +153,7 @@ defmodule TuistWeb.GradleTasksLive do
         id: "git_branch",
         field: :git_branch,
         display_name: dgettext("dashboard_gradle", "Branch"),
+        placeholder: dgettext("dashboard_gradle", "Enter branch"),
         type: :text,
         operator: :=~,
         value: ""

@@ -20,6 +20,7 @@ let package = Package(
     ],
     dependencies: [
         .package(id: "MobileNativeFoundation.XCLogParser", from: "0.2.50"),
+        .package(id: "1024jp.gzipswift", from: "5.2.0"),
         .package(id: "tuist.Path", from: "0.3.8"),
         .package(id: "tuist.FileSystem", .upToNextMajor(from: "0.16.2")),
         .package(id: "stephencelis.SQLite_swift", from: "0.16.0"),
@@ -36,6 +37,7 @@ let package = Package(
             dependencies: [
                 "CASAnalyticsDatabase",
                 .product(name: "XCLogParser", package: "MobileNativeFoundation.XCLogParser"),
+                .product(name: "Gzip", package: "1024jp.gzipswift"),
                 .product(name: "Path", package: "tuist.Path"),
                 .product(name: "FileSystem", package: "tuist.FileSystem"),
             ]
@@ -48,7 +50,10 @@ let package = Package(
         ),
         .testTarget(
             name: "XCActivityLogParserTests",
-            dependencies: ["XCActivityLogParser"],
+            dependencies: [
+                "XCActivityLogParser",
+                .product(name: "Gzip", package: "1024jp.gzipswift"),
+            ],
             resources: [.copy("Fixtures")]
         ),
     ]

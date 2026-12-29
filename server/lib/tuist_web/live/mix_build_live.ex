@@ -7,6 +7,7 @@ defmodule TuistWeb.MixBuildLive do
   import TuistWeb.Components.EmptyTabStateBackground
   import TuistWeb.Components.ErrorCardSection
   import TuistWeb.Components.Skeleton
+  import TuistWeb.Helpers.TranslatedHTML
   import TuistWeb.PercentileDropdownWidget
   import TuistWeb.Runs.CIProviderIcon
   import TuistWeb.Runs.ProjectWithTags
@@ -21,6 +22,7 @@ defmodule TuistWeb.MixBuildLive do
   alias Tuist.Utilities.DateFormatter
   alias TuistWeb.BuildRunLive
   alias TuistWeb.BuildTimelineLoader
+  alias TuistWeb.Components.BuildDependencies
   alias TuistWeb.Errors.NotFoundError
   alias TuistWeb.Helpers.OpenGraph
   alias TuistWeb.ReapiCacheOutputs
@@ -50,6 +52,7 @@ defmodule TuistWeb.MixBuildLive do
     {:ok,
      socket
      |> assign(:run, run)
+     |> BuildDependencies.assign_snapshot("mix", run)
      |> assign(:cache_task_outputs, AsyncResult.ok([]))
      |> assign(:cache_expanded_entries, MapSet.new())
      |> assign(:diagnostics, diagnostics)
@@ -477,13 +480,11 @@ defmodule TuistWeb.MixBuildLive do
       href =
         "https://github.com/#{project.vcs_connection.repository_full_handle}/blob/#{run.git_commit_sha}/#{location}"
 
-      # The message and path come from the client, so escape both before
-      # building the link.
-      raw(
-        dgettext("dashboard_builds", "%{message} in %{link}",
-          message: escape(issue.message),
-          link: ~s(<a href="#{escape(href)}" target="_blank">#{escape(location)}</a>)
-        )
+      # The path comes from the client, so escape it before building the link.
+      # translated_html/2 escapes the message.
+      translated_html(&dgettext("dashboard_builds", "%{message} in %{link}", &1),
+        message: issue.message,
+        link: raw(~s(<a href="#{escape(href)}" target="_blank">#{escape(location)}</a>))
       )
     else
       dgettext("dashboard_builds", "%{message} in %{link}", message: issue.message, link: location)

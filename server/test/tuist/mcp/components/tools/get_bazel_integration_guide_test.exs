@@ -18,8 +18,12 @@ defmodule Tuist.MCP.Components.Tools.GetBazelIntegrationGuideTest do
       assert guide =~ "list_accounts"
       assert guide =~ "create_project"
       assert guide =~ "build_system=bazel"
+      assert guide =~ "`TUIST_TOKEN` or supported workload identity"
+      assert guide =~ "The Tuist CLI is still required"
+      assert guide =~ "A supplied token's presence is not proof of permission"
       assert guide =~ ~s{tuist auth whoami --url "http://localhost:8080"}
       assert guide =~ ~s{tuist auth login --url "http://localhost:8080"}
+      assert guide =~ "not a silent fallback to browser login"
       assert guide =~ ~s{project = "ACCOUNT_HANDLE/PROJECT_HANDLE"}
       assert guide =~ ~s{url = "http://localhost:8080"}
       assert guide =~ "Tuist/Config.swift"

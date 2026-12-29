@@ -1,0 +1,12 @@
+@import "./base.css";
+
+.tuist-app [data-part="row-title"] .noora-badge {
+  flex: none;
+}
+
+.tuist-app [data-part="more"] {
+  display: block;
+  margin-top: var(--noora-spacing-4);
+  color: var(--noora-surface-label-tertiary);
+  font: var(--noora-font-weight-regular) var(--noora-font-body-small);
+}

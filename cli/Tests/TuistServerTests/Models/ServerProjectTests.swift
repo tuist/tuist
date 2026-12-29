@@ -1,8 +1,10 @@
 import Foundation
 import Testing
 
+import TestCoverageAttribution
 @testable import TuistServer
 
+@Suite(.coverageAttribution)
 struct ServerProjectTests {
     @Test func decodesBuildSystemsTheClientDoesNotKnow() throws {
         let json = """

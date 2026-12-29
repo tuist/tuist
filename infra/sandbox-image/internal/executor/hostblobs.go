@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"strconv"
 	"time"
 
 	re "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
@@ -38,16 +39,16 @@ type hostResponse struct {
 	Error string `json:"error"`
 }
 
-// call sends one request on conn and returns it positioned after the host's
-// answer, with the function that closes it.
-func call(ctx context.Context, conn net.Conn, r hostRequest) (*bufio.Reader, func(), error) {
+// call sends one request, followed by body, on conn and returns it positioned
+// after the host's answer, with the function that closes it.
+func call(ctx context.Context, conn net.Conn, r hostRequest, body ...byte) (*bufio.Reader, func(), error) {
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	closeConn := func() {
 		stop()
 		conn.Close()
 	}
 	line, _ := json.Marshal(r)
-	if _, err := conn.Write(append(line, '\n')); err != nil {
+	if _, err := conn.Write(append(append(line, '\n'), body...)); err != nil {
 		closeConn()
 		return nil, nil, err
 	}
@@ -84,6 +85,36 @@ func (h hostBlobs) ReadBlob(ctx context.Context, d *re.Digest, offset, length in
 		}
 		return err
 	}
+	return nil
+}
+
+// maxWantBytes matches sandboxd's bound on a want list.
+const maxWantBytes = 4 << 20
+
+// Want lists the directories, "dir <sha256> <size>" per line, then the files,
+// "<sha256> <size>", up to maxWantBytes. A sandboxd that predates directory
+// lines skips them as invalid.
+func (h hostBlobs) Want(ctx context.Context, files, dirs []*re.Digest) error {
+	var list []byte
+	for i, d := range append(append([]*re.Digest{}, dirs...), files...) {
+		line := d.Hash + " " + strconv.FormatInt(d.SizeBytes, 10) + "\n"
+		if i < len(dirs) {
+			line = "dir " + line
+		}
+		if len(list)+len(line) > maxWantBytes {
+			break
+		}
+		list = append(list, line...)
+	}
+	conn, err := h.dial()
+	if err != nil {
+		return err
+	}
+	_, closeConn, err := call(ctx, conn, hostRequest{Op: "want", Length: int64(len(list))}, list...)
+	if err != nil {
+		return err
+	}
+	closeConn()
 	return nil
 }
 

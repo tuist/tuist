@@ -64,5 +64,27 @@ defmodule Tuist.Runners.Buildkite.LogParserTest do
 
       assert precision == 6
     end
+
+    test "marks the group headers that start a step, and nothing else" do
+      lines = [
+        "\e_bk;t=1756900000000\a~~~ Preparing working directory",
+        "\e_bk;t=1756900001000\a$ git fetch",
+        "\e_bk;t=1756900002000\a\e[1m+++ :xcode: Test\e[0m",
+        "\e_bk;t=1756900003000\a^^^ +++",
+        "--- a/Sources/App.swift",
+        "-- not a header",
+        "~~~ "
+      ]
+
+      assert [
+               ["start:Preparing working directory"],
+               [],
+               ["start::xcode: Test"],
+               [],
+               ["start:a/Sources/App.swift"],
+               [],
+               []
+             ] = lines |> LogParser.parse(1, @fallback) |> Enum.map(& &1.step_markers)
+    end
   end
 end

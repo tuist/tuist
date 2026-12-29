@@ -11,7 +11,7 @@ import TuistPlugin
 import TuistProcess
 import TuistSupport
 
-enum TuistServiceError: Error {
+public enum TuistServiceError: Error {
     case taskUnavailable
 }
 

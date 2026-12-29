@@ -18,6 +18,7 @@ use kura_reapi as reapi;
 
 mod accelerated_file_serving;
 mod app;
+mod frame_batching;
 mod mesh_heartbeat;
 mod registration;
 mod startup;

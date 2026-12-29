@@ -2,209 +2,214 @@
 {
   "title": "Tek Oturum Açma",
   "titleTemplate": ":title | Kimlik Doğrulama | Entegrasyonlar | Kılavuzlar | Tuist",
-  "description": "Tek oturum açmayı nasıl yapılandıracağınızı, bir giriş e-posta alanını nasıl doğrulayacağınızı ve kullanıcıların kuruluşunuza nasıl katılacağını seçmeyi öğrenin."
+  "description": "Tek oturum açmayı nasıl yapılandıracağınızı, oturum açma e-posta etki alanını nasıl doğrulayacağınızı ve kullanıcıların kuruluşunuza nasıl katılacağını seçmeyi öğrenin."
 }
 ---
 # Tek Oturum Açma {#single-sign-on}
 
-Tuist, kuruluşunuz için ek hesap güvenliği sağlamak amacıyla bir oturum açma seçeneği olarak tek oturum açmayı sunar.
+Tuist, kuruluşunuz için ek hesap güvenliği sağlamak amacıyla bir oturum açma yöntemi olarak Tek Oturum Açmayı sunar.
 
 Tek oturum açma, kuruluş ayarlarınızdaki **Kimlik Doğrulama** sekmesinden yapılandırılır. Google Workspace, Okta, Microsoft Entra ID ve özel [OAuth 2.0](https://oauth.net/2/) sağlayıcıları desteklenir.
 
-Microsoft Entra ID, Tuist’in dizin tanımlayıcınızdan sizin için yapılandırdığı bir OpenID Connect sağlayıcısıdır. Bu kılavuzun özel sağlayıcılar için açıkladığı her şey, giriş e-posta alanı doğrulama ve kayıt dahil olmak üzere, bunun için de geçerlidir.
+Microsoft Entra ID, Tuist'un dizin tanımlayıcınızdan sizin için yapılandırdığı bir OpenID Connect sağlayıcısıdır. Bu kılavuzun oturum açma e-posta etki alanı doğrulama ve kayıt dahil olmak üzere özel sağlayıcılar için açıkladığı her şey bunun için de geçerlidir.
 
 > [!NOTE]
-> Tek oturum açma, üyelerin nasıl kimlik doğrulaması yaptığını ve kimliği doğrulanmış kullanıcıların otomatik olarak katılıp katılamayacağını kontrol eder. <.localized_link href="/guides/integrations/authentication/scim">Çapraz Alan Kimlik Yönetimi sağlama</.localized_link>, bir kimlik sağlayıcısının kuruluş üyeleri oluşturup oluşturamayacağını, güncelleyip güncelleyemeyeceğini ve sağlamayı iptal edip edemeyeceğini kontrol eder. Okta için çoğu kuruluş ikisini de yapılandırır.
+> Tek oturum açma, üyelerin nasıl kimlik doğrulaması yapacağını ve kimliği doğrulanmış kullanıcıların otomatik olarak katılıp katılamayacağını kontrol eder. <.localized_link href="/guides/integrations/authentication/scim">Etki Alanları Arası Kimlik Yönetimi sağlama</.localized_link>, bir kimlik sağlayıcısının kuruluş üyelerini oluşturup oluşturamayacağını, güncelleyip güncelleyemeyeceğini ve sağlamasını kaldırıp kaldıramayacağını kontrol eder. Okta için çoğu kuruluş her ikisini de yapılandırır.
 
 ## Erişim nasıl çalışır {#how-access-works}
 
-Sağlayıcı kimliği, oturum açma keşfi ve kuruluş kaydı ayrı konulardır:
+Sağlayıcı kimliği, oturum açma keşfi ve kuruluş kaydı birbirinden bağımsız kavramlardır:
 
-- **Sağlayıcı yayıncısı:** Kullanıcının kimliğini doğrulayan sağlayıcı kuruluşu veya yetkilendirme sunucusu. Tuist, bağlantılı bir kimliği ararken sağlayıcıyı, yayıncıyı ve kararlı sağlayıcı kullanıcı tanımlayıcısını birleştirir. Okta için yayıncı, Okta alan adı ile temsil edilir. Microsoft Entra ID için dizin (kiracı) tanımlayıcısından türetilir. Özel bir sağlayıcı için sağlayıcı URL’si ile temsil edilir.
-- **Giriş e-posta alanı:** Tuist’in genel oturum açma sayfasından bir Okta veya özel sağlayıcıyı keşfetmek için kullandığı e-posta alanı. Doğrulandıktan sonra, yeni hesap bağlama ve otomatik kayıt için hangi e-posta adreslerinin güvenilir olabileceğini de belirler.
-- **Kayıt politikası:** Güvenilen alandan gelen bir kullanıcının davete ihtiyacı olup olmadığını veya otomatik olarak katılıp katılamayacağını belirler.
-- **Sağlama:** Oturum açma akışından bağımsız olarak kuruluş üyeliği oluşturur ve yönetir.
+- **Sağlayıcı issuer:** Kullanıcının kimliğini doğrulayan sağlayıcı kuruluşu veya yetkilendirme sunucusu. Tuist, bağlantılı bir kimliği ararken sağlayıcıyı, issuer'ı ve kararlı sağlayıcı kullanıcı tanımlayıcısını birleştirir. Okta için issuer, Okta etki alanı ile temsil edilir. Microsoft Entra ID için dizin (kiracı) tanımlayıcısından türetilir. Özel bir sağlayıcı için sağlayıcı URL'si ile temsil edilir.
+- **Oturum açma e-posta etki alanı:** Tuist'un genel oturum açma sayfasından bir Okta veya özel sağlayıcıyı keşfetmek için kullandığı e-posta etki alanı. Doğrulandıktan sonra, yeni hesap bağlama ve otomatik kayıt için hangi e-posta adreslerine güvenilebileceğini de belirler.
+- **Kayıt politikası:** Güvenilen etki alanından bir kullanıcının davete mi ihtiyacı olduğunu yoksa otomatik olarak mı katılabileceğini belirler.
+- **Sağlama:** Oturum açma akışından bağımsız olarak kuruluş üyeliğini oluşturur ve yönetir.
 
-Sağlayıcı yayıncısı ve giriş e-posta alanı genellikle farklıdır. Örneğin, bir şirket çalışan e-postası için `example.com` kullanırken sağlayıcı yayıncısı `https://login.vendor.example.net` olabilir. Yeni Okta ve özel sağlayıcı yapılandırmaları bu değerleri ayrı olarak saklar.
+Bir kuruluş, halihazırda kayıtlı olandan farklı bir sağlayıcı kaydettiğinde (daha önce kullandığı bir sağlayıcıyı yeniden etkinleştirdiğinde dahil), Tuist, e-posta adresi kuruluşun güvenilir oturum açma e-posta etki alanında değilse, o sağlayıcı altında bağlı olan kimlikleri kaldırır. Kimliği kaldırılan bir üye sağlayıcı üzerinden oturum açtığında, kuruluş hesabı SCIM ile yönetmiyorsa, Tuist üyeden hesabına oturum açmasını ve bağlantıyı onaylamasını ister. Yalnızca tek oturum açma ile giriş yapmış olan üyelerin önce şifrelerini sıfırlaması gerekir.
 
-### Giriş e-posta alanını doğrula {#verify-a-login-email-domain}
+Sağlayıcı issuer'ı ve oturum açma e-posta etki alanı genellikle farklıdır. Örneğin, bir şirket çalışan e-postası için `example.com` kullanırken, sağlayıcı issuer'ı `https://login.vendor.example.net` olabilir. Yeni Okta ve özel sağlayıcı yapılandırmaları bu değerleri ayrı ayrı saklar.
 
-Okta ve özel sağlayıcı yapılandırmaları, yeni bir Tuist hesabı oluşturabilmeleri veya mevcut bir hesabı e-posta adresiyle bağlayabilmeleri için doğrulanmış bir giriş e-posta alanı gerektirir. Üyeler, alan doğrulanmamışken bile <.localized_link href="/guides/integrations/authentication/sso#link-an-existing-account">mevcut hesaplarını bağlayabilir</.localized_link>.
+### Oturum açma e-posta etki alanını doğrulama {#verify-a-login-email-domain}
 
-1. Çalışan e-posta alanını, örneğin `example.com`, **Giriş e-posta alanı** alanına girin.
+Okta ve özel sağlayıcı yapılandırmaları, yeni bir Tuist hesabı oluşturmadan veya mevcut bir hesabı e-posta adresiyle bağlamadan önce doğrulanmış bir oturum açma e-posta etki alanı gerektirir. Etki alanı doğrulanmamışken üyeler yine de <.localized_link href="/guides/integrations/authentication/sso#link-an-existing-account">mevcut hesaplarını bağlayabilir</.localized_link>.
+
+1. Çalışan e-posta etki alanını, örneğin `example.com`, **Oturum açma e-posta etki alanı**.
 2. Tek oturum açma yapılandırmasını kaydedin.
-3. Tuist tarafından gösterilen metin kaydını alanın [Alan Adı Sistemi](https://www.cloudflare.com/learning/dns/dns-records/dns-txt-record/) yapılandırmasına ekleyin.
-4. Kimlik Doğrulama ayarlarına dönün ve **Alanı doğrula** öğesine tıklayın.
+3. Tuist tarafından gösterilen metin kaydını etki alanının [Etki Alanı Adı Sistemi](https://www.cloudflare.com/learning/dns/dns-records/dns-txt-record/) yapılandırmasına ekleyin.
+4. Kimlik Doğrulama ayarlarına dönün ve **Etki alanını doğrula**.
 
-Doğrulanmış bir giriş e-posta alanı yalnızca bir Tuist kuruluşuna ait olabilir. Alanı değiştirmek doğrulamayı temizler ve yeni metin kaydının yayınlanmasını gerektirir. Otomatik kayıt, alan doğrulanana kadar duraklatılmış kalır.
+Doğrulanmış bir oturum açma e-posta etki alanı yalnızca tek bir Tuist kuruluşuna ait olabilir. Etki alanını değiştirmek doğrulamasını temizler ve yeni metin kaydının yayınlanmasını gerektirir. Etki alanı doğrulanana kadar otomatik kayıt duraklatılmış kalır.
 
-Tuist, metin kaydını günlük olarak yeniden kontrol eder. Çözümlemeyi durduran bir kayıt doğrulamayı hemen temizlemez: alan bunu 14 gün boyunca korur ve Kimlik Doğrulama ayarları, tekrar yayınlamanız gereken kayıtla birlikte **Doğrulama süresi doluyor** gösterir. Kaydı yayınlamak ve doğrulamak uyarıyı temizler. 14 gün sonra kaydı hala eksik olan bir alan doğrulanmamış durumuna döner ve sağlayıcı keşfi, kimlik bağlama ve otomatik kayıt, tekrar doğrulanana kadar durur. Başka bir nedenle başarısız olan bir arama zamanlayıcıyı yenilemez ve doğrulamayı kendi başına temizlemez. Günlük yeniden kontroller tanıtılmadan önce doğrulanan alanlar yeniden kontrol edilmez.
+Tuist metin kaydını günlük olarak yeniden kontrol eder. Çözümlenmeyi durduran bir kayıt doğrulamayı hemen temizlemez: etki alanı bunu 14 gün boyunca saklar ve Kimlik Doğrulama ayarları **Doğrulama sona eriyor** kaydı yeniden yayımlamak için. Kaydı yayımlamak ve doğrulamak uyarıyı giderir. 14 gün sonra kaydı hâlâ eksik olan bir alan adı doğrulanmamış durumuna döner ve sağlayıcı keşfi, kimlik bağlama, otomatik kayıt ve SCIM e-posta değişiklikleri, alan adı yeniden doğrulanana kadar durur. Başka bir nedenle başarısız olan bir sorgulama süreyi sıfırlamaz ve doğrulama durumunu kendi kendine kaldırmaz. Günlük yeniden kontroller kullanıma sunulmadan önce doğrulanmış olan alan adları yeniden kontrol edilmez.
 
-Google, doğrulanmış Workspace alanını kimliği doğrulanmış kimliğin bir parçası olarak sağladığından Google Workspace bu ayrı Tuist doğrulama adımını gerektirmez.
+Google, doğrulanmış Workspace alan adını doğrulanmış kimliğin bir parçası olarak sağladığı için Google Workspace oturum açma ve kayıt işlemleri bu ayrı Tuist doğrulama adımını gerektirmez. Ayrıca <.localized_link href="/guides/integrations/authentication/scim">SCIM provisioning</.localized_link> kullanıyorsanız alan adını doğrulayın: kimlik sağlayıcınız üyelerin e-postalarını yalnızca doğrulanmış alan adınız dahilinde değiştirebilir.
 
-### Bir kayıt politikası seçin {#choose-an-enrollment-policy}
+### Kayıt politikası seçme {#choose-an-enrollment-policy}
 
 Tuist iki kayıt politikasını destekler:
 
-- **Yalnızca davet:** Bir kullanıcının kuruluş davetine ihtiyacı vardır. Okta ve özel sağlayıcılar için, sağlayıcının tamamen yeni bir Tuist hesabı oluşturabilmesi için giriş e-posta alanının yine de doğrulanması gerekir. Mevcut bir Tuist hesabı olan davet edilen kullanıcı önce daveti kabul eder, ardından <.localized_link href="/guides/integrations/authentication/sso#link-an-existing-account">Mevcut bir Tuist hesabını bağla</.localized_link> bölümünde açıklandığı gibi sağlayıcı kimliğini bağlar.
-- **Otomatik:** Kimliği doğrulanmış e-postası güvenilen alanla eşleşen bir kullanıcı, davet olmadan bir hesap oluşturabilir veya bağlayabilir ve kuruluşa katılabilir. Google yapılandırmaları Workspace alanını kullanır. Okta ve özel sağlayıcılar doğrulanmış bir giriş e-posta alanı gerektirir.
+- **Yalnızca davet:** Bir kullanıcının organizasyon davetine ihtiyacı vardır. Okta ve özel sağlayıcılar için, sağlayıcının yepyeni bir Tuist hesabı oluşturabilmesi adına oturum açma e-posta alan adının hala doğrulanmış olması gerekir. Mevcut bir Tuist hesabı olan davet edilmiş bir kullanıcı önce daveti kabul eder, ardından <.localized_link href="/guides/integrations/authentication/sso#link-an-existing-account">Mevcut bir Tuist hesabını bağla</.localized_link> yönergelerini izleyerek sağlayıcı kimliğini bağlar..
+- **Otomatik:** Kimliği doğrulanmış e-postası güvenilir alan adıyla eşleşen bir kullanıcı, davetiye olmadan bir hesap oluşturabilir veya bir hesabı bağlayarak organizasyona katılabilir. Google yapılandırmaları Workspace alan adını kullanır. Okta ve özel sağlayıcılar, doğrulanmış bir oturum açma e-posta alan adı gerektirir.
 
-Google yapılandırmaları varsayılan olarak otomatik kayda ayarlıdır. Yeni Okta ve özel sağlayıcı yapılandırmaları varsayılan olarak yalnızca davetle kayda ayarlıdır.
+Google yapılandırmaları varsayılan olarak otomatik kaydı kullanır. Yeni Okta ve özel sağlayıcı yapılandırmaları varsayılan olarak yalnızca davetle kaydı kullanır.
 
-**Tek oturum açmayı zorla** ayarı, kayıt işleminden bağımsızdır. Kuruluşun korunan tarayıcı sayfalarına erişim, mevcut sağlayıcısı ve yayıncısı (veya doğrulanmış Google Workspace) üzerinden kimliği doğrulanmış bir oturum gerektirir. Geçmişte bağlanmış bir kimlik veya farklı bir kuruluşun sağlayıcısı üzerinden kimlik doğrulama yetersizdir. Tuist’e normal oturum açma ve diğer hesaplara erişim kullanılabilir durumda kalır; zorunlu uygulama kuruluş üyeliği vermez. Anonim genel panolar ve sınırlı süreli operatör destek izinleri kendi erişim kurallarını korur. Uygulama önizleme sayfaları zorunlu uygulamayı yalnızca kuruluş üyelerine uygular, bu nedenle kuruluş dışındaki kişilerle paylaşılan önizleme bağlantıları, ziyaretçilerin zaten açabildiği önizlemeler için çalışmaya devam eder.
+Bir üyeyi kaldırmak, kuruluşun sağlayıcı kimliği ile Tuist hesabı arasındaki bağlantıyı keser ve hesabı korur. Otomatik kayıt etkinken, sağlayıcı üzerinden tekrar oturum açmak onları yeniden kaydeder; bu nedenle erişimlerini sonlandırmak için onları kimlik sağlayıcınızdan da kaldırın.
 
-Zorunlu uygulama, bir üyenin oturumunun kuruluşa ulaştığı her yerde geçerlidir:
+" **Tek oturum açmayı zorunlu kıl**  ayarı, kayıttan bağımsızdır. Organizasyonun korumalı tarayıcı sayfalarına erişim, mevcut sağlayıcı ve veren (veya doğrulanmış Google Workspace) üzerinden kimliği doğrulanmış bir oturum gerektirir. Geçmişte bağlanmış bir kimlik veya farklı bir organizasyonun sağlayıcısı üzerinden kimlik doğrulama yeterli değildir. Tuist'e normal oturum açma ve diğer hesaplara erişim kullanılabilir olmaya devam eder; zorunluluk organizasyon üyeliği vermez. Anonim genel panolar ve zaman sınırlı operatör destek izinleri kendi ayrı erişim kurallarını korur. Uygulama önizleme sayfaları zorunluluğu yalnızca organizasyon üyelerine uygular, bu nedenle organizasyon dışında paylaşılan önizleme bağlantıları, ziyaretçilerin zaten açabildiği önizlemeler için çalışmaya devam eder.
 
-- **Pano**: Kuruluşun sayfaları ve bunların tarayıcı ajanlarına <.localized_link href="/guides/features/agentic-coding/mcp#webmcp">WebMCP</.localized_link> aracılığıyla sunduğu araçlar, kuruluşun sağlayıcısıyla oturum açılmış bir oturum gerektirir.
-- **Tuist CLI, Tuist uygulaması, MCP istemcileri ve API referansı**: Bunlarda oturum açmak, üye adına her kuruluşta işlem yapan bir kimlik bilgisi oluşturur; bu nedenle tek oturum açmayı zorunlu kılan kuruluş üzerinden oturum açılmış bir oturum gerektirir. Tuist, başka bir şekilde oturum açan üyeyi önce sağlayıcıya yönlendirir ve e-posta ile şifre veya Apple ile oturum açmayı reddeder. Bu istemcilerden biri kimlik bilgisini her yenilediğinde Tuist tekrar kontrol eder. Kuruluşun tek oturum açma yöntemiyle elde edilen bir kimlik bilgisi yenilenmeye devam eder; daha önce kuruluşun sağlayıcısı üzerinden oturum açmış bir üyenin başka bir yolla elde ettiği kimlik bilgisi de aynı şekilde yenilenir. Diğer tüm kimlik bilgileri (örneğin, kuruluş tek oturum açmayı zorunlu kılmadan önce bir üye tarafından şifreyle elde edilenler), zorunlu uygulama altındaki ilk yenilemelerinden itibaren dört hafta boyunca yenilenmeye devam eder; sonrasında istemci üyeden tekrar oturum açmasını ister. Bu süre içinde panoda veya `tuist auth login` kullanarak sağlayıcı üzerinden oturum açmak, yenilemenin devam etmesini sağlar.
+Zorunluluk, bir üyenin oturumunun organizasyona ulaştığı her yerde geçerlidir:
 
-Tek oturum açmayı zorunlu kılan birden fazla kuruluşun üyesi olan bir kişi, CLI'ye, uygulamaya veya MCP istemcilerine oturum açamaz çünkü bir oturum yalnızca bir kuruluş üzerinden oturum açar.
+- **Pano**: organizasyonun sayfaları ve <.localized_link href="/guides/features/agentic-coding/mcp#webmcp">WebMCP</.localized_link> aracılığıyla tarayıcı ajanlarına sundukları araçlar, organizasyonun sağlayıcısıyla oturum açılmış bir oturum gerektirir.
+- **Tuist CLI, Tuist uygulaması, MCP istemcileri ve API referansı**: bunlara oturum açmak, üye adına her organizasyonda işlem yapan bir kimlik bilgisi oluşturur, bu nedenle tek oturum açmayı zorunlu kılan organizasyon üzerinden oturum açılmış bir oturum gerektirir. Tuist, başka bir şekilde oturum açmış bir üyeyi önce sağlayıcıya yönlendirir ve e-posta ile şifre veya Apple ile oturum açmayı reddeder. Bu istemcilerden biri kimlik bilgisini her yenilediğinde Tuist tekrar kontrol eder. Organizasyonun tek oturum açmasıyla elde edilen bir kimlik bilgisi yenilenmeye devam eder ve daha önce organizasyonun sağlayıcısı üzerinden oturum açmış bir üye tarafından başka bir şekilde elde edilen bir kimlik bilgisi de aynı şekilde yenilenir. Organizasyon tek oturum açmayı zorunlu kılmadan önce bir üyenin şifreyle elde ettiği gibi başka bir kimlik bilgisi, zorunluluk altındaki ilk yenilemesinden itibaren dört hafta boyunca yenilenmeye devam eder; bundan sonra istemci üyeden tekrar oturum açmasını ister. Bu süre zarfında sağlayıcı üzerinden, panoda veya `tuist auth login` ile oturum açmak yenilenmeye devam etmesini sağlar.
 
-### Kayıt olan üyelerin alacağı rolü seçin {#choose-the-enrollment-role}
+Tek oturum açmayı zorunlu kılan birden fazla organizasyonun üyesi, tek bir oturum tek bir organizasyon üzerinden oturum açtığı için CLI'ye, uygulamaya veya MCP istemcilerine oturum açamaz.
 
-Otomatik olarak katılan üyeler, **Kayıt olan üyeler için rol** altında ayarlanan <.localized_link href="/guides/server/accounts-and-projects#roles">rolü</.localized_link> alır; bir yönetici değiştirmedikçe bu rol `user` olur. Bunu `viewer` olarak ayarlamak, dizindeki herkese değişiklik yapma yetkisi vermeden oturum açmaya izin verir.
+### Kaydedilen üyelerin alacağı rolü seçin {#choose-the-enrollment-role}
 
-Ayar `admin` olarak yapılamaz; rolü olmayan <.localized_link href="/guides/integrations/authentication/scim">SCIM</.localized_link> üzerinden sağlanan üyelere ve oturum açanlara uygulanır ve bir yöneticinin manuel olarak belirlediği bir rolün üzerine asla yazmaz.
+Otomatik olarak katılan üyeler, altında yapılandırılan <.localized_link href="/guides/server/accounts-and-projects#roles">rolü</.localized_link> alır **Kayıtlı üyeler için rol**, bu, bir yönetici değiştirmediği sürece `user` olur. Bunu `viewer` olarak ayarlamak, dizindeki herkesin oturum açmasına olanak tanırken herkese değişiklik yapma yetkisi vermez.
+
+Bu ayar `admin` olarak ayarlanamaz, bir rol olmadan <.localized_link href="/guides/integrations/authentication/scim">SCIM</.localized_link> üzerinden sağlanan üyelere ve oturum açan üyelere uygulanır ve bir yöneticinin manuel olarak ayarladığı bir rolün üzerine asla yazmaz.
 
 ### Mevcut bir Tuist hesabını bağla {#link-an-existing-account}
 
-Bağlı bir sağlayıcı kimliği, hesabın ait olduğu diğer tüm kuruluşlar dahil olmak üzere tüm Tuist hesabında oturum açar. Okta ve özel sağlayıcılar için Tuist, mevcut bir hesabı yalnızca e-posta adresi doğrulanmış giriş e-posta alanındaysa veya kuruluşun SCIM sağlama işlemi hesabı oluşturduysa otomatik olarak bağlar.
+Bağlanmış bir sağlayıcı kimliği, hesabın ait olduğu diğer tüm organizasyonlar da dahil olmak üzere Tuist hesabının tamamına oturum açar. Okta ve özel sağlayıcılar için Tuist, mevcut bir hesabı yalnızca e-posta adresi doğrulanmış oturum açma e-posta alan adında olduğunda veya organizasyonun SCIM sağlaması hesabı oluşturduğunda otomatik olarak bağlar.
 
 Hesabı uygun olmayan üyeler kimliği kendileri bağlar:
 
-1. Hesabın normal oturum açma yöntemiyle Tuist'te oturum açın.
-2. Tuist'i kimlik sağlayıcısından (örneğin uygulama kutucuğundan) açın veya tek oturum açmayı zorunlu kılıyorsa kuruluşun projelerinden birini açın.
-3. Tuist'in gösterdiği kuruluşu ve kimlik sağlayıcı hesabını onaylayın, ardından **Hesabı bağla** öğesine tıklayın.
+1. Hesabın olağan oturum açma yöntemiyle Tuist'e giriş yapın.
+2. Kimlik sağlayıcısından, örneğin uygulama kutucuğundan Tuist'i açın veya tek oturum açmayı zorunlu kılıyorsa organizasyonun projelerinden birini açın.
+3. Tuist'in gösterdiği organizasyonu ve kimlik sağlayıcı hesabını onaylayın, ardından **Hesabı bağla**.
 
-Oturumu kapalıyken tek oturum açmayla başlayan bir üyeden önce oturum açması istenir ve Tuist ardından onay ekranına döner. Bağlama işlemi alan doğrulamasına bağlı değildir, bu nedenle üyeler alan doğrulanmadan önce tek oturum açmayı kullanabilir.
+Oturum kapalıyken tek oturum açma ile başlayan bir üyeden önce giriş yapması istenir ve Tuist ardından onay ekranına geri döner. Bağlama işlemi alan adı doğrulamasına bağlı değildir, bu nedenle üyeler alan adı doğrulanmadan önce tek oturum açmayı kullanabilir.
 
-### Mevcut kuruluşlar {#existing-organizations}
+### Mevcut organizasyonlar {#existing-organizations}
 
-Tüm Okta ve özel sağlayıcı kuruluşları doğrulanmış alan modelini kullanır. Geçici uyumluluk modu kaldırıldı.
+Tüm Okta ve özel sağlayıcı organizasyonları doğrulanmış alan adı modelini kullanır. Geçici uyumluluk modu kaldırılmıştır.
 
-Giriş e-posta alanınız doğrulanmamışsa:
+Oturum açma e-posta alan adınız doğrulanmamışsa:
 
-- Mevcut bağlı üyeler oturum açmaya devam edebilir ve mevcut SSO zorunlu uygulaması kuruluş üyeleri için hala geçerlidir.
-- Giriş sayfası sağlayıcınızı yalnızca mevcut kuruluş üyeliği üzerinden keşfeder.
-- Otomatik kayıt duraklatılır ve sağlayıcı, davetle bile olsa yeni Tuist hesapları oluşturamaz.
-- Bağlı olmayan üyeler mevcut Tuist hesaplarında oturum açar ve yukarıda açıklandığı gibi bağlantıyı onaylar. Kuruluşun SCIM sağlama işlemi tarafından oluşturulan hesaplar, ilk SSO oturum açmada hala bağlanabilir.
-- Yeni kayıtlar, e-posta adresleri alanınızı kullandığı için yalnızca sağlayıcınızı kullanmak zorunda değildir.
+- Mevcut bağlı üyeler oturum açmaya devam edebilir ve mevcut SSO zorunluluğu organizasyon üyeleri için geçerli olmaya devam eder.
+- Oturum açma sayfası sağlayıcınızı yalnızca mevcut organizasyon üyeliği üzerinden keşfeder.
+- Otomatik kayıt duraklatılır ve sağlayıcı, bir davetiye ile bile olsa yeni Tuist hesapları oluşturamaz.
+- Bağlı olmayan üyeler mevcut Tuist hesaplarına oturum açar ve yukarıda açıklandığı gibi bağlantıyı onaylar. Organizasyonun SCIM sağlaması tarafından oluşturulan hesaplar, ilk SSO oturum açmasında hala bağlanabilir.
+- Yeni kayıtların, e-posta adresleri alan adınızı kullandığı için yalnızca sağlayıcınızı kullanması gerekmez.
 
-Mevcut etkin kayıt ve zorunlu uygulama ayarları kaydedilir durumda kalır ve kapatılabilir. Yöneticiler alan doğrulanmamışken yapılandırmayı düzenleyebilir; herhangi bir ayarı etkinleştirmek doğrulama gerektirir. Doğrulama, bu ayar etkinleştirildiğinde eşleşen e-posta adresleri için otomatik kaydı yeniden başlatır. Google Workspace davranışı değişmez.
+Mevcut etkin kayıt ve zorunluluk ayarları kayıtlı kalır ve kapatılabilir. Yöneticiler alan adı doğrulanmamışken yapılandırmayı düzenleyebilir; her iki ayarı da etkinleştirmek doğrulama gerektirir. Doğrulama, bu ayar etkinleştirildiğinde eşleşen e-posta adresleri için otomatik kaydı devam ettirir. Google Workspace davranışı değişmez.
 
-**Giriş e-posta alanı**, kuruluşunuzun üyelerinden zaten doldurulmuş olabilir. Değeri onaylayın, metin kaydını yayınlayın ve **Alanı doğrula** öğesine tıklayın. Günlük yeniden kontroller için kaydı yayında tutun.
+" **Oturum açma e-posta etki alanı** organizasyonunuzun üyelerinden zaten doldurulmuş olabilir. Değeri onaylayın, metin kaydını yayınlayın ve **Etki alanını doğrula**. Günlük yeniden kontroller için kaydı yayınlanmış tutun.
 
 ## Google Workspace {#google}
 
-Google Workspace tek oturum açma, kullanıcıları bir Workspace alanına karşı doğrular. Yöneticiler, eşleşen kullanıcıların otomatik olarak katılmasına izin verebilir veya davet isteyebilir.
+Google Workspace tek oturum açma, kullanıcıları bir Workspace etki alanına karşı doğrular. Yöneticiler, eşleşen kullanıcıların otomatik olarak katılmasına izin verebilir veya davet zorunlu kılabilir.
 
 > [!NOTE]
 > **Ön koşullar**
 >
-> Doğrulanmış bir alana sahip bir Google Workspace kuruluşuna ihtiyacınız var. Ayrıca, kurduğunuz alanla ilişkili bir e-posta kullanarak Google ile kimlik doğrulamanız gerekir.
+> Doğrulanmış bir etki alanına sahip bir Google Workspace kuruluşuna ihtiyacınız var. Ayrıca, kurulumunu yaptığınız etki alanına bağlı bir e-posta kullanarak Google ile kimlik doğrulamanız gerekir.
 
 ### Kurulum {#google-setup}
 
-1. Kuruluşunuzun **Kimlik Doğrulama** ayarları sekmesine gidin.
+1. Kuruluşunuzun **Kimlik Doğrulama** ayarlar sekmesine gidin.
 2. Tek oturum açmayı etkinleştirin.
-3. Sağlayıcı olarak **Google** seçeneğini belirleyin.
-4. Google Workspace alanınızı girin, örneğin `example.com`.
-5. **Otomatik kayıt** veya yalnızca davetle kaydı seçin. Otomatik kayıt, Google için varsayılan olarak etkindir.
-6. İsteğe bağlı olarak, oturum açma akışını test ettikten sonra **Tek oturum açmayı zorla** özelliğini etkinleştirin.
-7. **Değişiklikleri kaydet** öğesine tıklayın.
+3. Seçin **Google** sağlayıcı olarak.
+4. Google Workspace etki alanınızı girin, örneğin `example.com`.
+5. İsteğe bağlı olarak **Oturum açma e-posta etki alanı** ve <.localized_link href="/guides/integrations/authentication/sso#verify-a-login-email-domain">doğrulayın</.localized_link>; SCIM sağlamanın üyelerin e-postalarını değiştirebilmesi için bu gereklidir.
+6. Seçin **Otomatik kayıt** veya yalnızca davetli kaydı. Otomatik kayıt, Google için varsayılan olarak etkindir.
+7. İsteğe bağlı olarak **Tek oturum açmayı zorunlu kıl** oturum açma akışını test ettikten sonra.
+8. Tıklayın **Değişiklikleri kaydet**.
 
 ## Okta {#okta}
 
-Okta, üyeleri doğrulamak için [OpenID Connect](https://openid.net/developers/how-connect-works/) kullanır. Okta alanı sağlayıcı yayıncısını tanımlar; ayrı olarak doğrulanmış giriş e-posta alanı ise keşfi, yeni hesap bağlamayı ve kaydı kontrol eder.
+Okta,  [OpenID Connect](https://openid.net/developers/how-connect-works/) kullanarak üyelerin kimliğini doğrular. Okta etki alanı sağlayıcı yayıncısını tanımlar; ayrı olarak doğrulanmış oturum açma e-posta etki alanı ise keşfi, yeni hesap bağlamayı ve kaydı kontrol eder.
 
-Okta'nın üyeleri otomatik olarak oluşturmasını, güncellemesini veya sağlama dışı bırakmasını da istiyorsanız, tek oturum açma çalıştıktan sonra <.localized_link href="/guides/integrations/authentication/scim#okta">Okta Alanlar Arası Kimlik Yönetimi Sistemi sağlama</.localized_link> işlemini yapılandırın.
+Ayrıca Okta'nın üyeleri otomatik olarak oluşturmasını, güncellemesini veya erişimini iptal etmesini istiyorsanız, tek oturum açma çalışır hale geldikten sonra <.localized_link href="/guides/integrations/authentication/scim#okta">Okta Etki Alanları Arası Kimlik Yönetimi Sistemi sağlamasını</.localized_link> yapılandırın.
 
 ### Adım 1: Bir Okta uygulaması oluşturun {#okta-step-1}
 
-1. Okta yönetici panelinizde **Uygulamalar > Uygulamalar > Uygulama Entegrasyonu Oluştur** yolunu izleyin.
-2. **OpenID Connect** ve **Web Uygulaması** seçeneklerini belirleyin.
-3. Uygulama adını girin, örneğin `Tuist`. İsteğe bağlı olarak [Tuist logosunu](https://tuist.dev/images/tuist_dashboard.png) yükleyin.
-4. **Oturum açma yönlendirme URI'si** değerini Kimlik Doğrulama ayarları sayfasında gösterilen değere ayarlayın, örneğin `https://tuist.dev/users/auth/okta/callback`.
-5. **Atamalar** altında istenen erişim kontrolünü seçin ve kaydedin.
-6. Uygulamanın genel ayarlarından **İstemci Kimliği** ve **İstemci Sırrı**nı kopyalayın. **Okta alanınızı**, örneğin `your-company.okta.com`, not edin.
-7. İsteğe bağlı olarak, Okta panosundan oturum açmaya izin vermek için Genel Ayarlar'da **Düzenle**ye tıklayın, **Oturum açmayı başlatan** seçeneğini **Okta veya Uygulama** olarak değiştirin, **Kullanıcılara uygulama simgesini göster** seçeneğini işaretleyin ve **Oturum açma başlatma URI'si** değerini Kimlik Doğrulama ayarları sayfasında gösterilen değere ayarlayın.
+1. Okta yönetici panonuzda şu adrese gidin: **Uygulamalar > Uygulamalar > Uygulama Entegrasyonu Oluştur**.
+2. Seçin **OpenID Connect** ve **Web Uygulaması**.
+3. Uygulama adını ayarlayın, örneğin `Tuist`. İsteğe bağlı olarak [Tuist logosunu](https://tuist.dev/images/tuist_dashboard.png).
+4. Şunu ayarlayın: **Oturum açma yönlendirme URI'si** Kimlik Doğrulama ayarları sayfasında gösterilen değerle, örneğin `https://tuist.dev/users/auth/okta/callback` olarak.
+5. şunun altında: **Atamalar**, istediğiniz erişim kontrolünü seçin ve kaydedin.
+6. Kopyalayın **İstemci kimliği** ve **İstemci parolası** uygulamanın genel ayarlarından. Şunları not edin: **Okta alan adı**, örneğin `your-company.okta.com`.
+7. İsteğe bağlı olarak, Okta panosundan oturum açmaya izin vermek için **Düzenle** Genel Ayarlar'da, **Oturum açmayı başlatan** olarak **Okta veya Uygulama**, seçin **Uygulama simgesini kullanıcılara göster**, ve **Oturum açma URI'sini başlat** Kimlik doğrulama ayarları sayfasında gösterilen değere.
 
-### Adım 2: Tuist'i Yapılandırma {#okta-step-2}
+### Adım 2: Tuist'i Yapılandır {#okta-step-2}
 
-1. Kuruluşunuzun **Kimlik Doğrulama** ayarları sekmesine gidin.
+1. Kuruluşunuzun **Kimlik Doğrulama** ayarlar sekmesine gidin.
 2. Tek oturum açmayı etkinleştirin.
-3. Sağlayıcı olarak **Okta** seçeneğini belirleyin.
-4. **Okta alanı**, **İstemci Kimliği** ve **İstemci Sırrı**nı girin.
-5. Çalışan e-posta alanını **Giriş e-posta alanı** altına girin. Örneğin, `your-company.okta.com` Okta alanının giriş e-posta alanı `example.com` olabilir.
-6. **Değişiklikleri kaydet** öğesine tıklayın.
-7. Tuist tarafından gösterilen metin kaydını giriş e-posta alanına ekleyin, ardından **Alanı doğrula** öğesine tıklayın.
-8. Kullanıcıların davete ihtiyacı olup olmadığını veya otomatik kayıt yapabileceklerini seçin, ardından yapılandırmayı tekrar kaydedin.
-9. İsteğe bağlı olarak, oturum açma akışını test ettikten sonra **Tek oturum açmayı zorla** özelliğini etkinleştirin.
+3. Seçin **Okta** sağlayıcı olarak.
+4. Şunları girin: **Okta alan adı**, **İstemci kimliği**, ve **İstemci parolası**.
+5. Çalışan e-posta etki alanını şunun altına girin: **Oturum açma e-posta etki alanı**. Örneğin, `your-company.okta.com` Okta alan adı, `example.com` oturum açma e-posta alan adına sahip olabilir.
+6. Tıklayın **Değişiklikleri kaydet**.
+7. Tuist tarafından gösterilen metin kaydını oturum açma e-posta etki alanına ekleyin, ardından **Etki alanını doğrula**.
+8. Kullanıcıların davete mi ihtiyacı olduğunu yoksa otomatik olarak mı kaydolabileceğini seçin, ardından yapılandırmayı tekrar kaydedin.
+9. İsteğe bağlı olarak **Tek oturum açmayı zorunlu kıl** oturum açma akışını test ettikten sonra.
 
 ### Adım 3: Kullanıcıları Okta uygulamasına atayın {#okta-step-3}
 
-Okta uygulaması üzerinden kimlik doğrulamasına izin verilmesi gereken kullanıcıları veya grupları atayın.
+Okta uygulaması üzerinden kimlik doğrulaması yapmasına izin verilecek kullanıcıları veya grupları atayın.
 
-Atama, oturum açma akışına erişim sağlar ancak kuruluş üyeliği yine de kayıt politikasına tabidir. Aynı kullanıcılar Alanlar Arası Kimlik Yönetimi Sistemi aracılığıyla sağlanıyorsa, Tuist Okta kimliğini kullanıcının ilk oturum açışında SCIM tarafından oluşturulan hesaba bağlar. Hesabı SCIM eklenmeden önce var olan bir üye, e-posta adresi doğrulanmış giriş e-posta alanında olduğunda veya oturum açmış hesabından bağlantıyı onayladıktan sonra bağlanır.
+Atama, oturum açma akışına erişim sağlar, ancak kuruluş üyeliği yine de kayıt politikasına tabidir. Aynı kullanıcılar System for Cross-domain Identity Management üzerinden sağlanıyorsa, Tuist, kullanıcı ilk kez oturum açtığında Okta kimliğini SCIM'in oluşturduğu hesapla bağlar. SCIM eklenmeden önce hesabı var olan bir üye, e-posta adresi doğrulanmış oturum açma e-posta etki alanında olduğunda veya oturum açmış hesabından bağlantıyı onayladıktan sonra bağlanır.
 
 ## Microsoft Entra ID {#microsoft-entra-id}
 
-Microsoft Entra ID, üyeleri [OpenID Connect](https://openid.net/developers/how-connect-works/) üzerinden doğrular. Tuist yetkilendirme, token ve kullanıcı bilgisi uç noktalarını dizin (kiracı) tanımlayıcınızdan türetir, bu nedenle yalnızca bu değeri uygulama kimlik bilgileriyle birlikte girmeniz yeterlidir.
+Microsoft Entra ID, üyelerin kimliğini [OpenID Connect](https://openid.net/developers/how-connect-works/) üzerinden doğrular. Tuist, yetkilendirme, belirteç ve kullanıcı bilgisi uç noktalarını dizin (kiracı) tanımlayıcınızdan türetir, bu nedenle yalnızca bu değeri uygulama kimlik bilgileriyle birlikte girersiniz.
 
-Entra ID'nin üyeleri otomatik olarak oluşturmasını, güncellemesini veya sağlama dışı bırakmasını da istiyorsanız, tek oturum açma çalıştıktan sonra <.localized_link href="/guides/integrations/authentication/scim#microsoft-entra-id">Microsoft Entra ID Alanlar Arası Kimlik Yönetimi Sistemi sağlama</.localized_link> işlemini yapılandırın.
+Ayrıca Entra ID'nin üyeleri otomatik olarak oluşturmasını, güncellemesini veya sağlamasını kaldırmasını istiyorsanız, tek oturum açma çalıştıktan sonra <.localized_link href="/guides/integrations/authentication/scim#microsoft-entra-id">Microsoft Entra ID System for Cross-domain Identity Management sağlama</.localized_link> yapılandırmasını yapın.
 
 ### Adım 1: Bir Entra uygulaması kaydedin {#entra-step-1}
 
-1. [Microsoft Entra yönetim merkezinde](https://entra.microsoft.com), **Kimlik > Uygulamalar > Uygulama kayıtları > Yeni kayıt** yolunu izleyin.
-2. Uygulama adını girin, örneğin `Tuist`.
-3. **Yönlendirme URI'si** altında **Web** platformunu seçin ve Kimlik Doğrulama ayarları sayfasında gösterilen değeri girin, örneğin `https://tuist.dev/users/auth/oauth2/callback`.
-4. Uygulamayı kaydedin, ardından genel bakış sayfasından **Dizin (kiracı) Kimliği** ve **Uygulama (istemci) Kimliği**ni kopyalayın.
-5. **Sertifikalar ve sırlar > Yeni istemci sırrı** bölümüne gidin, bir sır oluşturun ve **Değer**ini kopyalayın. Microsoft değeri yalnızca bir kez gösterir ve her istemci sırrının bir son kullanma tarihi vardır, bu nedenle ne zaman yenilenmesi gerektiğini not edin.
-6. **API izinleri**ne gidin ve temsil edilen Microsoft Graph izinlerinin `openid`, `profile` ve `email` verildiğini onaylayın.
-7. İsteğe bağlı olarak, üyelerin oturum açma akışını Uygulamalarım portalından başlatmasına izin vermek için **Markalama ve özellikler** altındaki **Ana sayfa URL'si** değerini Kimlik Doğrulama ayarları sayfasında gösterilen değere ayarlayın.
+1. şurada: [Microsoft Entra yönetim merkezi](https://entra.microsoft.com), şu yola gidin: **Kimlik > Uygulamalar > Uygulama kayıtları > Yeni kayıt**.
+2. Uygulama adını `Tuist` gibi bir değerle ayarlayın.
+3. şunun altında: **Yönlendirme URI'si**, , şunu seçin: **Web** platformunu ve Kimlik Doğrulama ayarları sayfasında gösterilen değeri girin, örneğin `https://tuist.dev/users/auth/oauth2/callback`.
+4. Uygulamayı kaydedin, ardından şunu kopyalayın: **Dizin (kiracı) kimliği** ve **Uygulama (istemci) kimliği** genel bakış sayfasından.
+5. Şuraya gidin: **Sertifikalar ve gizli anahtarlar > Yeni istemci gizli anahtarı**, , bir gizli anahtar oluşturun ve şunu kopyalayın: **Değer**. Microsoft bu değeri yalnızca bir kez gösterir ve her istemci gizli anahtarının bir son kullanma tarihi vardır, bu nedenle ne zaman döndürülmesi gerektiğini not edin.
+6. Şuraya gidin: **API izinleri** ve temsilci Microsoft Graph izinleri `openid`, `profile` ve `email` verildiğini onaylayın.
+7. İsteğe bağlı olarak, üyelerin Uygulamalarım portalından oturum açma akışını başlatmasına izin vermek için şunu ayarlayın: **Ana sayfa URL'si** şunun altında: **Markalama ve özellikler** Kimlik doğrulama ayarları sayfasında gösterilen değere.
 
-### Adım 2: Tuist'i Yapılandırma {#entra-step-2}
+### Adım 2: Tuist'i Yapılandır {#entra-step-2}
 
-1. Kuruluşunuzun **Kimlik Doğrulama** ayarları sekmesine gidin.
+1. Kuruluşunuzun **Kimlik Doğrulama** ayarlar sekmesine gidin.
 2. Tek oturum açmayı etkinleştirin.
-3. Sağlayıcı olarak **Microsoft Entra ID** seçeneğini belirleyin.
-4. **Dizin (kiracı) Kimliği**, **İstemci Kimliği** ve **İstemci Sırrı**nı girin.
-5. Çalışan e-posta alanını **Giriş e-posta alanı** altına girin. Örneğin, kullanıcılarının `first.last@example.com` olarak oturum açtığı bir dizinin giriş e-posta alanı `example.com` olur.
-6. **Değişiklikleri kaydet** öğesine tıklayın.
-7. Tuist tarafından gösterilen metin kaydını giriş e-posta alanına ekleyin, ardından **Alanı doğrula** öğesine tıklayın.
-8. Kullanıcıların davete ihtiyacı olup olmadığını veya otomatik kayıt yapabileceklerini seçin, ardından yapılandırmayı tekrar kaydedin.
-9. İsteğe bağlı olarak, oturum açma akışını test ettikten sonra **Tek oturum açmayı zorla** özelliğini etkinleştirin.
+3. Seçin **Microsoft Entra ID** sağlayıcı olarak.
+4. Şunları girin: **Dizin (kiracı) kimliği**, **İstemci kimliği**, ve **İstemci parolası**.
+5. Çalışan e-posta etki alanını şunun altına girin: **Oturum açma e-posta etki alanı**. Örneğin, kullanıcılarının `first.last@example.com` olarak oturum açtığı bir dizinin oturum açma e-posta etki alanı `example.com` olur..
+6. Tıklayın **Değişiklikleri kaydet**.
+7. Tuist tarafından gösterilen metin kaydını oturum açma e-posta etki alanına ekleyin, ardından **Etki alanını doğrula**.
+8. Kullanıcıların davete mi ihtiyacı olduğunu yoksa otomatik olarak mı kaydolabileceğini seçin, ardından yapılandırmayı tekrar kaydedin.
+9. İsteğe bağlı olarak **Tek oturum açmayı zorunlu kıl** oturum açma akışını test ettikten sonra.
 
-### Adım 3: Kullanıcıları Entra uygulamasına atayın {#entra-step-3}
+### Adım 3: Kullanıcıları Entra uygulamasına ata {#entra-step-3}
 
-Kimlik doğrulamasına izin verilecek kullanıcıları veya grupları atayın. Uygulama, atama gerektirecek şekilde yapılandırıldıysa yalnızca atanmış kullanıcılar oturum açabilir.
+Kimlik doğrulamasına izin verilmesi gereken kullanıcıları veya grupları atayın. Uygulama atama gerektirecek şekilde yapılandırıldıysa, yalnızca atanan kullanıcılar oturum açabilir.
 
-Atama, oturum açma akışına erişim sağlar ancak kuruluş üyeliği yine de kayıt politikasına tabidir. Aynı kullanıcılar Sistem for Cross-domain Identity Management üzerinden sağlanıyorsa Tuist, Entra kimliğini kullanıcının ilk kez oturum açtığında SCIM tarafından oluşturulan hesaba bağlar. SCIM eklenmeden önce hesabı mevcut olan bir üye, e-posta adresi doğrulanmış giriş e-posta alanında yer aldığında veya oturum açmış hesabından bağlantıyı onayladığında bağlanır.
+Atama, oturum açma akışına erişim sağlar ancak kuruluş üyeliği yine de kayıt politikasına tabidir. Aynı kullanıcılar Etki Alanları Arası Kimlik Yönetimi Sistemi üzerinden sağlanıyorsa, Tuist kullanıcı ilk oturum açışında Entra kimliğini SCIM tarafından oluşturulan hesapla eşleştirir. SCIM eklemeden önce hesabı bulunan bir üye, e-posta adresi doğrulanmış oturum açma e-posta etki alanında yer alıyorsa veya oturum açmış hesabından bağlantıyı onayladığında eşleştirir.
 
-### E-posta talebi için gereksinimler {#entra-email-claim}
+### E-posta talebi gereksinimleri {#entra-email-claim}
 
-Tuist, kimliği doğrulanmış kullanıcının profilini Microsoft Graph kullanıcı bilgileri uç noktasından okur; bu uç nokta yalnızca kullanıcının kullanılabilir bir e-posta adresi varsa bunu döndürür. `mail` özelliği boş olan bir dizin kullanıcısı oturum açamaz çünkü Tuist'in giriş e-posta alanıyla eşleştirebileceği bir adresi yoktur.
+Tuist, kimliği doğrulanmış kullanıcının profilini Microsoft Graph kullanıcı bilgileri uç noktasından okur; bu uç nokta yalnızca kullanıcının kullanımda bir e-posta adresi varsa bunu döndürür. `mail` özniteliği boş olan bir dizin kullanıcısı oturum açamaz, çünkü Tuist'in oturum açma e-posta etki alanıyla eşleştirecek bir adresi yoktur.
 
-Tek oturum açmayı yayınlamadan önce atadığınız üyelerin dizinde doldurulmuş bir e-posta adresine sahip olduğunu onaylayın. Posta kutusu olmayan şirket içi Active Directory'den senkronize edilen kullanıcılar, bu özelliğin eksik olduğu en yaygın durumdur.
+Tek oturum açmayı kullanıma almadan önce atadığınız üyelerin dizinde doldurulmuş bir e-posta adresine sahip olduğunu onaylayın. Posta kutusu olmayan şirket içi Active Directory'den senkronize edilen kullanıcılar, bu özniteliğin eksik olduğu en yaygın durumdur.
 
 ### Koşullu Erişim ve çok faktörlü kimlik doğrulama {#entra-conditional-access}
 
-Koşullu Erişim ilkeleri, çok faktörlü kimlik doğrulama ve oturum açma riski ilkeleri, yetkilendirme isteği sırasında değerlendirildikleri için Tuist uygulamasına diğer tüm Entra uygulamalarına uygulandığı şekilde uygulanır. Ek bir Tuist yapılandırması gerekmez.
+Koşullu Erişim politikaları, çok faktörlü kimlik doğrulama ve oturum açma riski politikaları, yetkilendirme isteği sırasında değerlendirildikleri için Tuist uygulamasına diğer Entra uygulamalarına uygulandıkları şekilde uygulanır. Ek bir Tuist yapılandırması gerekmez.
 
 ## Özel OAuth 2.0 sağlayıcısı {#custom-oauth-2-provider}
 
-Özel bir OAuth 2.0 sağlayıcısı, bir kuruluşun Google Workspace veya Okta dışındaki bir kimlik hizmetini kullanmasına olanak tanır. Sağlayıcının kullanıcı bilgileri uç noktası kararlı bir kullanıcı tanımlayıcısı ve bir e-posta adresi döndürmelidir.
+Özel bir OAuth 2.0 sağlayıcısı, kuruluşun Google Workspace veya Okta dışında bir kimlik hizmeti kullanmasına olanak tanır. Sağlayıcının kullanıcı bilgileri uç noktası kararlı bir kullanıcı tanımlayıcısı ve bir e-posta adresi döndürmelidir.
 
 1. Sağlayıcıda bir OAuth 2.0 web uygulaması oluşturun.
-2. **Oturum açma yönlendirme URI'si** ve isteğe bağlı **Oturum açmayı başlatma URI'si** değerlerini Tuist'in Kimlik Doğrulama ayarlarında gösterilen değerlere ayarlayın.
-3. Tuist'te tek oturum açmayı etkinleştirin ve **OAuth2** seçeneğini belirleyin.
-4. Sağlayıcı URL'sini, yetkilendirme uç noktasını, jeton uç noktasını, kullanıcı bilgileri uç noktasını, istemci tanımlayıcısını ve istemci sırrını girin.
-5. **Giriş e-posta alanı**nı girin ve kaydedin. Bu, çalışan e-posta alanıdır, sağlayıcı URL'si değildir.
-6. Tuist tarafından gösterilen metin kaydını giriş e-posta alanına ekleyin, ardından **Alanı doğrula** öğesine tıklayın.
-7. Yalnızca davet yoluyla veya otomatik kaydı seçin ve yapılandırmayı kaydedin.
-8. İsteğe bağlı olarak **Tek oturum açmayı zorla** özelliğini etkinleştirmeden önce oturum açmayı test edin.
+2. Şunu ayarlayın: **Oturum açma yönlendirme URI'si** ve isteğe bağlı **Oturum açma URI'sini başlat** Tuist'in Kimlik Doğrulama ayarlarında gösterilen değerlere.
+3. Tuist'te tek oturum açmayı etkinleştirin ve seçin **OAuth2**.
+4. Sağlayıcı URL'sini, yetkilendirme uç noktasını, belirteç uç noktasını, kullanıcı bilgileri uç noktasını, istemci tanımlayıcısını ve istemci gizli anahtarını girin.
+5. Girin ve kaydedin **Oturum açma e-posta etki alanı**. Bu, çalışan e-posta etki alanıdır, sağlayıcı URL'si değildir.
+6. Tuist tarafından gösterilen metin kaydını oturum açma e-posta etki alanına ekleyin, ardından **Etki alanını doğrula**.
+7. Yalnızca davetli veya otomatik kayıt seçeneğini belirleyin ve yapılandırmayı kaydedin.
+8. İsteğe bağlı olarak etkinleştirmeden önce oturum açmayı test edin **Tek oturum açmayı zorunlu kıl**.
 
-Sağlayıcı URL'si, kimlikleri veren sağlayıcıya göre kapsar. Doğrulanmış giriş e-posta alanı, Tuist'in kullanıcıları bağlarken veya kaydederken hangi e-posta adreslerine güvenebileceğini belirler.
+Sağlayıcı URL'si, kimlikleri sağlayan sağlayıcıya göre sınırlandırır. Doğrulanmış oturum açma e-posta etki alanı, kullanıcıları bağlarken veya kaydederken Tuist'in hangi e-posta adreslerine güvenebileceğini belirler.
 
 ## Komut satırı yapılandırması {#command-line-configuration}
 
@@ -219,25 +224,27 @@ tuist organization update sso example \
 
 Microsoft Entra ID ve özel sağlayıcılar, komut satırı yerine kuruluşun Kimlik Doğrulama ayarlarından yapılandırılır.
 
-`--organization-id` değeri sağlayıcı kuruluşunu tanımlar. Bu, giriş e-posta alanı değildir. Yeni Okta kullanıcılarını kaydetmeden önce kuruluşun Kimlik Doğrulama ayarlarından giriş e-posta alanını ekleyin ve doğrulayın.
+`--organization-id` değeri sağlayıcı kuruluşu tanımlar. Bu, oturum açma e-posta etki alanı değildir. Yeni Okta kullanıcılarını kaydetmeden önce oturum açma e-posta etki alanını kuruluşun Kimlik Doğrulama ayarlarından ekleyin ve doğrulayın.
 
 ## Sorun giderme {#troubleshooting}
 
-### Mevcut üyeler oturum açabiliyor ancak yeni kullanıcılar oturum açamıyor {#existing-members-can-sign-in-but-new-users-cannot}
+### Mevcut üyeler oturum açabilir, ancak yeni kullanıcılar açamaz {#existing-members-can-sign-in-but-new-users-cannot}
 
-Okta ve özel sağlayıcı yapılandırmaları için giriş e-posta alanının doğrulandığını onaylayın. Ardından kullanıcıyı davet edin veya otomatik kaydı etkinleştirin.
+Okta ve özel sağlayıcı yapılandırmaları için oturum açma e-posta etki alanının doğrulandığını onaylayın. Ardından kullanıcıyı davet edin veya otomatik kaydı etkinleştirin.
 
 ### Tek oturum açma önce oturum açmanızı istiyor {#single-sign-on-asks-you-to-log-in-first}
 
-Tuist hesabınızın e-posta adresi kuruluşun doğrulanmış giriş e-posta alanında değil veya alan henüz doğrulanmadı, bu nedenle Tuist sağlayıcı kimliğini otomatik olarak bağlamaz. Her zamanki oturum açma yönteminizle oturum açın ve <.localized_link href="/guides/integrations/authentication/sso#link-an-existing-account">Mevcut bir Tuist hesabını bağlama</.localized_link> bölümünde açıklandığı gibi bağlantıyı onaylayın.
+Tuist hesabınızın e-posta adresi kuruluşun doğrulanmış oturum açma e-posta etki alanında değil veya etki alanı henüz doğrulanmamış, bu nedenle Tuist sağlayıcı kimliğini otomatik olarak bağlamaz. Her zamanki oturum açma yönteminizle oturum açın ve <.localized_link href="/guides/integrations/authentication/sso#link-an-existing-account">Mevcut bir Tuist hesabını bağlama</.localized_link> bölümünde açıklandığı gibi bağlantıyı onaylayın..
 ### Tuist bir e-posta adresi için kuruluş bulamıyor {#tuist-cannot-find-an-organization-for-an-email-address}
 
-Kullanıcının beklenen çalışan e-posta adresini girdiğini ve alan adının doğrulanmış giriş e-posta alanıyla tam olarak eşleştiğini onaylayın. Mevcut üyeler ayrıca mevcut kuruluş üyelikleri aracılığıyla da keşfedilebilir.
+Kullanıcının beklenen çalışan e-posta adresini girdiğini ve etki alanının doğrulanmış oturum açma e-posta etki alanıyla tam olarak eşleştiğini onaylayın. Mevcut üyeler ayrıca mevcut kuruluş üyelikleri aracılığıyla da bulunabilir.
 
-### Alan doğrulaması hala beklemede {#domain-verification-remains-pending}
+### Etki alanı doğrulaması beklemede {#domain-verification-remains-pending}
 
-Metin kaydı adının ve değerinin Tuist'te gösterilen değerlerle tam olarak eşleştiğini onaylayın. Alan Adı Sistemi değişikliklerinin yayılması zaman alabilir, bu nedenle kayıt herkese açık hale geldikten sonra doğrulamayı yeniden deneyin.
+Metin kaydı adının ve değerinin Tuist'te gösterilen değerlerle tam olarak eşleştiğini onaylayın. Etki Alanı Adı Sistemi değişikliklerinin yayılması zaman alabilir, bu nedenle kayıt herkese açık hale geldikten sonra doğrulamayı yeniden deneyin.
 
 ### Sağlayıcı değiştirildikten sonra oturum açma durdu {#sign-in-stopped-after-changing-the-provider}
 
-Yeni sağlayıcı yapılandırmasını onaylayın, giriş e-posta alanını doğrulayın ve zorlamayı etkinleştirmeden önce oturum açma akışını test edin.
+Zorunluluğu etkinleştirmeden önce yeni sağlayıcı yapılandırmasını onaylayın, oturum açma e-posta etki alanını doğrulayın ve oturum açma akışını test edin.
+
+Daha önce kapattığınız bir sağlayıcı da dahil olmak üzere, etkin olmayan bir Okta veya özel sağlayıcıyı kaydettiğinizde, bu sağlayıcı e-posta adresi doğrulanmış oturum açma e-posta alan adınızda yer almayan üyelerle olan bağlantısını keser. Tuist'in onları otomatik olarak bağlayabilmesi için, tekrar oturum açmadan önce alan adını doğrulayın.

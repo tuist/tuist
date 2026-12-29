@@ -8,7 +8,7 @@ public struct OrganizationBillingCommand: AsyncParsableCommand {
         CommandConfiguration(
             commandName: "billing",
             _superCommandName: "organization",
-            abstract: "Open billing dashboard for the specified organization."
+            abstract: "Open the billing dashboard for the specified organization (prints the URL in non-interactive environments or with --json)."
         )
     }
 
@@ -17,6 +17,11 @@ public struct OrganizationBillingCommand: AsyncParsableCommand {
         envKey: .organizationBillingOrganizationName
     )
     var organizationName: String
+
+    @Flag(
+        help: "Output the billing dashboard URL in JSON format without opening the browser."
+    )
+    var json: Bool = false
 
     @Option(
         name: .shortAndLong,
@@ -29,6 +34,7 @@ public struct OrganizationBillingCommand: AsyncParsableCommand {
     public func run() async throws {
         try await OrganizationBillingService().run(
             organizationName: organizationName,
+            json: json,
             directory: path
         )
     }

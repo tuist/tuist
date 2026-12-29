@@ -8,6 +8,7 @@ defmodule AtlasWeb.LicensesLive do
   alias Atlas.Accounts.Query
   alias Atlas.Licenses
   alias Atlas.Licenses.License
+  alias AtlasWeb.EventScopes
   alias AtlasWeb.Utilities.Query, as: WebQuery
   alias Noora.Filter
   alias Phoenix.HTML.Form
@@ -20,6 +21,7 @@ defmodule AtlasWeb.LicensesLive do
     {:ok,
      socket
      |> assign(:page_title, gettext("Licenses"))
+     |> assign(:can_issue?, EventScopes.allowed?(socket, "create_license"))
      |> assign(:customers, customers)
      |> assign(:available_filters, define_filters(customers))
      |> assign(:extension_license, nil)
@@ -205,14 +207,18 @@ defmodule AtlasWeb.LicensesLive do
         <div data-part="text">
           <h1 data-part="title">{gettext("Licenses")}</h1>
           <p data-part="description">
-            {gettext(
-              "Issue online Tuist licenses and check out license files for air-gapped environments."
-            )}
+            {if @can_issue?,
+              do:
+                gettext(
+                  "Issue online Tuist licenses and check out license files for air-gapped environments."
+                ),
+              else: gettext("See customer licenses and when they expire.")}
           </p>
         </div>
 
         <div data-part="header-actions">
           <.modal
+            :if={@can_issue?}
             id="new-license-modal"
             title={gettext("Create license")}
             description={
@@ -384,7 +390,10 @@ defmodule AtlasWeb.LicensesLive do
             </div>
             <div data-part="title">{gettext("No matching licenses")}</div>
             <div data-part="subtitle">
-              {gettext("Adjust the filters or create a customer license from this page.")}
+              {if(@can_issue?,
+                do: gettext("Adjust the filters or create a customer license from this page."),
+                else: gettext("Adjust the filters to find a license.")
+              )}
             </div>
           </div>
 
@@ -465,7 +474,7 @@ defmodule AtlasWeb.LicensesLive do
                 style="light-fill"
               />
             </:col>
-            <:col :let={{_id, license}} label={gettext("Actions")}>
+            <:col :let={{_id, license}} :if={@can_issue?} label={gettext("Actions")}>
               <.button_cell>
                 <:button>
                   <div

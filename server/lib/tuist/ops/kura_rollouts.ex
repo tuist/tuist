@@ -51,7 +51,7 @@ defmodule Tuist.Ops.KuraRollouts do
          true <- is_binary(email) and byte_size(email) in 1..320,
          paused_at when is_binary(paused_at) <- params["expected_paused_at"],
          {:ok, paused_at, _offset} <- DateTime.from_iso8601(paused_at) do
-      {:ok, DateTime.truncate(paused_at, :second), email, reason}
+      {:ok, Ecto.Type.cast!(:utc_datetime_usec, paused_at), email, reason}
     else
       _ -> {:error, :invalid_request}
     end

@@ -52,6 +52,27 @@ defmodule TuistWeb.UserMFAController do
     end
   end
 
+  # Someone asked for a passkey they can't use and who has no authenticator
+  # app signs in without a second factor; organizations that require one then
+  # send them to set up an app.
+  def skip(conn, _params) do
+    case UserMFA.skip_challenge(get_session(conn, :pending_mfa)) do
+      {:ok, session} ->
+        auth =
+          session
+          |> UserMFA.auth_params()
+          |> Map.put("remember_me", if(get_session(conn, :pending_mfa_remember), do: "true", else: "false"))
+
+        Authentication.log_in_user_session(conn, session, auth)
+
+      {:error, :factor_required} ->
+        conn |> put_status(:unauthorized) |> render_challenge(error: nil)
+
+      {:error, _} ->
+        conn |> delete_session(:pending_mfa) |> redirect(to: ~p"/users/log_in")
+    end
+  end
+
   # A passkey assertion answers the challenge instead of a code. Its ceremony
   # token is bound to this browser's pending challenge.
   defp challenge_proof(conn, %{"credential_id" => _} = params) do
@@ -166,7 +187,16 @@ defmodule TuistWeb.UserMFAController do
 
       challenge ->
         passkeys? = UserPasskeyController.enabled?() and UserPasskey.list(challenge.user) != []
-        render_page(conn, :challenge, Keyword.merge(assigns, email: challenge.user.email, passkeys?: passkeys?))
+
+        render_page(
+          conn,
+          :challenge,
+          Keyword.merge(assigns,
+            email: challenge.user.email,
+            passkeys?: passkeys?,
+            mfa_code?: UserMFA.enabled?(challenge.user)
+          )
+        )
     end
   end
 

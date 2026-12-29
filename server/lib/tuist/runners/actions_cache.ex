@@ -50,8 +50,9 @@ defmodule Tuist.Runners.ActionsCache do
     restore_keys = Map.get(params, "restore_keys") || []
 
     with true <- valid_key?(key) and valid_key?(version) and valid_restore_keys?(restore_keys),
-         {:ok, scope} <- job_scope(pod, node),
-         true <- enabled?(scope.account_id) do
+         {:ok, job, platform} <- CacheVolumes.running_github_job(pod, node),
+         true <- enabled?(job.account_id, platform),
+         {:ok, scope} <- job_scope(job) do
       {:ok, restorable(find(scope, key, restore_keys, version), node)}
     else
       {:error, :pending} -> {:error, :pending}
@@ -62,25 +63,32 @@ defmodule Tuist.Runners.ActionsCache do
   def lookup(_), do: {:error, :unavailable}
 
   @doc """
-  Whether the account of the job running on `pod` uses this cache. Hosts leave
-  every other account's jobs on GitHub's cache, and this index refuses them.
+  Whether the account of the job running on `pod` uses this cache on that pod's
+  platform. Hosts leave every other job on GitHub's cache, and this index
+  refuses them.
   """
   def enabled(%{"pod_name" => pod, "node_name" => node}) do
     case CacheVolumes.running_github_job(pod, node) do
-      {:ok, job} -> {:ok, enabled?(job.account_id)}
+      {:ok, job, platform} -> {:ok, enabled?(job.account_id, platform)}
       error -> error
     end
   end
 
   def enabled(_), do: {:error, :unavailable}
 
-  defp enabled?(account_id), do: FeatureFlags.runner_actions_cache_enabled?(%Account{id: account_id})
+  defp enabled?(account_id, platform) do
+    account = %Account{id: account_id}
+
+    FeatureFlags.runner_actions_cache_enabled?(account) and
+      (platform != :macos or FeatureFlags.runner_macos_actions_cache_enabled?(account))
+  end
 
   def reserve(%{"pod_name" => pod, "node_name" => node, "id" => id, "key" => key, "version" => version}) do
     with true <- valid_key?(key) and valid_key?(version),
          {:ok, id} <- Ecto.UUID.cast(id),
-         {:ok, scope} <- job_scope(pod, node),
-         true <- enabled?(scope.account_id),
+         {:ok, job, platform} <- CacheVolumes.running_github_job(pod, node),
+         true <- enabled?(job.account_id, platform),
+         {:ok, scope} <- job_scope(job),
          {:ok, account} <- Accounts.get_account_by_id(scope.account_id),
          {:ok, storage_target} <- place(account, node) do
       Repo.transaction(fn ->
@@ -443,14 +451,33 @@ defmodule Tuist.Runners.ActionsCache do
     )
   end
 
+  # Marks a restored entry used, at most hourly. The same hourly pass checks
+  # the store still holds the object: a store that lost its data (larch's
+  # `/data` is emptied by a host reinstall) leaves rows whose every lookup is a
+  # hit that restores nothing, keeps the row fresh and refuses the save that
+  # would replace it. A lost object's row goes, so the job misses and saves.
   defp touch(entry) do
     now = DateTime.utc_now()
 
-    if DateTime.diff(now, entry.last_used_at) > @touch_seconds do
-      Repo.update_all(from(e in Entry, where: e.id == ^entry.id), set: [last_used_at: now])
-    end
+    cond do
+      DateTime.diff(now, entry.last_used_at) <= @touch_seconds ->
+        :ok
 
-    entry
+      lost?(entry) ->
+        Repo.delete_all(from(e in Entry, where: e.id == ^entry.id))
+        :lost
+
+      true ->
+        Repo.update_all(from(e in Entry, where: e.id == ^entry.id), set: [last_used_at: now])
+        :ok
+    end
+  end
+
+  defp lost?(entry) do
+    case actor(entry) do
+      {:ok, actor} -> Storage.object_missing?(object_key(entry), actor)
+      _ -> false
+    end
   end
 
   defp restorable(nil, _node), do: nil
@@ -460,22 +487,20 @@ defmodule Tuist.Runners.ActionsCache do
          {:ok, actor} <- host_actor(entry, node),
          url when is_binary(url) <-
            Storage.generate_download_url(object_key(entry), actor, expires_in: @url_ttl_seconds),
-         true <- trusted_url?(entry, url) do
-      touch(entry)
+         true <- trusted_url?(entry, url),
+         :ok <- touch(entry) do
       %{id: entry.id, key: entry.key, size_bytes: entry.size_bytes, download_url: url}
     else
       _ -> nil
     end
   end
 
-  defp job_scope(pod, node) do
-    with {:ok, job} <- CacheVolumes.running_github_job(pod, node) do
-      KeyValueStore.get_or_update(
-        [__MODULE__, :scope, job.account_id, job.workflow_run_id, job.run_attempt],
-        [ttl: to_timeout(hour: 1), cache_errors: false],
-        fn -> resolve_scope(job) end
-      )
-    end
+  defp job_scope(job) do
+    KeyValueStore.get_or_update(
+      [__MODULE__, :scope, job.account_id, job.workflow_run_id, job.run_attempt],
+      [ttl: to_timeout(hour: 1), cache_errors: false],
+      fn -> resolve_scope(job) end
+    )
   end
 
   defp resolve_scope(job) do

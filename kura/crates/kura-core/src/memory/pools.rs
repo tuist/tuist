@@ -264,6 +264,11 @@ impl MemoryPools {
         self.mmap_serving_bytes
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn mmap_serving_reserved_bytes(&self) -> usize {
+        self.mmap_serving_bytes - self.mmap_serving.available_permits()
+    }
+
     pub(super) fn try_acquire_mmap_serving(&self, permits: u32) -> Option<OwnedSemaphorePermit> {
         self.mmap_serving
             .clone()

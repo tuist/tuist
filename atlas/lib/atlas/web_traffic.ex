@@ -26,8 +26,17 @@ defmodule Atlas.WebTraffic do
       that name themselves crawlers, previews or scripts and rate-limits each
       address. Headless browsers that hide it are still counted.
     * Known noise is counted separately rather than in the totals: internal
-      smoke-test traffic (`@internal_campaigns`) and entrances from scraper or
-      GitHub-mirror sites (`@scraper_hosts`).
+      smoke-test traffic (`@internal_campaigns`), entrances from scraper or
+      GitHub-mirror sites (`@scraper_hosts`), views by clients Cloudflare
+      verified as bots or agents (`bot_category`, set from Cloudflare's
+      `X-Tuist-Bot-Category` header; empty for everyone else and on rows before
+      the column existed), and entrances in automated spikes: an hour in which
+      one referring site sent at least 100 entrances, 5 or more per
+      daily visitor. A scraper presenting as an ordinary browser is caught only
+      by that spike rule.
+    * Pages verified agents fetch (ChatGPT-User, Googlebot, ...) run no
+      beacon. The server counts them in `marketing_agent_reads`, reported here
+      as `agent_reads`.
     * Counting began when the beacon shipped (`tracking_since`). A window that
       starts before it is partial, and its trend is not growth.
   """
@@ -43,6 +52,13 @@ defmodule Atlas.WebTraffic do
   # Sites that mirror GitHub or scrape pages and link back to them. Their
   # entrances are bots or mirrors, not people choosing Tuist.
   @scraper_hosts ["coder.social", "githubhelp.com", "git.chanpinqingbaoju.com", "pandabuygo.com"]
+
+  # An hour in which one referring site sends this many entrances, at this
+  # many or more per daily visitor, is a scraper replaying one search result.
+  # The December 2026 bursts sent about 1,950 entrances an hour at 17 per
+  # visitor; ordinary hours stay under 75 from any one site.
+  @spike_min_entrances 100
+  @spike_per_visitor 5
 
   # Anyone can send the beacon, so rankings list only values shaped like what
   # they name: a page path, a host name, a campaign value. The Tuist server
@@ -66,6 +82,37 @@ defmodule Atlas.WebTraffic do
   def scraper_hosts, do: @scraper_hosts
 
   @doc """
+  The SQL naming a pageview's Cloudflare bot category: the column, or an
+  empty string while the Tuist server's ClickHouse has not added it yet
+  (system tables are closed to the proxy, so a zero-row read checks).
+  """
+  def bot_category_sql(ch_query) do
+    case ch_query.("SELECT bot_category FROM marketing_pageviews LIMIT 0", params: %{}, limit: 1) do
+      {:ok, _result} -> "bot_category"
+      {:error, _reason} -> "''"
+    end
+  end
+
+  @doc """
+  A `spikes` CTE: (site, referrer_host, hour) of the automated entrance
+  bursts from `from_param` (a `DateTime` query parameter) to `end_ts`.
+  Match entrances with `(site, referrer_host, toStartOfHour(inserted_at)) IN spikes`.
+  """
+  def spikes_cte(from_param) do
+    """
+    spikes AS (
+      SELECT site, referrer_host, toStartOfHour(inserted_at) AS hour
+      FROM marketing_pageviews
+      WHERE inserted_at >= {#{from_param}:DateTime} AND inserted_at < {end_ts:DateTime}
+        AND entrance AND visitor_hash != ''
+        AND ({site:String} = '' OR site = {site:String})
+      GROUP BY site, referrer_host, hour
+      HAVING count() >= #{@spike_min_entrances} AND count() >= #{@spike_per_visitor} * uniqExact(visitor_hash)
+    )\
+    """
+  end
+
+  @doc """
   Measures the inclusive `{start_date, end_date}` window (UTC days),
   optionally for one `:site`, with `:limit` rows per ranking.
 
@@ -73,10 +120,13 @@ defmodule Atlas.WebTraffic do
   `visitors` (visitor-days), their `previous_*` counts for the equally long
   window before, `tracking_since`, `visitors_since` (the first hashed view,
   nil before any) and `comparable`, false when that earlier window predates
-  tracking), `excluded` (internal and scraper pageviews and visits),
+  tracking), `excluded` (internal and verified-bot pageviews, scraper and
+  automated-spike visits),
   `series` (per site and day, with that day's unique `visitors`), and the
   rankings `pages` and `blog_posts` (each with `visitors`, visitor-days),
-  `referrers` and `campaigns`. `{:error, :not_configured}` without a
+  `referrers` and `campaigns`, and `agent_reads` (pages verified agents
+  fetched, by `agents` and `pages`; nil while the server has no table for
+  them). `{:error, :not_configured}` without a
   reachable Tuist server; `{:error, reason}` when a query fails.
   """
   def report({%Date{} = start_date, %Date{} = end_date}, opts \\ []) do
@@ -97,13 +147,15 @@ defmodule Atlas.WebTraffic do
     run = fn sql, row_limit -> query(ch_query, sql, params, row_limit) end
 
     if configured_fun.() do
-      with {:ok, summary} <- run.(summary_sql(), 10),
+      rows = rows_cte(bot_category_sql(ch_query))
+
+      with {:ok, summary} <- run.(summary_sql(rows), 10),
            {:ok, since} <- run.(tracking_since_sql(), 10),
-           {:ok, series} <- run.(series_sql(), 2 * 400),
-           {:ok, pages} <- run.(pages_sql(""), limit),
-           {:ok, blog_posts} <- run.(pages_sql("AND match(path, '^/blog/[^/]+')"), limit),
-           {:ok, referrers} <- run.(referrers_sql(), limit),
-           {:ok, campaigns} <- run.(campaigns_sql(), limit) do
+           {:ok, series} <- run.(series_sql(rows), 2 * 400),
+           {:ok, pages} <- run.(pages_sql(rows, ""), limit),
+           {:ok, blog_posts} <- run.(pages_sql(rows, "AND match(path, '^/blog/[^/]+')"), limit),
+           {:ok, referrers} <- run.(referrers_sql(rows), limit),
+           {:ok, campaigns} <- run.(campaigns_sql(rows), limit) do
         {:ok,
          %{
            sites: sites_summary(summary, since, previous_start),
@@ -122,7 +174,8 @@ defmodule Atlas.WebTraffic do
            pages: Enum.map(pages, &page/1),
            blog_posts: Enum.map(blog_posts, &page/1),
            referrers: Enum.map(referrers, &referrer/1),
-           campaigns: Enum.map(campaigns, &campaign/1)
+           campaigns: Enum.map(campaigns, &campaign/1),
+           agent_reads: agent_reads(run, limit)
          }}
       end
     else
@@ -132,17 +185,20 @@ defmodule Atlas.WebTraffic do
 
   # Every query reads the window and the one before it, classifying each row
   # once: `noise` names why a row is left out of the totals.
-  defp rows_cte do
+  defp rows_cte(bot_category) do
     internal = Enum.map_join(@internal_campaigns, " OR ", &"startsWith(campaign, #{literal(&1)})")
     scrapers = Enum.map_join(@scraper_hosts, ", ", &literal/1)
 
     """
-    WITH rows AS (
+    WITH #{spikes_cte("previous_ts")},
+    rows AS (
       SELECT site, path, locale, entrance, referrer_host, source, medium, campaign, content, inserted_at,
              visitor_hash, toDate(inserted_at) AS day,
              inserted_at >= {start_ts:DateTime} AS current,
              multiIf(#{internal}, 'internal',
                      entrance AND (referrer_host IN (#{scrapers}) OR source IN (#{scrapers})), 'scraper',
+                     #{bot_category} != '', 'bot',
+                     entrance AND (site, referrer_host, toStartOfHour(inserted_at)) IN spikes, 'automated',
                      '') AS noise
       FROM marketing_pageviews
       WHERE inserted_at >= {previous_ts:DateTime} AND inserted_at < {end_ts:DateTime}
@@ -151,8 +207,8 @@ defmodule Atlas.WebTraffic do
     """
   end
 
-  defp summary_sql do
-    rows_cte() <>
+  defp summary_sql(rows) do
+    rows <>
       """
       SELECT site,
              countIf(current AND noise = '') AS pageviews,
@@ -162,7 +218,9 @@ defmodule Atlas.WebTraffic do
              uniqExactIf((day, visitor_hash), current AND noise = '' AND visitor_hash != '') AS visitors,
              uniqExactIf((day, visitor_hash), NOT current AND noise = '' AND visitor_hash != '') AS previous_visitors,
              countIf(current AND noise = 'internal') AS internal_pageviews,
-             countIf(current AND noise = 'scraper') AS scraper_visits
+             countIf(current AND noise = 'scraper') AS scraper_visits,
+             countIf(current AND noise = 'bot') AS bot_pageviews,
+             countIf(current AND noise = 'automated') AS automated_visits
       FROM rows
       GROUP BY site
       ORDER BY site
@@ -179,8 +237,8 @@ defmodule Atlas.WebTraffic do
     """
   end
 
-  defp series_sql do
-    rows_cte() <>
+  defp series_sql(rows) do
+    rows <>
       """
       SELECT site, toString(day) AS date,
              count() AS pageviews, countIf(entrance) AS visits,
@@ -195,8 +253,8 @@ defmodule Atlas.WebTraffic do
   # A page's visits are the visits that started on it (it was their landing
   # page); its pageviews include views reached by links within the site.
   # Its visitors are the distinct (day, visitor) pairs that viewed it.
-  defp pages_sql(filter) do
-    rows_cte() <>
+  defp pages_sql(rows, filter) do
+    rows <>
       """
       SELECT site, path,
              countIf(current) AS pageviews,
@@ -213,8 +271,8 @@ defmodule Atlas.WebTraffic do
       """
   end
 
-  defp referrers_sql do
-    rows_cte() <>
+  defp referrers_sql(rows) do
+    rows <>
       """
       SELECT site, referrer_host,
              countIf(current) AS visits,
@@ -228,8 +286,8 @@ defmodule Atlas.WebTraffic do
       """
   end
 
-  defp campaigns_sql do
-    rows_cte() <>
+  defp campaigns_sql(rows) do
+    rows <>
       """
       SELECT site, source, medium, campaign, content,
              countIf(current) AS visits,
@@ -282,9 +340,65 @@ defmodule Atlas.WebTraffic do
     %{
       internal_pageviews: summary |> Enum.map(&int(&1["internal_pageviews"])) |> Enum.sum(),
       scraper_visits: summary |> Enum.map(&int(&1["scraper_visits"])) |> Enum.sum(),
+      bot_pageviews: summary |> Enum.map(&int(&1["bot_pageviews"])) |> Enum.sum(),
+      automated_visits: summary |> Enum.map(&int(&1["automated_visits"])) |> Enum.sum(),
       internal_campaigns: @internal_campaigns,
-      scraper_hosts: @scraper_hosts
+      scraper_hosts: @scraper_hosts,
+      automated_rule:
+        "entrances in an hour when one referring site sent at least #{@spike_min_entrances}, " <>
+          "#{@spike_per_visitor} or more per daily visitor"
     }
+  end
+
+  # Pages verified agents fetched, which no beacon reports. A failed read
+  # (no table yet) is reported as unavailable, never as no reads.
+  defp agent_reads(run, limit) do
+    with {:ok, agents} <- run.(agent_reads_sql("category, agent", "uniqExact(path) AS pages"), limit),
+         {:ok, pages} <- run.(agent_reads_sql("path", "uniqExact(agent) AS agents"), limit) do
+      %{
+        agents:
+          Enum.map(
+            agents,
+            &%{
+              site: &1["site"],
+              category: &1["category"],
+              agent: &1["agent"],
+              reads: int(&1["reads"]),
+              previous_reads: int(&1["previous_reads"]),
+              pages: int(&1["pages"])
+            }
+          ),
+        pages:
+          Enum.map(
+            pages,
+            &%{
+              site: &1["site"],
+              path: &1["path"],
+              reads: int(&1["reads"]),
+              previous_reads: int(&1["previous_reads"]),
+              agents: int(&1["agents"])
+            }
+          )
+      }
+    else
+      {:error, _reason} -> nil
+    end
+  end
+
+  defp agent_reads_sql(group, extra) do
+    """
+    SELECT site, #{group},
+           countIf(inserted_at >= {start_ts:DateTime}) AS reads,
+           countIf(inserted_at < {start_ts:DateTime}) AS previous_reads,
+           #{extra}
+    FROM marketing_agent_reads
+    WHERE inserted_at >= {previous_ts:DateTime} AND inserted_at < {end_ts:DateTime}
+      AND ({site:String} = '' OR site = {site:String})
+    GROUP BY site, #{group}
+    HAVING reads > 0
+    ORDER BY reads DESC, site, #{group}
+    LIMIT {limit:UInt32}
+    """
   end
 
   defp page(row) do

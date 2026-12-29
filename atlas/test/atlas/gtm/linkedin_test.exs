@@ -101,6 +101,67 @@ defmodule Atlas.GTM.LinkedInTest do
     assert [%{kind: "brand"}, %{kind: "brand"}] = SocialPosts.list_posts(account: account.handle)
   end
 
+  test "stores a personal account's daily totals across its posts, updating days it already has", %{n: n} do
+    personal =
+      %SocialAccount{platform: "linkedin", external_id: "atlas-user:#{n}"}
+      |> SocialAccount.changeset(%{
+        handle: "Founder #{n} (LinkedIn)",
+        kind: "personal",
+        access_token: "li-member",
+        expires_at: DateTime.add(DateTime.utc_now(), 3600, :second)
+      })
+      |> Repo.insert!()
+
+    today = Date.utc_today()
+    yesterday = Date.add(today, -1)
+    week_ago = Date.add(today, -7)
+    day = fn date -> %{"year" => date.year, "month" => date.month, "day" => date.day} end
+    element = fn date, count -> %{"count" => count, "dateRange" => %{"start" => day.(date)}} end
+    impressions = :counters.new(1, [])
+
+    stub(Req, :request, fn opts ->
+      url = opts[:url]
+      assert url =~ "/rest/memberCreatorPostAnalytics?q=me&"
+      assert url =~ "aggregation=DAILY"
+
+      first = Date.add(today, -14)
+      assert url =~ "dateRange=(start:(day:#{first.day},month:#{first.month},year:#{first.year})"
+      [_, type] = Regex.run(~r/queryType=([A-Z]+)/, url)
+
+      elements =
+        case type do
+          "IMPRESSION" ->
+            :counters.add(impressions, 1, 1)
+            # The second sync sees more impressions for yesterday.
+            [element.(yesterday, 300 * :counters.get(impressions, 1)), element.(week_ago, 40)]
+
+          "REACTION" ->
+            [element.(yesterday, 7)]
+
+          "COMMENT" ->
+            [element.(week_ago, 2)]
+
+          # A day outside the window is ignored.
+          "RESHARE" ->
+            [element.(Date.add(today, -30), 99)]
+        end
+
+      {:ok, %Req.Response{status: 200, body: %{"elements" => elements}}}
+    end)
+
+    assert {:ok, 14} = SocialPosts.sync_account(personal)
+    assert {:ok, 14} = SocialPosts.sync_account(personal)
+
+    assert [totals] = SocialPosts.list_daily_totals(days: 30, account: personal.handle)
+
+    assert %{days: 14, impressions: 640, reactions: 7, comments: 2, reposts: 0, engagements: 9} = totals
+    assert_in_delta totals.engagement_rate, 9 / 640, 1.0e-9
+
+    # Only the last two days; today is not complete, so it is never stored.
+    assert [%{impressions: 600, days: 2}] =
+             SocialPosts.list_daily_totals(days: 2, account: personal.handle)
+  end
+
   test "keeps LinkedIn post text for six months and its numbers for a year; X posts are untouched", %{n: n} do
     insert = fn platform, days_ago ->
       %SocialPost{

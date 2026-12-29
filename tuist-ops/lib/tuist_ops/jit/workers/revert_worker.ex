@@ -73,13 +73,13 @@ defmodule TuistOps.JIT.Workers.RevertWorker do
   end
 
   defp revert_github(elev, job) do
-    case demote_github(elev.github_login) do
+    case demote_github(elev) do
       :ok ->
         do_revert(elev)
 
       {:error, reason} = error ->
         Logger.warning(
-          "tuist_ops: github demote failed for elevation_id=#{elev.id} login=#{elev.github_login}: #{inspect(reason)}"
+          "tuist_ops: github demote failed for elevation_id=#{elev.id} login=#{elev.github_login} user_id=#{elev.github_user_id}: #{inspect(reason)}"
         )
 
         if job.attempt >= job.max_attempts do
@@ -94,7 +94,7 @@ defmodule TuistOps.JIT.Workers.RevertWorker do
           notify_slack_closed(
             failed,
             "revert failed",
-            ":warning: Couldn't demote `#{elev.github_login}`. An organization owner must set their role back to member."
+            ":warning: Couldn't demote `#{elev.github_login}`#{github_user_id_note(elev)}. An organization owner must set their role back to member."
           )
         end
 
@@ -102,10 +102,82 @@ defmodule TuistOps.JIT.Workers.RevertWorker do
     end
   end
 
+  # Rows created before the account id was recorded only have the login.
+  defp demote_github(%Elevation{github_user_id: nil, github_login: login}),
+    do: demote_github_login(login)
+
+  # The account is identified by the numeric id recorded at promotion,
+  # because a login renamed during the elevation stops resolving and
+  # trusting it would report a revert while the account stays owner.
+  # The stored login is read first and acted on only when GitHub names
+  # the same account; otherwise the owner is looked up by id among the
+  # organization's admins, then under its current login. An id that is
+  # an owner under neither (demoted by hand, left, deleted) needs nothing.
+  defp demote_github(%Elevation{github_user_id: user_id, github_login: login}) do
+    case OrgMembership.membership(login) do
+      {:ok, %{role: "admin", user_id: ^user_id}} ->
+        demote_github_account(login, user_id)
+
+      {:ok, _other} ->
+        demote_github_admin_by_id(user_id)
+
+      {:error, :not_member} ->
+        demote_github_admin_by_id(user_id)
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  defp demote_github_admin_by_id(user_id) do
+    case OrgMembership.admin_login(user_id) do
+      {:ok, login} -> demote_github_account(login, user_id)
+      {:error, :not_admin} -> demote_github_hidden_admin(user_id)
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  # The owner list may leave out owners with concealed membership, so an
+  # id missing from it is also checked under the account's current login.
+  defp demote_github_hidden_admin(user_id) do
+    with {:ok, login} <- OrgMembership.login_for_user_id(user_id) do
+      case OrgMembership.membership(login) do
+        {:ok, %{role: "admin", user_id: ^user_id}} -> demote_github_account(login, user_id)
+        {:ok, %{user_id: ^user_id}} -> :ok
+        {:ok, membership} -> {:error, {:unexpected_membership, membership}}
+        {:error, :not_member} -> confirm_github_login(user_id, login)
+        {:error, reason} -> {:error, reason}
+      end
+    else
+      {:error, :not_found} -> :ok
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  # A 404 counts only if the login still names the account afterwards.
+  defp confirm_github_login(user_id, login) do
+    case OrgMembership.login_for_user_id(user_id) do
+      {:ok, ^login} -> :ok
+      {:error, :not_found} -> :ok
+      {:ok, other} -> {:error, {:github_login_changed, login, other}}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  # A login renamed again between the lookup and this call answers 404
+  # or names another account; both return an error so Oban retries.
+  defp demote_github_account(login, user_id) do
+    case OrgMembership.set_role(login, "member") do
+      {:ok, %{role: "member", user_id: ^user_id}} -> :ok
+      {:ok, membership} -> {:error, {:unexpected_membership, membership}}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
   # Membership is read first because setting a role on a non-member
   # sends an organization invitation. A login that is already a member
   # (demoted by hand) or has left the organization needs nothing.
-  defp demote_github(login) do
+  defp demote_github_login(login) do
     case OrgMembership.membership(login) do
       {:ok, %{role: "admin"}} ->
         case OrgMembership.set_role(login, "member") do
@@ -124,6 +196,11 @@ defmodule TuistOps.JIT.Workers.RevertWorker do
         {:error, reason}
     end
   end
+
+  defp github_user_id_note(%Elevation{github_user_id: nil}), do: ""
+
+  defp github_user_id_note(%Elevation{github_user_id: user_id}),
+    do: " (GitHub user id #{user_id}, in case the login was renamed)"
 
   defp do_revert(elev) do
     {:ok, reverted} =

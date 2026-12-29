@@ -102,6 +102,14 @@
     line-height: 20px;
   }
 
+  /* Markdown tables hold text straight in each cell, without the padded
+     `[data-part="cell"]` Noora's rows assume, so Noora's 2px row padding
+     would squeeze them. Give every row the same padding instead (`:nth-child(n)`
+     only outranks Noora's `:not(:first-child)`/`:not(:last-child)` rules). */
+  & .noora-table[id^="marketing-markdown-table-"] table tbody tr:nth-child(n) td {
+    padding: var(--noora-spacing-5) var(--noora-spacing-7);
+  }
+
   & .noora-table table tbody tr:not(:first-child) td {
     box-shadow:
       0 1px 0 0 light-dark(var(--noora-neutral-light-400), oklch(0% 0 0 / 80%)) inset,

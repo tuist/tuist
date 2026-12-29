@@ -8,6 +8,7 @@ defmodule Tuist.CommandEvents do
   alias Tuist.Accounts.User
   alias Tuist.ClickHouseFlop
   alias Tuist.ClickHouseRepo
+  alias Tuist.CommandEvents.CommandLine
   alias Tuist.CommandEvents.Event
   alias Tuist.CommandEvents.ModuleCacheOutput
   alias Tuist.IngestRepo
@@ -16,7 +17,15 @@ defmodule Tuist.CommandEvents do
   alias Tuist.Storage
   alias Tuist.Time
 
+  require Logger
+
   @optimized_list_index_fields [:id, :project_id, :ran_at, :duration, :hit_rate]
+
+  # How long a report waits for `id_of_another_project?/2`. The CLI gives up on
+  # it after 15 seconds, while a stalled ClickHouse can hold a query for longer:
+  # the query timeout doesn't interrupt the wait for a connection, and applies to
+  # each retry separately.
+  @id_holders_timeout to_timeout(second: 3)
 
   def list_command_events(attrs, _opts \\ []) do
     optimized_table = sort_optimized_table(attrs)
@@ -32,7 +41,7 @@ defmodule Tuist.CommandEvents do
     results =
       results
       |> hydrate_optimized_list_results(optimized_table)
-      |> Enum.map(&Event.normalize_enums/1)
+      |> Enum.map(&Event.normalize/1)
       |> attach_user_account_names()
 
     {results, meta}
@@ -52,7 +61,7 @@ defmodule Tuist.CommandEvents do
 
     results =
       results
-      |> Enum.map(&Event.normalize_enums/1)
+      |> Enum.map(&Event.normalize/1)
       |> attach_user_account_names()
 
     {results, meta}
@@ -71,18 +80,71 @@ defmodule Tuist.CommandEvents do
       select: e
     )
     |> ClickHouseRepo.all()
-    |> Enum.map(&Event.normalize_enums/1)
+    |> Enum.map(&Event.normalize/1)
   end
 
+  # Several rows can hold one id (see `id_of_another_project?/2`), and it
+  # identifies the first one reported. `created_at` is the server's clock, unlike
+  # `ran_at`, so a client can't backdate a report to take over an id. Callers
+  # check the event's project.
   def get_command_event_by_id(id) do
     with {:ok, uuid} <- Ecto.UUID.cast(id),
          event when not is_nil(event) <-
-           ClickHouseRepo.one(from(e in Event, where: e.id == ^uuid)) do
-      {:ok, Repo.preload(Event.normalize_enums(event), :actor_account)}
+           ClickHouseRepo.one(from(e in Event, where: e.id == ^uuid, order_by: [asc: e.created_at], limit: 1)) do
+      {:ok, Repo.preload(Event.normalize(event), :actor_account)}
     else
       _ ->
         {:error, :not_found}
     end
+  end
+
+  @doc """
+  Whether other projects hold `id` and `project_id` doesn't, so a report from it
+  must be refused.
+
+  Command event ids come from the client and ClickHouse enforces no uniqueness.
+  An id the project already holds is its own report sent again, which stays
+  allowed even when another project shares it from before this check.
+
+  When the check fails or takes too long, for any reason, the id is accepted
+  rather than the report lost. Two first reports of one id can also both pass
+  until the first is flushed and replicated. Callers therefore also reserve the
+  id (`Tuist.IdempotentRequests.reserve/3`), which refuses one reported within the
+  last day. An older one that passes resolves to the first report in
+  `get_command_event_by_id/1`.
+  """
+  def id_of_another_project?(id, project_id) do
+    with {:ok, uuid} <- Ecto.UUID.cast(id),
+         {:ok, holders} <- id_holders(uuid) do
+      holders != [] and project_id not in holders
+    else
+      _ -> false
+    end
+  end
+
+  defp id_holders(uuid) do
+    # No DISTINCT: ClickHouse skips the `proj_by_id` projection for it.
+    query = from(e in Event, where: e.id == ^uuid, select: e.project_id)
+    task = Task.async(fn -> read_id_holders(query) end)
+
+    case Task.yield(task, @id_holders_timeout) || Task.shutdown(task, :brutal_kill) do
+      {:ok, {:ok, holders}} ->
+        {:ok, holders}
+
+      failure ->
+        Logger.warning(
+          "Accepted command event #{uuid} without checking which projects hold its id: #{inspect(failure || :timeout)}"
+        )
+
+        :error
+    end
+  end
+
+  # The task is linked to the request, so no failure may leave it.
+  defp read_id_holders(query) do
+    {:ok, ClickHouseRepo.all(query)}
+  catch
+    kind, reason -> {:error, Exception.format(kind, reason, __STACKTRACE__)}
   end
 
   # Generation IDs are client-provided. Resolve them within the authorized project,
@@ -244,12 +306,12 @@ defmodule Tuist.CommandEvents do
     # Process the command arguments to be a string for both databases
     processed_event =
       Map.merge(event, %{
-        command_arguments:
-          if(is_list(Map.get(event, :command_arguments)),
-            do: Enum.join(Map.get(event, :command_arguments), " "),
-            else: Map.get(event, :command_arguments)
-          ),
-        error_message: truncate_error_message(Map.get(event, :error_message)),
+        command_arguments: CommandLine.redact(Map.get(event, :command_arguments)),
+        error_message:
+          event
+          |> Map.get(:error_message)
+          |> CommandLine.redact_error_message(Map.get(event, :command_arguments))
+          |> truncate_error_message(),
         created_at: Map.get(event, :created_at, Time.utc_now())
       })
 
@@ -330,17 +392,17 @@ defmodule Tuist.CommandEvents do
   counts, the bytes transferred over the wire, and the time-weighted average download/upload throughput
   (bytes per second) downloaded from and uploaded to the remote cache. Byte totals and throughput use
   `compressed_size` (the on-the-wire payload) rather than `size` (the on-disk artifact), since this is
-  network analytics. Mirrors `Tuist.Builds.cas_output_metrics/1` but keyed by `command_event_id`. Used
+  network analytics. Mirrors `Tuist.Builds.cas_output_metrics/1` but keyed by the command event. Used
   to surface per-run transfer cost on the run detail page.
   """
-  def module_cache_output_metrics(command_event_id) do
+  def module_cache_output_metrics(%{id: command_event_id, project_id: project_id}) do
     # ClickHouse aggregates the conditional sums (`countIf`/`sumIf`) via fragments; the throughput
     # division is derived in Elixir. Byte totals cover all rows; throughput only weights rows with a
     # recorded duration.
     metrics =
       ClickHouseRepo.one(
         from(o in ModuleCacheOutput,
-          where: o.command_event_id == ^command_event_id,
+          where: o.project_id == ^project_id and o.command_event_id == ^command_event_id,
           select: %{
             download_count: fragment("countIf(? = 'download')", o.operation),
             upload_count: fragment("countIf(? = 'upload')", o.operation),
@@ -530,7 +592,7 @@ defmodule Tuist.CommandEvents do
     |> ClickHouseRepo.one()
     |> case do
       nil -> {:error, :not_found}
-      event -> {:ok, Event.normalize_enums(event)}
+      event -> {:ok, Event.normalize(event)}
     end
   end
 
@@ -545,7 +607,7 @@ defmodule Tuist.CommandEvents do
     |> ClickHouseRepo.one()
     |> case do
       nil -> {:error, :not_found}
-      event -> {:ok, Event.normalize_enums(event)}
+      event -> {:ok, Event.normalize(event)}
     end
   end
 
@@ -565,7 +627,7 @@ defmodule Tuist.CommandEvents do
     query
     |> add_filters(opts)
     |> ClickHouseRepo.all()
-    |> Enum.map(&Event.normalize_enums/1)
+    |> Enum.map(&Event.normalize/1)
   end
 
   def run_average_durations(project_id, start_datetime, end_datetime, date_period, time_bucket, name, opts) do

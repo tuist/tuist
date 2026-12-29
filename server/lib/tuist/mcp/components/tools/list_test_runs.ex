@@ -1,6 +1,6 @@
 defmodule Tuist.MCP.Components.Tools.ListTestRuns do
   @moduledoc """
-  List test runs for a project. The account_handle and project_handle can be extracted from a Tuist dashboard URL: https://tuist.dev/{account_handle}/{project_handle}.
+  List test runs for a project.
   """
 
   use Tuist.MCP.Tool,
@@ -17,7 +17,7 @@ defmodule Tuist.MCP.Components.Tools.ListTestRuns do
         },
         "project_handle" => %{
           "type" => "string",
-          "description" => "The project handle."
+          "description" => "Project segment of the dashboard path /{account_handle}/{project_handle}."
         },
         "git_branch" => %{
           "type" => "string",
@@ -63,7 +63,7 @@ defmodule Tuist.MCP.Components.Tools.ListTestRuns do
             "properties" => %{
               "id" => %{"type" => "string"},
               "actor" => Tuist.MCP.Tool.report_actor_schema(),
-              "duration" => %{"type" => "integer"},
+              "duration" => %{"type" => "integer", "description" => "Duration in milliseconds."},
               "status" => %{"type" => "string"},
               "is_ci" => %{"type" => "boolean"},
               "is_flaky" => %{"type" => "boolean"},
@@ -109,7 +109,7 @@ defmodule Tuist.MCP.Components.Tools.ListTestRuns do
   @impl EMCP.Tool
   def description,
     do:
-      "List test runs for a project. The account_handle and project_handle can be extracted from a Tuist dashboard URL: #{Tuist.Environment.app_url()}/{account_handle}/{project_handle}."
+      "Compare project test runs by status, duration (ms), flakiness and selection strategy. Filter by branch, scheme or status."
 
   def execute(_conn, args, project) do
     page = MCPTool.page(args)

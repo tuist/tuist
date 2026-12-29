@@ -1,6 +1,7 @@
 import Foundation
 import Mockable
 import OpenAPIRuntime
+import TuistHTTP
 
 @Mockable
 public protocol DeleteProjectServicing {
@@ -59,6 +60,10 @@ public struct DeleteProjectService: DeleteProjectServicing {
             case let .json(error):
                 throw DeleteProjectServiceError.unauthorized(error.message)
             }
+        case let .tooManyRequests(tooManyRequests):
+            throw AuthorizationThrottledError(
+                retryAfterSeconds: tooManyRequests.headers.retry_hyphen_after.flatMap(Int.init)
+            )
         case let .undocumented(statusCode: statusCode, _):
             throw DeleteProjectServiceError.unknownError(statusCode)
         }

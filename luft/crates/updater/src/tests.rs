@@ -3,7 +3,7 @@
 //! are injected; authentication, parsing, verification and file replacement are real.
 
 use super::*;
-use minisign::KeyPair;
+use aws_lc_rs::signature::{KeyPair as _, ML_DSA_65_SIGNING, PqdsaKeyPair};
 use serde_json::{Value, json};
 use std::{
     cell::RefCell,
@@ -41,6 +41,7 @@ impl Server {
     fn new(
         manifest: Vec<u8>,
         signature: Vec<u8>,
+        mldsa65_signature: Vec<u8>,
         payload: Vec<u8>,
         payload_length: Option<u64>,
         chunked_manifest: bool,
@@ -75,6 +76,7 @@ impl Server {
                 let body = match path.as_str() {
                     "/latest.json" => &manifest,
                     "/latest.json.sig" => &signature,
+                    "/latest.json.mldsa65" => &mldsa65_signature,
                     "/payload" => &payload,
                     _ => panic!("Unexpected updater request {path}"),
                 };
@@ -123,21 +125,30 @@ struct Fixture {
 impl Fixture {
     #[allow(clippy::too_many_arguments)] // Explicit adversarial transport settings.
     fn new(
-        key: &KeyPair,
+        key: &Keys,
         manifest: Vec<u8>,
         signature: Vec<u8>,
+        mldsa65_signature: Vec<u8>,
         payload: Vec<u8>,
         target: &'static str,
         payload_length: Option<u64>,
         chunked: bool,
     ) -> Self {
-        let server = Server::new(manifest, signature, payload, payload_length, chunked);
+        let server = Server::new(
+            manifest,
+            signature,
+            mldsa65_signature,
+            payload,
+            payload_length,
+            chunked,
+        );
         let installation = tempfile::tempdir().unwrap();
         let path = installation.path().join("Luft.AppImage");
         std::fs::write(&path, b"unchanged installation").unwrap();
         RUNTIME.with(|slot| {
             slot.replace(Some(Runtime {
                 key: public_key(key),
+                mldsa65_key: STANDARD.encode(key.mldsa65.public_key().as_ref()),
                 target,
                 path,
                 feed: format!("{}/latest.json", server.origin),
@@ -177,18 +188,32 @@ impl Drop for Fixture {
     }
 }
 
-fn keypair() -> KeyPair {
-    KeyPair::generate_unencrypted_keypair().unwrap()
+struct Keys {
+    minisign: minisign::KeyPair,
+    mldsa65: PqdsaKeyPair,
 }
-fn public_key(key: &KeyPair) -> String {
-    STANDARD.encode(key.pk.to_box().unwrap().to_bytes())
+
+fn keypair() -> Keys {
+    Keys {
+        minisign: minisign::KeyPair::generate_unencrypted_keypair().unwrap(),
+        mldsa65: PqdsaKeyPair::generate(&ML_DSA_65_SIGNING).unwrap(),
+    }
 }
-fn sign(key: &KeyPair, bytes: &[u8]) -> Vec<u8> {
+fn public_key(key: &Keys) -> String {
+    STANDARD.encode(key.minisign.pk.to_box().unwrap().to_bytes())
+}
+fn mldsa65_sign(key: &Keys, bytes: &[u8]) -> String {
+    let mut signature = vec![0; MLDSA65_SIGNATURE_LENGTH];
+    let length = key.mldsa65.sign(bytes, &mut signature).unwrap();
+    assert_eq!(length, MLDSA65_SIGNATURE_LENGTH);
+    STANDARD.encode(signature)
+}
+fn sign(key: &Keys, bytes: &[u8]) -> Vec<u8> {
     STANDARD
         .encode(
             minisign::sign(
-                Some(&key.pk),
-                &key.sk,
+                Some(&key.minisign.pk),
+                &key.minisign.sk,
                 bytes,
                 Some("ephemeral test only"),
                 None,
@@ -199,7 +224,7 @@ fn sign(key: &KeyPair, bytes: &[u8]) -> Vec<u8> {
         .into_bytes()
 }
 
-fn manifest(key: &KeyPair, version: &str) -> Value {
+fn manifest(key: &Keys, version: &str) -> Value {
     json!({
         "version": version,
         "notes": "Authenticated release notes",
@@ -207,21 +232,33 @@ fn manifest(key: &KeyPair, version: &str) -> Value {
             "linux-x86_64": {
                 "url": format!("https://github.com/tuist/tuist/releases/download/desktop@{version}/Luft_x86_64.AppImage"),
                 "signature": String::from_utf8(sign(key, b"signed package")).unwrap(),
+                "mldsa65_signature": mldsa65_sign(key, b"signed package"),
                 "format": "appimage"
             },
             "windows-x86_64": {
                 "url": format!("https://github.com/tuist/tuist/releases/download/desktop@{version}/Luft_x64-setup.exe"),
                 "signature": String::from_utf8(sign(key, b"signed package")).unwrap(),
+                "mldsa65_signature": mldsa65_sign(key, b"signed package"),
                 "format": "nsis"
             }
         }
     })
 }
 
-fn signed_fixture(key: &KeyPair, value: Value, payload: &[u8], target: &'static str) -> Fixture {
+fn signed_fixture(key: &Keys, value: Value, payload: &[u8], target: &'static str) -> Fixture {
     let bytes = serde_json::to_vec(&value).unwrap();
     let signature = sign(key, &bytes);
-    Fixture::new(key, bytes, signature, payload.to_vec(), target, None, false)
+    let mldsa65_signature = mldsa65_sign(key, &bytes).into_bytes();
+    Fixture::new(
+        key,
+        bytes,
+        signature,
+        mldsa65_signature,
+        payload.to_vec(),
+        target,
+        None,
+        false,
+    )
 }
 
 #[test]
@@ -250,7 +287,12 @@ fn signed_manifest_and_payload_prepare_without_installing_on_both_targets() {
         fixture.assert_unmodified();
         drop(prepared); // Cancel, never call a real installer in tests.
         fixture.assert_unmodified();
-        fixture.assert_requests(&["/latest.json", "/latest.json.sig", "/payload"]);
+        fixture.assert_requests(&[
+            "/latest.json",
+            "/latest.json.sig",
+            "/latest.json.mldsa65",
+            "/payload",
+        ]);
     }
 }
 
@@ -265,10 +307,12 @@ fn wrong_key_tampered_and_unsigned_manifests_fail_before_parsing() {
         (bytes, Vec::new()),
     ];
     for (bytes, signature) in scenarios {
+        let mldsa65_signature = mldsa65_sign(&key, &bytes).into_bytes();
         let fixture = Fixture::new(
             &key,
             bytes,
             signature,
+            mldsa65_signature,
             Vec::new(),
             "linux-x86_64",
             None,
@@ -277,7 +321,7 @@ fn wrong_key_tampered_and_unsigned_manifests_fail_before_parsing() {
         let error = check().err().unwrap();
         assert!(!format!("{error:#}").contains("Invalid signed release manifest"));
         fixture.assert_unmodified();
-        fixture.assert_requests(&["/latest.json", "/latest.json.sig"]);
+        fixture.assert_requests(&["/latest.json", "/latest.json.sig", "/latest.json.mldsa65"]);
     }
 }
 
@@ -292,6 +336,76 @@ fn tampered_or_wrong_key_payload_is_never_prepared() {
         // The outer manifest is authentic even when its payload signature is bad.
         let fixture = signed_fixture(&key, value, payload, "linux-x86_64");
         assert!(check().unwrap().unwrap().download().is_err());
+        fixture.assert_unmodified();
+    }
+}
+
+// Forging minisign (Ed25519) alone must not be enough: the manifest needs a
+// valid ML-DSA-65 signature by the pinned key before anything is parsed.
+#[test]
+fn manifest_without_a_valid_mldsa65_signature_fails_before_parsing() {
+    let key = keypair();
+    let wrong = keypair();
+    let bytes = serde_json::to_vec(&manifest(&key, "99.0.0")).unwrap();
+    let mut other = manifest(&key, "99.0.0");
+    other["notes"] = json!("Other notes");
+    let other = serde_json::to_vec(&other).unwrap();
+    for mldsa65_signature in [
+        Vec::new(),
+        b"not base64!".to_vec(),
+        mldsa65_sign(&wrong, &bytes).into_bytes(),
+        mldsa65_sign(&key, &other).into_bytes(),
+        STANDARD.encode([0u8; 64]).into_bytes(),
+    ] {
+        let fixture = Fixture::new(
+            &key,
+            bytes.clone(),
+            sign(&key, &bytes),
+            mldsa65_signature,
+            Vec::new(),
+            "linux-x86_64",
+            None,
+            false,
+        );
+        let error = format!("{:#}", check().err().unwrap());
+        assert!(error.contains("ML-DSA-65"), "{error}");
+        fixture.assert_unmodified();
+        fixture.assert_requests(&["/latest.json", "/latest.json.sig", "/latest.json.mldsa65"]);
+    }
+}
+
+#[test]
+fn payload_without_a_valid_mldsa65_signature_is_never_prepared() {
+    let key = keypair();
+    let wrong = keypair();
+    // Missing or malformed: refused before a download is offered.
+    for signature in [
+        None,
+        Some(json!("")),
+        Some(json!(STANDARD.encode([0u8; 64]))),
+    ] {
+        let mut value = manifest(&key, "99.0.0");
+        let entry = value["platforms"]["linux-x86_64"].as_object_mut().unwrap();
+        match &signature {
+            Some(signature) => entry.insert("mldsa65_signature".into(), signature.clone()),
+            None => entry.remove("mldsa65_signature"),
+        };
+        let fixture = signed_fixture(&key, value, b"signed package", "linux-x86_64");
+        assert!(check().is_err(), "Accepted {signature:?}");
+        fixture.assert_unmodified();
+        fixture.assert_requests(&["/latest.json", "/latest.json.sig", "/latest.json.mldsa65"]);
+    }
+    // Well-formed but by another key or over other bytes: the minisign
+    // signature verifies, and the download is still refused.
+    for signature in [
+        mldsa65_sign(&wrong, b"signed package"),
+        mldsa65_sign(&key, b"other package"),
+    ] {
+        let mut value = manifest(&key, "99.0.0");
+        value["platforms"]["linux-x86_64"]["mldsa65_signature"] = json!(signature);
+        let fixture = signed_fixture(&key, value, b"signed package", "linux-x86_64");
+        let error = check().unwrap().unwrap().download().err().unwrap();
+        assert!(format!("{error:#}").contains("ML-DSA-65"));
         fixture.assert_unmodified();
     }
 }
@@ -323,7 +437,7 @@ fn wrong_target_format_dynamic_and_unsigned_payload_are_rejected() {
         let fixture = signed_fixture(&key, value, b"signed package", "linux-x86_64");
         assert!(check().is_err(), "Accepted {kind}");
         fixture.assert_unmodified();
-        fixture.assert_requests(&["/latest.json", "/latest.json.sig"]);
+        fixture.assert_requests(&["/latest.json", "/latest.json.sig", "/latest.json.mldsa65"]);
     }
 }
 
@@ -348,7 +462,7 @@ fn nonnewer_stable_versions_return_none_and_prereleases_are_rejected() {
             assert!(check().unwrap().is_none());
         }
         fixture.assert_unmodified();
-        fixture.assert_requests(&["/latest.json", "/latest.json.sig"]);
+        fixture.assert_requests(&["/latest.json", "/latest.json.sig", "/latest.json.mldsa65"]);
     }
 }
 
@@ -385,6 +499,7 @@ fn metadata_bounds_cover_advertised_and_streamed_sizes() {
             vec![b'x'; MANIFEST_LIMIT as usize + 1],
             Vec::new(),
             Vec::new(),
+            Vec::new(),
             "linux-x86_64",
             None,
             chunked,
@@ -399,6 +514,7 @@ fn metadata_bounds_cover_advertised_and_streamed_sizes() {
         bytes,
         vec![b'x'; SIGNATURE_LIMIT as usize + 1],
         Vec::new(),
+        Vec::new(),
         "linux-x86_64",
         None,
         false,
@@ -412,10 +528,12 @@ fn oversized_payload_is_interrupted_before_allocating_advertised_size() {
     let key = keypair();
     let bytes = serde_json::to_vec(&manifest(&key, "99.0.0")).unwrap();
     let signature = sign(&key, &bytes);
+    let mldsa65_signature = mldsa65_sign(&key, &bytes).into_bytes();
     let fixture = Fixture::new(
         &key,
         bytes,
         signature,
+        mldsa65_signature,
         b"x".to_vec(),
         "linux-x86_64",
         Some(PAYLOAD_LIMIT + 1),

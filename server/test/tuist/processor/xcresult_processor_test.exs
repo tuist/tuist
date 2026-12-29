@@ -4,8 +4,9 @@ defmodule Tuist.Processor.XCResultProcessorTest do
 
   import ExUnit.CaptureLog
 
-  alias Tuist.Processor.XCResultNIF
+  alias Tuist.Processor.XCResultParser
   alias Tuist.Processor.XCResultProcessor
+  alias Tuist.Processor.XCResultTempDirs
 
   defp handle_multipart_request(op, opts \\ %{}) do
     case op do
@@ -63,7 +64,7 @@ defmodule Tuist.Processor.XCResultProcessorTest do
 
       parsed_data = %{"tests" => [%{"name" => "testExample", "status" => "passed"}]}
 
-      expect(XCResultNIF, :parse, fn xcresult_path, _root_dir ->
+      expect(XCResultParser, :parse, fn xcresult_path, _root_dir ->
         assert String.ends_with?(xcresult_path, "Test.xcresult")
         {:ok, parsed_data}
       end)
@@ -71,11 +72,11 @@ defmodule Tuist.Processor.XCResultProcessorTest do
       assert {:ok, ^parsed_data} = XCResultProcessor.process_local(fixture_zip)
     end
 
-    test "returns error when NIF parse fails" do
+    test "returns error when the parse fails" do
       {fixture_dir, fixture_zip} = create_xcresult_zip()
       on_exit(fn -> File.rm_rf(fixture_dir) end)
 
-      expect(XCResultNIF, :parse, fn _xcresult_path, _root_dir ->
+      expect(XCResultParser, :parse, fn _xcresult_path, _root_dir ->
         {:error, "parse failed"}
       end)
 
@@ -89,7 +90,7 @@ defmodule Tuist.Processor.XCResultProcessorTest do
 
       for {code, expected} <- [{"missing_object", :bundle_invalid}, {"parse_timeout", :parse_timeout}],
           message <- ["A different diagnostic\nwith \"quotes\" and \\paths", "xcresult parsing timed out"] do
-        expect(XCResultNIF, :parse, fn _xcresult_path, _root_dir ->
+        expect(XCResultParser, :parse, fn _xcresult_path, _root_dir ->
           {:error, JSON.encode!(%{"code" => code, "error" => message})}
         end)
 
@@ -118,7 +119,7 @@ defmodule Tuist.Processor.XCResultProcessorTest do
           end
 
       for {reason, message} <- failures do
-        expect(XCResultNIF, :parse, fn _xcresult_path, _root_dir -> {:error, reason} end)
+        expect(XCResultParser, :parse, fn _xcresult_path, _root_dir -> {:error, reason} end)
 
         assert {:error, {:parse_failed, ^message}} = XCResultProcessor.process_local(fixture_zip)
       end
@@ -128,7 +129,7 @@ defmodule Tuist.Processor.XCResultProcessorTest do
       {fixture_dir, fixture_zip} = create_xcresult_zip()
       on_exit(fn -> File.rm_rf(fixture_dir) end)
 
-      expect(XCResultNIF, :parse, fn xcresult_path, _root_dir ->
+      expect(XCResultParser, :parse, fn xcresult_path, _root_dir ->
         {:error, JSON.encode!(%{"error" => "xcresult parsing timed out after 600s at #{xcresult_path}"})}
       end)
 
@@ -139,7 +140,7 @@ defmodule Tuist.Processor.XCResultProcessorTest do
       {fixture_dir, fixture_zip} = create_xcresult_zip()
       on_exit(fn -> File.rm_rf(fixture_dir) end)
 
-      expect(XCResultNIF, :parse, fn xcresult_path, _root_dir ->
+      expect(XCResultParser, :parse, fn xcresult_path, _root_dir ->
         {:error,
          JSON.encode!(%{
            "error" => "Failed to decode xcresult test-results at #{xcresult_path}: dataCorrupted"
@@ -156,7 +157,7 @@ defmodule Tuist.Processor.XCResultProcessorTest do
       {fixture_dir, fixture_zip} = create_xcresult_zip()
       on_exit(fn -> File.rm_rf(fixture_dir) end)
 
-      expect(XCResultNIF, :parse, fn xcresult_path, _root_dir ->
+      expect(XCResultParser, :parse, fn xcresult_path, _root_dir ->
         {:error, JSON.encode!(%{"error" => "xcresult parsing timed out after 600s at #{xcresult_path}"})}
       end)
 
@@ -178,7 +179,7 @@ defmodule Tuist.Processor.XCResultProcessorTest do
         )
 
       manifest_seen = fn read_coverage ->
-        expect(XCResultNIF, :parse, fn xcresult_path, _root_dir ->
+        expect(XCResultParser, :parse, fn xcresult_path, _root_dir ->
           send(self(), {:manifest, File.exists?(Path.join(xcresult_path, "tuist_coverage_manifest.json"))})
           {:ok, %{"test_modules" => []}}
         end)
@@ -192,14 +193,33 @@ defmodule Tuist.Processor.XCResultProcessorTest do
       assert manifest_seen.(true)
     end
 
-    test "moves the coverage the parser streamed out of the bundle's directory" do
+    @tag :tmp_dir
+    test "returns the coverage paths the bundle's manifest records", %{tmp_dir: tmp_dir} do
+      parse = fn name, manifest ->
+        {:ok, zip} =
+          :zip.create(~c"#{Path.join(tmp_dir, name)}", [
+            {~c"Test.xcresult/Info.plist", "fake"},
+            {~c"Test.xcresult/tuist_coverage_manifest.json", manifest}
+          ])
+
+        expect(XCResultParser, :parse, fn _xcresult_path, _root_dir -> {:ok, %{"test_modules" => []}} end)
+        {:ok, parsed} = XCResultProcessor.process_local(to_string(zip), read_coverage: true)
+        parsed["coverage_paths"]
+      end
+
+      assert parse.("scoped.zip", ~s({"paths":["App/**","!App/Generated/**"]})) == ["App/**", "!App/Generated/**"]
+      # Older CLIs, and a mangled manifest, scope nothing.
+      assert parse.("older.zip", ~s({"root_directories":[],"partial":false,"files":[]})) == nil
+      assert parse.("invalid.zip", "{") == nil
+    end
+
+    test "moves the coverage the parser streamed out of the job's directory" do
       {fixture_dir, fixture_zip} = create_xcresult_zip()
       on_exit(fn -> File.rm_rf(fixture_dir) end)
 
-      expect(XCResultNIF, :parse, fn xcresult_path, root_dir ->
+      expect(XCResultParser, :parse, fn _xcresult_path, root_dir ->
         path = Path.join(root_dir, "tuist_coverage.ndjson")
         File.write!(path, ~s({"path":"Sources/A.swift"}\n))
-        assert String.starts_with?(path, Path.dirname(xcresult_path))
         {:ok, %{"test_modules" => [], "coverage_path" => path, "coverage_partial" => true, "coverage_file_count" => 1}}
       end)
 
@@ -208,6 +228,13 @@ defmodule Tuist.Processor.XCResultProcessorTest do
 
       on_exit(fn -> File.rm(relocated) end)
       assert File.read!(relocated) == ~s({"path":"Sources/A.swift"}\n)
+
+      # A job killed before it removes the file leaves it to the sweep.
+      swept_dir = Path.join(fixture_dir, "swept")
+      File.mkdir_p!(swept_dir)
+      File.cp!(relocated, Path.join(swept_dir, Path.basename(relocated)))
+      later = System.os_time(:millisecond) + XCResultTempDirs.max_age_ms() + 2000
+      assert XCResultTempDirs.sweep(swept_dir, later) == 1
       refute String.contains?(relocated, Path.basename(fixture_dir))
     end
 
@@ -215,7 +242,7 @@ defmodule Tuist.Processor.XCResultProcessorTest do
       {fixture_dir, fixture_zip} = create_xcresult_zip()
       on_exit(fn -> File.rm_rf(fixture_dir) end)
 
-      expect(XCResultNIF, :parse, fn _xcresult_path, _root_dir ->
+      expect(XCResultParser, :parse, fn _xcresult_path, _root_dir ->
         {:ok, %{"test_modules" => [], "coverage_error" => "xcresult parsing timed out after 300s"}}
       end)
 
@@ -256,7 +283,7 @@ defmodule Tuist.Processor.XCResultProcessorTest do
         ]
       }
 
-      expect(XCResultNIF, :parse, fn _path, _root ->
+      expect(XCResultParser, :parse, fn _path, _root ->
         {:ok, parsed_data}
       end)
 
@@ -266,6 +293,18 @@ defmodule Tuist.Processor.XCResultProcessorTest do
 
       assert case_a["is_quarantined"] == true
       assert case_b["is_quarantined"] == false
+    end
+
+    @tag :tmp_dir
+    test "fails once when quarantined_tests.json inflates past what the server can hold", %{tmp_dir: tmp_dir} do
+      {:ok, fixture_zip} =
+        :zip.create(~c"#{Path.join(tmp_dir, "fixture.zip")}", [
+          {~c"Test.xcresult/Info.plist", "fake"},
+          {~c"Test.xcresult/quarantined_tests.json", :binary.copy(" ", 16 * 1024 * 1024 + 1)}
+        ])
+
+      expect(XCResultParser, :parse, fn _path, _root -> {:ok, %{"test_modules" => []}} end)
+      assert {:error, :bundle_invalid} = XCResultProcessor.process_local(to_string(fixture_zip))
     end
 
     @tag :tmp_dir
@@ -293,7 +332,7 @@ defmodule Tuist.Processor.XCResultProcessorTest do
         ]
       }
 
-      expect(XCResultNIF, :parse, fn _path, _root -> {:ok, parsed_data} end)
+      expect(XCResultParser, :parse, fn _path, _root -> {:ok, parsed_data} end)
 
       {:ok, result} = XCResultProcessor.process_local(to_string(fixture_zip))
       [module] = result["test_modules"]
@@ -333,7 +372,7 @@ defmodule Tuist.Processor.XCResultProcessorTest do
         ]
       }
 
-      expect(XCResultNIF, :parse, fn _path, _root -> {:ok, parsed_data} end)
+      expect(XCResultParser, :parse, fn _path, _root -> {:ok, parsed_data} end)
 
       {:ok, result} = XCResultProcessor.process_local(to_string(fixture_zip))
 
@@ -375,7 +414,7 @@ defmodule Tuist.Processor.XCResultProcessorTest do
         ]
       }
 
-      expect(XCResultNIF, :parse, fn _path, _root -> {:ok, parsed_data} end)
+      expect(XCResultParser, :parse, fn _path, _root -> {:ok, parsed_data} end)
 
       {:ok, result} = XCResultProcessor.process_local(to_string(fixture_zip))
 
@@ -397,7 +436,7 @@ defmodule Tuist.Processor.XCResultProcessorTest do
         ]
       }
 
-      expect(XCResultNIF, :parse, fn _path, _root ->
+      expect(XCResultParser, :parse, fn _path, _root ->
         {:ok, parsed_data}
       end)
 
@@ -437,7 +476,7 @@ defmodule Tuist.Processor.XCResultProcessorTest do
 
       stub(ExAws, :request, fn op, _config -> handle_multipart_request(op) end)
 
-      expect(XCResultNIF, :parse, fn _path, _root ->
+      expect(XCResultParser, :parse, fn _path, _root ->
         {:ok, parsed_data}
       end)
 
@@ -467,7 +506,7 @@ defmodule Tuist.Processor.XCResultProcessorTest do
       File.write!(screenshot_path, "png")
       File.write!(ips_path, "ips")
 
-      expect(XCResultNIF, :parse, fn _path, _root ->
+      expect(XCResultParser, :parse, fn _path, _root ->
         {:ok,
          %{
            "test_modules" => [
@@ -516,7 +555,7 @@ defmodule Tuist.Processor.XCResultProcessorTest do
       ips_path = Path.join(fixture_dir, "crash.ips")
       File.write!(ips_path, "ips")
 
-      expect(XCResultNIF, :parse, fn _path, _root ->
+      expect(XCResultParser, :parse, fn _path, _root ->
         {:ok,
          %{
            "test_modules" => [
@@ -566,7 +605,7 @@ defmodule Tuist.Processor.XCResultProcessorTest do
           %{"file_path" => path, "file_name" => file_name}
         end)
 
-      expect(XCResultNIF, :parse, fn _path, _root ->
+      expect(XCResultParser, :parse, fn _path, _root ->
         {:ok,
          %{
            "test_modules" => [
@@ -613,8 +652,8 @@ defmodule Tuist.Processor.XCResultProcessorTest do
         {:ok, %{"test_modules" => modules}}
       end
 
-      expect(XCResultNIF, :parse, fn _path, root -> parsed.(["B", "A"], root) end)
-      expect(XCResultNIF, :parse, fn _path, root -> parsed.(["A", "B"], root) end)
+      expect(XCResultParser, :parse, fn _path, root -> parsed.(["B", "A"], root) end)
+      expect(XCResultParser, :parse, fn _path, root -> parsed.(["A", "B"], root) end)
       opts = [test_run_id: "run", account_handle: "org", project_handle: "project"]
       assert {:ok, first} = XCResultProcessor.process_local(fixture_zip, opts)
       assert {:ok, replay} = XCResultProcessor.process_local(fixture_zip, opts)
@@ -641,7 +680,7 @@ defmodule Tuist.Processor.XCResultProcessorTest do
         {:ok, :uploaded}
       end)
 
-      stub(XCResultNIF, :parse, fn _path, root ->
+      stub(XCResultParser, :parse, fn _path, root ->
         path = Path.join(root, "screenshot.png")
         File.write!(path, "attachment")
         attachment = %{"file_path" => path, "file_name" => "screenshot.png"}
@@ -721,7 +760,7 @@ defmodule Tuist.Processor.XCResultProcessorTest do
 
       stub(ExAws, :request, fn op, _config -> handle_multipart_request(op) end)
 
-      expect(XCResultNIF, :parse, fn _path, _root -> {:ok, parsed_data} end)
+      expect(XCResultParser, :parse, fn _path, _root -> {:ok, parsed_data} end)
 
       opts = [
         test_run_id: "run-123",
@@ -776,7 +815,7 @@ defmodule Tuist.Processor.XCResultProcessorTest do
 
       stub(ExAws, :request, fn op, _config -> handle_multipart_request(op, %{on_part: on_part}) end)
 
-      expect(XCResultNIF, :parse, fn _path, _root -> {:ok, parsed_data} end)
+      expect(XCResultParser, :parse, fn _path, _root -> {:ok, parsed_data} end)
 
       opts = [
         test_run_id: "run-123",
@@ -838,7 +877,7 @@ defmodule Tuist.Processor.XCResultProcessorTest do
         fn op, _config -> handle_multipart_request(op, %{on_part: on_part, on_abort: on_abort}) end
       )
 
-      expect(XCResultNIF, :parse, fn _path, _root -> {:ok, parsed_data} end)
+      expect(XCResultParser, :parse, fn _path, _root -> {:ok, parsed_data} end)
 
       opts = [
         test_run_id: "run-123",
@@ -859,9 +898,9 @@ defmodule Tuist.Processor.XCResultProcessorTest do
       assert state.abort == 1
     end
 
-    test "dispatches to AppleArchive NIF when the downloaded payload is not PKZIP" do
+    test "dispatches to the AppleArchive extractor when the downloaded payload is not PKZIP" do
       # AppleArchive LZFSE-compressed streams start with the "bvx" prefix; any
-      # non-PKZIP header routes through `XCResultNIF.decompress_archive`.
+      # non-PKZIP header routes through `XCResultParser.decompress_archive`.
       fixture_dir =
         Path.join(
           System.tmp_dir!(),
@@ -875,13 +914,13 @@ defmodule Tuist.Processor.XCResultProcessorTest do
 
       parsed_data = %{"tests" => [%{"name" => "testAar", "status" => "passed"}]}
 
-      expect(XCResultNIF, :decompress_archive, fn _archive_path, temp_dir ->
+      expect(XCResultParser, :decompress_archive, fn _archive_path, temp_dir, _max_bytes, _max_entries ->
         File.mkdir_p!(Path.join(temp_dir, "Test.xcresult"))
         File.write!(Path.join([temp_dir, "Test.xcresult", "Info.plist"]), "fake-plist")
         :ok
       end)
 
-      expect(XCResultNIF, :parse, fn xcresult_path, _root ->
+      expect(XCResultParser, :parse, fn xcresult_path, _root ->
         assert String.ends_with?(xcresult_path, "Test.xcresult")
         {:ok, parsed_data}
       end)
@@ -903,13 +942,13 @@ defmodule Tuist.Processor.XCResultProcessorTest do
 
       parsed_data = %{"tests" => [%{"name" => "testLegacy", "status" => "passed"}]}
 
-      expect(XCResultNIF, :decompress_archive, fn _archive_path, temp_dir ->
+      expect(XCResultParser, :decompress_archive, fn _archive_path, temp_dir, _max_bytes, _max_entries ->
         File.write!(Path.join(temp_dir, "Info.plist"), "fake-plist")
         File.mkdir_p!(Path.join(temp_dir, "Data"))
         :ok
       end)
 
-      expect(XCResultNIF, :parse, fn xcresult_path, _root ->
+      expect(XCResultParser, :parse, fn xcresult_path, _root ->
         assert File.exists?(Path.join(xcresult_path, "Info.plist"))
         {:ok, parsed_data}
       end)
@@ -939,7 +978,7 @@ defmodule Tuist.Processor.XCResultProcessorTest do
 
       parsed_data = %{"tests" => [%{"name" => "testPerScheme", "status" => "passed"}]}
 
-      expect(XCResultNIF, :decompress_archive, fn _archive_path, temp_dir ->
+      expect(XCResultParser, :decompress_archive, fn _archive_path, temp_dir, _max_bytes, _max_entries ->
         bundle_dir = Path.join(temp_dir, "result-bundle-Life360")
         File.mkdir_p!(bundle_dir)
         File.write!(Path.join(bundle_dir, "Info.plist"), "fake-plist")
@@ -947,7 +986,7 @@ defmodule Tuist.Processor.XCResultProcessorTest do
         :ok
       end)
 
-      expect(XCResultNIF, :parse, fn xcresult_path, _root ->
+      expect(XCResultParser, :parse, fn xcresult_path, _root ->
         assert String.ends_with?(xcresult_path, "result-bundle-Life360")
         assert File.exists?(Path.join(xcresult_path, "Info.plist"))
         {:ok, parsed_data}
@@ -957,11 +996,42 @@ defmodule Tuist.Processor.XCResultProcessorTest do
     end
 
     @tag :tmp_dir
+    test "removes what the parser exports for every archive shape, and keeps it apart from the upload", %{
+      tmp_dir: tmp_dir
+    } do
+      for {shape, prefix} <- [root: "", wrapped: "Test.xcresult/", nested: "result-bundle-App/"] do
+        {:ok, fixture_zip} =
+          :zip.create(~c"#{Path.join(tmp_dir, "#{shape}.zip")}", [
+            {~c"#{prefix}Info.plist", "fake-plist"},
+            {~c"tuist_coverage.ndjson", "uploaded"}
+          ])
+
+        export_name = "xcresult-attachments-#{shape}-#{System.unique_integer([:positive])}"
+        on_exit(fn -> File.rm_rf(Path.join(System.tmp_dir!(), export_name)) end)
+
+        expect(XCResultParser, :parse, fn xcresult_path, output_dir ->
+          assert File.exists?(Path.join(xcresult_path, "Info.plist"))
+          refute File.exists?(Path.join(output_dir, "tuist_coverage.ndjson")), "#{shape} shares the upload's directory"
+
+          export_dir = Path.join(output_dir, export_name)
+          File.mkdir_p!(export_dir)
+          File.write!(Path.join(export_dir, "screenshot.png"), "attachment")
+          send(self(), {:export_dir, export_dir})
+          {:ok, %{"test_modules" => []}}
+        end)
+
+        assert {:ok, _} = XCResultProcessor.process_local(to_string(fixture_zip))
+        assert_received {:export_dir, export_dir}
+        refute File.exists?(export_dir), "#{shape} left its attachments at #{export_dir}"
+      end
+    end
+
+    @tag :tmp_dir
     test "logs temp_dir contents when extraction yields no recognizable bundle", %{tmp_dir: tmp_dir} do
       fixture_path = Path.join(tmp_dir, "fixture.aar")
       File.write!(fixture_path, <<0x62, 0x76, 0x78, 0x32, "fake-aar-body">>)
 
-      expect(XCResultNIF, :decompress_archive, fn _archive_path, temp_dir ->
+      expect(XCResultParser, :decompress_archive, fn _archive_path, temp_dir, _max_bytes, _max_entries ->
         File.write!(Path.join(temp_dir, "stray.txt"), "no plist, no xcresult")
         :ok
       end)
@@ -975,7 +1045,7 @@ defmodule Tuist.Processor.XCResultProcessorTest do
       assert log =~ "stray.txt"
     end
 
-    test "surfaces NIF decompression failures for AppleArchive payloads" do
+    test "surfaces decompression failures for AppleArchive payloads" do
       fixture_dir =
         Path.join(
           System.tmp_dir!(),
@@ -987,7 +1057,7 @@ defmodule Tuist.Processor.XCResultProcessorTest do
       File.write!(fixture_path, <<0x62, 0x76, 0x78, 0x32, "fake-aar-body">>)
       on_exit(fn -> File.rm_rf(fixture_dir) end)
 
-      expect(XCResultNIF, :decompress_archive, fn _archive_path, _temp_dir ->
+      expect(XCResultParser, :decompress_archive, fn _archive_path, _temp_dir, _max_bytes, _max_entries ->
         {:error, "decompression failed"}
       end)
 
@@ -1002,9 +1072,111 @@ defmodule Tuist.Processor.XCResultProcessorTest do
           [{~c"Test.xcresult/quarantined_tests.json", "[]"}]
         )
 
-      reject(&XCResultNIF.parse/2)
+      reject(&XCResultParser.parse/2)
 
       assert {:error, :bundle_invalid} = XCResultProcessor.process_local(to_string(fixture_zip))
+    end
+
+    # A bundle named to break out of shell quoting never reaches the parser,
+    # and the error is one the worker does not retry.
+    @tag :tmp_dir
+    test "returns :bundle_invalid when an entry name holds shell metacharacters", %{tmp_dir: tmp_dir} do
+      {:ok, fixture_zip} =
+        :zip.create(
+          ~c"#{Path.join(tmp_dir, "fixture.zip")}",
+          [{~c"x'$(id>pwned)'.xcresult/Info.plist", "plist"}]
+        )
+
+      reject(&XCResultParser.parse/2)
+
+      assert {:error, :bundle_invalid} = XCResultProcessor.process_local(to_string(fixture_zip))
+    end
+
+    @tag :tmp_dir
+    test "returns :bundle_invalid for an AppleArchive bundle named with shell metacharacters", %{tmp_dir: tmp_dir} do
+      fixture_path = Path.join(tmp_dir, "fixture.aar")
+      File.write!(fixture_path, <<0x62, 0x76, 0x78, 0x32, "fake-aar-body">>)
+
+      expect(XCResultParser, :decompress_archive, fn _archive_path, temp_dir, _max_bytes, _max_entries ->
+        bundle = Path.join(temp_dir, "x$(id>pwned).xcresult")
+        File.mkdir_p!(bundle)
+        File.write!(Path.join(bundle, "Info.plist"), "plist")
+        :ok
+      end)
+
+      reject(&XCResultParser.parse/2)
+
+      assert {:error, :bundle_invalid} = XCResultProcessor.process_local(fixture_path)
+    end
+
+    @tag :tmp_dir
+    test "returns :bundle_invalid when the AppleArchive holds an entry that is not a file or directory, or a path twice",
+         %{tmp_dir: tmp_dir} do
+      fixture_path = Path.join(tmp_dir, "fixture.aar")
+      File.write!(fixture_path, <<0x62, 0x76, 0x78, 0x32, "fake-aar-body">>)
+
+      for failure <- [
+            ~s({"code":"unsupported_entry","error":"archive entry b.xcresult/link is a link, not a file or directory","path":"b.xcresult/link"}),
+            ~s({"code":"duplicate_entry","error":"archive entry b.xcresult/x appears more than once","path":"b.xcresult/x"})
+          ] do
+        expect(XCResultParser, :decompress_archive, fn _archive_path, _temp_dir, _max_bytes, _max_entries ->
+          {:error, failure}
+        end)
+
+        reject(&XCResultParser.parse/2)
+
+        assert {:error, :bundle_invalid} = XCResultProcessor.process_local(fixture_path)
+      end
+    end
+
+    @tag :tmp_dir
+    test "hands the worker the extraction limits and fails once when the AppleArchive passes them",
+         %{tmp_dir: tmp_dir} do
+      fixture_path = Path.join(tmp_dir, "fixture.aar")
+      File.write!(fixture_path, <<0x62, 0x76, 0x78, 0x32, "fake-aar-body">>)
+
+      expect(XCResultParser, :decompress_archive, fn _archive_path, _temp_dir, max_bytes, max_entries ->
+        assert max_bytes == 16 * 1024 * 1024 * 1024
+        assert max_entries == 500_000
+        {:error, ~s({"code":"archive_too_large","error":"archive extracts past the size or entry limit"})}
+      end)
+
+      reject(&XCResultParser.parse/2)
+
+      assert {:error, :archive_too_large} = XCResultProcessor.process_local(fixture_path)
+    end
+
+    @tag :tmp_dir
+    test "removes its temp directory even when an entry denies its owner access", %{tmp_dir: tmp_dir} do
+      fixture_path = Path.join(tmp_dir, "fixture.aar")
+      File.write!(fixture_path, <<0x62, 0x76, 0x78, 0x32, "fake-aar-body">>)
+      parsed_data = %{"tests" => []}
+
+      expect(XCResultParser, :decompress_archive, fn _archive_path, temp_dir, _max_bytes, _max_entries ->
+        data_dir = Path.join([temp_dir, "Test.xcresult", "Data"])
+        File.mkdir_p!(data_dir)
+        File.write!(Path.join([temp_dir, "Test.xcresult", "Info.plist"]), "fake-plist")
+        File.write!(Path.join(data_dir, "object"), "object")
+        send(self(), {:temp_dir, temp_dir})
+
+        on_exit(fn ->
+          File.chmod(data_dir, 0o755)
+          File.rm_rf(temp_dir)
+        end)
+
+        :ok
+      end)
+
+      # A directory its owner cannot read keeps a plain `File.rm_rf` from emptying it.
+      expect(XCResultParser, :parse, fn xcresult_path, _root ->
+        File.chmod!(Path.join(xcresult_path, "Data"), 0o000)
+        {:ok, parsed_data}
+      end)
+
+      assert {:ok, ^parsed_data} = XCResultProcessor.process_local(fixture_path)
+
+      assert_received {:temp_dir, temp_dir}
+      refute File.exists?(temp_dir)
     end
 
     test "cleans up temp directory even when processing fails" do

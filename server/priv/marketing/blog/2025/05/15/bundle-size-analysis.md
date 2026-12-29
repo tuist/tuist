@@ -27,7 +27,7 @@ Today, we're excited to announce a new Tuist feature that helps you keep your ap
 
 See the feature in action 👇 
 
-<iframe title="Tuist Bundle Analysis" width="560" height="315" src="https://videos.tuist.dev/videos/embed/49198B2y42DwaJGcp1HaJq" frameborder="0" allowfullscreen="" sandbox="allow-same-origin allow-scripts allow-popups allow-forms"></iframe>
+<iframe title="Tuist Bundle Analysis" width="560" height="315" src="https://www.youtube-nocookie.com/embed/xaB-VMuNUXY" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" allow="fullscreen" allowfullscreen style="display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; border: 0;"></iframe>
 
 ## Analyze your bundle
 

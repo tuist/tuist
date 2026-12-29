@@ -5,28 +5,27 @@ defmodule Tuist.Docs.RedirectsTest do
   alias Tuist.Docs.Redirects
 
   describe "resolve/2" do
-    test "renames only English Once pages, keeping HTML and Markdown representations and queries" do
-      for representation <- ~w(docs docs-markdown),
-          path <- [
-            "get-started/once-project",
-            "features/cache/once",
-            "features/build-insights/once",
-            "features/test-insights/once",
-            "features/test-insights/flaky-tests/once",
-            "features/test-sharding/once",
-            "features/previews/once",
-            "features/runners/once"
+    test "redirects retired pages in every language and representation, keeping the query" do
+      for {from, to} <- [
+            {"/guides/get-started/once-project", "/guides/get-started/struo-project"},
+            {"/guides/features/cache/once", "/guides/features/cache/struo"},
+            {"/guides/features/build-insights/once", "/guides/features/build-insights/struo"},
+            {"/guides/features/test-insights/once", "/guides/features/test-insights/struo"},
+            {"/guides/features/test-insights/flaky-tests/once", "/guides/features/test-insights/flaky-tests/struo"},
+            {"/guides/features/test-sharding/once", "/guides/features/test-sharding/struo"},
+            {"/guides/features/previews/once", "/guides/features/previews/struo"},
+            {"/guides/features/runners/once", "/guides/features/runners/struo"},
+            {"/guides/cache/architecture", "/guides/features/cache/self-hosting"},
+            {"/cli/release-channels", "/cli/release/channels"},
+            {"/guides/server/self-host/release-channels", "/guides/server/self-host/release/channels"}
           ] do
-        destination = "/en/#{representation}/guides/" <> String.replace(path, "once", "struo")
+        assert Docs.get_page("/en" <> to)
 
-        assert Redirects.resolve("/en/#{representation}/guides/#{path}", "source=shared&tab=setup") ==
-                 {:ok, destination <> "?source=shared&tab=setup"}
+        for locale <- ~w(en es ja zh_Hans), representation <- ~w(docs docs-markdown) do
+          assert Redirects.resolve("/#{locale}/#{representation}#{from}", "source=shared&tab=setup") ==
+                   {:ok, "/#{locale}/#{representation}#{to}?source=shared&tab=setup"}
 
-        assert Docs.get_page("/en/guides/" <> String.replace(path, "once", "struo"))
-        assert Redirects.resolve(destination) == :none
-
-        for locale <- ~w(de es ja zh_Hans) do
-          assert Redirects.resolve("/#{locale}/#{representation}/guides/#{path}", "tab=setup") == :none
+          assert Redirects.resolve("/#{locale}/#{representation}#{to}") == :none
         end
       end
     end
@@ -44,6 +43,12 @@ defmodule Tuist.Docs.RedirectsTest do
     test "redirects legacy guide paths to current feature docs" do
       assert Redirects.resolve("/en/docs/guide/project/dependencies") ==
                {:ok, "/en/docs/guides/features/projects/dependencies"}
+
+      assert Redirects.resolve("/en/docs/manifests/project") ==
+               {:ok, "/en/docs/guides/features/projects/manifests"}
+
+      assert Redirects.resolve("/en/docs/usage/get-started") ==
+               {:ok, "/en/docs/tutorials/xcode/create-a-generated-project"}
     end
 
     test "resolves chained VitePress redirects to the live destination" do

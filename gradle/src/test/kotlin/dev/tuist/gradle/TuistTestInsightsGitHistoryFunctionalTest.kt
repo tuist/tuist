@@ -61,6 +61,9 @@ class TuistTestInsightsGitHistoryFunctionalTest {
                         MockResponse().setResponseCode(200).setBody(Gson().toJson(mapOf("missing" to shas.map { it.asString })))
                     }
                     path == "$apiPath/git-history/commits" -> MockResponse().setResponseCode(204)
+                    // A server that predates commit files.
+                    path == "$apiPath/git-history" || path == "$apiPath/git-history/missing" ||
+                        path.startsWith("$apiPath/git-history/files") -> MockResponse().setResponseCode(404)
                     path == "$apiPath/stress-new-tests/plan" ->
                         MockResponse().setResponseCode(200).setBody(
                             """{"guard":null,"known_count":40,"candidates":[],"parameters":{"candidate_cap":200,"wall_clock_ceiling_ms":600000,"bulk_change_ratio":0.3,"bulk_change_floor":50,"repetition_curve":[]}}"""

@@ -6,8 +6,9 @@ Usage: external-scan-report.py <out-dir> <nuclei.jsonl> <preflight.tsv>
 Reads the Nuclei JSONL findings and the preflight TSV (target, HTTP status,
 whether Cloudflare challenged the scanner) and writes report.md and
 report.html into <out-dir>. Scan metadata comes from the SCAN_* environment
-variables the workflow sets. Exits 2 when there are HIGH or CRITICAL findings
-so the workflow fails and alerts.
+variables the workflow sets. Exits 2 when there are HIGH or CRITICAL findings.
+The workflow runs in a public repository and must not reveal findings, so it
+encrypts this report and does not fail on that exit code.
 """
 
 import html

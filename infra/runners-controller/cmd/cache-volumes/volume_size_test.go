@@ -34,7 +34,7 @@ func sizedAgent(t *testing.T, status int) (*agent, *[]map[string]any) {
 		*bodies = append(*bodies, body)
 		w.WriteHeader(status)
 		if status == http.StatusOK {
-			json.NewEncoder(w).Encode(map[string]any{"id": "00000000-0000-0000-0000-000000000001", "account_id": 1, "scope": strings.Repeat("a", 64), "volume_bytes": 50_000_000_000, "head_size_bytes": 4_000_000_000})
+			json.NewEncoder(w).Encode(map[string]any{"id": "00000000-0000-0000-0000-000000000001", "account_id": 1, "scope": strings.Repeat("a", 64), "volume_bytes": 50_000_000_000, "head_size_bytes": 4_000_000_000, "read_only_reason": "trigger_job_build"})
 		}
 	}))
 	t.Cleanup(upstream.Close)
@@ -65,6 +65,20 @@ func TestAcquireForwardsTheRequestedSizeAndTheHostMaximum(t *testing.T) {
 	body := (*bodies)[0]
 	if body["requested_volume_bytes"] != float64(50_000_000_000) || body["max_volume_bytes"] != float64(100_000_000_000) {
 		t.Fatalf("authorized with %v", body)
+	}
+}
+
+func TestAcquireTellsTheGuestWhyItWillNotSave(t *testing.T) {
+	a, _ := sizedAgent(t, http.StatusOK)
+	body, _ := json.Marshal(request{PodName: "runner", PodUID: "uid", Key: "gradle"})
+	req := httptest.NewRequest("POST", "/acquire", bytes.NewReader(body))
+	req.RemoteAddr = "10.0.0.5:1234"
+	w := httptest.NewRecorder()
+	a.serve(w, req)
+
+	var response map[string]any
+	if err := json.NewDecoder(w.Body).Decode(&response); err != nil || w.Code != http.StatusOK || response["read_only_reason"] != "trigger_job_build" {
+		t.Fatal(w.Code, response, err)
 	}
 }
 
@@ -107,5 +121,35 @@ func TestAcquireIgnoresAMalformedRequestedSize(t *testing.T) {
 	}
 	if _, ok := (*bodies)[0]["requested_volume_bytes"]; ok {
 		t.Fatalf("authorized with %v", (*bodies)[0])
+	}
+}
+
+func TestAcquireMountsAVolumeInTheGuestOnlyWhenTheClientAsks(t *testing.T) {
+	for _, mount := range []string{"", "host", cachevolumes.MountGuest} {
+		a, bodies := sizedAgent(t, http.StatusOK)
+		body, _ := json.Marshal(request{PodName: "runner", PodUID: "uid", Key: "gradle", Mount: mount})
+		req := httptest.NewRequest("POST", "/acquire", bytes.NewReader(body))
+		req.RemoteAddr = "10.0.0.5:1234"
+		w := httptest.NewRecorder()
+		a.serve(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("mount %q: acquisition failed %d", mount, w.Code)
+		}
+		slots, err := a.store.Snapshot()
+		if err != nil || len(slots) != 1 {
+			t.Fatalf("slots %v, %v", slots, err)
+		}
+		want := ""
+		if mount == cachevolumes.MountGuest {
+			want = cachevolumes.MountGuest
+		}
+		if slots[0].Mount != want {
+			t.Fatalf("client asked %q, journaled %q", mount, slots[0].Mount)
+		}
+		// A host-mounted use must be on its own lineage, never one a guest wrote.
+		forwarded, _ := (*bodies)[0]["mount"].(string)
+		if forwarded != map[string]string{"": "host", cachevolumes.MountGuest: cachevolumes.MountGuest}[want] {
+			t.Fatalf("client asked %q, authorized with mount %q", mount, forwarded)
+		}
 	}
 }

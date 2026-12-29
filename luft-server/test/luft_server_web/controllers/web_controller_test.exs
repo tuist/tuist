@@ -34,14 +34,13 @@ defmodule LuftServerWeb.WebControllerTest do
     end)
   end
 
-  test "the root is the homepage, never a built shell, under a script-free policy", %{conn: conn} do
+  test "the root is the homepage, never a built shell, allowing only its own script", %{
+    conn: conn
+  } do
     conn = conn |> put_req_header("accept", "text/html") |> get("/")
     page = html_response(conn, 200)
     assert page =~ "A new way to work"
-    assert page =~ "shared workspace"
-    assert page =~ "Tuist’s</a> take on how efficient organizations"
-    refute page =~ "From the people behind"
-    refute page =~ "<script"
+    assert page =~ "It’s in private preview."
 
     [policy] = get_resp_header(conn, "content-security-policy")
     [_, style] = Regex.run(~r/<style>(.*?)<\/style>/s, page)
@@ -49,12 +48,14 @@ defmodule LuftServerWeb.WebControllerTest do
     assert policy =~ "style-src 'sha256-#{hash}'"
     assert policy =~ "font-src 'self'"
     assert policy =~ "img-src 'self'"
-    refute policy =~ "script-src"
+    assert [[_, script]] = Regex.scan(~r/<script[^>]*>(.*?)<\/script>/s, page)
+    hash = :sha256 |> :crypto.hash(script) |> Base.encode64()
+    assert policy =~ "script-src 'sha256-#{hash}';"
     refute policy =~ "unsafe-inline"
   end
 
   test "brand images are served without exposing other static files", %{conn: conn} do
-    for name <- ["wind-wave.png", "wind-wave.webp", "favicon.png"] do
+    for name <- ~w(favicon.png apple-touch-icon.png share.png) do
       conn = get(conn, "/brand/#{name}")
       assert response(conn, 200) != ""
       assert ["image/" <> _] = get_resp_header(conn, "content-type")
@@ -64,7 +65,9 @@ defmodule LuftServerWeb.WebControllerTest do
       assert json_response(get(conn, path), 404) == %{"error" => "not_found"}
     end
 
-    assert response(get(conn, "/brand/Caveat.ttf"), 200) != ""
+    for name <- ~w(LibreFranklin-Regular.woff2 LibreFranklin-Bold.woff2) do
+      assert response(get(conn, "/brand/#{name}"), 200) != ""
+    end
   end
 
   test "client-side routes are JSON 404s even with a built HTML shell", %{conn: conn} do

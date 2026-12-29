@@ -51,17 +51,26 @@ defmodule TuistWeb.AmpOrbsController do
     |> send_resp(:forbidden, "#{name} Orbs are not enabled for this account")
   end
 
-  # Final for this month: a free account spent the free runner minutes.
+  # Final for this month: the account or verified creator has no free allowance.
   defp respond(conn, {:error, :allowance_exhausted}) do
     conn
     |> put_resp_header("x-tuist-orb-refusal", "allowance-exhausted")
-    |> send_resp(:forbidden, "The account has used its free runner minutes for this month")
+    |> send_resp(
+      :forbidden,
+      "Free compute is unavailable for this Orb this month. Upgrade to Pro or contact support for billing review."
+    )
   end
 
   defp respond(conn, {:error, reason}) when reason in [:sandbox_concurrency_limit, :sandbox_macos_concurrency_limit] do
     conn
     |> put_resp_header("x-tuist-orb-retry", "admission")
     |> send_resp(:too_many_requests, "Account sandbox CPU or memory limit reached")
+  end
+
+  defp respond(conn, {:error, :sandbox_member_concurrency_limit}) do
+    conn
+    |> put_resp_header("x-tuist-orb-retry", "admission")
+    |> send_resp(:too_many_requests, "Running sandboxes per member limit reached")
   end
 
   defp respond(conn, {:error, reason}) when reason in [:locked, :sandbox_account_busy] do
@@ -77,6 +86,9 @@ defmodule TuistWeb.AmpOrbsController do
   # deploy. The command never reached it, so the Orb is unchanged and the
   # spawn is safe to retry. A disconnect or timeout mid-command stays final.
   defp respond(conn, {:error, :not_connected}), do: respond(conn, {:error, :no_capacity})
+
+  # The server restarted while the Orb's node made room; the Orb stays paused.
+  defp respond(conn, {:error, :server_draining}), do: respond(conn, {:error, :no_capacity})
 
   defp respond(conn, {:error, :no_capacity}) do
     conn

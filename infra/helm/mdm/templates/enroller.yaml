@@ -67,12 +67,6 @@ spec:
                   name: {{ $fullname }}-runtime
                   key: enroll-token
                   optional: true
-            - name: ENROLLER_SVC_ACCOUNT_PASSWORD_HASH_B64
-              valueFrom:
-                secretKeyRef:
-                  name: {{ $fullname }}-runtime
-                  key: svc-account-password-hash-b64
-                  optional: true
           ports:
             - name: http
               containerPort: 9004

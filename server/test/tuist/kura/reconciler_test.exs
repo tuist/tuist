@@ -84,6 +84,21 @@ defmodule Tuist.Kura.ReconcilerTest do
     assert %Server{status: :provisioning, current_image_tag: nil} = Repo.get!(Server, server.id)
   end
 
+  test "leaves a deployment deleted with its server mid-reconcile without applying it" do
+    {_account, server, _deployment} = create_server()
+
+    # The server row (and, by cascade, its deployment) goes away while the
+    # reconciler holds the deployment it read.
+    expect(Provisioner, :current_image_tag, fn %Server{id: id} ->
+      Repo.delete!(Repo.get!(Server, id))
+      {:error, :not_found}
+    end)
+
+    reject(&Provisioner.rollout/2)
+
+    assert :ok = Reconciler.reconcile_server(server)
+  end
+
   test "marks a deployment succeeded when the controller observes the requested image" do
     {_account, server, deployment} = create_server()
     {:ok, deployment} = Kura.mark_running(deployment)
@@ -453,6 +468,48 @@ defmodule Tuist.Kura.ReconcilerTest do
       :ok
     end)
 
+    assert :ok = Reconciler.reconcile()
+  end
+
+  test "rotates its batch, so a server past it still has its moved claim applied" do
+    {account, server, deployment} = create_server()
+    {:ok, server} = Kura.activate_server(server, deployment.image_tag)
+    mark_deployment_succeeded(deployment)
+
+    server = server |> Ecto.Changeset.change(storage_claim_size: "256Gi") |> Repo.update!()
+    {:ok, live_revision} = Provisioner.manifest_revision(%{server | account: account})
+    server = server |> Ecto.Changeset.change(storage_claim_size: "512Gi") |> Repo.update!()
+
+    # A full batch of converged servers, every one older than the resized row
+    # and none of which writes anything when projected.
+    older = DateTime.add(DateTime.utc_now(), -3600, :second)
+
+    Repo.insert_all(
+      Server,
+      for i <- 1..200 do
+        %{
+          id: Ecto.UUID.generate(),
+          account_id: account.id,
+          region: "filler-#{i}",
+          status: :active,
+          provisioner_node_ref: "older-#{Ecto.UUID.generate()}",
+          inserted_at: older,
+          updated_at: older
+        }
+      end
+    )
+
+    stub(Provisioner, :current_image_tag, fn _ -> {:ok, deployment.image_tag} end)
+    stub(Provisioner, :current_manifest_revision, fn _ -> {:ok, live_revision} end)
+
+    expect(Provisioner, :rollout, fn %Server{id: id, storage_claim_size: claim}, _inputs ->
+      assert id == server.id
+      assert claim == "512Gi"
+      :ok
+    end)
+
+    # The first tick spends the batch on the older rows; the second reaches it.
+    assert :ok = Reconciler.reconcile()
     assert :ok = Reconciler.reconcile()
   end
 

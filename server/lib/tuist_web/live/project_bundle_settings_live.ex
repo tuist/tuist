@@ -3,6 +3,8 @@ defmodule TuistWeb.ProjectBundleSettingsLive do
   use TuistWeb, :live_view
   use Noora
 
+  import TuistWeb.Helpers.TranslatedHTML
+
   alias Tuist.Authorization
   alias Tuist.Bundles
   alias Tuist.Bundles.BundleThreshold
@@ -500,53 +502,48 @@ defmodule TuistWeb.ProjectBundleSettingsLive do
   defp limit_attrs(_unit, _value), do: :error
 
   defp threshold_description(metric, deviation, unit, baseline_branch, bundle_name, tag) do
-    deviation = escape_description(deviation <> if(unit == "megabytes", do: " MB", else: "%"))
-    baseline_branch = escape_description(baseline_branch)
-    bundle_name = if bundle_name not in [nil, ""], do: escape_description(bundle_name)
-    tag = if tag not in [nil, ""], do: escape_description(tag)
-    size_label = escape_description(metric_label(metric))
+    bundle_name = if bundle_name != "", do: bundle_name
+    tag = if tag != "", do: tag
 
     bindings = [
-      size_label: size_label,
+      size_label: metric_label(metric),
       bundle_name: bundle_name,
       tag: tag,
-      deviation: deviation,
+      deviation: deviation <> if(unit == "megabytes", do: " MB", else: "%"),
       baseline_branch: baseline_branch
     ]
 
-    text =
+    translate =
       case {bundle_name, tag} do
         {nil, nil} ->
-          dgettext(
+          &dgettext(
             "dashboard_projects",
             "Block PRs when the <strong>%{size_label}</strong> increases by more than <strong>%{deviation}</strong> compared to the latest bundle on <strong>%{baseline_branch}</strong>.",
-            bindings
+            &1
           )
 
         {_bundle_name, nil} ->
-          dgettext(
+          &dgettext(
             "dashboard_projects",
             "Block PRs when the <strong>%{size_label}</strong> of <strong>%{bundle_name}</strong> increases by more than <strong>%{deviation}</strong> compared to the latest bundle on <strong>%{baseline_branch}</strong>.",
-            bindings
+            &1
           )
 
         {nil, _tag} ->
-          dgettext(
+          &dgettext(
             "dashboard_projects",
             "Block PRs when the <strong>%{size_label}</strong> of bundles tagged <strong>%{tag}</strong> increases by more than <strong>%{deviation}</strong> compared to the latest bundle tagged <strong>%{tag}</strong> on <strong>%{baseline_branch}</strong>.",
-            bindings
+            &1
           )
 
         {_bundle_name, _tag} ->
-          dgettext(
+          &dgettext(
             "dashboard_projects",
             "Block PRs when the <strong>%{size_label}</strong> of <strong>%{bundle_name}</strong> bundles tagged <strong>%{tag}</strong> increases by more than <strong>%{deviation}</strong> compared to the latest bundle tagged <strong>%{tag}</strong> on <strong>%{baseline_branch}</strong>.",
-            bindings
+            &1
           )
       end
 
-    raw(text)
+    translated_html(translate, bindings)
   end
-
-  defp escape_description(value), do: value |> Phoenix.HTML.html_escape() |> Phoenix.HTML.safe_to_string()
 end

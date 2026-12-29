@@ -2,7 +2,9 @@
 // binaries apart from the template's rootfs, so a template does not have to
 // be rebuilt when they change. sbx-boot, the initramfs init, finds the drive
 // by its filesystem label, binds each file over its path in the rootfs and
-// starts the rootfs's init from there.
+// starts the rootfs's init from there. The drive is a virtio block disk or a
+// virtio-pmem device, which sbx-boot mounts with DAX so the guest reads it
+// from the host's pages instead of copying it into its own page cache.
 package toolsdrive
 
 import (
@@ -68,8 +70,20 @@ func Ext4Label(path string) (label string, ok bool, err error) {
 	return string(name), true, nil
 }
 
-// Find returns the device in devDir of the first virtio disk listed in
-// sysBlock (/sys/block) whose filesystem carries Label.
+// PmemMarker is an empty file at the root of the initramfs saying that its
+// sbx-boot also looks for the drive on virtio-pmem devices. The initramfs and
+// the drive always travel together, so sandboxd attaches the drive as pmem
+// only when the initramfs it boots with carries this file; an older one
+// scans virtio disks only.
+const PmemMarker = "sbx-boot-pmem"
+
+// IsPmem reports whether dev, as Find returns it, is a virtio-pmem device.
+func IsPmem(dev string) bool {
+	return strings.HasPrefix(filepath.Base(dev), "pmem")
+}
+
+// Find returns the device in devDir of the first virtio disk or virtio-pmem
+// device listed in sysBlock (/sys/block) whose filesystem carries Label.
 func Find(sysBlock, devDir string) (string, error) {
 	entries, err := os.ReadDir(sysBlock)
 	if err != nil {
@@ -77,7 +91,7 @@ func Find(sysBlock, devDir string) (string, error) {
 	}
 	names := make([]string, 0, len(entries))
 	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), "vd") {
+		if strings.HasPrefix(e.Name(), "vd") || IsPmem(e.Name()) {
 			names = append(names, e.Name())
 		}
 	}

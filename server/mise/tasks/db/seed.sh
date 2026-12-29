@@ -3,7 +3,7 @@
 
 set -euo pipefail
 
-mix run priv/repo/timezone.exs
+mix run --no-start priv/repo/timezone.exs
 
 # The seeds read dev secrets from fnox/1Password (e.g. the Okta SSO config in
 # priv/repo/seeds.exs), so run them under `fnox exec` when 1Password access is

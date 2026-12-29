@@ -18,6 +18,7 @@ defmodule Noora.Banner do
   """
   use Phoenix.Component
 
+  import Noora.Button, only: [link_button: 1]
   import Noora.DismissIcon
 
   alias Noora.Icon
@@ -36,6 +37,7 @@ defmodule Noora.Banner do
     doc: "The title of the banner"
   )
 
+  attr(:href, :string, default: nil, doc: "Links the title to this URL and adds a trailing chevron")
   attr(:description, :string, default: nil, doc: "The description of the banner")
 
   attr(:dismissible, :boolean,
@@ -63,7 +65,18 @@ defmodule Noora.Banner do
         data-colors="--noora-banner-dither-shallow,--noora-banner-dither-deep"
       ></canvas>
       <.icon status={@status} icon={@icon} />
-      <span data-part="title">{@title}</span>
+      <.link_button
+        :if={@href}
+        data-part="title"
+        href={@href}
+        label={@title}
+        variant="secondary"
+        size="large"
+        underline
+      >
+        <:icon_right><Icon.chevron_right /></:icon_right>
+      </.link_button>
+      <span :if={!@href} data-part="title">{@title}</span>
       <span :if={@description} data-part="dot">•</span>
       <span :if={@description} data-part="description">{@description}</span>
       <span :if={@action != []} data-part="dot">•</span>
@@ -79,7 +92,7 @@ defmodule Noora.Banner do
 
   defp icon(%{status: "primary"} = assigns) do
     ~H"""
-    <div :if={@icon} data-part="icon">
+    <div :if={@icon != []} data-part="icon">
       {render_slot(@icon)}
     </div>
     """

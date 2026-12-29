@@ -2,16 +2,16 @@
 {
   "title": "Bazel önizlemeleri",
   "titleTemplate": ":title · Önizlemeler · Tuist",
-  "description": "Android uygulamalarını, Apple uygulamalarını ve komut satırı araçlarını Bazel'den önizleme olarak yayınlayın."
+  "description": "Bazel'den Android uygulamalarını, Apple uygulamalarını ve komut satırı araçlarını önizleme olarak yayınlayın."
 }
 ---
 # Bazel önizlemeleri
 
-Mevcut Bazel hedeflerinizden Android APK'ları, Apple simülatör ve macOS uygulamalarını ve komut satırı araçlarını yayınlayın. Paylaşmak istediğiniz her çıktı için bir önizleme hedefi ekleyin; normal derlemeleriniz değişmeden kalır.
+Mevcut Bazel hedeflerinizden Android APK'larını, Apple simülatör ve macOS uygulamalarını ve komut satırı araçlarını yayınlayın. Paylaşmak istediğiniz her çıktı için bir önizleme hedefi ekleyin; standart derlemeleriniz değişmeden kalır.
 
 ## Kurulum
 
-Tuist deposundan [`rules_tuist` öğesini](https://github.com/tuist/tuist/tree/main/bazel) `MODULE.bazel` dosyasına ekleyin ve kullanmak istediğiniz commit'i sabitleyin:
+Ekle [Tuist deposundan `rules_tuist` dosyasını](https://github.com/tuist/tuist/tree/main/bazel) kullanmak istediğiniz commit'i sabitleyerek `MODULE.bazel` dosyasına ekleyin:
 
 ```starlark
 bazel_dep(name = "rules_tuist")
@@ -24,17 +24,17 @@ git_override(
 )
 ```
 
-Mevcut uygulama hedeflerinizi, yerel SDK'larınızı ve imzalama ayarlarınızı koruyun. Yayınlama araçlarını Bazel sağlar.
+Mevcut uygulama hedeflerinizi, yerel SDK'larınızı ve imzalama kurulumunuzu koruyun. Yayınlama araçlarını Bazel sağlar.
 
-Doğrudan Bazel üzerinden giriş yapın:
+Doğrudan Bazel'den oturum açın:
 
 ```bash
 bazel run @rules_tuist//:login
 ```
 
-Bu işlem kimlik bilgilerini Tuist CLI ve Gradle eklentisiyle paylaşır; mevcut bir giriş de çalışır. CI'da `TUIST_TOKEN` kullanın veya Tuist'in <.localized_link href="/guides/integrations/continuous-integration">OIDC kimlik doğrulaması</.localized_link> ile giriş hedefini çalıştırın. Kimlik bilgilerini asla BUILD dosyalarına veya kural özniteliklerine koymayın. Kendi barındırdığınız bir örneğe giriş yapmak için `-- --url https://tuist.example.com` parametresini iletin.
+Bu, kimlik bilgilerini Tuist CLI ve Gradle eklentisiyle paylaşır; mevcut bir oturum açma da geçerlidir. CI ortamında `TUIST_TOKEN` kullanın veya Tuist'in <.localized_link href="/guides/integrations/continuous-integration">OIDC kimlik doğrulaması</.localized_link> ile oturum açma hedefini çalıştırın. Kimlik bilgilerini asla BUILD dosyalarına veya kural niteliklerine eklemeyin. Kendi barındırdığınız bir örneğe oturum açmak için `-- --url https://tuist.example.com` parametresini iletin.
 
-`BUILD.bazel` dosyanızda yalnızca ihtiyacınız olan adaptörü yükleyin:
+`BUILD.bazel` dosyanızda yalnızca ihtiyacınız olan bağdaştırıcıyı yükleyin:
 
 ```starlark
 load("@rules_tuist//:android.bzl", "android_preview")
@@ -59,9 +59,9 @@ load("@rules_tuist//:executable.bzl", "executable_preview")
 executable_preview(name = "preview_cli", binary = ":my_tool")
 ```
 
-Çalıştırılabilir önizleme, hedefin bildirilen çalışma zamanı dosyalarını içerir. Aracınızın ihtiyaç duyduğu kütüphaneleri ve kaynakları Bazel hedefinizde bildirin ve derleme dizininizin dışında çalışan yollar kullanın.
+Çalıştırılabilir önizleme, hedefin bildirilen çalışma zamanı dosyalarını içerir. Aracınızın ihtiyaç duyduğu kütüphaneleri ve kaynakları Bazel hedefinde bildirin ve derleme dizininiz dışında da çalışacak yollar kullanın.
 
-## Derleme ve yayınlama
+## Derle ve yayınla
 
 ```bash
 bazel run //:preview_android -- \
@@ -72,30 +72,30 @@ bazel run //:preview_macos -- --publish --project acme/app --track review
 bazel run //:preview_cli -- --publish --project acme/app --track review
 ```
 
-Uygulama ve simülatör platformu etiketlerini kendi etiketlerinizle değiştirin. Kendi barındırdığınız Tuist kaynağı için `--url` ve bir Git commit'ini ilişkilendirmek için `--revision` parametresini iletin.
+Uygulama ve simülatör platform etiketlerini kendinizinkilerle değiştirin. Kendi barındırdığınız bir Tuist kaynağı için `--url` ve bir Git commit'i ilişkilendirmek için `--revision` parametresini iletin.
 
-Başarılı bir derlemeyi paylaşmak için `--publish --project account/project` parametresini iletin. `--publish` olmadan veya `--no-publish` ile hiçbir şey yüklenmez ve giriş gerekmez. Normal `bazel build` komutu, önbellek isabetlerinde bile asla yayınlama yapmaz. `tuist bazel setup` yayınlamayı değil, önbelleğe almayı ve içgörüler etkinleştirir.
+Başarılı bir derlemeyi paylaşmak için `--publish --project account/project` parametresini iletin. `--publish` olmadan veya `--no-publish` ile hiçbir şey yüklenmez ve oturum açma gerekmez. Standart `bazel build` komutu, önbellek isabetlerinde de dahil olmak üzere asla yayınlama yapmaz. `tuist bazel setup` yayınlamayı değil, önbelleğe almayı ve içgörüleri etkinleştirir.
 
 ## Desteklenen çıktılar
 
-- **Android:** hata ayıklama derlemeleri dahil olmak üzere imzalı uygulama APK'ları. Android SDK derleme araçlarını ve komut satırı araçlarını kurun ve `ANDROID_HOME` veya `ANDROID_SDK_ROOT` ortam değişkenlerini ayarlayın. Test APK'ları ve Android App Bundle'ları desteklenmez.
-- **Apple:** macOS üzerinde derlenen ve doğrulanan, ad-hoc imzalı simülatör ve macOS uygulamaları. Fiziksel cihaz derlemeleri, çerçeveler, uzantılar ve testler desteklenmez. Deneysel ağaç arşivleri yerine arşiv çıktısını kullanın.
-- **Komut satırı araçları:** arm64 veya x86_64 için macOS veya Linux çalıştırılabilirleri, evrensel macOS ikilileri dahil. Betikler, alıcının sisteminde bir shebang ve yorumlayıcı gerektirir. Çalışma zamanı bağımlılıklarını hedefinizde bildirin; Tuist eksik kütüphaneleri veya dil çalışma zamanlarını yüklemez.
+- **Android:** hata ayıklama derlemeleri dahil olmak üzere imzalı uygulama APK'ları. Android SDK derleme araçlarını ve komut satırı araçlarını kurun ve `ANDROID_HOME` veya `ANDROID_SDK_ROOT` değişkenlerini ayarlayın. Test APK'ları ve Android Uygulama Paketleri desteklenmez.
+- **Apple:** macOS üzerinde derlenen ve doğrulanan, geçici olarak imzalanmış simülatör ve macOS uygulamaları. Fiziksel cihaz derlemeleri, framework'ler, uzantılar ve testler desteklenmez. Deneysel ağaç arşivleri yerine arşiv çıktısı kullanın.
+- **Komut satırı araçları:** evrensel macOS ikili dosyaları da dahil olmak üzere arm64 veya x86_64 için macOS veya Linux çalıştırılabilir dosyaları. Betikler, alıcı sisteminde bir shebang ve bir yorumlayıcı gerektirir. Çalışma zamanı bağımlılıklarını hedefinizde bildirin; Tuist eksik kütüphaneleri veya dil çalışma zamanlarını yüklemez.
 
-## Önbellek tekrarı, hatalar ve saklama
+## Önbellek yeniden oynatma, hatalar ve saklama
 
-Aynı yayınlamayı tekrarlamak, Bazel derlemeyi önbellekten geri yüklese bile mevcut önizlemeyi yeniden yüklemeksizin yeniden kullanır. Çıktıyı, kanalı veya revizyonu değiştirmek yeni bir yayınlama oluşturur. Bir yükleme hatası komutu başarısız kılar; tekrar denemeden önce yayınlamanın tamamlanıp tamamlanmadığını kontrol etmek için komutu yeniden çalıştırabilirsiniz.
+Aynı yayınlamayı tekrarlamak, Bazel derlemeyi önbellekten geri yüklese bile, mevcut önizlemeyi tekrar yüklemeden yeniden kullanır. Çıktıyı, kanalı veya revizyonu değiştirmek yeni bir yayınlama oluşturur. Yükleme hatası komutu başarısız kılar; tekrar denemeden önce yayınlamanın tamamlanıp tamamlanmadığını kontrol etmek için komutu yeniden çalıştırabilirsiniz.
 
-Komut, projenizin önizlemelerine bağlantı verir; burada işleme kısa bir süre alabilir. Önizlemeler, projenin varsayılan görünürlüğünü kullanır.
+Komut, projenizin önizlemelerine bağlanır ve burada işlem biraz zaman alabilir. Önizlemeler, projenin varsayılan görünürlüğünü kullanır.
 
-Barındırılan Tuist'te yapıt yayınlamaları 30 gün sonra sona erer. Kendi barındırdığınız örnekler `TUIST_APP_PREVIEW_RETENTION_DAYS` kullanır; bu ayarı boş bırakmak bu aile için sona ermeyi devre dışı bırakır. Süresi dolmuş yayınlama kayıtları, aynı niyeti tekrarlayarak canlandırılamaz.
+Barındırılan Tuist'te yapıt yayınlamaları 30 gün sonra sona erer. Kendi barındırdığınız örnekler `TUIST_APP_PREVIEW_RETENTION_DAYS` değişkenini kullanır; bu değişkeni ayarlamamak bu aile için sona ermeyi devre dışı bırakır. Süresi dolmuş yayınlama kayıtları, aynı niyet yeniden oynatılarak canlandırılamaz.
 
-Yayınlanan derlemeleri çalıştırmak, erişim, kanallar ve README rozetleri için <.localized_link href="/guides/features/previews#run-a-preview">Önizleme çalıştırma</.localized_link> bölümüne bakın.
+Bakınız <.localized_link href="/guides/features/previews#run-a-preview">Önizleme çalıştırma</.localized_link> yayınlanan derlemeleri çalıştırmak, erişim, kanallar ve README rozetleri için.
 
 ## Apple önizlemeleri
 
-Apple simülatör ve macOS önizlemeleri için <.localized_link href="/guides/features/previews/run/macos">Tuist macOS yardımcı uygulama talimatlarına</.localized_link> bakın. Bunlar, Bazel'in uygulama uygunluğu veya imzalama gereksinimlerini değiştirmez.
+Apple simülatör ve macOS önizlemeleri için, bkz. <.localized_link href="/guides/features/previews/run/macos">Tuist macOS yardımcı uygulama talimatları</.localized_link>. Bunlar Bazel'in uygulama uygunluğunu veya imzalama gereksinimlerini değiştirmez.
 
 ## İlgili iş akışları {#publish-from-once}
 
-Mevcut Struo entegrasyonlarının ayrı bir <.localized_link href="/guides/features/previews/struo">yapıt yayınlama kılavuzu</.localized_link> vardır. Her iki iş akışı da yayınlamayı, önbelleğe alınmış grafik yürütmesinden ayrı tutar.
+Mevcut Struo entegrasyonları ayrı bir <.localized_link href="/guides/features/previews/struo">yapıt yayınlama kılavuzuna sahiptir</.localized_link>. Her iki iş akışı da yayınlamayı önbelleğe alınmış çizelge yürütmesinden ayrı tutar.

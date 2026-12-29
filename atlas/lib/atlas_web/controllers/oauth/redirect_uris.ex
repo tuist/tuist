@@ -18,6 +18,7 @@ defmodule AtlasWeb.Oauth.RedirectURIs do
   # Hosted MCP clients' exact OAuth callbacks, so no other page on these hosts
   # (an open redirect or user content) can receive a code.
   @https_callbacks %{
+    "ampcode.com" => ["/auth/mcp/callback"],
     "claude.ai" => ["/api/mcp/auth_callback"],
     "claude.com" => ["/api/mcp/auth_callback"],
     # ChatGPT uses the stable callback only for servers implementing RFC 9207

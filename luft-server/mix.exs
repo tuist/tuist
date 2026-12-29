@@ -51,6 +51,7 @@ defmodule LuftServer.MixProject do
       {:javex, "~> 0.2.0"},
       {:jose, "~> 1.11"},
       {:jsv, "~> 0.28"},
+      {:lua, "~> 1.1.0"},
       {:mint, "~> 1.8"},
       {:muontrap, "~> 1.8"},
       {:oban, "~> 2.21.0"},

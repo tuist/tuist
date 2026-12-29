@@ -6,10 +6,12 @@ import Path
 import Testing
 import TSCUtility
 
+import TestCoverageAttribution
 @testable import TuistCore
 @testable import TuistSupport
 @testable import TuistTesting
 
+@Suite(.coverageAttribution)
 struct SimulatorControllerTests {
     private var subject: SimulatorController!
     private let commandRunner = MockCommandRunner()

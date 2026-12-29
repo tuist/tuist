@@ -76,7 +76,30 @@ A commit's coverage often comes from several jobs: one per scheme, per shard, or
 tuist coverage complete
 ```
 
+On GitHub Actions, for example:
+
+```yaml
+coverage:
+  needs: [unit-tests, ui-tests]
+  if: ${{ !cancelled() }}
+  runs-on: macos-latest
+  steps:
+    - uses: actions/checkout@v4
+    # Install and authenticate as in your test jobs.
+    - run: tuist coverage complete
+```
+
+By default, a job is skipped when one it depends on failed or was skipped. `!cancelled()` runs it anyway: failed tests still reported their coverage. Prefer it to `always()`, which also completes the commit of a cancelled workflow before all of its tests ran. On other CI providers, set the job to run whatever the result of the test jobs.
+
 The command reads the commit from the checkout's `HEAD`, the commit your tests ran on; pass `--commit <sha>` to name another one. Until a commit is complete, its coverage shows as **In progress** and stays out of its branch's trend.
+
+Complete the commit your tests ran on. On GitHub's `pull_request` event, that's the merge commit `actions/checkout` checks out, not the pull request's head, so don't pass `github.event.pull_request.head.sha` to `--commit` unless your test jobs check it out too.
+
+If nothing completes a commit, Tuist completes it two hours after its last upload. Coverage that arrives later still counts. When a scheme your recent commits all had is missing by then, the commit is **Incomplete**.
+
+### Coverage paths {#coverage-paths}
+
+In a repository that holds other projects too, limit coverage and coverage-based test selection to the files that belong to your project with `.coverage(upload: true, paths: ["**", "../Shared/**"])`, globs relative to the directory of your `Tuist.swift`. When at least one pattern isn't an exclusion, the local Swift packages your project builds from inside the repository are added for you. The <.localized_link href="/guides/features/test-code-coverage/xcode#coverage-paths">Xcode guide</.localized_link> describes the patterns.
 
 ### Run the whole suite on your default branch {#full-runs}
 
@@ -95,7 +118,7 @@ Carried coverage relies on full runs. They refresh every target's recorded cover
 
 A run's coverage says what the whole run executed, not what each test target executed. When selective testing skips a target, Tuist needs to know what that target executed in an earlier run to carry its coverage forward.
 
-So on every run, Tuist also records which files and lines each test target executed. It reads them from the coverage Xcode writes for each test process, so there's nothing to link or configure. It's recorded on macOS and the iOS simulator, not on devices. UI tests record nothing about the app they drive, because the app's code runs in a process of its own.
+So on every run, Tuist also records which files and lines each test target executed. It reads them from the coverage Xcode writes for each test process, so there's nothing to link or configure. It's recorded on macOS and on simulators, not on devices. The tvOS, watchOS and visionOS simulators need Tuist 4.221.0-rc.4 or later. UI tests record nothing about the app they drive, because the app's code runs in a process of its own.
 
 ## How it works {#how-it-works}
 
@@ -135,7 +158,7 @@ Each commit on the dashboard has a status:
 
 | Status | Meaning |
 | --- | --- |
-| In progress | Runs have reported coverage, but `tuist coverage complete` hasn't run for the commit yet. |
+| In progress | Runs have reported coverage, but `tuist coverage complete` hasn't run for the commit yet, and its last upload was less than two hours ago. |
 | Complete | Every test of the commit's schemes ran or was carried forward. |
 | Incomplete | Some coverage couldn't be determined, so the figure is a lower bound. |
 | Not measured | No run reported coverage for the commit. |

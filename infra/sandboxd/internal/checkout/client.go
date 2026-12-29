@@ -42,10 +42,14 @@ type agentRequest struct {
 	PodName string  `json:"pod_name"`
 	Grant   any     `json:"grant"`
 	Held    []int64 `json:"held,omitempty"`
+	// Uncompressed asks for a cache image without zstd. An agent that does not
+	// know it sends zstd, and ReceiveImage reads either.
+	Uncompressed bool `json:"uncompressed,omitempty"`
 }
 
-func (c *Client) request(ctx context.Context, path string, grant any, held []int64, body io.Reader) (*http.Response, error) {
-	head, err := json.Marshal(agentRequest{PodName: c.PodName, Grant: grant, Held: held})
+func (c *Client) request(ctx context.Context, path string, ask agentRequest, body io.Reader) (*http.Response, error) {
+	ask.PodName = c.PodName
+	head, err := json.Marshal(ask)
 	if err != nil {
 		return nil, err
 	}
@@ -70,7 +74,7 @@ func (c *Client) request(ctx context.Context, path string, grant any, held []int
 }
 
 func (c *Client) Seed(ctx context.Context, grant protocol.CheckoutGrant) (io.ReadCloser, error) {
-	resp, err := c.request(ctx, "/sandbox-checkout/seed", grant, nil, nil)
+	resp, err := c.request(ctx, "/sandbox-checkout/seed", agentRequest{Grant: grant}, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -86,7 +90,7 @@ func (c *Client) Seed(ctx context.Context, grant protocol.CheckoutGrant) (io.Rea
 }
 
 func (c *Client) Export(ctx context.Context, grant protocol.CheckoutGrant, export io.Reader) error {
-	resp, err := c.request(ctx, "/sandbox-checkout/export", grant, nil, export)
+	resp, err := c.request(ctx, "/sandbox-checkout/export", agentRequest{Grant: grant}, export)
 	if err != nil {
 		return err
 	}
@@ -104,7 +108,7 @@ func (c *Client) Export(ctx context.Context, grant protocol.CheckoutGrant, expor
 // copies nothing and answers false. ErrCold means the node holds no master of
 // the lineage.
 func (c *Client) CacheImage(ctx context.Context, grant protocol.CacheGrant, held []int64, dst string, maxBytes int64) (int64, bool, error) {
-	resp, err := c.request(ctx, "/sandbox-cache/image", grant, held, nil)
+	resp, err := c.request(ctx, "/sandbox-cache/image", agentRequest{Grant: grant, Held: held, Uncompressed: true}, nil)
 	if err != nil {
 		return 0, false, err
 	}

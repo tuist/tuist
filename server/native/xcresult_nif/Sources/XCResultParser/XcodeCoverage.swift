@@ -32,17 +32,30 @@ public struct XcodeCoverageManifest: Codable, Equatable, Sendable {
     /// coverage alone and uses the manifest only to tie the coverage evidence to the repository.
     public let clientReported: Bool
 
+    /// The project's coverage paths, repository-relative globs where a `!` pattern excludes, as the
+    /// client sends them with the run. Whoever stores the bundle's coverage and evidence drops the
+    /// files outside them. Empty when the project names none, and in bundles written before clients
+    /// recorded them: nothing is dropped.
+    public let paths: [String]
+
     enum CodingKeys: String, CodingKey {
-        case partial, files
+        case partial, files, paths
         case rootDirectories = "root_directories"
         case clientReported = "client_reported"
     }
 
-    public init(rootDirectories: [String], partial: Bool, files: [XcodeCoverageSourceFile], clientReported: Bool = false) {
+    public init(
+        rootDirectories: [String],
+        partial: Bool,
+        files: [XcodeCoverageSourceFile],
+        clientReported: Bool = false,
+        paths: [String] = []
+    ) {
         self.rootDirectories = rootDirectories
         self.partial = partial
         self.files = files
         self.clientReported = clientReported
+        self.paths = paths
     }
 
     public init(from decoder: Decoder) throws {
@@ -51,6 +64,7 @@ public struct XcodeCoverageManifest: Codable, Equatable, Sendable {
         partial = try container.decode(Bool.self, forKey: .partial)
         files = try container.decode([XcodeCoverageSourceFile].self, forKey: .files)
         clientReported = try container.decodeIfPresent(Bool.self, forKey: .clientReported) ?? false
+        paths = try container.decodeIfPresent([String].self, forKey: .paths) ?? []
     }
 }
 

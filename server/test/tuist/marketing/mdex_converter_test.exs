@@ -39,6 +39,22 @@ defmodule Tuist.Marketing.MDExConverterTest do
     refute other_id in ids
   end
 
+  test "renders GitHub alerts with their custom title or the type's default title" do
+    markdown = """
+    > [!TIP] When to use rules
+    > Keep them few.
+
+    > [!WARNING]
+    > Rules drift.
+    """
+
+    {html, _template} = MDExConverter.compile_markdown(markdown, "alerts.md", false)
+    alerts = html |> Floki.parse_fragment!() |> Floki.find(".noora-alert")
+
+    assert alerts |> Floki.find("[data-part=title]") |> Enum.map(&Floki.text/1) == ["When to use rules", "Warning"]
+    assert Floki.attribute(alerts, "data-status") == ["success", "warning"]
+  end
+
   describe "compile_markdown/3 for live posts" do
     test "renders code blocks whose content contains curly braces" do
       markdown = """

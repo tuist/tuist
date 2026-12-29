@@ -2,6 +2,7 @@ defmodule Tuist.Bazel.TestReportIngestor do
   @moduledoc false
 
   alias Tuist.Projects.Project
+  alias Tuist.ReportDate
   alias Tuist.Tests
   alias Tuist.Tests.JunitReport
 
@@ -168,7 +169,7 @@ defmodule Tuist.Bazel.TestReportIngestor do
       git_branch: invocation.git_branch,
       git_ref: git_ref(invocation.git_branch),
       git_commit_sha: invocation.git_commit_sha,
-      ran_at: invocation.finished_at,
+      ran_at: invocation.finished_at |> DateTime.from_naive!("Etc/UTC") |> ReportDate.limit(),
       is_ci: invocation.is_ci or Enum.any?(test_results, & &1.is_ci),
       build_system: "bazel",
       bazel_invocation_id: invocation.invocation_id,

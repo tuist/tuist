@@ -5,7 +5,6 @@
     <key>CFBundleExecutable</key><string>Luft</string>
     <key>CFBundleName</key><string>Luft</string>
     <key>CFBundleDisplayName</key><string>Luft</string>
-    <key>NSAccentColorName</key><string>AccentColor</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>

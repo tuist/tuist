@@ -122,12 +122,12 @@ spec:
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "tuist.cnpgAppSecretName" . }}
+                  name: {{ include "tuist.cnpgAppSecretName" . | quote }}
                   key: uri
             - name: TUIST_MIGRATION_DATABASE_URL
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "tuist.cnpgAppSecretName" . }}
+                  name: {{ include "tuist.cnpgAppSecretName" . | quote }}
                   key: uri
             {{- if .Values.server.managedSecrets }}
             - name: TUIST_DATABASE_RUNTIME_ROLE
@@ -138,9 +138,10 @@ spec:
               value: {{ .Values.postgresql.cnpg.roles.swiftRegistrySync.name | quote }}
             - name: TUIST_DATABASE_GRAFANA_ROLE
               value: {{ .Values.postgresql.cnpg.roles.grafanaRo.name | quote }}
+            - name: TUIST_ATLAS_DB_READONLY_ROLE
+              value: {{ .Values.postgresql.cnpg.roles.opsRo.name | quote }}
             {{- end }}
-            - name: TUIST_USE_SSL_FOR_DATABASE
-              value: "0"
+            {{- include "tuist.cnpgTLSEnv" (dict "root" . "pooled" false) | nindent 12 }}
             {{- end }}
             - name: TUIST_DATABASE_SCHEMA
               value: {{ .Values.postgresql.schema | quote }}
@@ -196,6 +197,7 @@ spec:
             {{- end }}
             {{- include "tuist.opsClickHouseEnv" . | nindent 12 }}
             {{- include "tuist.grafanaClickHouseEnv" . | nindent 12 }}
+            {{- include "tuist.xcresultClickHouseEnv" . | nindent 12 }}
             {{- include "tuist.clickhousePoolEnv" . | nindent 12 }}
             {{- include "tuist.clickhouseManagedEnv" . | nindent 12 }}
             {{- with .Values.server.extraEnv }}
@@ -213,4 +215,10 @@ spec:
           {{- end }}
           resources:
             {{- toYaml .Values.server.migrationJob.resources | nindent 12 }}
+          {{- if include "tuist.cnpgCAMounted" . }}
+          volumeMounts:
+            {{- include "tuist.cnpgCAVolumeMount" . | nindent 12 }}
+      volumes:
+        {{- include "tuist.cnpgCAVolume" . | nindent 8 }}
+          {{- end }}
 {{- end }}

@@ -6,6 +6,7 @@ import { MobileMenuDropdown } from "./hooks/mobile-menu-dropdown.js";
 import { ScrollToTop } from "./hooks/scroll-to-top.js";
 import { CodeCopy } from "./hooks/code-copy.js";
 import { CodeGroup } from "./hooks/code-group.js";
+import Clipboard from "../../app/js/Clipboard.js";
 import { AgentPrompt } from "./hooks/agent-prompt.js";
 import InfiniteScrollLogos from "./hooks/infinite-scroll-logos.js";
 import { LogoTransition } from "./hooks/logo-transition.js";
@@ -23,6 +24,10 @@ import { DitherTexture } from "./hooks/dither-texture.js";
 import { ComputeSpark } from "./hooks/compute-spark.js";
 import { ComputeHeroDiff } from "./hooks/compute-hero-diff.js";
 import { ComputeHeroGrid } from "./hooks/compute-hero-grid.js";
+import { SandboxesHeroDunes } from "./hooks/sandboxes-hero-dunes.js";
+import { SandboxExamples } from "./hooks/sandbox-examples.js";
+import { SandboxChat } from "./hooks/sandbox-chat.js";
+import { ComputePricing } from "./hooks/compute-pricing.js";
 import { ComputeCacheReady } from "./hooks/compute-cache-ready.js";
 import { ComputeMacDither } from "./hooks/compute-mac-dither.js";
 import { RunnerGrid } from "./hooks/compute-runners.js";
@@ -62,6 +67,10 @@ const Hooks = {
   ComputeSpark,
   ComputeHeroDiff,
   ComputeHeroGrid,
+  SandboxesHeroDunes,
+  SandboxExamples,
+  SandboxChat,
+  ComputePricing,
   ComputeCacheReady,
   ComputeMacDither,
   RunnerGrid,
@@ -84,6 +93,7 @@ const Hooks = {
   MobileMenu,
   MobileMenuDropdown,
   ScrollToTop,
+  Clipboard,
   CodeCopy,
   CodeGroup,
   AgentPrompt,

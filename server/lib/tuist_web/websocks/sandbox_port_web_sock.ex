@@ -14,6 +14,10 @@ defmodule TuistWeb.SandboxPortWebSock do
 
   @connect_timeout_ms 5_000
   @ticket_prefix "tuist-port-ticket "
+  # Cloudflare closes a WebSocket that carried nothing for about two minutes
+  # (1006 at 126 s on staging, 2026-12-03), such as a forward to a server
+  # that waits for its client or a `-R` listener nobody connected to yet.
+  @keepalive_ms 30_000
 
   @impl WebSock
   def init(%{sandbox: sandbox, port: port, relay: relay}) do
@@ -26,6 +30,7 @@ defmodule TuistWeb.SandboxPortWebSock do
       {:ok, socket} ->
         with :ok <- :gen_tcp.send(socket, @ticket_prefix <> relay.ticket <> "\n"),
              :ok <- :inet.setopts(socket, active: true) do
+          Process.send_after(self(), :keepalive, @keepalive_ms)
           {:ok, %{socket: socket, sandbox: sandbox, port: port, bytes_in: 0, bytes_out: 0, started: now_ms()}}
         else
           {:error, reason} ->
@@ -57,6 +62,12 @@ defmodule TuistWeb.SandboxPortWebSock do
   # nothing listening; the node does not say which to the caller.
   def handle_info({:tcp_closed, socket}, %{socket: socket} = state), do: {:stop, :normal, {1000, "port closed"}, state}
   def handle_info({:tcp_error, socket, reason}, %{socket: socket} = state), do: {:stop, {:tcp_error, reason}, state}
+
+  def handle_info(:keepalive, state) do
+    Process.send_after(self(), :keepalive, @keepalive_ms)
+    {:push, {:ping, ""}, state}
+  end
+
   def handle_info(_message, state), do: {:ok, state}
 
   @impl WebSock

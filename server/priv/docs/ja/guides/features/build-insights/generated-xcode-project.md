@@ -2,17 +2,17 @@
 {
   "title": "生成されたXcodeプロジェクト",
   "titleTemplate": ":title · ビルドインサイト · 機能 · ガイド · Tuist",
-  "description": "Tuistダッシュボードで、Tuistが生成したXcodeプロジェクトのビルド分析を追跡します。"
+  "description": "Tuistダッシュボードで、Tuistによって生成されたXcodeプロジェクトのビルド分析を追跡します。"
 }
 ---
-# 生成された Xcode プロジェクト {#generated-xcode-project-build-insights}
+# 生成されたXcodeプロジェクト {#generated-xcode-project-build-insights}
 
 > [!NOTE]
-> 自動生成されたスキームには、`tuist inspect build` ポストアクションが自動的に含まれます。
+> 自動生成されたスキームには自動的に `tuist inspect build` ポストアクションが含まれています。
 >
-> 生成されたスキームでビルドインサイトを追跡したくない場合は、[buildInsightsDisabled](https://projectdescription.tuist.dev/documentation/projectdescription/tuist) を使用して無効にしてください。
+> 生成されたスキームでビルドインサイトの追跡を無効にするには、 [buildInsightsDisabled](https://projectdescription.tuist.dev/documentation/projectdescription/tuist).
 
-カスタムスキームを含む生成プロジェクトを使用している場合は、ポストアクションを自分で追加する必要があります。[Mise](https://mise.jdx.dev/) の場合:
+を使用してください。カスタムスキームで生成されたプロジェクトを使用している場合、ポストアクションは手動で追加する必要があります。 [Mise](https://mise.jdx.dev/):
 
 ```swift
 let project = Project(
@@ -43,7 +43,7 @@ let project = Project(
 )
 ```
 
-Mise を使用していない場合は、Xcode のポストアクションがシェルの `PATH` を継承しないため、`tuist` がスキームの環境で利用可能であることを確認する必要があります。[Homebrew](https://brew.sh/) インストールの場合:
+を使用していない場合、 `tuist` がスキームの環境で利用可能であることを確認する必要があります。Xcodeのポストアクションはシェルの `PATH`環境を継承しないためです。 [Homebrew](https://brew.sh/) のインストール:
 
 ```swift
 buildAction: .buildAction(

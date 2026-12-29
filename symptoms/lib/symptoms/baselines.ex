@@ -29,6 +29,7 @@ defmodule Symptoms.Baselines do
   alias Symptoms.Evidence.Statistics
   alias Symptoms.Repo
   alias Symptoms.Store
+  alias Symptoms.Store.HistoryRead
   alias Symptoms.Store.SourceBaseline
   alias Symptoms.Store.StreamWindow
 
@@ -79,12 +80,28 @@ defmodule Symptoms.Baselines do
 
   defp histories(source, name, now, opts) do
     entities = Store.expected_entities(name, now)
+    # Reads shared by entities of one refresh, seeded with the previous
+    # refresh's results so the source reads only newer samples (see
+    # `PromMetrics.history/4`).
+    reads = :ets.new(:history_reads, [:set, :private])
+    opts = Keyword.put(opts, :history_reads, reads)
 
     {baselines, errors} =
-      Enum.reduce(entities, {%{}, []}, fn entity, {baselines, errors} ->
-        {streams, failed_reads} = entity_history(source, name, entity, now, opts)
-        {Map.put(baselines, entity, streams), failed_reads ++ errors}
-      end)
+      try do
+        for read <- Repo.all(from(r in HistoryRead, where: r.source == ^name)),
+            do: :ets.insert(reads, {{:stored, read.query}, read.data})
+
+        result =
+          Enum.reduce(entities, {%{}, []}, fn entity, {baselines, errors} ->
+            {streams, failed_reads} = entity_history(source, name, entity, now, opts)
+            {Map.put(baselines, entity, streams), failed_reads ++ errors}
+          end)
+
+        save_reads(name, reads, now)
+        result
+      after
+        :ets.delete(reads)
+      end
 
     # Publish a source snapshot only if every read succeeded. A partial
     # response is not an empty history and must not replace last good data
@@ -92,11 +109,30 @@ defmodule Symptoms.Baselines do
     if errors == [], do: {:ok, baselines}, else: {:error, {:history_failed, Enum.reverse(errors)}}
   end
 
+  # Every successful read is kept, even when another failed. A read not
+  # repeated for 28 days, such as a changed definition's, holds nothing a
+  # later read could use. Reads not made for a shorter while are kept: when
+  # their entities return, a full read of every query at once is the load
+  # this cache prevents.
+  defp save_reads(name, reads, now) do
+    rows =
+      for [query, data] <- :ets.match(reads, {{:fetched, :"$1"}, :"$2"}),
+          do: %{source: name, query: query, data: data, read_at: now}
+
+    Repo.insert_all(HistoryRead, rows, on_conflict: {:replace, [:data, :read_at]}, conflict_target: [:source, :query])
+    expired = DateTime.shift(now, week: -4)
+    Repo.delete_all(from(r in HistoryRead, where: r.source == ^name and r.read_at < ^expired))
+  end
+
   defp entity_history(source, name, entity, now, opts) do
     Enum.reduce(history_streams(name), {%{}, []}, fn stream, {streams, errors} ->
       case source.history(entity.key, stream, DateTime.to_unix(now), opts) do
         {:ok, windows} ->
-          {Map.put(streams, stream, {:history, Enum.map(windows, &history_window/1)}), errors}
+          # Keep each history off the process heap while collecting the rest.
+          # Four weeks of DateTime maps across the metric inventory otherwise
+          # exceed the evaluator's memory budget during snapshot replacement.
+          history = pack_history({:history, Enum.map(windows, &history_window/1)})
+          {Map.put(streams, stream, history), errors}
 
         {:error, reason} ->
           {streams, [%{entity: entity, stream: stream, reason: reason} | errors]}
@@ -117,7 +153,7 @@ defmodule Symptoms.Baselines do
     merged =
       Enum.reduce(frozen, tuples, fn tuple, acc ->
         case Map.fetch(previous, tuple) do
-          {:ok, baseline} -> Map.put(acc, tuple, baseline)
+          {:ok, baseline} -> Map.put(acc, tuple, pack_baseline(baseline))
           :error -> acc
         end
       end)
@@ -162,20 +198,31 @@ defmodule Symptoms.Baselines do
 
   defp stream_map?(map), do: map_size(map) > 0 and Enum.all?(Map.keys(map), &is_binary/1)
 
+  defp pack_baseline(%{} = baseline) do
+    if stream_map?(baseline),
+      do: Map.new(baseline, fn {stream, history} -> {stream, pack_history(history)} end),
+      else: baseline
+  end
+
+  defp pack_baseline(baseline), do: baseline
+
+  defp pack_history({:history, windows}) when is_list(windows),
+    do: {:history, :erlang.term_to_binary(windows, [:compressed])}
+
+  defp pack_history(baseline), do: baseline
+
+  defp by_stream({:history, data}, at) when is_binary(data), do: by_stream({:history, :erlang.binary_to_term(data)}, at)
+
   defp by_stream({:history, windows}, at), do: non_empty(Statistics.hour_of_week_baseline(windows, at))
   defp by_stream(baseline, _at), do: baseline
 
   defp observed_history(entity, stream, at) do
     with id when is_integer(id) <- Store.entity_id(entity) do
-      earliest = DateTime.shift(at, week: -4)
-      dow = Date.day_of_week(DateTime.to_date(at))
+      in_hours = Store.hour_of_week_filter(at)
 
       from(w in StreamWindow,
-        where:
-          w.entity_id == ^id and w.source == ^stream and w.window_start >= ^earliest and w.window_start < ^at and
-            not w.open_symptom and not is_nil(w.observed) and
-            fragment("extract(isodow from ?)::int = ?", w.window_start, ^dow) and
-            fragment("extract(hour from ?)::int = ?", w.window_start, ^at.hour),
+        where: w.entity_id == ^id and w.source == ^stream and not w.open_symptom and not is_nil(w.observed),
+        where: ^in_hours,
         select: w.observed
       )
       |> Repo.all()

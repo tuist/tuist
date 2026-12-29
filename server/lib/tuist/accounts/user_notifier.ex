@@ -14,6 +14,18 @@ defmodule Tuist.Accounts.UserNotifier do
   alias Tuist.Runners.Prepaid
   alias Tuist.Utilities.ByteFormatter
 
+  def deliver_automation_notification(email, phase, name, paragraphs, button) do
+    title =
+      case phase do
+        "triggered" -> dgettext("dashboard_projects", "Automation triggered: %{name}", name: name)
+        "recovered" -> dgettext("dashboard_projects", "Automation recovered: %{name}", name: name)
+      end
+
+    email
+    |> build_email(String.replace(title, ~r/[\r\n]/, " "), %{title: title, paragraphs: paragraphs, button: button})
+    |> Mailer.deliver_now()
+  end
+
   # Delivers the email using the application mailer.
   defp deliver(recipient, subject, body) do
     recipient |> build_email(subject, body) |> Mailer.deliver_now!()
@@ -352,6 +364,56 @@ defmodule Tuist.Accounts.UserNotifier do
       title: subject,
       paragraphs: [
         dgettext("dashboard_account", "The passkeys that can sign in to your Tuist account were changed."),
+        dgettext(
+          "dashboard_account",
+          "If you did not make this change, contact Tuist support immediately and secure your account."
+        )
+      ]
+    })
+    |> Mailer.deliver_now()
+  rescue
+    ArgumentError -> {:error, :invalid_mailer_configuration}
+  end
+
+  def deliver_ssh_key_change_notification(user, added?) do
+    subject =
+      if added?,
+        do: dgettext("dashboard_account", "SSH key added"),
+        else: dgettext("dashboard_account", "SSH key removed")
+
+    user.email
+    |> build_email(subject, %{
+      title: subject,
+      paragraphs: [
+        dgettext(
+          "dashboard_account",
+          "The SSH keys that can connect to your accounts' sandboxes were changed."
+        ),
+        dgettext(
+          "dashboard_account",
+          "If you did not make this change, contact Tuist support immediately and secure your account."
+        )
+      ]
+    })
+    |> Mailer.deliver_now()
+  rescue
+    ArgumentError -> {:error, :invalid_mailer_configuration}
+  end
+
+  def deliver_github_connection_notification(user, connected?) do
+    subject =
+      if connected?,
+        do: dgettext("dashboard_account", "GitHub account connected"),
+        else: dgettext("dashboard_account", "GitHub account disconnected")
+
+    user.email
+    |> build_email(subject, %{
+      title: subject,
+      paragraphs: [
+        dgettext(
+          "dashboard_account",
+          "The GitHub account whose repository access your Tuist account uses was changed."
+        ),
         dgettext(
           "dashboard_account",
           "If you did not make this change, contact Tuist support immediately and secure your account."

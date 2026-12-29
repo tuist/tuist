@@ -18,9 +18,13 @@ xcodebuild test -workspace TuistApp.xcworkspace -scheme TuistApp
 - `TUIST_ENV` selects `development` (local server), `staging`, or `canary`;
   the default is production.
 
+## Snapshots after pushing
+
+CI renders every SwiftUI preview of the iOS app into the `TuistAppSnapshots` snapshot set. After CI finishes on a commit you pushed that touches the app, read what it changed with the Tuist MCP tool `get_snapshot_commit` (`account_handle: tuist`, `project_handle: tuist`, the full commit SHA). If screens changed that your task didn't ask to change, fix them and push again. In your final reply, show before and after for the screens you changed, or say that no screen changed.
+
 ## Release and assets
 
-- `.github/workflows/app-release.yml` triggers on app, app-task, and linked CLI-module changes, not workflow/runner-image changes alone. Cold compilation caches make `--no-binary-cache` archives slow; retain the 50-minute job allowance.
+- `.github/workflows/app-release.yml` triggers on app, app-task, and linked CLI-module changes, not workflow/runner-image changes alone. Releases compile without a cache, so their archives are slow; retain the 50-minute job allowance.
 - Build DMGs with `dmgbuild` and `app/dmg-settings.py`, never Finder automation or TCC workarounds: fleet VMs have no responding Finder. Generate appcasts from `app/build/appcast-input`, not the upload artifacts directory, because `generate_appcast` mutates its input.
 - `CFBundleVersion` uses epoch seconds and must exceed the newest `sparkle:version` in `app/appcast.xml`; workflow run numbers can reset and cause the DMG to be treated as an old update.
 - `AppIcon.icon` requires Xcode 26+ and explicit `glass` values on every layer (omission means true). Inspect at about 95pt, not just 1024px. Regenerate the flat `TuistIcon`/`TuistRoundedIcon` assets from the compiled icon when it changes; monochrome menu/sign-in marks are rasterized at 16pt/20pt.

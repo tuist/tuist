@@ -40,9 +40,9 @@ public enum GetRemoteExecutionCapabilitiesServiceError: LocalizedError, Equatabl
     public var errorDescription: String? {
         switch self {
         case .notEnabled:
-            return "Remote execution is not enabled for this project."
+            return "Remote execution isn't enabled for this account, or this credential can't read and write the project's cache. Run 'tuist auth login', or use a token that can write to the cache."
         case .unavailable:
-            return "No remote execution capacity is available."
+            return "Remote execution isn't ready for this account yet, usually because its cache is still starting. Run the setup again in a few minutes."
         case .invalidResponse:
             return "The server returned invalid remote execution capabilities."
         case let .unknownError(statusCode):

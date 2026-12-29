@@ -13,6 +13,7 @@ defmodule Atlas.GTM.SocialPosts do
   alias Atlas.Audit
   alias Atlas.GTM.LinkedIn
   alias Atlas.GTM.SocialAccount
+  alias Atlas.GTM.SocialAccountDailyMetric
   alias Atlas.GTM.SocialAccounts
   alias Atlas.GTM.SocialPost
   alias Atlas.GTM.SocialPostSnapshot
@@ -117,35 +118,103 @@ defmodule Atlas.GTM.SocialPosts do
       set: [text: ""]
     )
 
+    Repo.delete_all(from m in SocialAccountDailyMetric, where: m.day < ^Date.add(DateTime.to_date(now), -365))
+
     :ok
   end
 
-  @doc "Reads one account's recent posts and stores today's metrics."
-  def sync_account(%SocialAccount{} = account, opts \\ []) do
+  @doc """
+  Reads one account's recent posts and stores today's metrics. A personal
+  LinkedIn account has no readable posts, so its daily totals for the last 14
+  complete days are stored instead; the count returned is then days, not posts.
+  """
+  def sync_account(account, opts \\ [])
+
+  def sync_account(%SocialAccount{platform: "linkedin", kind: "personal"} = account, opts) do
+    today = Date.utc_today()
+
+    with {:ok, days} <-
+           SocialAccounts.with_token(
+             account,
+             &LinkedIn.member_daily_totals(&1, Date.add(today, -@window_days), today)
+           ) do
+      Enum.each(days, &store_day(account, &1))
+      synced(account, %{"days" => map_size(days)}, opts)
+      {:ok, map_size(days)}
+    end
+  end
+
+  def sync_account(%SocialAccount{} = account, opts) do
     now = DateTime.utc_now() |> DateTime.truncate(:second)
 
     with {:ok, rows} <- fetch_rows(account, DateTime.add(now, -@window_days * 86_400, :second), now) do
       Enum.each(rows, &store(&1, DateTime.to_date(now)))
-      SocialAccounts.mark_synced(account)
-
-      Audit.record(
-        "social_posts.synced",
-        %{
-          target_type: "social_account",
-          target_id: account.id,
-          target_label: account.handle,
-          metadata: %{
-            "platform" => account.platform,
-            "posts" => length(rows),
-            "dashboard_path" => "/commercial/gtm/social/performance"
-          }
-        },
-        Keyword.take(opts, [:actor, :interface]) |> Keyword.put_new(:interface, "worker")
-      )
-
+      synced(account, %{"posts" => length(rows)}, opts)
       {:ok, length(rows)}
     end
   end
+
+  defp synced(account, counts, opts) do
+    SocialAccounts.mark_synced(account)
+
+    Audit.record(
+      "social_posts.synced",
+      %{
+        target_type: "social_account",
+        target_id: account.id,
+        target_label: account.handle,
+        metadata:
+          Map.merge(counts, %{
+            "platform" => account.platform,
+            "dashboard_path" => "/commercial/gtm/social/performance"
+          })
+      },
+      Keyword.take(opts, [:actor, :interface]) |> Keyword.put_new(:interface, "worker")
+    )
+  end
+
+  defp store_day(account, {day, totals}) do
+    Repo.insert!(
+      struct(SocialAccountDailyMetric, Map.merge(totals, %{social_account_id: account.id, day: day})),
+      on_conflict: {:replace, SocialAccountDailyMetric.metrics() ++ [:updated_at]},
+      conflict_target: [:social_account_id, :day]
+    )
+  end
+
+  @doc """
+  Totals per personal LinkedIn account over the last `days` days, from the
+  daily rows, with the engagement rate (reactions, comments and reposts per
+  impression). Sorted by impressions.
+  """
+  def list_daily_totals(opts \\ []) do
+    since = Date.add(Date.utc_today(), -Keyword.get(opts, :days, 30))
+
+    from(m in SocialAccountDailyMetric,
+      join: a in SocialAccount,
+      on: a.id == m.social_account_id,
+      where: m.day >= ^since,
+      group_by: [a.id, a.handle],
+      select: %{
+        account: a.handle,
+        days: count(m.id),
+        impressions: sum(m.impressions),
+        reactions: sum(m.reactions),
+        comments: sum(m.comments),
+        reposts: sum(m.reposts)
+      }
+    )
+    |> maybe_daily_account(Keyword.get(opts, :account))
+    |> Repo.all()
+    |> Enum.map(fn row ->
+      engagements = row.reactions + row.comments + row.reposts
+      rate = if row.impressions > 0, do: engagements / row.impressions
+      Map.merge(row, %{engagements: engagements, engagement_rate: rate})
+    end)
+    |> Enum.sort_by(& &1.impressions, :desc)
+  end
+
+  defp maybe_daily_account(query, nil), do: query
+  defp maybe_daily_account(query, handle), do: where(query, [_m, a], a.handle == ^handle)
 
   defp fetch_rows(%SocialAccount{platform: "linkedin"} = account, since, now) do
     SocialAccounts.with_token(account, &LinkedIn.rows(&1, account.external_id, account.handle, since, now))

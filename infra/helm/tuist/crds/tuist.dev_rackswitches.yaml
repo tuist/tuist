@@ -110,6 +110,16 @@ spec:
                 description: The desired configuration of a switch the controller
                   manages.
                 properties:
+                  frameSize:
+                    description: |-
+                      The largest frame the switch's ports accept, in bytes; 9216 for jumbo
+                      frames. An Omada switch takes it switch-wide (its jumbo setting), a
+                      PicOS switch on every port in ports (each port's mtu). Unset leaves the
+                      switch's own setting alone. A larger frame size only lets frames
+                      through; it makes no host send them.
+                    maximum: 9216
+                    minimum: 1518
+                    type: integer
                   gateway:
                     description: |-
                       The management interface's gateway: the site's edge node, which is also

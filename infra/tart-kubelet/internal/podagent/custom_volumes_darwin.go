@@ -15,7 +15,10 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	cachevolumes "github.com/tuist/tuist/infra/runner-cache"
+	"github.com/tuist/tuist/infra/tart-kubelet/internal/guestimage"
 )
 
 func createCustomImage(ctx context.Context, path string, bytes int64) error {
@@ -44,138 +47,197 @@ func createCustomDisk(ctx context.Context, slot cachevolumes.Slot, path string, 
 	return nil
 }
 
-var customImageSize = regexp.MustCompile(`(?m)^\s*Total Bytes:\s*([0-9]+)\s*$`)
-
-// growCustomImage extends a private copy's image file to bytes, never shrinking
-// it. -imageonly changes only the image: the host never attaches the guest's
-// filesystem, and the guest grows the APFS container after attaching it.
+// growCustomImage extends a private copy's image to bytes, never shrinking it.
+// The guest grows the APFS container after attaching it.
 func growCustomImage(ctx context.Context, path string, bytes int64) error {
-	return growImageOnly(ctx, path, bytes, []string{"hdiutil", "imageinfo", path},
-		"hdiutil", "resize", "-sectors", strconv.FormatInt(bytes/512, 10), "-imageonly", path)
+	return growImage(ctx, path, bytes, guestimage.Sparse)
 }
 
-// growCustomDisk is growCustomImage for an ASIF image, which hdiutil cannot
-// open. --image-only also moves the secondary GPT; the guest grows the
+// growCustomDisk is growCustomImage for an ASIF image, whose guest grows the
 // container once the disk appears.
 func growCustomDisk(ctx context.Context, path string, bytes int64) error {
-	return growImageOnly(ctx, path, bytes, []string{"diskutil", "image", "info", path},
-		"diskutil", "image", "resize", "--size", strconv.FormatInt(bytes, 10), "--image-only", path)
+	return growImage(ctx, path, bytes, guestimage.ASIF)
 }
 
-func growImageOnly(ctx context.Context, path string, bytes int64, info []string, resize ...string) error {
-	ctx, cancel := context.WithTimeout(ctx, time.Minute)
-	defer cancel()
-	current, err := imageBytes(ctx, info...)
-	if err != nil || current >= bytes {
+// growImage grows a clone and swaps it in, so a failure leaves the image at
+// its saved size.
+func growImage(ctx context.Context, path string, bytes int64, format guestimage.Format) error {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
-	_, err = exec.CommandContext(ctx, resize[0], resize[1:]...).CombinedOutput()
-	if ctx.Err() != nil {
-		return ctx.Err()
+	size, err := imageSize(path, format)
+	if err != nil || size >= bytes {
+		return err
 	}
-	return err
+	grown := path + ".grow"
+	if err := os.Remove(grown); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	defer os.Remove(grown)
+	if err := unix.Clonefile(path, grown, unix.CLONE_NOFOLLOW); err != nil {
+		return err
+	}
+	file, err := os.OpenFile(grown, os.O_RDWR|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	image, err := guestimage.Open(file, format)
+	if err != nil {
+		return err
+	}
+	if err := image.Grow(bytes); err != nil {
+		return err
+	}
+	return os.Rename(grown, path)
 }
 
-// customImageBytes is the image's size from its header. `hdiutil resize
-// -limits` reports the partition instead, which only the guest grows.
-func customImageBytes(ctx context.Context, path string) (int64, error) {
-	return imageBytes(ctx, "hdiutil", "imageinfo", path)
-}
-
-// imageBytes reads Total Bytes, which both hdiutil imageinfo and diskutil
-// image info print.
-func imageBytes(ctx context.Context, info ...string) (int64, error) {
-	out, err := exec.CommandContext(ctx, info[0], info[1:]...).Output()
+func imageSize(path string, format guestimage.Format) (int64, error) {
+	file, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW, 0)
 	if err != nil {
 		return 0, err
 	}
-	match := customImageSize.FindSubmatch(out)
-	if match == nil {
-		return 0, errors.New("image info reports no size")
+	defer file.Close()
+	image, err := guestimage.Open(file, format)
+	if err != nil {
+		return 0, err
 	}
-	return strconv.ParseInt(string(match[1]), 10, 64)
+	return image.Size(), nil
+}
+
+func verifyCustomImage(path string, room func() error) (int64, error) {
+	return verifyImage(path, guestimage.Sparse, room)
+}
+
+func verifyCustomDisk(path string, room func() error) (int64, error) {
+	return verifyImage(path, guestimage.ASIF, room)
+}
+
+// verifyImage checks the image's APFS container and returns the bytes it holds,
+// which is what the guest's statfs reported before it detached.
+//
+// Never attach the image: even unmounted and read-only, that hands the guest's
+// bytes to the kernel's partition and APFS drivers and to root daemons.
+//
+// ErrWithheld means the host lacked the room or time to check the image, which
+// says nothing about it.
+func verifyImage(path string, format guestimage.Format, room func() error) (held int64, err error) {
+	defer func() {
+		if errors.Is(err, unix.ENOSPC) || errors.Is(err, unix.EDQUOT) {
+			err = fmt.Errorf("%w: %v", cachevolumes.ErrPressure, err)
+		}
+	}()
+	file, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return 0, err
+	}
+	defer file.Close()
+	image, err := guestimage.Open(file, format)
+	if err != nil {
+		return 0, err
+	}
+	container := path + ".fsck"
+	if err := os.Remove(container); err != nil && !os.IsNotExist(err) {
+		return 0, err
+	}
+	scratch, err := os.OpenFile(container, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return 0, err
+	}
+	defer os.Remove(container)
+	defer scratch.Close()
+	// It reads the whole image, as compressing it for upload does next.
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer cancel()
+	held, err = image.CopyMetadata(ctx, &scratchFile{File: scratch, room: room})
+	if ctx.Err() != nil {
+		return 0, fmt.Errorf("%w: copy metadata: %w", cachevolumes.ErrWithheld, ctx.Err())
+	}
+	if err != nil {
+		return 0, err
+	}
+	return held, checkContainer(container)
+}
+
+// scratchFile keeps a file written from its start to its end sparse, and stops
+// with room's error once the host has none left for it.
+type scratchFile struct {
+	*os.File
+	room            func() error
+	end, sinceCheck int64
+}
+
+// roomEvery is how much is written between checks for room.
+const roomEvery = 64 << 20
+
+func (f *scratchFile) WriteAt(p []byte, off int64) (int, error) {
+	if f.end == 0 || f.sinceCheck >= roomEvery {
+		if err := f.room(); err != nil {
+			return 0, err
+		}
+		f.sinceCheck = 0
+	}
+	n, err := f.File.WriteAt(p, off)
+	if err != nil {
+		return n, err
+	}
+	// APFS allocates a gap of up to 16 MB before a write, which made the copy of
+	// 12 MB of metadata take 594 MB. fpunchhole_t is the start of an fstore_t.
+	if off > f.end {
+		hole := unix.Fstore_t{Offset: f.end, Length: off - f.end}
+		if err := unix.FcntlFstore(f.Fd(), unix.F_PUNCHHOLE, &hole); err != nil {
+			return n, fmt.Errorf("punch hole: %w", err)
+		}
+	}
+	f.end, f.sinceCheck = off+int64(n), f.sinceCheck+int64(n)
+	return n, nil
+}
+
+// fsckProfile lets fsck_apfs read itself, the system libraries and one file. It
+// parses what a guest wrote, so it gets no other file, no write, no network and
+// no service to talk to.
+const fsckProfile = `(version 1)
+(deny default)
+(import "dyld-support.sb")
+(allow process-exec* (literal (param "FSCK")))
+(allow file-read* (literal (param "FSCK")) (literal (param "CONTAINER")))
+`
+
+func checkContainer(path string) error {
+	fsck, err := filepath.EvalSymlinks("/sbin/fsck_apfs")
+	if err != nil {
+		return err
+	}
+	// The sandbox matches resolved paths.
+	if path, err = filepath.EvalSymlinks(path); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "/usr/bin/sandbox-exec", "-p", fsckProfile, "-D", "FSCK="+fsck, "-D", "CONTAINER="+path, fsck, "-n", path)
+	cmd.Env = []string{}
+	out, err := cmd.CombinedOutput()
+	if ctx.Err() != nil {
+		return fmt.Errorf("%w: fsck_apfs: %w", cachevolumes.ErrWithheld, ctx.Err())
+	}
+	// This includes a sandbox that does not start. It must count as a failed save,
+	// which alerts; ErrWithheld alone does not, but a timeout still counts.
+	if err != nil {
+		return fmt.Errorf("fsck_apfs: %w (%s)", err, lastLines(string(out)))
+	}
+	return nil
+}
+
+// lastLines keeps the end of fsck's report, where its verdict is.
+func lastLines(out string) string {
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	return strings.Join(lines[max(0, len(lines)-5):], "; ")
 }
 
 var customDisk = regexp.MustCompile(`^/dev/disk[0-9]+$`)
-var customPartition = regexp.MustCompile(`^/dev/disk[0-9]+s[0-9]+$`)
 
-// apfsContainerType is the APFS container's partition type as hdiutil prints it.
-const apfsContainerType = "EF57347C-0000-11AA-AA11"
-
-var customContainerInUse = regexp.MustCompile(`(?m)^\s*Capacity In Use By Volumes:\s*([0-9]+) B\b`)
-
-func verifyCustomImage(path string) (int64, error) {
-	return inspectCustomImage(path, runCmd)
-}
-
-// verifyCustomDisk is verifyCustomImage for an ASIF image, which only diskutil
-// attaches. hdiutil still detaches it and finds it in detachCustomInspection.
-func verifyCustomDisk(path string) (int64, error) {
-	return inspectImage(runCmd, "diskutil", "image", "attach", "--readOnly", "--noMount", "--nobrowse", path)
-}
-
-// inspectCustomImage checks the image's APFS container and returns the bytes
-// it holds, which is what the guest's statfs reported before it detached.
-func inspectCustomImage(path string, run func(time.Duration, string, ...string) (string, error)) (held int64, err error) {
-	// No APFS filesystem is mounted in the host kernel. fsck reads the raw
-	// partition in userspace; -noautofsck prevents an implicit repair attempt.
-	return inspectImage(run, "hdiutil", "attach", path, "-readonly", "-nomount", "-noautofsck", "-nobrowse")
-}
-
-func inspectImage(run func(time.Duration, string, ...string) (string, error), attach ...string) (held int64, err error) {
-	out, err := run(2*time.Minute, attach[0], attach[1:]...)
-	if err != nil {
-		return 0, err
-	}
-	var disk, partition, container string
-	for _, line := range strings.Split(out, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) == 0 {
-			continue
-		}
-		if disk == "" && customDisk.MatchString(fields[0]) {
-			disk = fields[0]
-		}
-		if len(fields) > 1 && customPartition.MatchString(fields[0]) && fields[1] == "Apple_APFS" {
-			partition = fields[0]
-		}
-		// hdiutil prints the container's type GUID, diskutil its name.
-		if len(fields) > 1 && customDisk.MatchString(fields[0]) && (strings.HasPrefix(fields[1], apfsContainerType) || fields[1] == "Apple_APFS_Container") {
-			container = fields[0]
-		}
-	}
-	if disk == "" {
-		return 0, errors.New("inspection returned no disk")
-	}
-	defer func() {
-		if _, detachErr := run(time.Minute, "hdiutil", "detach", disk, "-quiet"); detachErr != nil {
-			err = errors.Join(err, fmt.Errorf("detach inspected custom image: %w", detachErr))
-		}
-	}()
-	if partition == "" {
-		return 0, errors.New("inspection returned no APFS partition")
-	}
-	if container == "" {
-		return 0, errors.New("inspection returned no APFS container")
-	}
-	if _, err = run(2*time.Minute, "/sbin/fsck_apfs", "-n", strings.Replace(partition, "/dev/disk", "/dev/rdisk", 1)); err != nil {
-		return 0, err
-	}
-	// The read-only attach already exposes the unmounted container; this only
-	// reads the space it reports.
-	out, err = run(time.Minute, "diskutil", "apfs", "list", container)
-	if err != nil {
-		return 0, err
-	}
-	match := customContainerInUse.FindStringSubmatch(out)
-	if match == nil {
-		return 0, errors.New("inspection reported no APFS container usage")
-	}
-	return strconv.ParseInt(match[1], 10, 64)
-}
-
-// Discover the device by backing path, including a crash between attach and
-// its output being read. Also reclaim inspection mounts from older agents.
+// Older agents attached images to inspect them. Reclaim what one left behind,
+// found by backing path, so its image can be removed.
 func detachCustomInspection(path string) error {
 	out, err := runCmd(time.Minute, "hdiutil", "info")
 	if err != nil {

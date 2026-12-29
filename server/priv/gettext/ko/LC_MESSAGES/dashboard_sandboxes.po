@@ -1,121 +1,101 @@
-## This file is a PO Template file.
-##
-## "msgid"s here are often extracted from source code.
-## Add new messages manually only if they're dynamic
-## messages that can't be statically extracted.
-##
-## Run "mix gettext.extract" to bring this file up to
-## date. Leave "msgstr"s empty as changing them here has no
-## effect: edit them in PO (.po) files instead.
+#  This file is a PO Template file.
 #
+#  "msgid"s here are often extracted from source code.
+#  Add new messages manually only if they're dynamic
+#  messages that can't be statically extracted.
+#
+#  Run "mix gettext.extract" to bring this file up to
+#  date. Leave "msgstr"s empty as changing them here has no
+#  effect: edit them in PO (.po) files instead.
 msgid ""
-msgstr "Language: ko\nMIME-Version: 1.0\nContent-Type: text/plain; charset=UTF-8\nContent-Transfer-Encoding: 8bit\nPlural-Forms: nplurals=1; plural=0;\n"
+msgstr ""
+"Language: ko\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
 
-#: lib/tuist_web/live/sandbox_instances_live.ex:132
-#: lib/tuist_web/live/sandboxes_live.ex:887
+#: lib/tuist_web/live/sandbox_instances_live.ex:369 lib/tuist_web/live/sandboxes_live.ex:903
 #, elixir-autogen, elixir-format
 msgid "Active"
 msgstr "활성"
 
-#: lib/tuist_web/live/sandbox_live.html.heex:165
-#: lib/tuist_web/live/sandboxes_live.html.heex:54
+#: lib/tuist_web/live/sandbox_instances_live.html.heex:159 lib/tuist_web/live/sandbox_live.html.heex:466 lib/tuist_web/live/sandbox_network_live.html.heex:412 lib/tuist_web/live/sandbox_network_live.html.heex:453 lib/tuist_web/live/simulator_live.html.heex:891 lib/tuist_web/live/simulator_live.html.heex:925 lib/tuist_web/live/simulators_live.html.heex:120
 #, elixir-autogen, elixir-format
 msgid "Cancel"
 msgstr "취소"
 
-#: lib/tuist_web/live/sandbox_instances_live.ex:170
-#: lib/tuist_web/live/sandbox_live.html.heex:121
-#: lib/tuist_web/live/sandboxes_live.ex:861
-#: lib/tuist_web/live/sandboxes_live.html.heex:295
+#: lib/tuist_web/live/sandbox_instances_live.ex:407 lib/tuist_web/live/sandbox_live.html.heex:153 lib/tuist_web/live/sandboxes_live.ex:876 lib/tuist_web/live/sandboxes_live.html.heex:286 lib/tuist_web/live/simulator_live.html.heex:145 lib/tuist_web/live/simulators_live.html.heex:179
 #, elixir-autogen, elixir-format
 msgid "Created"
 msgstr "생성됨"
 
-#: lib/tuist_web/live/sandbox_live.html.heex:72
+#: lib/tuist_web/live/sandbox_live.html.heex:72 lib/tuist_web/live/sandbox_network_live.html.heex:149 lib/tuist_web/live/simulator_live.html.heex:69 lib/tuist_web/live/simulator_live.html.heex:97
 #, elixir-autogen, elixir-format
 msgid "Delete"
 msgstr "삭제"
 
-#: lib/tuist_web/live/sandbox_live.html.heex:150
-#: lib/tuist_web/live/sandbox_live.html.heex:173
+#: lib/tuist_web/live/sandbox_live.html.heex:451 lib/tuist_web/live/sandbox_live.html.heex:474
 #, elixir-autogen, elixir-format
 msgid "Delete sandbox"
 msgstr "샌드박스 삭제"
 
-#: lib/tuist_web/live/sandboxes_live.ex:895
+#: lib/tuist_web/live/sandboxes_live.ex:911
 #, elixir-autogen, elixir-format
 msgid "Deleting"
 msgstr "삭제 중"
 
-#: lib/tuist_web/live/sandbox_live.html.heex:71
+#: lib/tuist_web/live/sandbox_live.html.heex:71 lib/tuist_web/live/simulator_live.html.heex:80 lib/tuist_web/live/simulator_live.html.heex:96
 #, elixir-autogen, elixir-format
 msgid "Deleting…"
 msgstr "삭제 중…"
 
-#: lib/tuist_web/live/sandbox_live.html.heex:117
-#: lib/tuist_web/live/sandboxes_live.ex:845
+#: lib/tuist_web/live/sandbox_live.html.heex:149 lib/tuist_web/live/sandboxes_live.ex:860
 #, elixir-autogen, elixir-format
 msgid "Disk"
 msgstr "디스크"
 
-#: lib/tuist_web/live/sandbox_instances_live.ex:138
-#: lib/tuist_web/live/sandboxes_live.ex:894
+#: lib/tuist_web/live/prebuilds_live.ex:319 lib/tuist_web/live/prebuilds_live.ex:382 lib/tuist_web/live/sandbox_instances_live.ex:375 lib/tuist_web/live/sandboxes_live.ex:910 lib/tuist_web/live/simulator_live/network.ex:532 lib/tuist_web/live/simulator_live/network.ex:547 lib/tuist_web/live/simulators_live.ex:156
 #, elixir-autogen, elixir-format
 msgid "Failed"
 msgstr "실패"
 
-#: lib/tuist_web/live/sandbox_instances_live.ex:133
-#: lib/tuist_web/live/sandboxes_live.ex:889
+#: lib/tuist_web/live/sandbox_instances_live.ex:370 lib/tuist_web/live/sandboxes_live.ex:905
 #, elixir-autogen, elixir-format
 msgid "Idle"
-msgstr "대기 중"
+msgstr "유휴"
 
-#: lib/tuist_web/live/sandbox_instances_live.ex:171
-#: lib/tuist_web/live/sandbox_live.html.heex:127
-#: lib/tuist_web/live/sandboxes_live.ex:850
+#: lib/tuist_web/live/sandbox_instances_live.ex:408 lib/tuist_web/live/sandbox_live.html.heex:159 lib/tuist_web/live/sandboxes_live.ex:865 lib/tuist_web/live/simulator_live.html.heex:151 lib/tuist_web/live/simulators_live.html.heex:173
 #, elixir-autogen, elixir-format
 msgid "Last active"
 msgstr "마지막 활동"
 
-#: lib/tuist_web/live/sandbox_live.html.heex:113
-#: lib/tuist_web/live/sandboxes_live.ex:171
-#: lib/tuist_web/live/sandboxes_live.ex:842
+#: lib/tuist_web/live/sandbox_live.html.heex:145 lib/tuist_web/live/sandboxes_live.ex:857
 #, elixir-autogen, elixir-format
 msgid "Memory"
 msgstr "메모리"
 
-#: lib/tuist_web/live/sandbox_live.html.heex:27
+#: lib/tuist_web/live/sandbox_live.html.heex:27 lib/tuist_web/live/simulator_live.html.heex:56 lib/tuist_web/live/simulator_live.html.heex:82
 #, elixir-autogen, elixir-format
 msgid "Pause"
-msgstr "일시 정지"
+msgstr "일시 중지"
 
-#: lib/tuist_web/live/sandbox_instances_live.ex:136
-#: lib/tuist_web/live/sandbox_live.html.heex:133
-#: lib/tuist_web/live/sandboxes_live.ex:892
+#: lib/tuist_web/live/sandbox_instances_live.ex:373 lib/tuist_web/live/sandbox_live.html.heex:165 lib/tuist_web/live/sandboxes_live.ex:908 lib/tuist_web/live/simulator_live.html.heex:335 lib/tuist_web/live/simulator_live/network.ex:253 lib/tuist_web/live/simulators_live.ex:160
 #, elixir-autogen, elixir-format
 msgid "Paused"
-msgstr "일시 정지됨"
+msgstr "일시 중지됨"
 
-#: lib/tuist_web/live/sandbox_live.html.heex:26
+#: lib/tuist_web/live/sandbox_live.html.heex:26 lib/tuist_web/live/simulator_live.html.heex:81
 #, elixir-autogen, elixir-format
 msgid "Pausing…"
-msgstr "일시 정지 중…"
+msgstr "일시 중지 중…"
 
-#: lib/tuist_web/live/sandbox_live.html.heex:42
+#: lib/tuist_web/live/sandbox_live.html.heex:42 lib/tuist_web/live/simulator_live.html.heex:57
 #, elixir-autogen, elixir-format
 msgid "Resume"
 msgstr "재개"
 
-#: lib/tuist_web/live/sandbox_instances_live.ex:135
-#: lib/tuist_web/live/sandboxes_live.ex:891
+#: lib/tuist_web/live/sandbox_instances_live.ex:372 lib/tuist_web/live/sandboxes_live.ex:907
 #, elixir-autogen, elixir-format
 msgid "Resuming"
 msgstr "재개 중"
-
-#: lib/tuist_web/live/sandbox_live.ex:140
-#, elixir-autogen, elixir-format
-msgid "Resuming would exceed this account's vCPU or memory limit."
-msgstr "재개하면 이 계정의 vCPU 또는 메모리 제한을 초과합니다."
 
 #: lib/tuist_web/live/sandbox_live.html.heex:41
 #, elixir-autogen, elixir-format
@@ -127,37 +107,27 @@ msgstr "재개 중…"
 msgid "Run agents in sandboxes"
 msgstr "샌드박스에서 에이전트 실행"
 
-#: lib/tuist_web/live/sandbox_live.html.heex:101
+#: lib/tuist_web/live/sandbox_live.html.heex:125
 #, elixir-autogen, elixir-format
 msgid "Sandbox ID"
 msgstr "샌드박스 ID"
 
-#: lib/tuist_web/live/sandbox_live.ex:77
-#, elixir-autogen, elixir-format
-msgid "Sandbox deleted."
-msgstr "샌드박스가 삭제되었습니다."
-
-#: lib/tuist_web/components/dashboard_navigation.ex:43
-#: lib/tuist_web/live/sandbox_live.ex:41
-#: lib/tuist_web/live/sandboxes_live.ex:32
+#: lib/tuist_web/components/dashboard_navigation.ex:53 lib/tuist_web/live/sandbox_live.ex:54 lib/tuist_web/live/sandbox_network_destination_live.html.heex:65 lib/tuist_web/live/sandbox_network_destination_live.html.heex:115 lib/tuist_web/live/sandbox_network_destination_live.html.heex:195 lib/tuist_web/live/sandbox_network_live.ex:389 lib/tuist_web/live/sandbox_network_live.html.heex:275 lib/tuist_web/live/sandboxes_live.ex:32
 #, elixir-autogen, elixir-format
 msgid "Sandboxes"
 msgstr "샌드박스"
 
-#: lib/tuist_web/live/sandbox_live.ex:112
-#: lib/tuist_web/live/sandbox_live.ex:145
+#: lib/tuist_web/live/sandbox_live.ex:236 lib/tuist_web/live/sandbox_live.ex:307 lib/tuist_web/live/simulator_live.ex:1244
 #, elixir-autogen, elixir-format
 msgid "Something went wrong. Please retry."
 msgstr "문제가 발생했습니다. 다시 시도해 주세요."
 
-#: lib/tuist_web/live/sandbox_instances_live.ex:134
-#: lib/tuist_web/live/sandboxes_live.ex:890
+#: lib/tuist_web/live/sandbox_instances_live.ex:371 lib/tuist_web/live/sandboxes_live.ex:906
 #, elixir-autogen, elixir-format
 msgid "Starting"
 msgstr "시작 중"
 
-#: lib/tuist_web/live/sandbox_instances_live.ex:128
-#: lib/tuist_web/live/sandboxes_live.ex:832
+#: lib/tuist_web/live/prebuilds_live.ex:221 lib/tuist_web/live/prebuilds_live.html.heex:247 lib/tuist_web/live/sandbox_instances_live.ex:364 lib/tuist_web/live/sandboxes_live.ex:847 lib/tuist_web/live/simulators_live.html.heex:166
 #, elixir-autogen, elixir-format
 msgid "Status"
 msgstr "상태"
@@ -165,145 +135,139 @@ msgstr "상태"
 #: lib/tuist_web/live/sandbox_live.html.heex:93
 #, elixir-autogen, elixir-format
 msgid "The machine running it reported an error."
-msgstr "실행 중인 머신에서 오류가 보고되었습니다."
+msgstr "실행 중인 머신에서 오류가 발생했습니다."
 
-#: lib/tuist_web/live/sandbox_live.ex:143
+#: lib/tuist_web/live/sandbox_live.ex:305
 #, elixir-autogen, elixir-format
 msgid "The machine running this sandbox is unreachable. Please retry."
-msgstr "이 샌드박스를 실행하는 머신에 연결할 수 없습니다. 다시 시도하세요."
+msgstr "이 샌드박스를 실행 중인 머신에 연결할 수 없습니다. 다시 시도해 주세요."
 
-#: lib/tuist_web/live/sandbox_live.ex:137
+#: lib/tuist_web/live/sandbox_live.ex:286
 #, elixir-autogen, elixir-format
 msgid "The sandbox changed state in the meantime. Please retry."
-msgstr "샌드박스 상태가 변경되었습니다. 다시 시도하세요."
+msgstr "샌드박스 상태가 변경되었습니다. 다시 시도해 주세요."
 
-#: lib/tuist_web/live/sandbox_live.ex:85
+#: lib/tuist_web/live/sandbox_live.ex:209
 #, elixir-autogen, elixir-format
 msgid "The sandbox is busy with an agent task and was not paused."
 msgstr "샌드박스가 에이전트 작업을 처리 중이어서 일시 중지되지 않았습니다."
 
-#: lib/tuist_web/live/sandbox_live.html.heex:152
+#: lib/tuist_web/live/sandbox_live.html.heex:453
 #, elixir-autogen, elixir-format
 msgid "The sandbox stops and its disk is discarded. Work that was not pushed is lost."
-msgstr "샌드박스가 중지되고 디스크가 삭제됩니다. 푸시하지 않은 작업은 손실됩니다."
+msgstr "샌드박스가 중지되고 디스크가 삭제됩니다. 푸시되지 않은 작업은 손실됩니다."
 
 #: lib/tuist_web/live/sandbox_live.html.heex:90
 #, elixir-autogen, elixir-format
 msgid "This sandbox failed"
 msgstr "이 샌드박스가 실패했습니다"
 
-#: lib/tuist_web/live/sandbox_live.ex:154
+#: lib/tuist_web/live/sandbox_live.ex:316
 #, elixir-autogen, elixir-format
 msgid "This sandbox was deleted."
 msgstr "이 샌드박스가 삭제되었습니다."
 
-#: lib/tuist_web/live/sandbox_instances_live.ex:146
-#: lib/tuist_web/live/sandbox_live.html.heex:109
-#: lib/tuist_web/live/sandboxes_live.ex:159
-#: lib/tuist_web/live/sandboxes_live.ex:839
+#: lib/tuist_web/live/sandbox_instances_live.ex:383 lib/tuist_web/live/sandbox_live.html.heex:141 lib/tuist_web/live/sandboxes_live.ex:854
 #, elixir-autogen, elixir-format
 msgid "vCPUs"
 msgstr "vCPU"
 
-#: lib/tuist_web/live/sandbox_instances_live.ex:137
-#: lib/tuist_web/live/sandbox_live.html.heex:139
-#: lib/tuist_web/live/sandboxes_live.ex:893
+#: lib/tuist_web/live/sandbox_instances_live.ex:374 lib/tuist_web/live/sandbox_live.html.heex:171 lib/tuist_web/live/sandboxes_live.ex:909
 #, elixir-autogen, elixir-format
 msgid "Archived"
 msgstr "보관됨"
 
-#: lib/tuist_web/live/sandboxes_live.ex:161
-#: lib/tuist_web/live/sandboxes_live.ex:173
+#: lib/tuist_web/live/sandboxes_live.ex:162 lib/tuist_web/live/sandboxes_live.ex:174 lib/tuist_web/live/sandboxes_live.ex:186
 #, elixir-autogen, elixir-format
 msgid "%{count} of %{limit} in use now"
 msgstr "현재 %{limit}개 중 %{count}개 사용 중"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:77
+#: lib/tuist_web/live/prebuilds_live.html.heex:45 lib/tuist_web/live/sandboxes_live.html.heex:68
 #, elixir-autogen, elixir-format
 msgid "Analytics"
 msgstr "분석"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:63
+#: lib/tuist_web/live/prebuilds_live.html.heex:31 lib/tuist_web/live/sandbox_live.html.heex:245 lib/tuist_web/live/sandbox_network_destination_live.html.heex:27 lib/tuist_web/live/sandbox_network_live.html.heex:50 lib/tuist_web/live/sandbox_network_live.html.heex:194 lib/tuist_web/live/sandboxes_live.html.heex:54
 #, elixir-autogen, elixir-format
 msgid "Apply"
 msgstr "적용"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:106
+#: lib/tuist_web/live/sandboxes_live.html.heex:97
 #, elixir-autogen, elixir-format
 msgid "Avg. session duration"
-msgstr "평균 세션 지속 시간"
+msgstr "평균 세션 시간"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:306
+#: lib/tuist_web/live/sandboxes_live.html.heex:297
 #, elixir-autogen, elixir-format
 msgid "Concurrency"
 msgstr "동시 실행"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:45
+#: lib/tuist_web/live/prebuilds_live.html.heex:22 lib/tuist_web/live/sandbox_network_live.ex:357 lib/tuist_web/live/sandboxes_live.html.heex:45
 #, elixir-autogen, elixir-format
 msgid "Custom"
 msgstr "사용자 정의"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:110
+#: lib/tuist_web/live/sandboxes_live.html.heex:101
 #, elixir-autogen, elixir-format
 msgid "How long a sandbox runs before it is paused, archived, deleted or fails."
-msgstr "샌드박스가 일시 중지, 아카이브, 삭제 또는 실패하기 전까지의 실행 시간입니다."
+msgstr "샌드박스가 일시 중지, 보관, 삭제되거나 실패하기 전까지 실행되는 시간입니다."
 
 #: lib/tuist_web/live/sandboxes_live.html.heex:42
 #, elixir-autogen, elixir-format
 msgid "Last 12 months"
 msgstr "지난 12개월"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:27
+#: lib/tuist_web/live/prebuilds_live.html.heex:9 lib/tuist_web/live/sandbox_network_live.ex:354 lib/tuist_web/live/sandboxes_live.html.heex:27
 #, elixir-autogen, elixir-format
 msgid "Last 24 hours"
 msgstr "지난 24시간"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:37
+#: lib/tuist_web/live/prebuilds_live.html.heex:19 lib/tuist_web/live/sandbox_network_live.ex:356 lib/tuist_web/live/sandboxes_live.html.heex:37
 #, elixir-autogen, elixir-format
 msgid "Last 30 days"
 msgstr "지난 30일"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:32
+#: lib/tuist_web/live/prebuilds_live.html.heex:14 lib/tuist_web/live/sandbox_network_live.ex:355 lib/tuist_web/live/sandboxes_live.html.heex:32
 #, elixir-autogen, elixir-format
 msgid "Last 7 days"
 msgstr "지난 7일"
 
-#: lib/tuist_web/live/sandboxes_live.ex:199
+#: lib/tuist_web/live/sandboxes_live.ex:212
 #, elixir-autogen, elixir-format
 msgid "Limit"
 msgstr "제한"
 
-#: lib/tuist_web/live/sandboxes_live.ex:179
+#: lib/tuist_web/live/sandboxes_live.ex:180
 #, elixir-autogen, elixir-format
 msgid "Peak memory (GB)"
 msgstr "최대 메모리(GB)"
 
-#: lib/tuist_web/live/sandboxes_live.ex:167
+#: lib/tuist_web/live/sandboxes_live.ex:168
 #, elixir-autogen, elixir-format
 msgid "Peak vCPUs"
-msgstr "최대 vCPU 수"
+msgstr "최대 vCPU"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:87
+#: lib/tuist_web/live/sandboxes_live.html.heex:78
 #, elixir-autogen, elixir-format
 msgid "Sandboxes agents started in the selected window."
-msgstr "선택한 기간 동안 샌드박스 에이전트가 시작되었습니다."
+msgstr "선택한 기간에 시작된 샌드박스 에이전트."
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:84
+#: lib/tuist_web/live/sandboxes_live.html.heex:75
 #, elixir-autogen, elixir-format
 msgid "Sandboxes created"
 msgstr "생성된 샌드박스"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:105
+#: lib/tuist_web/live/sandboxes_live.html.heex:96
 #, elixir-autogen, elixir-format
 msgid "p50 session duration"
 msgstr "p50 세션 지속 시간"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:104
+#: lib/tuist_web/live/sandboxes_live.html.heex:95
 #, elixir-autogen, elixir-format
 msgid "p90 session duration"
 msgstr "p90 세션 지속 시간"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:103
+#: lib/tuist_web/live/sandboxes_live.html.heex:94
 #, elixir-autogen, elixir-format
 msgid "p99 session duration"
 msgstr "p99 세션 지속 시간"
@@ -311,17 +275,17 @@ msgstr "p99 세션 지속 시간"
 #: lib/tuist_web/live/sandboxes_live.ex:129
 #, elixir-autogen, elixir-format
 msgid "since last month"
-msgstr "지난달 이후"
+msgstr "지난달 대비"
 
-#: lib/tuist_web/live/sandboxes_live.ex:128
+#: lib/tuist_web/live/sandboxes_live.ex:128 lib/tuist_web/live/sandboxes_live.ex:130
 #, elixir-autogen, elixir-format
 msgid "since last period"
-msgstr "이전 기간 이후"
+msgstr "이전 기간 대비"
 
 #: lib/tuist_web/live/sandboxes_live.ex:126
 #, elixir-autogen, elixir-format
 msgid "since last week"
-msgstr "지난주 이후"
+msgstr "지난주 대비"
 
 #: lib/tuist_web/live/sandboxes_live.ex:127
 #, elixir-autogen, elixir-format
@@ -333,86 +297,77 @@ msgstr "작년 이후"
 msgid "since yesterday"
 msgstr "어제 이후"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:203
+#: lib/tuist_web/live/sandboxes_live.html.heex:194
 #, elixir-autogen, elixir-format
 msgid "How long Tuist takes to boot a sandbox, whether from the template, from a project snapshot or by restoring it from an archive. Setup isn't included."
-msgstr "템플릿, 프로젝트 스냅샷 또는 아카이브 복원을 통해 샌드박스를 부팅하는 데 Tuist가 소요되는 시간입니다. 설정 시간은 포함되지 않습니다."
+msgstr "Tuist가 템플릿, 프로젝트 스냅샷 또는 아카이브에서 복원하여 샌드박스를 부팅하는 데 걸리는 시간입니다. 설정 시간은 포함되지 않습니다."
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:161
+#: lib/tuist_web/live/sandboxes_live.html.heex:152
 #, elixir-autogen, elixir-format
 msgid "How long your project's .agents/setup takes in an Amp Orb started from the template. Orbs started from a project snapshot skip it, so this is where your own setup work shows."
-msgstr "템플릿으로 시작한 Amp Orb에서 프로젝트의 .agents/setup이 실행되는 시간입니다. 프로젝트 스냅샷으로 시작한 Orb는 이 단계를 건너뛰므로, 직접 수행한 설정 작업의 시간이 여기에 반영됩니다."
+msgstr "템플릿에서 시작된 Amp Orb에서 프로젝트의 .agents/setup이 실행되는 데 걸리는 시간입니다. 프로젝트 스냅샷에서 시작된 Orb는 이 단계를 건너뛰므로, 여기서 직접 설정한 작업 시간이 표시됩니다."
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:156
+#: lib/tuist_web/live/sandboxes_live.html.heex:147
 #, elixir-autogen, elixir-format
 msgid "Avg. Setup"
-msgstr "평균 설정 시간"
+msgstr "평균 설정"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:198
+#: lib/tuist_web/live/sandboxes_live.html.heex:189
 #, elixir-autogen, elixir-format
 msgid "Avg. Time to start"
 msgstr "평균 시작 시간"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:157
+#: lib/tuist_web/live/sandboxes_live.html.heex:148
 #, elixir-autogen, elixir-format
 msgid "p50 Setup"
-msgstr "p50 설정 시간"
+msgstr "p50 설정"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:199
+#: lib/tuist_web/live/sandboxes_live.html.heex:190
 #, elixir-autogen, elixir-format
 msgid "p50 Time to start"
 msgstr "p50 시작 시간"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:155
+#: lib/tuist_web/live/sandboxes_live.html.heex:146
 #, elixir-autogen, elixir-format
 msgid "p90 Setup"
 msgstr "p90 설정"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:197
+#: lib/tuist_web/live/sandboxes_live.html.heex:188
 #, elixir-autogen, elixir-format
 msgid "p90 Time to start"
 msgstr "p90 시작 시간"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:154
+#: lib/tuist_web/live/sandboxes_live.html.heex:145
 #, elixir-autogen, elixir-format
 msgid "p99 Setup"
 msgstr "p99 설정"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:196
+#: lib/tuist_web/live/sandboxes_live.html.heex:187
 #, elixir-autogen, elixir-format
 msgid "p99 Time to start"
 msgstr "p99 시작 시간"
 
-#: lib/tuist_web/live/sandbox_instances_live.html.heex:80
+#: lib/tuist_web/live/prebuilds_live.html.heex:300 lib/tuist_web/live/sandbox_instances_live.html.heex:254 lib/tuist_web/live/sandbox_live.html.heex:368 lib/tuist_web/live/sandbox_network_destination_live.html.heex:160 lib/tuist_web/live/sandbox_network_destination_live.html.heex:213 lib/tuist_web/live/sandbox_network_live.html.heex:310
 #, elixir-autogen, elixir-format
 msgid "Next"
 msgstr "다음"
 
-#: lib/tuist_web/live/sandbox_instances_live.html.heex:73
-#, elixir-autogen, elixir-format
-msgid "Page %{page} of %{total}"
-msgstr "%{total} 중 %{page} 페이지"
-
-#: lib/tuist_web/live/sandbox_instances_live.html.heex:66
+#: lib/tuist_web/live/prebuilds_live.html.heex:292 lib/tuist_web/live/sandbox_instances_live.html.heex:246 lib/tuist_web/live/sandbox_live.html.heex:360 lib/tuist_web/live/sandbox_network_destination_live.html.heex:152 lib/tuist_web/live/sandbox_network_destination_live.html.heex:205 lib/tuist_web/live/sandbox_network_live.html.heex:302
 #, elixir-autogen, elixir-format
 msgid "Prev"
 msgstr "이전"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:347
+#: lib/tuist_web/live/sandboxes_live.html.heex:338
 #, elixir-autogen, elixir-format
 msgid "Recent sandboxes"
 msgstr "최근 샌드박스"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:355
+#: lib/tuist_web/live/sandboxes_live.html.heex:346
 #, elixir-autogen, elixir-format
 msgid "View more"
 msgstr "더 보기"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:46
-#: lib/tuist_web/live/sandbox_instances_live.ex:27
-#: lib/tuist_web/live/sandbox_instances_live.html.heex:3
-#: lib/tuist_web/live/sandbox_instances_live.html.heex:12
-#: lib/tuist_web/live/sandbox_live.html.heex:6
+#: lib/tuist_web/components/dashboard_navigation.ex:57 lib/tuist_web/live/sandbox_instances_live.ex:39 lib/tuist_web/live/sandbox_instances_live.html.heex:3 lib/tuist_web/live/sandbox_instances_live.html.heex:189 lib/tuist_web/live/sandbox_live.html.heex:6
 #, elixir-autogen, elixir-format
 msgid "Instances"
 msgstr "인스턴스"
@@ -420,29 +375,29 @@ msgstr "인스턴스"
 #: lib/tuist_web/live/sandbox_instances_live.html.heex:5
 #, elixir-autogen, elixir-format
 msgid "Every sandbox in the account."
-msgstr "계정의 모든 샌드박스."
+msgstr "계정의 모든 샌드박스"
 
-#: lib/tuist_web/live/sandbox_instances_live.html.heex:32
+#: lib/tuist_web/live/prebuilds_live.html.heex:210 lib/tuist_web/live/sandbox_instances_live.html.heex:209 lib/tuist_web/live/sandbox_live.html.heex:279 lib/tuist_web/live/sandbox_network_live.html.heex:220
 #, elixir-autogen, elixir-format
 msgid "Filter"
 msgstr "필터"
 
-#: lib/tuist_web/live/sandboxes_live.ex:870
+#: lib/tuist_web/live/sandboxes_live.ex:885
 #, elixir-autogen, elixir-format
 msgid "No sandboxes found"
 msgstr "샌드박스를 찾을 수 없습니다"
 
-#: lib/tuist_web/live/sandbox_instances_live.html.heex:39
+#: lib/tuist_web/live/prebuilds_live.html.heex:218 lib/tuist_web/live/sandbox_instances_live.html.heex:217 lib/tuist_web/live/sandbox_live.html.heex:287 lib/tuist_web/live/sandbox_network_live.html.heex:228
 #, elixir-autogen, elixir-format
 msgid "Sort by:"
 msgstr "정렬 기준:"
 
-#: lib/tuist_web/live/sandboxes_live.ex:871
+#: lib/tuist_web/live/prebuilds_live.html.heex:279 lib/tuist_web/live/sandboxes_live.ex:886
 #, elixir-autogen, elixir-format
 msgid "Try a different search or filter."
 msgstr "다른 검색어나 필터를 사용해 보세요."
 
-#: lib/tuist_web/live/sandbox_live.html.heex:97
+#: lib/tuist_web/live/sandbox_live.html.heex:119
 #, elixir-autogen, elixir-format
 msgid "Sandbox details"
 msgstr "샌드박스 세부 정보"
@@ -452,34 +407,1827 @@ msgstr "샌드박스 세부 정보"
 msgid "Archive"
 msgstr "아카이브"
 
-#: lib/tuist_web/live/sandbox_live.ex:95
+#: lib/tuist_web/live/sandbox_live.ex:219
 #, elixir-autogen, elixir-format
 msgid "Archiving started. The sandbox shows as archived once its disks are uploaded."
-msgstr "아카이빙이 시작되었습니다. 디스크 업로드가 완료되면 샌드박스가 아카이브된 상태로 표시됩니다."
+msgstr "아카이브가 시작되었습니다. 디스크가 업로드되면 샌드박스가 아카이브된 상태로 표시됩니다."
 
 #: lib/tuist_web/live/sandbox_live.html.heex:56
 #, elixir-autogen, elixir-format
 msgid "Archiving…"
-msgstr "아카이빙 중…"
+msgstr "아카이브 중…"
 
 #: lib/tuist_web/live/sandboxes_live.html.heex:7
 #, elixir-autogen, elixir-format
 msgid "Start your first sandbox from your terminal by running:"
 msgstr "터미널에서 다음 명령어를 실행하여 첫 번째 샌드박스를 시작하세요:"
 
-#: lib/tuist_web/live/sandbox_live.html.heex:105
-#: lib/tuist_web/live/sandboxes_live.ex:836
+#: lib/tuist_web/live/sandbox_live.html.heex:137 lib/tuist_web/live/sandboxes_live.ex:851 lib/tuist_web/live/simulator_live.html.heex:115 lib/tuist_web/live/simulators_live.html.heex:170
 #, elixir-autogen, elixir-format
 msgid "Created by"
-msgstr "생성자"
+msgstr "작성자"
 
-#: lib/tuist_web/live/sandbox_instances_live.ex:172
-#: lib/tuist_web/live/sandboxes_live.ex:826
+#: lib/tuist_web/live/sandbox_instances_live.ex:409 lib/tuist_web/live/sandboxes_live.ex:841
 #, elixir-autogen, elixir-format
 msgid "Instance"
 msgstr "인스턴스"
 
-#: lib/tuist_web/live/sandbox_instances_live.html.heex:23
+#: lib/tuist_web/live/sandbox_instances_live.html.heex:200
 #, elixir-autogen, elixir-format
 msgid "Search by instance..."
 msgstr "인스턴스로 검색..."
+
+#: lib/tuist_web/live/sandboxes_live.ex:172
+#, elixir-autogen, elixir-format
+msgid "Linux memory"
+msgstr "Linux 메모리"
+
+#: lib/tuist_web/live/sandboxes_live.ex:160
+#, elixir-autogen, elixir-format
+msgid "Linux vCPUs"
+msgstr "Linux vCPU"
+
+#: lib/tuist_web/live/sandboxes_live.ex:192
+#, elixir-autogen, elixir-format
+msgid "Peak macOS vCPUs"
+msgstr "최대 macOS vCPU"
+
+#: lib/tuist_web/live/sandbox_live.ex:289
+#, elixir-autogen, elixir-format
+msgid "Resuming would exceed this account's Linux vCPU or memory limit."
+msgstr "재개하면 이 계정의 Linux vCPU 또는 메모리 한도를 초과하게 됩니다."
+
+#: lib/tuist_web/live/sandbox_live.ex:292
+#, elixir-autogen, elixir-format
+msgid "Resuming would exceed this account's macOS vCPU limit."
+msgstr "재개하면 이 계정의 macOS vCPU 제한을 초과하게 됩니다."
+
+#: lib/tuist_web/live/sandboxes_live.ex:184
+#, elixir-autogen, elixir-format
+msgid "macOS vCPUs"
+msgstr "macOS vCPU"
+
+#: lib/tuist_web/live/prebuilds_live.ex:320
+#, elixir-autogen, elixir-format
+msgid "Building"
+msgstr "빌드 중"
+
+#: lib/tuist_web/live/prebuilds_live.ex:321
+#, elixir-autogen, elixir-format
+msgid "Cancelled"
+msgstr "취소됨"
+
+#: lib/tuist_web/live/prebuilds_live.ex:245 lib/tuist_web/live/prebuilds_live.html.heex:259 lib/tuist_web/live/prebuilds_live.html.heex:384
+#, elixir-autogen, elixir-format
+msgid "Duration"
+msgstr "소요 시간"
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:250 lib/tuist_web/live/prebuilds_live.html.heex:359 lib/tuist_web/live/sandbox_instances_live.html.heex:57 lib/tuist_web/live/simulators_live.html.heex:43 lib/tuist_web/live/simulators_live.html.heex:47
+#, elixir-autogen, elixir-format
+msgid "Platform"
+msgstr "플랫폼"
+
+#: lib/tuist_web/live/prebuilds_live.ex:318 lib/tuist_web/live/prebuilds_live.ex:381 lib/tuist_web/live/simulators_live.ex:152
+#, elixir-autogen, elixir-format
+msgid "Ready"
+msgstr "준비 완료"
+
+#: lib/tuist_web/live/prebuilds_live.ex:232 lib/tuist_web/live/prebuilds_live.html.heex:244
+#, elixir-autogen, elixir-format
+msgid "Repository"
+msgstr "저장소"
+
+#: lib/tuist_web/live/prebuilds_live.ex:244 lib/tuist_web/live/prebuilds_live.html.heex:267 lib/tuist_web/live/prebuilds_live.html.heex:368
+#, elixir-autogen, elixir-format
+msgid "Started"
+msgstr "시작됨"
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:106
+#, elixir-autogen, elixir-format
+msgid "How long a prebuild ran, from booting the builder Mac to saving the snapshot."
+msgstr "빌더 Mac 부팅부터 스냅샷 저장까지 프리빌드가 실행된 시간입니다."
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:351
+#, elixir-autogen, elixir-format
+msgid "Prebuild ID"
+msgstr "프리빌드 ID"
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:344
+#, elixir-autogen, elixir-format
+msgid "Prebuild details"
+msgstr "프리빌드 세부 정보"
+
+#: lib/tuist_web/components/dashboard_navigation.ex:60 lib/tuist_web/live/prebuilds_live.ex:34 lib/tuist_web/live/prebuilds_live.html.heex:52 lib/tuist_web/live/prebuilds_live.html.heex:190 lib/tuist_web/live/prebuilds_live.html.heex:316
+#, elixir-autogen, elixir-format
+msgid "Prebuilds"
+msgstr "프리빌드"
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:55
+#, elixir-autogen, elixir-format
+msgid "Prebuilds started in the selected window, for a first Mac, a schedule, a changed prebuild script or an explicit request. Each is billed as sandbox minutes."
+msgstr "선택한 시간대 내에 첫 번째 Mac, 예약, 변경된 프리빌드 스크립트 또는 명시적 요청으로 시작된 프리빌드입니다. 각 프리빌드는 샌드박스 분으로 과금됩니다."
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:355
+#, elixir-autogen, elixir-format
+msgid "Script"
+msgstr "스크립트"
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:102
+#, elixir-autogen, elixir-format
+msgid "Avg. prebuild duration"
+msgstr "평균 프리빌드 소요 시간"
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:101
+#, elixir-autogen, elixir-format
+msgid "p50 prebuild duration"
+msgstr "p50 프리빌드 소요 시간"
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:100
+#, elixir-autogen, elixir-format
+msgid "p90 prebuild duration"
+msgstr "p90 프리빌드 소요 시간"
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:99
+#, elixir-autogen, elixir-format
+msgid "p99 prebuild duration"
+msgstr "p99 프리빌드 소요 시간"
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:82
+#, elixir-autogen, elixir-format
+msgid "%{percentage}%"
+msgstr "%{percentage}%"
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:72
+#, elixir-autogen, elixir-format
+msgid "Prebuild success rate"
+msgstr "프리빌드 성공률"
+
+#: lib/tuist_web/live/prebuilds_live.ex:359
+#, elixir-autogen, elixir-format
+msgid "Success rate"
+msgstr "성공률"
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:75
+#, elixir-autogen, elixir-format
+msgid "The percentage of finished prebuilds that produced a snapshot. When one fails, a repository's Macs keep booting from its last ready prebuild."
+msgstr "스냅샷을 생성한 완료된 프리빌드의 비율입니다. 하나라도 실패하면, 저장소의 Mac은 마지막으로 준비된 프리빌드에서 계속 부팅됩니다."
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:276
+#, elixir-autogen, elixir-format
+msgid "No prebuilds found"
+msgstr "프리빌드를 찾을 수 없습니다"
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:201
+#, elixir-autogen, elixir-format
+msgid "Search by repository..."
+msgstr "저장소로 검색..."
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:281
+#, elixir-autogen, elixir-format
+msgid "Start one from CI with tuist sandbox prebuilds create --wait."
+msgstr "CI에서 tuist sandbox prebuilds create --wait로 시작하세요."
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:451
+#, elixir-autogen, elixir-format
+msgid "Load earlier lines"
+msgstr "이전 줄 불러오기"
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:331 lib/tuist_web/live/sandbox_live.html.heex:99 lib/tuist_web/live/sandbox_network_destination_live.html.heex:58 lib/tuist_web/live/sandbox_network_live.html.heex:17
+#, elixir-autogen, elixir-format
+msgid "Overview"
+msgstr "개요"
+
+#: lib/tuist_web/live/prebuilds_live.ex:303
+#, elixir-autogen, elixir-format
+msgid "The prebuild script printed nothing."
+msgstr "프리빌드 스크립트가 아무것도 출력하지 않았습니다."
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:336 lib/tuist_web/live/prebuilds_live.html.heex:393 lib/tuist_web/live/simulator_live.html.heex:193
+#, elixir-autogen, elixir-format
+msgid "Logs"
+msgstr "로그"
+
+#: lib/tuist_web/live/prebuilds_live.ex:298
+#, elixir-autogen, elixir-format
+msgid "Logs appear here once the builder Mac starts running the prebuild script."
+msgstr "빌더 Mac이 프리빌드 스크립트 실행을 시작하면 여기에 로그가 표시됩니다."
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:399
+#, elixir-autogen, elixir-format
+msgid "Logs truncated: the last 1 MiB of each stream is retained."
+msgstr "로그 잘림: 각 스트림의 마지막 1 MiB만 유지됩니다."
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:454
+#, elixir-autogen, elixir-format
+msgid "No log lines match your search."
+msgstr "검색과 일치하는 로그 줄이 없습니다."
+
+#: lib/tuist_web/live/prebuilds_live.ex:301
+#, elixir-autogen, elixir-format
+msgid "No logs were collected: the builder Mac could not be reached."
+msgstr "수집된 로그 없음: 빌더 Mac에 연결할 수 없습니다."
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:409
+#, elixir-autogen, elixir-format
+msgid "Only partial logs could be collected before the builder Mac became unavailable."
+msgstr "빌더 Mac을 사용할 수 없게 되기 전에 부분 로그만 수집할 수 있었습니다."
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:429 lib/tuist_web/live/simulator_live.html.heex:632
+#, elixir-autogen, elixir-format
+msgid "Search logs..."
+msgstr "로그 검색..."
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:376
+#, elixir-autogen, elixir-format
+msgid "Finished"
+msgstr "완료"
+
+#: lib/tuist_web/live/sandbox_live.ex:295
+#, elixir-autogen, elixir-format
+msgid "Its creator is already running as many sandboxes as each member may."
+msgstr "생성자가 이미 각 멤버가 실행할 수 있는 최대 개수의 샌드박스를 실행 중입니다."
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:233 lib/tuist_web/live/sandbox_instances_live.html.heex:232 lib/tuist_web/live/sandbox_live.html.heex:302 lib/tuist_web/live/sandbox_network_live.html.heex:243
+#, elixir-autogen, elixir-format
+msgid "Clear filters"
+msgstr "필터 초기화"
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:211 lib/tuist_web/live/sandbox_instances_live.html.heex:210 lib/tuist_web/live/sandbox_live.html.heex:280 lib/tuist_web/live/sandbox_network_live.html.heex:221
+#, elixir-autogen, elixir-format
+msgid "All filters in use"
+msgstr "모든 필터 사용 중"
+
+#: lib/tuist_web/live/sandbox_live.html.heex:129
+#, elixir-autogen, elixir-format
+msgid "Labels"
+msgstr "레이블"
+
+#: lib/tuist_web/live/simulator_live.ex:1030
+#, elixir-autogen, elixir-format
+msgid "Home"
+msgstr "홈"
+
+#: lib/tuist_web/live/sandbox_live.ex:274 lib/tuist_web/live/simulator_live.ex:1266
+#, elixir-autogen, elixir-format
+msgid "Live view is not available on this server."
+msgstr "이 서버에서는 라이브 뷰를 사용할 수 없습니다."
+
+#: lib/tuist_web/live/simulator_live.ex:1054
+#, elixir-autogen, elixir-format
+msgid "Lock"
+msgstr "잠금"
+
+#: lib/tuist_web/live/sandbox_live.html.heex:430 lib/tuist_web/live/simulator_live.html.heex:323
+#, elixir-autogen, elixir-format
+msgid "Reconnecting…"
+msgstr "다시 연결 중…"
+
+#: lib/tuist_web/components/dashboard_navigation.ex:68 lib/tuist_web/live/simulator_live.ex:104 lib/tuist_web/live/simulator_live.ex:126 lib/tuist_web/live/simulator_live.html.heex:6 lib/tuist_web/live/simulators_live.ex:38 lib/tuist_web/live/simulators_live.html.heex:3 lib/tuist_web/live/simulators_live.html.heex:15
+#, elixir-autogen, elixir-format
+msgid "Simulators"
+msgstr "시뮬레이터"
+
+#: lib/tuist_web/live/sandbox_live.html.heex:429 lib/tuist_web/live/sandbox_live.html.heex:442 lib/tuist_web/live/simulator_live.html.heex:321 lib/tuist_web/live/simulator_live.html.heex:350
+#, elixir-autogen, elixir-format
+msgid "Starting the stream…"
+msgstr "스트림 시작 중…"
+
+#: lib/tuist_web/live/simulator_live.ex:1269
+#, elixir-autogen, elixir-format
+msgid "The live view could not start. Reload the page to retry."
+msgstr "라이브 뷰를 시작할 수 없습니다. 페이지를 새로고침하여 다시 시도하세요."
+
+#: lib/tuist_web/live/simulator_live.ex:1257
+#, elixir-autogen, elixir-format
+msgid "The simulator is still booting. Reload the page in a moment."
+msgstr "시뮬레이터가 아직 부팅 중입니다. 잠시 후 페이지를 새로고침하세요."
+
+#: lib/tuist_web/live/sandbox_live.html.heex:432 lib/tuist_web/live/simulator_live.html.heex:325
+#, elixir-autogen, elixir-format
+msgid "This browser can't decode the stream. Use a current Chrome, Edge or Safari."
+msgstr "이 브라우저에서 스트림을 디코딩할 수 없습니다. 최신 Chrome, Edge 또는 Safari를 사용하세요."
+
+#: lib/tuist_web/live/simulator_live.ex:1260 lib/tuist_web/live/simulator_live/network.ex:316
+#, elixir-autogen, elixir-format
+msgid "You don't have access to this simulator's Mac."
+msgstr "이 시뮬레이터의 Mac에 접근 권한이 없습니다."
+
+#: lib/tuist_web/live/simulator_live.html.heex:19 lib/tuist_web/live/simulators_live.ex:150 lib/tuist_web/live/simulators_live.html.heex:53
+#, elixir-autogen, elixir-format
+msgid "iOS simulator"
+msgstr "iOS 시뮬레이터"
+
+#: lib/tuist_web/live/simulator_live.html.heex:584
+#, elixir-autogen, elixir-format
+msgid "App log"
+msgstr "앱 로그"
+
+#: lib/tuist_web/live/simulator_live.html.heex:229 lib/tuist_web/live/simulator_live.html.heex:330
+#, elixir-autogen, elixir-format
+msgid "Connecting"
+msgstr "연결 중"
+
+#: lib/tuist_web/live/simulators_live.html.heex:65 lib/tuist_web/live/simulators_live.html.heex:81 lib/tuist_web/live/simulators_live.html.heex:155
+#, elixir-autogen, elixir-format
+msgid "Device"
+msgstr "기기"
+
+#: lib/tuist_web/live/simulator_live.html.heex:704
+#, elixir-autogen, elixir-format
+msgid "Enter the app's bundle ID."
+msgstr "앱의 번들 ID를 입력하세요."
+
+#: lib/tuist_web/live/sandbox_live.html.heex:396 lib/tuist_web/live/simulator_live.html.heex:241
+#, elixir-autogen, elixir-format
+msgid "Exit full screen"
+msgstr "전체 화면 종료"
+
+#: lib/tuist_web/live/sandbox_live.html.heex:391 lib/tuist_web/live/sandbox_live.html.heex:392 lib/tuist_web/live/sandbox_live.html.heex:395 lib/tuist_web/live/simulator_live.html.heex:236 lib/tuist_web/live/simulator_live.html.heex:237 lib/tuist_web/live/simulator_live.html.heex:240
+#, elixir-autogen, elixir-format
+msgid "Full screen"
+msgstr "전체 화면"
+
+#: lib/tuist_web/live/simulator_live.html.heex:331
+#, elixir-autogen, elixir-format
+msgid "Live"
+msgstr "라이브"
+
+#: lib/tuist_web/live/simulator_live.html.heex:186 lib/tuist_web/live/simulator_live.html.heex:216
+#, elixir-autogen, elixir-format
+msgid "Live view"
+msgstr "라이브 뷰"
+
+#: lib/tuist_web/live/simulator_live.html.heex:136
+#, elixir-autogen, elixir-format
+msgid "Mac"
+msgstr "Mac"
+
+#: lib/tuist_web/live/simulator_live.html.heex:370
+#, elixir-autogen, elixir-format
+msgid "Paste"
+msgstr "붙여넣기"
+
+#: lib/tuist_web/live/simulator_live.html.heex:332
+#, elixir-autogen, elixir-format
+msgid "Reconnecting"
+msgstr "다시 연결 중"
+
+#: lib/tuist_web/live/simulator_live.html.heex:128 lib/tuist_web/live/simulators_live.html.heex:94 lib/tuist_web/live/simulators_live.html.heex:106
+#, elixir-autogen, elixir-format
+msgid "Runtime"
+msgstr "런타임"
+
+#: lib/tuist_web/live/simulator_live.ex:1057
+#, elixir-autogen, elixir-format
+msgid "Save screenshot"
+msgstr "스크린샷 저장"
+
+#: lib/tuist_web/live/simulator_live.html.heex:111
+#, elixir-autogen, elixir-format
+msgid "Simulator ID"
+msgstr "시뮬레이터 ID"
+
+#: lib/tuist_web/live/simulator_live.html.heex:364
+#, elixir-autogen, elixir-format
+msgid "Swipe"
+msgstr "스와이프"
+
+#: lib/tuist_web/live/simulator_live.html.heex:362
+#, elixir-autogen, elixir-format
+msgid "Tap"
+msgstr "탭"
+
+#: lib/tuist_web/live/simulator_live.html.heex:367
+#, elixir-autogen, elixir-format
+msgid "Two fingers"
+msgstr "두 손가락"
+
+#: lib/tuist_web/live/simulator_live.html.heex:333
+#, elixir-autogen, elixir-format
+msgid "Unavailable"
+msgstr "사용할 수 없음"
+
+#: lib/tuist_web/live/simulator_live.ex:1033
+#, elixir-autogen, elixir-format
+msgid "App switcher"
+msgstr "앱 전환기"
+
+#: lib/tuist_web/live/simulator_live.html.heex:615
+#, elixir-autogen, elixir-format
+msgid "Bundle ID"
+msgstr "번들 ID"
+
+#: lib/tuist_web/live/simulator_live.html.heex:683
+#, elixir-autogen, elixir-format
+msgid "Follow"
+msgstr "따라가기"
+
+#: lib/tuist_web/live/simulator_live.html.heex:374
+#, elixir-autogen, elixir-format
+msgid "Rotate"
+msgstr "회전"
+
+#: lib/tuist_web/live/simulator_live.ex:1039
+#, elixir-autogen, elixir-format
+msgid "Rotate left"
+msgstr "왼쪽으로 회전"
+
+#: lib/tuist_web/live/simulator_live.ex:1044
+#, elixir-autogen, elixir-format
+msgid "Rotate right"
+msgstr "오른쪽으로 회전"
+
+#: lib/tuist_web/live/simulator_live.ex:1049
+#, elixir-autogen, elixir-format
+msgid "Shake"
+msgstr "흔들기"
+
+#: lib/tuist_web/live/simulator_live.html.heex:655 lib/tuist_web/live/simulator_live.html.heex:684
+#, elixir-autogen, elixir-format
+msgid "Stop"
+msgstr "중지"
+
+#: lib/tuist_web/live/simulator_live.html.heex:699
+#, elixir-autogen, elixir-format
+msgid "The log stopped. Follow it again to resume."
+msgstr "로그가 중지되었습니다. 재개하려면 다시 따라가기를 선택하세요."
+
+#: lib/tuist_web/live/simulator_live.html.heex:693
+#, elixir-autogen, elixir-format
+msgid "Waiting for the live view before following the log."
+msgstr "로그를 따라가기 전에 라이브 뷰를 기다리는 중입니다."
+
+#: lib/tuist_web/live/simulator_live.html.heex:18 lib/tuist_web/live/simulators_live.ex:149 lib/tuist_web/live/simulators_live.html.heex:58
+#, elixir-autogen, elixir-format
+msgid "Android emulator"
+msgstr "Android 에뮬레이터"
+
+#: lib/tuist_web/live/simulator_live.ex:1027
+#, elixir-autogen, elixir-format
+msgid "Back"
+msgstr "뒤로"
+
+#: lib/tuist_web/live/simulator_live.html.heex:703
+#, elixir-autogen, elixir-format
+msgid "Enter the app's package name."
+msgstr "앱의 패키지 이름을 입력하세요."
+
+#: lib/tuist_web/live/simulator_live.html.heex:135
+#, elixir-autogen, elixir-format
+msgid "Host"
+msgstr "호스트"
+
+#: lib/tuist_web/live/simulator_live.html.heex:614
+#, elixir-autogen, elixir-format
+msgid "Package name"
+msgstr "패키지 이름"
+
+#: lib/tuist_web/live/simulator_live.ex:1263
+#, elixir-autogen, elixir-format
+msgid "This simulator's host predates live view. Create a new simulator to watch it."
+msgstr "이 시뮬레이터의 호스트는 라이브 뷰를 지원하지 않습니다. 라이브 뷰로 확인하려면 새 시뮬레이터를 생성하세요."
+
+#: lib/tuist_web/live/sandbox_live.html.heex:407
+#, elixir-autogen, elixir-format
+msgid "Retry"
+msgstr "다시 시도"
+
+#: lib/tuist_web/live/sandbox_live.html.heex:111 lib/tuist_web/live/sandbox_live.html.heex:381
+#, elixir-autogen, elixir-format
+msgid "Screen"
+msgstr "화면"
+
+#: lib/tuist_web/live/sandbox_live.html.heex:408
+#, elixir-autogen, elixir-format
+msgid "Start live view"
+msgstr "라이브 뷰 시작"
+
+#: lib/tuist_web/live/sandbox_live.ex:277
+#, elixir-autogen, elixir-format
+msgid "The live view could not start. Retry in a moment."
+msgstr "라이브 뷰를 시작할 수 없습니다. 잠시 후 다시 시도하세요."
+
+#: lib/tuist_web/live/sandbox_live.ex:268
+#, elixir-autogen, elixir-format
+msgid "This sandbox's image predates live view. Sandboxes created after the next image update show it."
+msgstr "이 샌드박스의 이미지는 라이브 뷰를 지원하지 않습니다. 다음 이미지 업데이트 이후에 생성된 샌드박스에서 라이브 뷰를 확인할 수 있습니다."
+
+#: lib/tuist_web/live/sandbox_live.ex:264
+#, elixir-autogen, elixir-format
+msgid "You don't have access to this sandbox's screen."
+msgstr "이 샌드박스의 화면에 접근할 수 없습니다."
+
+#: lib/tuist_web/live/simulator_live.html.heex:594
+#, elixir-autogen, elixir-format
+msgid "Choose an app"
+msgstr "앱 선택"
+
+#: lib/tuist_web/live/simulator_live.html.heex:667 lib/tuist_web/live/simulator_live/network.ex:276 lib/tuist_web/live/simulator_live/network.ex:277
+#, elixir-autogen, elixir-format
+msgid "Clear"
+msgstr "지우기"
+
+#: lib/tuist_web/live/simulator_live.ex:1222
+#, elixir-autogen, elixir-format
+msgid "Other bundle ID…"
+msgstr "다른 번들 ID…"
+
+#: lib/tuist_web/live/simulator_live.ex:1220
+#, elixir-autogen, elixir-format
+msgid "Other package name…"
+msgstr "다른 패키지 이름…"
+
+#: lib/tuist_web/live/simulator_live.ex:1242
+#, elixir-autogen, elixir-format
+msgid "Pick an app to follow its log live."
+msgstr "실시간으로 로그를 추적할 앱을 선택하세요."
+
+#: lib/tuist_web/live/simulator_live.html.heex:687
+#, elixir-autogen, elixir-format
+msgid "Following %{app}"
+msgstr "%{app} 추적 중"
+
+#: lib/tuist_web/live/simulator_live.html.heex:690
+#, elixir-autogen, elixir-format
+msgid "Stopped following %{app}"
+msgstr "%{app} 추적 중지됨"
+
+#: lib/tuist_web/live/simulator_live.html.heex:709
+#, elixir-autogen, elixir-format
+msgid "The app's log lines appear here as it writes them."
+msgstr "앱의 로그 줄이 작성되는 대로 여기에 표시됩니다."
+
+#: lib/tuist_web/live/simulator_live.html.heex:642
+#, elixir-autogen, elixir-format
+msgid "Timestamps"
+msgstr "타임스탬프"
+
+#: lib/tuist_web/live/simulator_live.html.heex:252
+#, elixir-autogen, elixir-format
+msgid "Device controls"
+msgstr "디바이스 제어"
+
+#: lib/tuist_web/live/simulators_live.ex:154
+#, elixir-autogen, elixir-format
+msgid "Booting"
+msgstr "부팅 중"
+
+#: lib/tuist_web/live/simulators_live.html.heex:188
+#, elixir-autogen, elixir-format
+msgid "No simulators yet"
+msgstr "아직 시뮬레이터 없음"
+
+#: lib/tuist_web/live/simulators_live.html.heex:5
+#, elixir-autogen, elixir-format
+msgid "The account's cloud iOS simulators and Android emulators. Open one to use it in the browser."
+msgstr "계정의 클라우드 iOS 시뮬레이터 및 Android 에뮬레이터. 브라우저에서 사용하려면 하나를 여세요."
+
+#: lib/tuist_web/live/sandbox_live.html.heex:417
+#, elixir-autogen, elixir-format
+msgid "Watch and use the sandbox's whole screen live in your browser. Starting it resumes a paused sandbox; it stops five minutes after you leave this tab."
+msgstr "브라우저에서 샌드박스의 전체 화면을 실시간으로 보고 사용하세요. 시작하면 일시 중지된 샌드박스가 다시 시작되며, 이 탭을 떠난 후 5분 후에 중지됩니다."
+
+#: lib/tuist_web/live/simulators_live.html.heex:132
+#, elixir-autogen, elixir-format
+msgid "Create"
+msgstr "만들기"
+
+#: lib/tuist_web/live/simulators_live.html.heex:190
+#, elixir-autogen, elixir-format
+msgid "Create one here or with tuist simulator create --device \"iPhone 18 Pro\"."
+msgstr "여기서 만들거나 tuist simulator create --device \"iPhone 18 Pro\" 명령어로 만드세요."
+
+#: lib/tuist_web/live/simulators_live.html.heex:22 lib/tuist_web/live/simulators_live.html.heex:31
+#, elixir-autogen, elixir-format
+msgid "Create simulator"
+msgstr "시뮬레이터 만들기"
+
+#: lib/tuist_web/live/sandbox_instances_live.html.heex:171 lib/tuist_web/live/simulators_live.html.heex:131
+#, elixir-autogen, elixir-format
+msgid "Creating…"
+msgstr "생성 중…"
+
+#: lib/tuist_web/live/simulator_live.html.heex:910 lib/tuist_web/live/simulator_live.html.heex:933
+#, elixir-autogen, elixir-format
+msgid "Delete simulator"
+msgstr "시뮬레이터 삭제"
+
+#: lib/tuist_web/live/simulator_live.html.heex:728
+#, elixir-autogen, elixir-format
+msgid "The account's newest previews with an Android build."
+msgstr "Android 빌드가 포함된 계정의 최신 미리보기"
+
+#: lib/tuist_web/live/simulator_live.html.heex:730
+#, elixir-autogen, elixir-format
+msgid "The account's newest previews with an iOS simulator build."
+msgstr "iOS 시뮬레이터 빌드가 포함된 계정의 최신 미리보기"
+
+#: lib/tuist_web/live/simulator_live.html.heex:912
+#, elixir-autogen, elixir-format
+msgid "The device and the apps on it are deleted. Anyone watching it loses the live view."
+msgstr "기기와 그 안의 앱이 삭제됩니다. 실시간으로 보고 있던 모든 사용자의 라이브 보기가 종료됩니다."
+
+#: lib/tuist_web/live/simulators_live.ex:174
+#, elixir-autogen, elixir-format
+msgid "The simulator could not be created. Please retry."
+msgstr "시뮬레이터를 만들 수 없습니다. 다시 시도해 주세요."
+
+#: lib/tuist_web/live/simulator_live.ex:720
+#, elixir-autogen, elixir-format
+msgid "The simulator could not boot and was removed."
+msgstr "시뮬레이터를 부팅할 수 없어 삭제되었습니다."
+
+#: lib/tuist_web/live/simulator_live.ex:752
+#, elixir-autogen, elixir-format
+msgid "The simulator could not boot."
+msgstr "시뮬레이터를 부팅할 수 없습니다."
+
+#: lib/tuist_web/live/simulators_live.html.heex:24
+#, elixir-autogen, elixir-format
+msgid "Boots a device on Tuist's Macs or Android hosts."
+msgstr "Tuist의 Mac 또는 Android 호스트에서 기기를 부팅합니다."
+
+#: lib/tuist_web/live/simulators_live.html.heex:68
+#, elixir-autogen, elixir-format
+msgid "The Android hardware profile to boot."
+msgstr "부팅할 Android 하드웨어 프로필"
+
+#: lib/tuist_web/live/simulators_live.html.heex:70
+#, elixir-autogen, elixir-format
+msgid "The iPhone or iPad to boot, on the newest iOS the Macs have."
+msgstr "Mac에 있는 최신 iOS에서 부팅할 iPhone 또는 iPad"
+
+#: lib/tuist_web/live/simulator_live.html.heex:408 lib/tuist_web/live/simulator_live.html.heex:450 lib/tuist_web/live/simulator_live.html.heex:549 lib/tuist_web/live/simulator_live.html.heex:550
+#, elixir-autogen, elixir-format
+msgid "Activity"
+msgstr "활동"
+
+#: lib/tuist_web/live/simulator_live.ex:1148
+#, elixir-autogen, elixir-format
+msgid "Changed a privacy permission"
+msgstr "개인정보 권한 변경"
+
+#: lib/tuist_web/live/simulator_live.ex:1141
+#, elixir-autogen, elixir-format
+msgid "Changed settings"
+msgstr "설정 변경"
+
+#: lib/tuist_web/live/simulator_live.ex:1142
+#, elixir-autogen, elixir-format
+msgid "Changed the status bar"
+msgstr "상태 표시줄 변경"
+
+#: lib/tuist_web/live/simulator_live.ex:1081
+#, elixir-autogen, elixir-format
+msgid "Created %{device}"
+msgstr "%{device} 생성"
+
+#: lib/tuist_web/live/simulator_live.ex:1083
+#, elixir-autogen, elixir-format
+msgid "Created the simulator"
+msgstr "시뮬레이터 생성"
+
+#: lib/tuist_web/live/simulator_live.ex:1204
+#, elixir-autogen, elixir-format
+msgid "Dashboard"
+msgstr "대시보드"
+
+#: lib/tuist_web/live/simulator_live.html.heex:482
+#, elixir-autogen, elixir-format
+msgid "Failed: %{code}"
+msgstr "실패: %{code}"
+
+#: lib/tuist_web/live/simulator_live.ex:1109
+#, elixir-autogen, elixir-format
+msgid "Filled a text field"
+msgstr "텍스트 필드 채움"
+
+#: lib/tuist_web/live/simulator_live.ex:1110
+#, elixir-autogen, elixir-format
+msgid "Filled “%{element}”"
+msgstr "“%{element}” 채움"
+
+#: lib/tuist_web/live/simulator_live.ex:1087
+#, elixir-autogen, elixir-format
+msgid "Installed %{app}"
+msgstr "%{app} 설치됨"
+
+#: lib/tuist_web/live/simulator_live.ex:1089
+#, elixir-autogen, elixir-format
+msgid "Installed an app"
+msgstr "앱 설치됨"
+
+#: lib/tuist_web/live/simulator_live.ex:1091
+#, elixir-autogen, elixir-format
+msgid "Launched %{app}"
+msgstr "%{app} 실행됨"
+
+#: lib/tuist_web/live/simulator_live.ex:1093
+#, elixir-autogen, elixir-format
+msgid "Launched an app"
+msgstr "앱 실행됨"
+
+#: lib/tuist_web/live/simulator_live.html.heex:455
+#, elixir-autogen, elixir-format
+msgid "Nothing yet. What agents and people do to this simulator through the CLI, MCP, the API or this page shows up here."
+msgstr "아직 기록이 없습니다. CLI, MCP, API 또는 이 페이지를 통해 에이전트와 사용자가 이 시뮬레이터에서 수행한 작업이 여기에 표시됩니다."
+
+#: lib/tuist_web/live/simulator_live.ex:1096
+#, elixir-autogen, elixir-format
+msgid "Opened %{url}"
+msgstr "%{url} 열림"
+
+#: lib/tuist_web/live/simulator_live.ex:1098
+#, elixir-autogen, elixir-format
+msgid "Opened a URL"
+msgstr "URL 열림"
+
+#: lib/tuist_web/live/simulator_live.ex:1131
+#, elixir-autogen, elixir-format
+msgid "Opened the app switcher"
+msgstr "앱 전환기 열림"
+
+#: lib/tuist_web/live/simulator_live.ex:1085
+#, elixir-autogen, elixir-format
+msgid "Opened the live view"
+msgstr "실시간 보기 열림"
+
+#: lib/tuist_web/live/simulator_live.ex:1116
+#, elixir-autogen, elixir-format
+msgid "Pasted text"
+msgstr "텍스트 붙여넣음"
+
+#: lib/tuist_web/live/simulator_live.ex:1126
+#, elixir-autogen, elixir-format
+msgid "Pinched"
+msgstr "핀치 제스처"
+
+#: lib/tuist_web/live/simulator_live.ex:1123
+#, elixir-autogen, elixir-format
+msgid "Pressed %{button}"
+msgstr "%{button} 누름"
+
+#: lib/tuist_web/live/simulator_live.ex:1125
+#, elixir-autogen, elixir-format
+msgid "Pressed a button"
+msgstr "버튼 누름"
+
+#: lib/tuist_web/live/simulator_live.ex:1120
+#, elixir-autogen, elixir-format
+msgid "Pressed a key"
+msgstr "키 누름"
+
+#: lib/tuist_web/live/simulator_live.ex:1118
+#, elixir-autogen, elixir-format
+msgid "Pressed key %{key}"
+msgstr "%{key} 키를 눌렀습니다"
+
+#: lib/tuist_web/live/simulator_live.ex:1146
+#, elixir-autogen, elixir-format
+msgid "Privacy: %{action} %{service}"
+msgstr "개인정보: %{action} %{service}"
+
+#: lib/tuist_web/live/simulator_live.ex:1127
+#, elixir-autogen, elixir-format
+msgid "Rotated left"
+msgstr "왼쪽으로 회전"
+
+#: lib/tuist_web/live/simulator_live.ex:1128
+#, elixir-autogen, elixir-format
+msgid "Rotated right"
+msgstr "오른쪽으로 회전"
+
+#: lib/tuist_web/live/simulator_live.ex:1129
+#, elixir-autogen, elixir-format
+msgid "Rotated the device"
+msgstr "기기를 회전했습니다"
+
+#: lib/tuist_web/live/simulator_live.ex:1140
+#, elixir-autogen, elixir-format
+msgid "Sent a notification"
+msgstr "알림을 보냈습니다"
+
+#: lib/tuist_web/live/simulator_live.ex:1138
+#, elixir-autogen, elixir-format
+msgid "Sent a notification to %{app}"
+msgstr "%{app}에 알림을 보냈습니다"
+
+#: lib/tuist_web/live/simulator_live.ex:1143
+#, elixir-autogen, elixir-format
+msgid "Set the clipboard"
+msgstr "클립보드를 설정했습니다"
+
+#: lib/tuist_web/live/simulator_live.ex:1130
+#, elixir-autogen, elixir-format
+msgid "Shook the device"
+msgstr "기기를 흔들었습니다"
+
+#: lib/tuist_web/live/simulator_live.html.heex:524 lib/tuist_web/live/simulator_live/network.ex:506
+#, elixir-autogen, elixir-format
+msgid "Show more"
+msgstr "더 보기"
+
+#: lib/tuist_web/live/simulator_live.ex:1135
+#, elixir-autogen, elixir-format
+msgid "Simulated a location"
+msgstr "위치를 시뮬레이션했습니다"
+
+#: lib/tuist_web/live/simulator_live.ex:1133
+#, elixir-autogen, elixir-format
+msgid "Started recording"
+msgstr "녹화를 시작했습니다"
+
+#: lib/tuist_web/live/simulator_live.ex:1134
+#, elixir-autogen, elixir-format
+msgid "Stopped recording"
+msgstr "녹화 중지됨"
+
+#: lib/tuist_web/live/simulator_live.ex:1114
+#, elixir-autogen, elixir-format
+msgid "Swiped"
+msgstr "스와이프함"
+
+#: lib/tuist_web/live/simulator_live.ex:1102
+#, elixir-autogen, elixir-format
+msgid "Tapped"
+msgstr "탭함"
+
+#: lib/tuist_web/live/simulator_live.ex:1103
+#, elixir-autogen, elixir-format
+msgid "Tapped “%{element}”"
+msgstr "“%{element}” 탭함"
+
+#: lib/tuist_web/live/simulator_live.ex:1132
+#, elixir-autogen, elixir-format
+msgid "Took a screenshot"
+msgstr "스크린샷 촬영함"
+
+#: lib/tuist_web/live/simulator_live.ex:1115
+#, elixir-autogen, elixir-format
+msgid "Typed text"
+msgstr "텍스트 입력함"
+
+#: lib/tuist_web/live/simulator_live.html.heex:724
+#, elixir-autogen, elixir-format
+msgid "Launch a preview"
+msgstr "미리보기 실행"
+
+#: lib/tuist_web/live/simulator_live.html.heex:39
+#, elixir-autogen, elixir-format
+msgid "Launch preview"
+msgstr "미리보기 실행"
+
+#: lib/tuist_web/live/simulator_live.html.heex:779
+#, elixir-autogen, elixir-format
+msgid "No previews to launch yet. Share one with tuist share, then launch it here."
+msgstr "실행할 미리보기가 없습니다. tuist share로 공유한 후 여기서 실행하세요."
+
+#: lib/tuist_web/live/simulator_live.ex:1249
+#, elixir-autogen, elixir-format
+msgid "The simulator's Mac is busy right now. Macs are shared with CI jobs and usually free up within minutes; try again shortly."
+msgstr "시뮬레이터의 Mac이 현재 사용 중입니다. Mac은 CI 작업과 공유되며 보통 몇 분 내에 사용 가능해지므로 잠시 후 다시 시도하세요."
+
+#: lib/tuist_web/live/sandbox_instances_live.ex:233
+#, elixir-autogen, elixir-format
+msgid "%{memory} GB · %{count} guaranteed vCPU"
+msgid_plural "%{memory} GB · %{count} guaranteed vCPUs"
+msgstr[0] "%{memory}GB · %{count}개 보장 vCPU"
+
+#: lib/tuist_web/live/sandbox_instances_live.ex:229
+#, elixir-autogen, elixir-format
+msgid "%{vcpus} vCPUs · %{memory} GB"
+msgstr "%{vcpus} vCPU · %{memory}GB"
+
+#: lib/tuist_web/live/sandbox_instances_live.ex:275
+#, elixir-autogen, elixir-format
+msgid "Another sandbox is already named %{name}."
+msgstr "이미 %{name}이라는 이름의 다른 샌드박스가 있습니다."
+
+#: lib/tuist_web/live/sandbox_instances_live.html.heex:172
+#, elixir-autogen, elixir-format
+msgid "Create sandbox"
+msgstr "샌드박스 만들기"
+
+#: lib/tuist_web/live/sandbox_instances_live.html.heex:113
+#, elixir-autogen, elixir-format
+msgid "Every Linux sandbox can use up to %{vcpus} vCPUs when its host has them free."
+msgstr "모든 Linux 샌드박스는 호스트에 사용 가능한 자원이 있을 때 최대 %{vcpus}개의 vCPU를 사용할 수 있습니다."
+
+#: lib/tuist_web/live/sandbox_instances_live.ex:281
+#, elixir-autogen, elixir-format
+msgid "Every sandbox host is busy right now. Macs are shared with CI jobs, which usually free up within minutes."
+msgstr "현재 모든 샌드박스 호스트가 사용 중입니다. Mac은 CI 작업과 공유되므로 보통 몇 분 내에 여유가 생깁니다."
+
+#: lib/tuist_web/live/sandbox_instances_live.ex:299
+#, elixir-autogen, elixir-format
+msgid "Linux sandboxes are not enabled for this account yet."
+msgstr "이 계정에서는 아직 Linux 샌드박스가 활성화되지 않았습니다."
+
+#: lib/tuist_web/live/sandbox_instances_live.html.heex:44 lib/tuist_web/live/sandbox_network_live.html.heex:102 lib/tuist_web/live/sandbox_network_live.html.heex:351
+#, elixir-autogen, elixir-format
+msgid "Name"
+msgstr "이름"
+
+#: lib/tuist_web/live/sandbox_instances_live.html.heex:10 lib/tuist_web/live/sandbox_instances_live.html.heex:16
+#, elixir-autogen, elixir-format
+msgid "New sandbox"
+msgstr "새 샌드박스"
+
+#: lib/tuist_web/live/sandbox_instances_live.html.heex:46
+#, elixir-autogen, elixir-format
+msgid "Optional. Letters, digits, dots, dashes and underscores. Leave it empty for a generated name."
+msgstr "선택 사항입니다. 문자, 숫자, 점, 대시, 밑줄을 사용할 수 있습니다. 생성된 이름을 사용하려면 비워 두세요."
+
+#: lib/tuist_web/live/sandbox_instances_live.html.heex:142
+#, elixir-autogen, elixir-format
+msgid "Persistent"
+msgstr "영구"
+
+#: lib/tuist_web/live/sandbox_instances_live.html.heex:109
+#, elixir-autogen, elixir-format
+msgid "Resources"
+msgstr "리소스"
+
+#: lib/tuist_web/live/sandbox_instances_live.html.heex:144
+#, elixir-autogen, elixir-format
+msgid "Runs without a lifetime: it sleeps when idle, wakes on the next command and is never deleted for inactivity. Otherwise it is paused after 2 hours."
+msgstr "수명 제한 없이 실행됩니다. 유휴 상태일 때 절전 모드로 전환되고, 다음 명령어에서 깨어나며, 비활성 상태로 삭제되지 않습니다. 그렇지 않으면 2시간 후 일시 중지됩니다."
+
+#: lib/tuist_web/live/sandbox_instances_live.ex:303
+#, elixir-autogen, elixir-format
+msgid "The account has used this month's free runner minutes, which sandboxes share. Upgrade the plan to keep creating sandboxes."
+msgstr "계정에서 이번 달 무료 러너 시간을 모두 사용했으며, 이 시간은 샌드박스와 공유됩니다. 샌드박스를 계속 생성하려면 요금제를 업그레이드하세요."
+
+#: lib/tuist_web/live/sandbox_instances_live.ex:290
+#, elixir-autogen, elixir-format
+msgid "The account is running all the Macs its macOS sandbox limit allows."
+msgstr "계정에서 macOS 샌드박스 한도가 허용하는 모든 Mac을 실행 중입니다."
+
+#: lib/tuist_web/live/sandbox_instances_live.ex:287
+#, elixir-autogen, elixir-format
+msgid "The account is using all of its Linux sandbox CPU or memory."
+msgstr "계정에서 Linux 샌드박스의 CPU 또는 메모리를 모두 사용 중입니다."
+
+#: lib/tuist_web/live/sandbox_instances_live.ex:318
+#, elixir-autogen, elixir-format
+msgid "The sandbox could not be created. Please retry."
+msgstr "샌드박스를 생성할 수 없습니다. 다시 시도해 주세요."
+
+#: lib/tuist_web/live/sandbox_instances_live.ex:310
+#, elixir-autogen, elixir-format
+msgid "Too many sandboxes were created in the last minute. Retry in %{seconds} seconds."
+msgstr "지난 1분 동안 너무 많은 샌드박스가 생성되었습니다. %{seconds}초 후에 다시 시도해 주세요."
+
+#: lib/tuist_web/live/sandbox_instances_live.html.heex:89
+#, elixir-autogen, elixir-format
+msgid "Xcode version"
+msgstr "Xcode 버전"
+
+#: lib/tuist_web/live/sandbox_instances_live.ex:293
+#, elixir-autogen, elixir-format
+msgid "You are running as many sandboxes as each member may."
+msgstr "각 멤버당 허용되는 최대 수의 샌드박스를 실행 중입니다."
+
+#: lib/tuist_web/live/sandbox_instances_live.ex:315
+#, elixir-autogen, elixir-format
+msgid "You don't have permission to create sandboxes in this account."
+msgstr "이 계정에서 샌드박스를 생성할 권한이 없습니다."
+
+#: lib/tuist_web/live/sandbox_instances_live.ex:296
+#, elixir-autogen, elixir-format
+msgid "macOS sandboxes are not enabled for this account yet."
+msgstr "이 계정에서는 아직 macOS 샌드박스가 활성화되지 않았습니다."
+
+#: lib/tuist_web/live/sandbox_instances_live.html.heex:73
+#, elixir-autogen, elixir-format
+msgid "macOS version"
+msgstr "macOS 버전"
+
+#: lib/tuist_web/live/simulator_live.ex:945
+#, elixir-autogen, elixir-format
+msgid "Installing it on the simulator…"
+msgstr "시뮬레이터에 설치 중…"
+
+#: lib/tuist_web/live/simulator_live.html.heex:293
+#, elixir-autogen, elixir-format
+msgid "Launching %{name}"
+msgstr "%{name} 실행 중"
+
+#: lib/tuist_web/live/simulator_live.html.heex:296
+#, elixir-autogen, elixir-format
+msgid "Launching the preview"
+msgstr "미리보기 실행 중"
+
+#: lib/tuist_web/live/simulator_live.ex:713
+#, elixir-autogen, elixir-format
+msgid "Booting the simulator… %{seconds} s"
+msgstr "시뮬레이터 부팅 중… %{seconds}초"
+
+#: lib/tuist_web/live/simulator_live.html.heex:846
+#, elixir-autogen, elixir-format
+msgid "Run"
+msgstr "실행"
+
+#: lib/tuist_web/live/simulator_live.html.heex:848
+#, elixir-autogen, elixir-format
+msgid "Run %{name}"
+msgstr "%{name} 실행"
+
+#: lib/tuist_web/live/simulator_live.html.heex:748
+#, elixir-autogen, elixir-format
+msgid "All projects"
+msgstr "모든 프로젝트"
+
+#: lib/tuist_web/live/simulator_live.html.heex:744
+#, elixir-autogen, elixir-format
+msgid "Apps in"
+msgstr "다음의 앱"
+
+#: lib/tuist_web/live/simulator_live.html.heex:788
+#, elixir-autogen, elixir-format
+msgid "No previews match. Try another project or search."
+msgstr "일치하는 미리보기가 없습니다. 다른 프로젝트를 선택하거나 검색해 보세요."
+
+#: lib/tuist_web/live/simulator_live.html.heex:768
+#, elixir-autogen, elixir-format
+msgid "Search previews…"
+msgstr "미리보기 검색…"
+
+#: lib/tuist_web/live/simulator_live.html.heex:864
+#, elixir-autogen, elixir-format
+msgid "Loading more previews…"
+msgstr "더 많은 미리보기 로드 중…"
+
+#: lib/tuist_web/live/simulators_live.html.heex:96
+#, elixir-autogen, elixir-format
+msgid "The iOS version to run. It starts on the newest the Macs have."
+msgstr "실행할 iOS 버전입니다. Mac에 설치된 최신 버전으로 시작합니다."
+
+#: lib/tuist_web/live/simulator_live.ex:939
+#, elixir-autogen, elixir-format
+msgid "Downloading %{downloaded} of %{total}"
+msgstr "%{total} 중 %{downloaded} 다운로드 중"
+
+#: lib/tuist_web/live/simulator_live.ex:936
+#, elixir-autogen, elixir-format
+msgid "Preparing the download…"
+msgstr "다운로드 준비 중…"
+
+#: lib/tuist_web/live/sandbox_live.ex:488
+#, elixir-autogen, elixir-format
+msgid "%{count} allowed destination"
+msgid_plural "%{count} allowed destinations"
+msgstr[0] "허용된 대상 %{count}개"
+
+#: lib/tuist_web/live/sandbox_network_live.ex:311
+#, elixir-autogen, elixir-format
+msgid "%{count} destination"
+msgid_plural "%{count} destinations"
+msgstr[0] "대상 %{count}개"
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:164
+#, elixir-autogen, elixir-format
+msgid "A policy names the destinations sandboxes may reach. Pick one when you create a sandbox, or make one the default."
+msgstr "정책은 샌드박스가 접근할 수 있는 대상지를 지정합니다. 샌드박스 생성 시 하나를 선택하거나 기본값으로 설정하세요."
+
+#: lib/tuist_web/live/sandbox_network_destination_live.html.heex:182
+#, elixir-autogen, elixir-format
+msgid "Address"
+msgstr "주소"
+
+#: lib/tuist_web/live/sandbox_live.html.heex:202 lib/tuist_web/live/sandbox_network_live.html.heex:121 lib/tuist_web/live/sandbox_network_live.html.heex:384
+#, elixir-autogen, elixir-format
+msgid "Allow and log"
+msgstr "허용 및 로깅"
+
+#: lib/tuist_web/live/sandbox_live.ex:491
+#, elixir-autogen, elixir-format
+msgid "Allowed"
+msgstr "허용됨"
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:359
+#, elixir-autogen, elixir-format
+msgid "Allowed destinations"
+msgstr "허용된 대상지"
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:114
+#, elixir-autogen, elixir-format
+msgid "Allows"
+msgstr "허용"
+
+#: lib/tuist_web/live/sandbox_network_live.ex:292
+#, elixir-autogen, elixir-format
+msgid "An account can have at most %{count} policies. Delete one first."
+msgstr "계정당 정책은 최대 %{count}개까지 설정할 수 있습니다. 먼저 하나를 삭제하세요."
+
+#: lib/tuist_web/live/sandbox_network_destination_live.html.heex:83 lib/tuist_web/live/sandbox_network_destination_live.html.heex:134 lib/tuist_web/live/sandbox_network_live.ex:388 lib/tuist_web/live/sandbox_network_live.html.heex:278
+#, elixir-autogen, elixir-format
+msgid "Attempts"
+msgstr "시도"
+
+#: lib/tuist_web/live/sandbox_network_destination_live.html.heex:48
+#, elixir-autogen, elixir-format
+msgid "Attempts count each lookup of the name, or each new connection to an address no lookup named."
+msgstr "시도 횟수는 이름 조회마다, 또는 이름 조회가 없는 주소로의 새 연결마다 계산됩니다."
+
+#: lib/tuist_web/live/sandbox_network_destination_live.ex:122
+#, elixir-autogen, elixir-format
+msgid "Attempts the egress policy allowed."
+msgstr "아웃바운드 정책이 허용한 시도입니다."
+
+#: lib/tuist_web/live/sandbox_network_destination_live.ex:113
+#, elixir-autogen, elixir-format
+msgid "Attempts the egress policy refused."
+msgstr "아웃바운드 정책이 거부한 시도입니다."
+
+#: lib/tuist_web/live/sandbox_network_destination_live.ex:117
+#, elixir-autogen, elixir-format
+msgid "Attempts the policy would refuse, let through because the sandbox is in observe mode."
+msgstr "정책상 거부될 시도이나 샌드박스가 관찰 모드이므로 통과되었습니다."
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:122 lib/tuist_web/live/sandbox_network_live.html.heex:381 lib/tuist_web/live/sandbox_network_live.html.heex:383
+#, elixir-autogen, elixir-format
+msgid "Block"
+msgstr "차단"
+
+#: lib/tuist_web/live/sandbox_live.ex:492
+#, elixir-autogen, elixir-format
+msgid "Blocked"
+msgstr "차단됨"
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:401
+#, elixir-autogen, elixir-format
+msgid "Changes apply to sandboxes created afterwards. Tuist, the cache, port URLs and SSH always work."
+msgstr "변경사항은 이후 생성된 샌드박스에 적용됩니다. Tuist, 캐시, 포트 URL 및 SSH는 항상 작동합니다."
+
+#: lib/tuist_web/live/sandbox_network_destination_live.html.heex:73 lib/tuist_web/live/sandbox_network_destination_live.html.heex:173 lib/tuist_web/live/sandbox_network_destination_live.html.heex:192
+#, elixir-autogen, elixir-format
+msgid "Connections"
+msgstr "연결"
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:425
+#, elixir-autogen, elixir-format
+msgid "Create policy"
+msgstr "정책 생성"
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:107
+#, elixir-autogen, elixir-format
+msgid "Default"
+msgstr "기본값"
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:392
+#, elixir-autogen, elixir-format
+msgid "Default for new sandboxes"
+msgstr "새 샌드박스 기본값"
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:439
+#, elixir-autogen, elixir-format
+msgid "Delete %{name}? Sandboxes and snapshots that use it keep their current rules."
+msgstr "%{name}을(를) 삭제하시겠습니까? 이를 사용하는 샌드박스 및 스냅샷은 기존 규칙을 유지합니다."
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:437 lib/tuist_web/live/sandbox_network_live.html.heex:461
+#, elixir-autogen, elixir-format
+msgid "Delete policy"
+msgstr "정책 삭제"
+
+#: lib/tuist_web/live/sandbox_live.ex:388 lib/tuist_web/live/sandbox_live.html.heex:310 lib/tuist_web/live/sandbox_network_live.ex:392 lib/tuist_web/live/sandbox_network_live.html.heex:252
+#, elixir-autogen, elixir-format
+msgid "Destination"
+msgstr "목적지"
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:24 lib/tuist_web/live/sandbox_network_live.html.heex:178
+#, elixir-autogen, elixir-format
+msgid "Destinations"
+msgstr "목적지"
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:141
+#, elixir-autogen, elixir-format
+msgid "Edit"
+msgstr "편집"
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:325
+#, elixir-autogen, elixir-format
+msgid "Edit policy"
+msgstr "정책 편집"
+
+#: lib/tuist_web/live/sandbox_network_destination_live.html.heex:137 lib/tuist_web/live/sandbox_network_destination_live.html.heex:198 lib/tuist_web/live/sandbox_network_live.ex:390 lib/tuist_web/live/sandbox_network_live.html.heex:281
+#, elixir-autogen, elixir-format
+msgid "Last seen"
+msgstr "마지막 확인"
+
+#: lib/tuist_web/live/sandbox_live.ex:473
+#, elixir-autogen, elixir-format
+msgid "Logging all traffic (no internet once enforced)"
+msgstr "모든 트래픽 로깅(정책 적용 시 인터넷 차단)"
+
+#: lib/tuist_web/live/sandbox_live.ex:418 lib/tuist_web/live/sandbox_live.ex:507
+#, elixir-autogen, elixir-format
+msgid "Lookup"
+msgstr "조회"
+
+#: lib/tuist_web/live/sandbox_live.ex:458
+#, elixir-autogen, elixir-format
+msgid "Lookups and connections show up here about 15 seconds after they happen."
+msgstr "조회 및 연결은 발생 후 약 15초 뒤에 여기에 표시됩니다."
+
+#: lib/tuist_web/components/dashboard_navigation.ex:58 lib/tuist_web/live/sandbox_live.html.heex:105 lib/tuist_web/live/sandbox_network_destination_live.ex:33 lib/tuist_web/live/sandbox_network_destination_live.html.heex:6 lib/tuist_web/live/sandbox_network_live.ex:43 lib/tuist_web/live/sandbox_network_live.html.heex:3 lib/tuist_web/live/simulator_live.html.heex:416 lib/tuist_web/live/simulator_live.html.heex:562 lib/tuist_web/live/simulator_live.html.heex:563
+#, elixir-autogen, elixir-format
+msgid "Network"
+msgstr "네트워크"
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:94 lib/tuist_web/live/sandbox_network_live.html.heex:326
+#, elixir-autogen, elixir-format
+msgid "New policy"
+msgstr "새 정책"
+
+#: lib/tuist_web/live/sandbox_live.ex:474 lib/tuist_web/live/sandbox_network_live.ex:307
+#, elixir-autogen, elixir-format
+msgid "No internet"
+msgstr "인터넷 연결 없음"
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:162
+#, elixir-autogen, elixir-format
+msgid "No policies yet"
+msgstr "아직 정책 없음"
+
+#: lib/tuist_web/live/sandbox_live.ex:452 lib/tuist_web/live/sandbox_live.ex:457 lib/tuist_web/live/sandbox_network_destination_live.html.heex:142 lib/tuist_web/live/sandbox_network_live.html.heex:73 lib/tuist_web/live/sandbox_network_live.html.heex:289
+#, elixir-autogen, elixir-format
+msgid "No traffic in this period"
+msgstr "해당 기간 트래픽 없음"
+
+#: lib/tuist_web/live/sandbox_live.ex:482
+#, elixir-autogen, elixir-format
+msgid "Observing %{count} allowed destination"
+msgid_plural "Observing %{count} allowed destinations"
+msgstr[0] "%{count}개의 허용된 대상 관찰 중"
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:361
+#, elixir-autogen, elixir-format
+msgid "One per line: api.github.com, *.githubusercontent.com or 203.0.113.0/24. Leave it empty to turn the internet off."
+msgstr "한 줄에 하나씩 입력: api.github.com, *.githubusercontent.com 또는 203.0.113.0/24. 인터넷을 끄려면 비워 두세요."
+
+#: lib/tuist_web/live/sandbox_live.ex:468
+#, elixir-autogen, elixir-format
+msgid "Open to the internet"
+msgstr "인터넷 개방"
+
+#: lib/tuist_web/live/sandbox_live.ex:401 lib/tuist_web/live/sandbox_live.html.heex:332 lib/tuist_web/live/sandbox_network_destination_live.html.heex:130 lib/tuist_web/live/sandbox_network_destination_live.html.heex:188 lib/tuist_web/live/sandbox_network_live.ex:440
+#, elixir-autogen, elixir-format
+msgid "Outcome"
+msgstr "결과"
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:264
+#, elixir-autogen, elixir-format
+msgid "Outcomes"
+msgstr "결과"
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:117 lib/tuist_web/live/sandbox_network_live.html.heex:374
+#, elixir-autogen, elixir-format
+msgid "Outside the list"
+msgstr "목록 외부"
+
+#: lib/tuist_web/live/sandbox_network_destination_live.html.heex:144
+#, elixir-autogen, elixir-format
+msgid "Pick a longer period to see older traffic."
+msgstr "이전 트래픽을 보려면 더 긴 기간을 선택하세요."
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:87
+#, elixir-autogen, elixir-format
+msgid "Policies"
+msgstr "정책"
+
+#: lib/tuist_web/live/sandbox_network_live.ex:174
+#, elixir-autogen, elixir-format
+msgid "Policy saved. Sandboxes created from now on follow it."
+msgstr "정책이 저장되었습니다. 지금부터 생성되는 샌드박스는 이 정책을 따릅니다."
+
+#: lib/tuist_web/live/sandbox_live.html.heex:192
+#, elixir-autogen, elixir-format
+msgid "Policy: %{name}"
+msgstr "정책: %{name}"
+
+#: lib/tuist_web/live/sandbox_network_destination_live.html.heex:185
+#, elixir-autogen, elixir-format
+msgid "Protocol"
+msgstr "프로토콜"
+
+#: lib/tuist_web/live/sandbox_network_destination_live.html.heex:127
+#, elixir-autogen, elixir-format
+msgid "Sandbox"
+msgstr "샌드박스"
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:75 lib/tuist_web/live/sandbox_network_live.html.heex:291
+#, elixir-autogen, elixir-format
+msgid "Sandboxes show up here once they have an egress policy. Pick Allow and log to log traffic without blocking anything."
+msgstr "샌드박스는 송신 정책이 설정되면 여기에 표시됩니다. '허용 및 로그'를 선택하면 트래픽을 차단하지 않고 기록할 수 있습니다."
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:424
+#, elixir-autogen, elixir-format
+msgid "Save changes"
+msgstr "변경사항 저장"
+
+#: lib/tuist_web/live/sandbox_live.html.heex:270 lib/tuist_web/live/sandbox_network_live.html.heex:211
+#, elixir-autogen, elixir-format
+msgid "Search destinations..."
+msgstr "대상 검색..."
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:5
+#, elixir-autogen, elixir-format
+msgid "The policies that set what your Linux sandboxes may reach, and what they looked up and connected to."
+msgstr "Linux 샌드박스가 접근할 수 있는 대상과 조회 및 연결한 내용을 설정하는 정책입니다."
+
+#: lib/tuist_web/live/sandbox_live.html.heex:228 lib/tuist_web/live/sandbox_network_live.html.heex:34
+#, elixir-autogen, elixir-format
+msgid "Traffic"
+msgstr "트래픽"
+
+#: lib/tuist_web/live/sandbox_live.ex:413 lib/tuist_web/live/sandbox_live.html.heex:329
+#, elixir-autogen, elixir-format
+msgid "Type"
+msgstr "유형"
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:132
+#, elixir-autogen, elixir-format
+msgid "Updated"
+msgstr "업데이트됨"
+
+#: lib/tuist_web/live/sandbox_live.ex:493
+#, elixir-autogen, elixir-format
+msgid "Would block"
+msgstr "차단 예정"
+
+#: lib/tuist_web/live/sandbox_network_live.ex:241
+#, elixir-autogen, elixir-format
+msgid "You are not authorized to perform this action."
+msgstr "이 작업을 수행할 권한이 없습니다."
+
+#: lib/tuist_web/live/sandbox_live.ex:299
+#, elixir-autogen, elixir-format
+msgid "The account has used this month's free runner minutes, which sandboxes share. Upgrade the plan to resume this sandbox, or wait until next month."
+msgstr "계정에서 이번 달 무료 러너 시간을 모두 사용했습니다. 해당 시간은 샌드박스 간에 공유됩니다. 샌드박스를 재개하려면 플랜을 업그레이드하거나 다음 달까지 기다려 주세요."
+
+#: lib/tuist_web/live/simulator_live.html.heex:199 lib/tuist_web/live/simulator_live/artifacts.ex:35 lib/tuist_web/live/simulator_live/artifacts.ex:36
+#, elixir-autogen, elixir-format
+msgid "Artifacts"
+msgstr "아티팩트"
+
+#: lib/tuist_web/live/simulator_live.html.heex:28
+#, elixir-autogen, elixir-format
+msgid "Deleted"
+msgstr "삭제됨"
+
+#: lib/tuist_web/live/simulator_live/artifacts.ex:101 lib/tuist_web/live/simulator_live/artifacts.ex:102 lib/tuist_web/live/simulator_live/artifacts.ex:103 lib/tuist_web/live/simulator_live/network.ex:761
+#, elixir-autogen, elixir-format
+msgid "Download"
+msgstr "다운로드"
+
+#: lib/tuist_web/live/simulator_live/artifacts.ex:118
+#, elixir-autogen, elixir-format
+msgid "Load more"
+msgstr "더 불러오기"
+
+#: lib/tuist_web/live/simulator_live/artifacts.ex:45
+#, elixir-autogen, elixir-format
+msgid "No artifacts yet"
+msgstr "아직 아티팩트 없음"
+
+#: lib/tuist_web/live/simulator_live/artifacts.ex:127
+#, elixir-autogen, elixir-format
+msgid "Recording"
+msgstr "녹화 중"
+
+#: lib/tuist_web/live/simulator_live/artifacts.ex:70 lib/tuist_web/live/simulator_live/artifacts.ex:126
+#, elixir-autogen, elixir-format
+msgid "Screenshot"
+msgstr "스크린샷"
+
+#: lib/tuist_web/live/simulator_live/artifacts.ex:47
+#, elixir-autogen, elixir-format
+msgid "Screenshots and recordings taken with tuist simulator screenshot and record, the API or MCP, or Save screenshot here appear here."
+msgstr "tuist simulator screenshot 및 record 명령, API, MCP, 또는 '여기에 스크린샷 저장'으로 캡처한 스크린샷과 녹화본이 여기에 표시됩니다."
+
+#: lib/tuist_web/live/simulator_live.ex:545
+#, elixir-autogen, elixir-format
+msgid "The screenshot could not be kept. Try again in a moment."
+msgstr "스크린샷을 저장할 수 없습니다. 잠시 후 다시 시도해 주세요."
+
+#: lib/tuist_web/live/sandbox_network_live.ex:298
+#, elixir-autogen, elixir-format
+msgid "This account changed its sandboxes' network access too often. Retry in %{count} minute."
+msgid_plural "This account changed its sandboxes' network access too often. Retry in %{count} minutes."
+msgstr[0] "이 계정의 샌드박스 네트워크 액세스 변경이 너무 빈번합니다. %{count}분 후에 다시 시도하세요."
+
+#: lib/tuist_web/live/simulator_live.ex:1084
+#, elixir-autogen, elixir-format
+msgid "Paused the simulator"
+msgstr "시뮬레이터를 일시 중지했습니다"
+
+#: lib/tuist_web/live/simulator_live.ex:843
+#, elixir-autogen, elixir-format
+msgid "Paused. Its apps and data are saved."
+msgstr "일시 중지됨. 앱과 데이터가 저장되었습니다."
+
+#: lib/tuist_web/live/simulator_live.html.heex:334
+#, elixir-autogen, elixir-format
+msgid "Pausing"
+msgstr "일시 중지 중"
+
+#: lib/tuist_web/live/simulators_live.ex:162
+#, elixir-autogen, elixir-format
+msgid "Restoring"
+msgstr "복원 중"
+
+#: lib/tuist_web/live/simulator_live.ex:875
+#, elixir-autogen, elixir-format
+msgid "Restoring the simulator… %{seconds} s"
+msgstr "시뮬레이터 복원 중… %{seconds}초"
+
+#: lib/tuist_web/live/simulator_live.ex:872
+#, elixir-autogen, elixir-format
+msgid "Saving the simulator before restoring it…"
+msgstr "복원하기 전에 시뮬레이터 저장 중…"
+
+#: lib/tuist_web/live/simulator_live.ex:784
+#, elixir-autogen, elixir-format
+msgid "Saving the simulator's apps and data…"
+msgstr "시뮬레이터의 앱 및 데이터 저장 중…"
+
+#: lib/tuist_web/live/simulator_live.ex:798
+#, elixir-autogen, elixir-format
+msgid "The simulator could not be paused and is still running. Please retry."
+msgstr "시뮬레이터를 일시 중지할 수 없어 계속 실행 중입니다. 다시 시도해 주세요."
+
+#: lib/tuist_web/live/simulator_live.ex:849
+#, elixir-autogen, elixir-format
+msgid "The simulator could not be restored on a Mac right now. It stays paused with its apps and data; reload the page to try again."
+msgstr "현재 Mac에서 시뮬레이터를 복원할 수 없습니다. 앱 및 데이터와 함께 일시 중지된 상태로 유지됩니다. 페이지를 새로고침하여 다시 시도하세요."
+
+#: lib/tuist_web/live/simulator_live.ex:245 lib/tuist_web/live/simulator_live.ex:745 lib/tuist_web/live/simulator_live.ex:806
+#, elixir-autogen, elixir-format
+msgid "The simulator was deleted."
+msgstr "시뮬레이터가 삭제되었습니다."
+
+#: lib/tuist_web/live/simulator_live.ex:865
+#, elixir-autogen, elixir-format
+msgid "This simulator's Mac reached the end of its day, so the simulator was saved and is moving to another Mac. Its apps restart from their launch screen with their data. %{seconds} s"
+msgstr "이 시뮬레이터의 Mac 사용 시간이 종료되어 시뮬레이터가 저장되고 다른 Mac으로 이동합니다. 앱은 데이터가 유지된 상태로 시작 화면에서 다시 시작됩니다. %{seconds}초"
+
+#: lib/tuist_web/live/simulator_live.ex:856
+#, elixir-autogen, elixir-format
+msgid "Your account already runs %{limit} simulators, as many as its limit allows. It stays paused with its apps and data; delete a simulator or wait until one is paused, then reload the page."
+msgstr "계정에서 이미 최대 한도인 %{limit}개의 시뮬레이터를 실행 중입니다. 앱과 데이터가 포함된 상태로 일시 중지됩니다. 시뮬레이터를 삭제하거나 하나 이상이 일시 중지될 때까지 기다린 후 페이지를 새로고침하세요."
+
+#: lib/tuist_web/live/simulator_live/network.ex:529
+#, elixir-autogen, elixir-format
+msgid "API"
+msgstr "API"
+
+#: lib/tuist_web/live/simulator_live/network.ex:347
+#, elixir-autogen, elixir-format
+msgid "About recording headers and bodies"
+msgstr "헤더 및 본문 기록 정보"
+
+#: lib/tuist_web/live/simulator_live/network.ex:528
+#, elixir-autogen, elixir-format
+msgid "All"
+msgstr "전체"
+
+#: lib/tuist_web/live/simulator_live/network.ex:592
+#, elixir-autogen, elixir-format
+msgid "All requests"
+msgstr "모든 요청"
+
+#: lib/tuist_web/live/simulator_live/network.ex:743
+#, elixir-autogen, elixir-format
+msgid "Binary body, %{size}. Download the HAR file to see it."
+msgstr "바이너리 본문, %{size}. 확인하려면 HAR 파일을 다운로드하세요."
+
+#: lib/tuist_web/live/simulator_live/network.ex:254
+#, elixir-autogen, elixir-format
+msgid "Capturing"
+msgstr "캡처 중"
+
+#: lib/tuist_web/live/simulator_live/network.ex:757
+#, elixir-autogen, elixir-format
+msgid "Connect"
+msgstr "연결"
+
+#: lib/tuist_web/live/simulator_live/network.ex:602
+#, elixir-autogen, elixir-format
+msgid "Copy as cURL"
+msgstr "cURL로 복사"
+
+#: lib/tuist_web/live/simulator_live.ex:627
+#, elixir-autogen, elixir-format
+msgid "Couldn't export the requests. Try again."
+msgstr "요청을 내보내지 못했습니다. 다시 시도하세요."
+
+#: lib/tuist_web/live/simulator_live/network.ex:319
+#, elixir-autogen, elixir-format
+msgid "Couldn't read the requests. Trying again…"
+msgstr "요청을 읽을 수 없습니다. 다시 시도하는 중…"
+
+#: lib/tuist_web/live/simulator_live/network.ex:531
+#, elixir-autogen, elixir-format
+msgid "Doc"
+msgstr "문서"
+
+#: lib/tuist_web/live/simulator_live/network.ex:394
+#, elixir-autogen, elixir-format
+msgid "Double-click the timeline or press Home to show everything"
+msgstr "타임라인을 두 번 클릭하거나 Home을 눌러 모든 항목 표시"
+
+#: lib/tuist_web/live/simulator_live/network.ex:263 lib/tuist_web/live/simulator_live/network.ex:264
+#, elixir-autogen, elixir-format
+msgid "Download HAR"
+msgstr "HAR 다운로드"
+
+#: lib/tuist_web/live/simulator_live/network.ex:408
+#, elixir-autogen, elixir-format
+msgid "Drag to zoom into a time range"
+msgstr "드래그하여 시간 범위 확대"
+
+#: lib/tuist_web/live/simulator_live/network.ex:367
+#, elixir-autogen, elixir-format
+msgid "Filter by URL"
+msgstr "URL로 필터링"
+
+#: lib/tuist_web/live/simulator_live/network.ex:337
+#, elixir-autogen, elixir-format
+msgid "For new requests, besides method, URL, status, timing and size. Authorization and cookies stay hidden."
+msgstr "새 요청의 경우 메서드, URL, 상태, 타이밍, 크기 외에 인증 및 쿠키는 숨겨진 상태로 유지됩니다."
+
+#: lib/tuist_web/live/simulator_live/network.ex:687
+#, elixir-autogen, elixir-format
+msgid "Headers"
+msgstr "헤더"
+
+#: lib/tuist_web/live/simulator_live/network.ex:667
+#, elixir-autogen, elixir-format
+msgid "Headers and bodies weren't recorded."
+msgstr "헤더와 본문이 기록되지 않았습니다."
+
+#: lib/tuist_web/live/simulator_live/network.ex:704
+#, elixir-autogen, elixir-format
+msgid "Hidden"
+msgstr "숨김"
+
+#: lib/tuist_web/live/simulator_live.html.heex:398 lib/tuist_web/live/simulator_live.html.heex:399
+#, elixir-autogen, elixir-format
+msgid "Hide panel"
+msgstr "패널 숨기기"
+
+#: lib/tuist_web/live/simulator_live/network.ex:530
+#, elixir-autogen, elixir-format
+msgid "Img"
+msgstr "이미지"
+
+#: lib/tuist_web/live/simulator_live/network.ex:307
+#, elixir-autogen, elixir-format
+msgid "Loading requests…"
+msgstr "요청 불러오는 중…"
+
+#: lib/tuist_web/live/simulator_live/network.ex:580
+#, elixir-autogen, elixir-format
+msgid "Loading the request…"
+msgstr "요청을 불러오는 중…"
+
+#: lib/tuist_web/live/simulator_live/network.ex:723
+#, elixir-autogen, elixir-format
+msgid "No body."
+msgstr "본문 없음."
+
+#: lib/tuist_web/live/simulator_live/network.ex:465
+#, elixir-autogen, elixir-format
+msgid "No requests yet. Requests the simulator's apps make through URLSession show up here as they happen."
+msgstr "아직 요청이 없습니다. 시뮬레이터 앱이 URLSession을 통해 보내는 요청은 발생하는 즉시 여기에 표시됩니다."
+
+#: lib/tuist_web/live/simulator_live/network.ex:787
+#, elixir-autogen, elixir-format
+msgid "No timing: the request reused a connection or got no response."
+msgstr "타이밍 없음: 요청이 연결을 재사용했거나 응답을 받지 못했습니다."
+
+#: lib/tuist_web/live/simulator_live/network.ex:714
+#, elixir-autogen, elixir-format
+msgid "None."
+msgstr "없음."
+
+#: lib/tuist_web/live/simulator_live.html.heex:536
+#, elixir-autogen, elixir-format
+msgid "Panel"
+msgstr "패널"
+
+#: lib/tuist_web/live/simulator_live/network.ex:292 lib/tuist_web/live/simulator_live/network.ex:297
+#, elixir-autogen, elixir-format
+msgid "Pause capture"
+msgstr "캡처 일시중지"
+
+#: lib/tuist_web/live/simulator_live/network.ex:539
+#, elixir-autogen, elixir-format
+msgid "Pending"
+msgstr "대기 중"
+
+#: lib/tuist_web/live/simulator_live/network.ex:328 lib/tuist_web/live/simulator_live/network.ex:335
+#, elixir-autogen, elixir-format
+msgid "Record headers and bodies"
+msgstr "헤더 및 본문 기록"
+
+#: lib/tuist_web/live/simulator_live/network.ex:463
+#, elixir-autogen, elixir-format
+msgid "Recording is paused."
+msgstr "기록이 일시중지되었습니다."
+
+#: lib/tuist_web/live/simulator_live/network.ex:688
+#, elixir-autogen, elixir-format
+msgid "Request"
+msgstr "요청"
+
+#: lib/tuist_web/live/simulator_live/network.ex:656
+#, elixir-autogen, elixir-format
+msgid "Request headers"
+msgstr "요청 헤더"
+
+#: lib/tuist_web/live/simulator_live/network.ex:412
+#, elixir-autogen, elixir-format
+msgid "Request timeline. Drag across a time range to focus. Press Escape to cancel a drag, and Home or double-click to reset."
+msgstr "요청 타임라인. 시간 범위를 드래그하여 확대해 보세요. 드래그를 취소하려면 Esc를, 초기화하려면 Home을 누르거나 더블 클릭하세요."
+
+#: lib/tuist_web/live/simulator_live/network.ex:244
+#, elixir-autogen, elixir-format
+msgid "Requests"
+msgstr "요청"
+
+#: lib/tuist_web/live/simulator_live.html.heex:388
+#, elixir-autogen, elixir-format
+msgid "Resize panel"
+msgstr "패널 크기 조정"
+
+#: lib/tuist_web/live/simulator_live/network.ex:689
+#, elixir-autogen, elixir-format
+msgid "Response"
+msgstr "응답"
+
+#: lib/tuist_web/live/simulator_live/network.ex:658
+#, elixir-autogen, elixir-format
+msgid "Response headers"
+msgstr "응답 헤더"
+
+#: lib/tuist_web/live/simulator_live/network.ex:291 lib/tuist_web/live/simulator_live/network.ex:296
+#, elixir-autogen, elixir-format
+msgid "Resume capture"
+msgstr "캡처 재개"
+
+#: lib/tuist_web/live/simulator_live/network.ex:759
+#, elixir-autogen, elixir-format
+msgid "Send"
+msgstr "전송"
+
+#: lib/tuist_web/live/simulator_live.html.heex:540 lib/tuist_web/live/simulator_live.html.heex:541
+#, elixir-autogen, elixir-format
+msgid "Show panel"
+msgstr "패널 표시"
+
+#: lib/tuist_web/live/simulator_live/network.ex:516
+#, elixir-autogen, elixir-format
+msgid "Showing the latest 1,000 requests"
+msgstr "최신 요청 1,000개 표시 중"
+
+#: lib/tuist_web/live/simulator_live/network.ex:735
+#, elixir-autogen, elixir-format
+msgid "Showing the start of a %{size} body. The HAR file has up to 1 MB of it."
+msgstr "%{size} 크기의 본문 시작 부분을 표시합니다. HAR 파일에는 최대 1MB까지 포함됩니다."
+
+#: lib/tuist_web/live/simulator_live/network.ex:310
+#, elixir-autogen, elixir-format
+msgid "This simulator doesn't record network requests. iOS simulators created on an up-to-date host do; Android emulators don't yet."
+msgstr "이 시뮬레이터는 네트워크 요청을 기록하지 않습니다. 최신 호스트에서 생성된 iOS 시뮬레이터는 기록하지만, Android 에뮬레이터는 아직 지원하지 않습니다."
+
+#: lib/tuist_web/live/simulator_live/network.ex:662 lib/tuist_web/live/simulator_live/network.ex:690
+#, elixir-autogen, elixir-format
+msgid "Timing"
+msgstr "타이밍"
+
+#: lib/tuist_web/live/simulator_live/network.ex:675
+#, elixir-autogen, elixir-format
+msgid "Turn on"
+msgstr "켜기"
+
+#: lib/tuist_web/live/simulator_live/network.ex:668
+#, elixir-autogen, elixir-format
+msgid "Turn on recording to keep them for new requests."
+msgstr "새 요청에 대한 기록을 유지하려면 캡처를 켜세요."
+
+#: lib/tuist_web/live/simulator_live/network.ex:760
+#, elixir-autogen, elixir-format
+msgid "Waiting"
+msgstr "대기 중"
+
+#: lib/tuist_web/live/simulator_live.ex:1158
+#, elixir-autogen, elixir-format
+msgid "Changed network capture"
+msgstr "네트워크 캡처 변경됨"
+
+#: lib/tuist_web/live/simulator_live.ex:1159
+#, elixir-autogen, elixir-format
+msgid "Cleared the network requests"
+msgstr "네트워크 요청 삭제됨"
+
+#: lib/tuist_web/live/simulator_live.ex:1149
+#, elixir-autogen, elixir-format
+msgid "Paused network capture"
+msgstr "네트워크 캡처 일시 중지됨"
+
+#: lib/tuist_web/live/simulator_live.ex:1150
+#, elixir-autogen, elixir-format
+msgid "Resumed network capture"
+msgstr "네트워크 캡처 재개됨"
+
+#: lib/tuist_web/live/simulator_live.ex:1156
+#, elixir-autogen, elixir-format
+msgid "Turned off headers and bodies"
+msgstr "헤더 및 본문 꺼짐"
+
+#: lib/tuist_web/live/simulator_live.ex:1153
+#, elixir-autogen, elixir-format
+msgid "Turned on headers and bodies"
+msgstr "헤더 및 본문 켜짐"
+
+#: lib/tuist_web/live/simulator_live.html.heex:899
+#, elixir-autogen, elixir-format
+msgid "Launch"
+msgstr "실행"
+
+#: lib/tuist_web/live/simulator_live.html.heex:874
+#, elixir-autogen, elixir-format
+msgid "Launch this preview?"
+msgstr "이 프리뷰를 실행하시겠습니까?"
+
+#: lib/tuist_web/live/simulator_live.html.heex:876
+#, elixir-autogen, elixir-format
+msgid "The link you opened installs and launches %{name} from %{project} on this simulator. You did not create the simulator, so this may interrupt what someone else is doing on it."
+msgstr "열린 링크는 이 시뮬레이터에 %{project}의 %{name}을(를) 설치하고 실행합니다. 시뮬레이터를 직접 생성하지 않았으므로, 다른 사용자가 진행 중인 작업이 중단될 수 있습니다."
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:394
+#, elixir-autogen, elixir-format
+msgid "New Linux sandboxes get this policy unless they set their own. Agent sessions and Amp orbs also reach the hosts their agent needs."
+msgstr "새 Linux 샌드박스는 자체 정책을 설정하지 않는 한 이 정책을 적용받습니다. 에이전트 세션 및 Amp Orb도 에이전트에 필요한 호스트에 연결됩니다."
+
+#: lib/tuist_web/live/sandbox_live.ex:448
+#, elixir-autogen, elixir-format
+msgid "Change the search, the filters or the period to see more."
+msgstr "더 많은 결과를 보려면 검색어, 필터 또는 기간을 변경하세요."
+
+#: lib/tuist_web/live/sandbox_network_live.ex:391 lib/tuist_web/live/sandbox_network_live.ex:453 lib/tuist_web/live/sandbox_network_live.html.heex:284
+#, elixir-autogen, elixir-format
+msgid "First reached"
+msgstr "최초 연결"
+
+#: lib/tuist_web/live/sandbox_network_destination_live.html.heex:38
+#, elixir-autogen, elixir-format
+msgid "First reached %{when} by"
+msgstr "%{when}에 최초 연결한 대상:"
+
+#: lib/tuist_web/live/sandbox_network_live.ex:457
+#, elixir-autogen, elixir-format
+msgid "In the last 7 days"
+msgstr "최근 7일"
+
+#: lib/tuist_web/live/sandbox_live.html.heex:183
+#, elixir-autogen, elixir-format
+msgid "Network policy"
+msgstr "네트워크 정책"
+
+#: lib/tuist_web/live/sandbox_live.html.heex:322 lib/tuist_web/live/sandbox_network_live.html.heex:257
+#, elixir-autogen, elixir-format
+msgid "New"
+msgstr "신규"
+
+#: lib/tuist_web/live/sandbox_live.ex:447
+#, elixir-autogen, elixir-format
+msgid "No matching traffic"
+msgstr "일치하는 트래픽 없음"
+
+#: lib/tuist_web/live/sandbox_live.html.heex:257
+#, elixir-autogen, elixir-format
+msgid "Only people who can run commands in this sandbox can see its traffic."
+msgstr "이 샌드박스에서 명령을 실행할 수 있는 사용자만 트래픽을 볼 수 있습니다."
+
+#: lib/tuist_web/live/sandbox_live.ex:387 lib/tuist_web/live/sandbox_live.html.heex:336
+#, elixir-autogen, elixir-format
+msgid "Requested at"
+msgstr "요청 시각"
+
+#: lib/tuist_web/live/sandbox_live.ex:453
+#, elixir-autogen, elixir-format
+msgid "Traffic is logged only while the sandbox has a network policy."
+msgstr "트래픽은 샌드박스에 네트워크 정책이 있는 동안에만 기록됩니다."
+
+#: lib/tuist_web/live/simulator_live.html.heex:174
+#, elixir-autogen, elixir-format
+msgid "This account has used %{percent}% of this month's free minutes. When they run out, its running iOS simulators are paused. Upgrade the plan in billing settings to keep using them."
+msgstr "이 계정은 이번 달 무료 사용량의 %{percent}%를 사용했습니다. 무료 사용량이 소진되면 실행 중인 iOS 시뮬레이터가 일시 중지됩니다. 계속 사용하려면 결제 설정에서 요금제를 업그레이드하세요."
+
+#: lib/tuist_web/live/simulator_live.html.heex:169
+#, elixir-autogen, elixir-format
+msgid "This account has used this month's free minutes, so its running iOS simulators are paused. Upgrade the plan in billing settings to keep using them."
+msgstr "이 계정은 이번 달 무료 사용량을 모두 소진하여 실행 중인 iOS 시뮬레이터가 일시 중지되었습니다. 계속 사용하려면 결제 설정에서 요금제를 업그레이드하세요."

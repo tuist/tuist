@@ -1,0 +1,370 @@
+<%!--
+  Tuist Wrapped 2026: one 3D world drawn in particles behind the page (the
+  WrappedWorld hook, assets/marketing/js/wrapped). Each section names the
+  place the camera travels to while it scrolls past (data-scene, a key of
+  PLACES in presets.js). The page stands alone, like /globe: no shared navbar
+  or footer, only the wordmark and controls. Figures cover January through
+  November 2026 unless a shorter period is specified.
+--%>
+<main id="marketing-wrapped" data-static-hook="WrappedWorld" data-dev={Tuist.Environment.dev?()}>
+  <canvas data-part="world" aria-hidden="true"></canvas>
+
+  <div data-part="bar">
+    <a href={localized_href("/")} data-part="tuist" aria-label="Tuist">
+      <TuistWeb.Marketing.MarketingComponents.wordmark
+        data-part="logo"
+        role="img"
+        aria-hidden="true"
+      />
+    </a>
+  </div>
+
+  <div data-part="controls" role="group" aria-label="Wrapped controls">
+    <.tooltip id="wrapped-music" title="Enable music" placement="bottom">
+      <:trigger :let={attrs}>
+        <span {attrs}>
+          <.ghost_button
+            type="button"
+            variant="outline"
+            size="large"
+            data-part="music"
+            data-track={~p"/marketing/audio/phase.mp3"}
+            aria-label="Music"
+            aria-pressed="false"
+            disabled
+          >
+            <Noora.Icon.volume_3 />
+          </.ghost_button>
+        </span>
+      </:trigger>
+    </.tooltip>
+    <.tooltip id="wrapped-motion" title="Reduce motion" placement="bottom">
+      <:trigger :let={attrs}>
+        <.ghost_button
+          type="button"
+          variant="outline"
+          size="large"
+          data-action="motion"
+          aria-label="Reduce motion"
+          aria-pressed="false"
+          disabled
+          {attrs}
+        >
+          <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+            <g data-part="trail">
+              <circle cx="8" cy="2.75" r="0.85" opacity="0.4" transform="rotate(-40 8 8)" />
+              <circle cx="8" cy="2.75" r="1.45" opacity="0.7" transform="rotate(-6 8 8)" />
+              <circle cx="8" cy="2.75" r="2.25" transform="rotate(42 8 8)" />
+            </g>
+          </svg>
+        </.ghost_button>
+      </:trigger>
+    </.tooltip>
+    <.ghost_button
+      type="button"
+      variant="outline"
+      size="large"
+      aria-label="Share"
+      aria-haspopup="dialog"
+      aria-controls="wrapped-share"
+      disabled
+    >
+      <Noora.Icon.share />
+    </.ghost_button>
+  </div>
+
+  <dialog id="wrapped-share" aria-labelledby="wrapped-share-title">
+    <div>
+      <header>
+        <h2 id="wrapped-share-title">Share Tuist Wrapped 2026</h2>
+        <.dismiss_icon />
+      </header>
+      <img
+        src={URI.parse(@head_image).path}
+        alt="Tuist Wrapped 2026 highlights, including 3.05 million CI builds and 4.2 billion tests skipped"
+        width="1200"
+        height="630"
+        loading="lazy"
+      />
+      <form method="dialog">
+        <.text_input
+          id="wrapped-url"
+          name="url"
+          aria-label="Share URL"
+          value={Tuist.Environment.get_url(:production) <> ~p"/wrapped"}
+          readonly
+        />
+        <.button type="submit" label="Copy link" aria-live="polite">
+          <:icon_left>
+            <Noora.Icon.copy />
+            <Noora.Icon.check />
+          </:icon_left>
+        </.button>
+      </form>
+      <p role="alert"></p>
+    </div>
+  </dialog>
+
+  <section data-part="section" data-scene="vortex" id="top">
+    <div data-part="content">
+      <%!-- The world draws the title; this one is for assistive technology,
+      search engines and browsers without WebGL. --%>
+      <h1 data-part="title">Tuist Wrapped</h1>
+    </div>
+  </section>
+
+  <section data-part="section" data-scene="rings" id="automation">
+    <div data-part="content">
+      <p data-part="figure">6.5×</p>
+      <h2 data-part="label">A year of growth in automation</h2>
+      <p data-part="body">
+        An average team ran 949 builds and test runs in January and 6,191 in November.
+      </p>
+    </div>
+  </section>
+
+  <section data-part="section" data-scene="racks" id="ci">
+    <div data-part="content">
+      <h2 data-part="figure" data-size="words">Three in five builds ran on CI</h2>
+      <p data-part="body">
+        3.05M of this year's 5.03M builds came from CI. A year ago CI ran 46% of builds and test runs. By November it ran 76%.
+      </p>
+      <.link_button
+        label="Check out Tuist Runners"
+        href={localized_href("/runners")}
+        variant="secondary"
+        size="large"
+      >
+        <:icon_right><.chevron_right /></:icon_right>
+      </.link_button>
+    </div>
+  </section>
+
+  <section data-part="section" data-scene="cache" id="cache">
+    <div data-part="content">
+      <h2 class="sr-only">Cache reuse</h2>
+      <%!-- What a figure counts is in the note under its description, which
+      shows while the description is under the pointer, tapped or focused. --%>
+      <dl data-part="markers">
+        <div data-part="marker" data-side="left">
+          <dt>
+            <button type="button">Compilation tasks reused</button>
+            <p data-part="note">
+              Builds reused local or remote cache results instead of compiling the same code again.
+            </p>
+          </dt>
+          <dd>453M</dd>
+        </div>
+        <div data-part="marker" data-side="left">
+          <dt>
+            <button type="button">Median module cache hit rate</button>
+            <p data-part="note">
+              The median team reused prebuilt modules for 38.8% of its cacheable targets during project generation.
+            </p>
+          </dt>
+          <dd>38.8%</dd>
+        </div>
+        <div data-part="marker" data-side="right">
+          <dt>
+            <button type="button">Compilation cache downloads</button>
+            <p data-part="note">
+              Compiled output fetched from the cache instead of being built again.
+            </p>
+          </dt>
+          <dd>50.3 TB</dd>
+        </div>
+        <div data-part="marker" data-side="right">
+          <dt>
+            <button type="button">Compilation cache uploads</button>
+            <p data-part="note">
+              Compiled output stored in the cache for later builds to reuse.
+            </p>
+          </dt>
+          <dd>29.2 TB</dd>
+        </div>
+      </dl>
+    </div>
+  </section>
+
+  <section data-part="section" data-scene="globe" id="kura">
+    <div data-part="content">
+      <%!-- The words stand beside the whole globe. Scrolling on brings the
+      camera down to it, and the regions' figures take their place: each
+      stands over its region's bars while the camera is there (the globe's
+      `markers` in presets.js). --%>
+      <div data-part="lead">
+        <h2 data-part="figure" data-size="words">Tuist Cache served 995 TB since June</h2>
+        <p data-part="body">
+          1.57 billion downloads, served from seven regions across three continents.
+        </p>
+        <.link_button label="Watch the cache live" href="/globe" variant="secondary" size="large">
+          <:icon_right><.chevron_right /></:icon_right>
+        </.link_button>
+      </div>
+      <dl
+        data-part="markers"
+        data-kind="regions"
+        aria-label="Terabytes served in five selected regions"
+      >
+        <div data-part="marker" data-kind="region">
+          <dt>US Central</dt>
+          <dd>190.3 TB</dd>
+        </div>
+        <div data-part="marker" data-kind="region">
+          <dt>EU West</dt>
+          <dd>124.0 TB</dd>
+        </div>
+        <div data-part="marker" data-kind="region">
+          <dt>US West</dt>
+          <dd>67.3 TB</dd>
+        </div>
+        <div data-part="marker" data-kind="region">
+          <dt>EU East</dt>
+          <dd>58.5 TB</dd>
+        </div>
+        <div data-part="marker" data-kind="region">
+          <dt>Asia Pacific Southeast</dt>
+          <dd>1.4 TB</dd>
+        </div>
+      </dl>
+    </div>
+  </section>
+
+  <section data-part="section" data-scene="blinds" id="selective-testing">
+    <div data-part="content">
+      <h2 data-part="headline">
+        <span data-part="figure">4.2B</span>
+        <span data-part="label">Tests didn't need to run</span>
+      </h2>
+      <p data-part="body">
+        Tuist skipped 58% of in-scope tests in November, up from 27% in June.
+      </p>
+      <.link_button
+        label="Skip tests you don't need"
+        href={localized_href("/tests")}
+        variant="secondary"
+        size="large"
+      >
+        <:icon_right><.chevron_right /></:icon_right>
+      </.link_button>
+      <p class="sr-only">
+        The picture is a blind of fine horizontal lines, a few of them violet, that fills the screen. Scrolling parts the lines in the middle, the way two slats are pulled apart to look through, and these words stand in the opening.
+      </p>
+    </div>
+  </section>
+
+  <section data-part="section" data-scene="signal" id="flaky-tests">
+    <div data-part="content">
+      <h2 data-part="headline">
+        <span data-part="figure">105,745</span>
+        <span data-part="label">Flaky tests flagged by Tuist</span>
+      </h2>
+      <p data-part="body">58% flaked on more than one day.</p>
+      <.link_button
+        label="Catch flaky tests early"
+        href={localized_href("/tests")}
+        variant="secondary"
+        size="large"
+      >
+        <:icon_right><.chevron_right /></:icon_right>
+      </.link_button>
+      <p class="sr-only">
+        The lines form a stack of test runs. Most rise into violet peaks where tests flake, while a few stay flat.
+      </p>
+    </div>
+  </section>
+
+  <section data-part="section" data-scene="sand" id="ci-build-time">
+    <div data-part="content">
+      <h2 data-part="headline">
+        <span data-part="figure" data-size="words">25 years</span>
+        <span data-part="label">of CI build time</span>
+        <span data-part="label">in just 11 months.</span>
+      </h2>
+      <p class="sr-only">
+        The test traces form an hourglass. Sand falls in a thin stream behind the figures and collects below.
+      </p>
+    </div>
+  </section>
+
+  <section data-part="section" data-scene="systems" id="build-systems">
+    <div data-part="content">
+      <h2 data-part="figure" data-size="words">From one build system to six</h2>
+      <p class="sr-only">
+        The sand gathers into the Xcode icon, then splits into six build system logos.
+      </p>
+      <%!-- The world samples these paths and places the grains in the icons' boxes.
+      Without WebGL, the same icons stand above their names. --%>
+      <ul data-part="systems">
+        <li>
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M7 2H17Q22 2 22 7V17Q22 22 17 22H7Q2 22 2 17V7Q2 2 7 2ZM7 2.85Q2.85 2.85 2.85 7V17Q2.85 21.15 7 21.15H17Q21.15 21.15 21.15 17V7Q21.15 2.85 17 2.85Z" />
+            <path
+              opacity="0.25"
+              d="M7 2.5H7.25V21.5H7ZM11.875 2.5H12.125V21.5H11.875ZM16.75 2.5H17V21.5H16.75ZM2.5 7H21.5V7.25H2.5ZM2.5 11.875H21.5V12.125H2.5ZM2.5 16.75H21.5V17H2.5Z"
+            />
+            <path d="M5 17.3L14.45 7.95L13.5 7L13.8 6.4Q13.2 5.4 11.6 4.5Q15.1 4 17.5 6.4L18.2 7.1L18 7.8L18.7 8.5L19.4 8.3L20.6 9.5L18.3 11.8L17.1 10.6L17.3 9.9L16.6 9.2L15.9 9.4L6.7 19Q6.2 19.5 5.7 19L5 18.3Q4.5 17.8 5 17.3Z" />
+          </svg>
+          Xcode
+        </li>
+        <li><Noora.Icon.brand_gradle />Gradle</li>
+        <li><Noora.Icon.brand_bazel />Bazel</li>
+        <li><Noora.Icon.brand_elixir />Mix</li>
+        <li><Noora.Icon.brand_rust />Cargo</li>
+        <li><Noora.Icon.brand_once />Struo</li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="recap" data-scene="recap" aria-labelledby="recap-title">
+    <div data-part="content">
+      <div data-part="mosaic">
+        <h2 id="recap-title" data-tile="cover">
+          <i data-art="vortex" aria-hidden="true"></i>
+          <span>Tuist Wrapped</span>
+          <span>2026</span>
+        </h2>
+        <div data-tile="growth">
+          <i data-art="rings" aria-hidden="true"></i>
+          <strong>6.5×</strong>
+          <span>as many builds and test runs per team</span>
+        </div>
+        <div data-tile="ci">
+          <i data-art="mini" aria-hidden="true"></i>
+          <strong>3.05M</strong>
+          <span>builds ran on CI</span>
+        </div>
+        <div data-tile="regions">
+          <i data-art="globe" aria-hidden="true"></i>
+          <strong>995 TB</strong>
+          <span>served by Tuist Cache</span>
+        </div>
+        <div data-tile="cache">
+          <i data-art="cache" aria-hidden="true"></i>
+          <strong>453M</strong>
+          <span>compilation tasks reused</span>
+        </div>
+        <div data-tile="flaky">
+          <i data-art="signal" aria-hidden="true"></i>
+          <strong>105,745</strong>
+          <span>flaky tests flagged</span>
+        </div>
+        <div data-tile="skipped">
+          <i data-art="blinds" aria-hidden="true"></i>
+          <strong>4.2B</strong>
+          <span>tests skipped</span>
+        </div>
+        <div data-tile="tools">
+          <i data-art="systems" aria-hidden="true"></i>
+          <strong>Six build systems</strong>
+          <span class="sr-only">Xcode, Gradle, Bazel, Mix, Cargo and Struo</span>
+        </div>
+        <div data-tile="build-time">
+          <i data-art="sand" aria-hidden="true"></i>
+          <strong>25 years</strong>
+          <span>of CI build time<br />in just 11 months</span>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>

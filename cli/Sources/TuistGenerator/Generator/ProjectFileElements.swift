@@ -177,6 +177,17 @@ class ProjectFileElements {
 
         fileElements.formUnion(storekitFiles)
 
+        // Add the .xctestplan files. Generated plans are written as side effects after the project,
+        // so without a file element they never appear in the navigator even though the scheme
+        // references them. Plans inside a buildable folder are already surfaced by that folder.
+        let testPlanFiles = project.schemes.flatMap { scheme -> [AbsolutePath] in
+            (scheme.testAction?.testPlans ?? []).map(\.path)
+        }
+        .filter { planPath in !buildableFolderPaths.contains { planPath.isDescendant(of: $0) } }
+        .map { GroupFileElement.file(path: $0, group: project.filesGroup) }
+
+        fileElements.formUnion(testPlanFiles)
+
         // Add the .gpx files if needed. GPS Exchange files must be added to the
         // project/workspace so that the scheme can correctly reference them.
         // In case the configuration already contains such file, we should avoid adding it twice
@@ -933,16 +944,15 @@ class ProjectFileElements {
     func synchronizedRootGroup(containing path: AbsolutePath)
         -> (group: PBXFileSystemSynchronizedRootGroup, relativePath: String)?
     {
-        var match: (folderPath: AbsolutePath, group: PBXFileSystemSynchronizedRootGroup)?
-        for (folderPath, element) in elements {
-            guard let group = element as? PBXFileSystemSynchronizedRootGroup,
-                  path.isDescendant(of: folderPath) else { continue }
-            if match == nil || folderPath.pathString.count > match!.folderPath.pathString.count {
-                match = (folderPath, group)
+        // Every target configuration with an xcconfig asks, so look up the ancestors instead of scanning every element.
+        var folderPath = path.parentDirectory
+        while !folderPath.isRoot {
+            if let group = elements[folderPath] as? PBXFileSystemSynchronizedRootGroup {
+                return (group, path.relative(to: folderPath).pathString)
             }
+            folderPath = folderPath.parentDirectory
         }
-        guard let match else { return nil }
-        return (match.group, path.relative(to: match.folderPath).pathString)
+        return nil
     }
 
     private func isInsideBuildableFolder(_ path: AbsolutePath, of target: Target) -> Bool {

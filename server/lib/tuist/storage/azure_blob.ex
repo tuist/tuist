@@ -190,12 +190,6 @@ defmodule Tuist.Storage.AzureBlob do
 
   def multipart_start(_object_key), do: UUIDv7.generate()
 
-  def delete_all_objects(prefix) do
-    with {:ok, objects} <- list_all_objects(prefix) do
-      delete_objects(Enum.map(objects, & &1.key))
-    end
-  end
-
   def delete_objects(object_keys, opts \\ [])
   def delete_objects([], _opts), do: :ok
 
@@ -263,23 +257,6 @@ defmodule Tuist.Storage.AzureBlob do
       {:ok, _response} -> :ok
       {:error, {:http_error, 404, _response}} -> :ok
       {:error, reason} -> {:error, reason}
-    end
-  end
-
-  defp list_all_objects(prefix, continuation_token \\ nil, acc \\ []) do
-    case list_objects(config().container_name,
-           prefix: prefix,
-           max_keys: 5000,
-           continuation_token: continuation_token
-         ) do
-      {:ok, %{body: %{contents: contents, next_continuation_token: nil}}} ->
-        {:ok, acc ++ contents}
-
-      {:ok, %{body: %{contents: contents, next_continuation_token: next_continuation_token}}} ->
-        list_all_objects(prefix, next_continuation_token, acc ++ contents)
-
-      {:error, reason} ->
-        {:error, reason}
     end
   end
 

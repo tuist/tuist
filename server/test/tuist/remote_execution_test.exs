@@ -4,6 +4,7 @@ defmodule Tuist.RemoteExecutionTest do
   use TuistTestSupport.Cases.DataCase, async: false
   use Mimic
 
+  import TuistTestSupport.Fixtures.BillingFixtures
   import TuistTestSupport.Fixtures.ProjectsFixtures
 
   alias Tuist.Cache
@@ -85,7 +86,7 @@ defmodule Tuist.RemoteExecutionTest do
         "exec" ->
           if args.cmd == ["/usr/local/bin/sbx-executor"] do
             run_action(test, call_opts, result, opts)
-            {:ok, %{"exit_code" => 0, "duration_ms" => 1_500}}
+            {:ok, %{"exit_code" => 0, "duration_ms" => 1_500, "cpu_ms" => 2_250}}
           else
             {:ok, %{"exit_code" => 0}}
           end
@@ -140,6 +141,30 @@ defmodule Tuist.RemoteExecutionTest do
 
   defp submit(project, params \\ %{}, opts \\ [wait: 5_000]),
     do: RemoteExecution.submit(project, Map.merge(%{"hash" => @hash, "size" => 10}, params), opts)
+
+  test "refuses new builds, but not running ones, while the fleet reports it is full", %{project: project} do
+    stub_node(%{"response" => Base.encode64(<<10, 0>>), "cacheable" => true}, hold: true)
+
+    assert {:ok, %{done: false}} = submit(project, %{"invocation_id" => "running"}, wait: 0)
+    assert_receive {:holding, _task}, 2_000
+
+    until = System.system_time(:millisecond) + 60_000
+    Phoenix.PubSub.broadcast(Tuist.PubSub, VMs.room_topic(), {:remote_execution_fleet_full, until})
+
+    assert {:error, :fleet_full} = submit(project, %{"size" => 11, "invocation_id" => "new"}, wait: 0)
+    assert {:ok, %{done: false}} = submit(project, %{"size" => 12, "invocation_id" => "running"}, wait: 0)
+    assert {:ok, %{done: false}} = submit(project, %{"size" => 13}, wait: 0)
+  end
+
+  test "admits new builds again once the fleet's report lapses", %{project: project} do
+    stub_node(%{"response" => Base.encode64(<<10, 0>>), "cacheable" => true}, hold: true)
+    assert {:ok, %{done: false}} = submit(project, %{"invocation_id" => "running"}, wait: 0)
+
+    lapsed = System.system_time(:millisecond) - 1
+    Phoenix.PubSub.broadcast(Tuist.PubSub, VMs.room_topic(), {:remote_execution_fleet_full, lapsed})
+
+    assert {:ok, %{done: false}} = submit(project, %{"size" => 11, "invocation_id" => "new"}, wait: 0)
+  end
 
   test "refuses new work once a free account has spent its free minutes", %{project: project} do
     account_id = project.account_id
@@ -334,6 +359,8 @@ defmodule Tuist.RemoteExecutionTest do
   end
 
   test "a burst prepares at most six VMs at a time and charges the rest to the limit", %{project: project} do
+    # Air accounts execute with at most 8 vCPUs (`Limits.effective/1`).
+    subscription_fixture(account_id: project.account_id, plan: :pro)
     {:ok, _settings} = configure(project, max_concurrency: 12)
     test = self()
     # {placing now, most at once, holding}
@@ -544,6 +571,38 @@ defmodule Tuist.RemoteExecutionTest do
     assert {:ok, %{id: ^id, done: true, code: 0}} = RemoteExecution.await(project, id, "executing", wait: 3_000)
   end
 
+  test "an action keeps its VM's rootfs identity when the image moves while the VM is prepared", %{project: project} do
+    [node] = Nodes.connected_nodes()
+
+    report = fn tag, rootfs ->
+      template = %{name: "bazel", tag: tag, ready: true, rootfs_source: rootfs}
+      stub(Nodes, :connected_nodes, fn -> [%{node | templates: [template]}] end)
+    end
+
+    report.(@image, "sha-111111111111")
+    test = self()
+
+    stub(Capacity, :place_execution, fn _sandbox, _tag, _on_grow ->
+      send(test, {:placing, self()})
+      receive do: (:release -> {:ok, "reserved-linux"})
+    end)
+
+    stub_node()
+    assert {:ok, %{done: false, id: id}} = submit(project, %{}, wait: 50)
+    assert_receive {:placing, placement}
+
+    report.("sha-" <> String.duplicate("b", 40), "sha-222222222222")
+    pid = Scheduler.whereis(project.account_id)
+    send(pid, :refresh)
+    :sys.get_state(pid)
+    send(placement, :release)
+
+    assert_receive {:node, "exec", %{env: %{"SBX_EXECUTION_REQUEST" => request}}}, 3_000
+    assert %{"image" => @image, "rootfs_image" => "sha-111111111111"} = JSON.decode!(request)
+    assert {:ok, _op} = RemoteExecution.await(project, id, "queued", wait: 3_000)
+    release_held()
+  end
+
   test "an unavailable account cannot submit", %{project: project} do
     stub(FeatureFlags, :bazel_remote_execution_enabled?, fn _ -> false end)
     assert {:error, :unavailable} = submit(project)
@@ -554,6 +613,7 @@ defmodule Tuist.RemoteExecutionTest do
     stub(Tuist.Environment, :remote_execution_endpoint, fn -> "grpcs://execution.example" end)
     stub(Kura, :runner_cache_endpoint_url, fn _account, :linux -> "http://kura.tuist.svc:4000" end)
     account = project_fixture().account
+    subscription_fixture(account_id: account.id, plan: :pro)
 
     # 16 vCPUs and 32 GB hold eight VMs of 2 vCPUs and 4 GB.
     assert {:ok,
@@ -994,15 +1054,21 @@ defmodule Tuist.RemoteExecutionTest do
       assert {:ok, %{done: true}} = submit(project)
 
       eventually(fn ->
-        match?([%{mode: "scheduled", duration_ms: 1_500, vcpus: 2, memory_mb: 4096}], usage_events(project))
+        match?(
+          [%{mode: "scheduled", duration_ms: 1_500, cpu_ms: 2_250, vcpus: 2, memory_mb: 4096}],
+          usage_events(project)
+        )
       end)
 
       assert {:ok, %{sandbox_id: id}} = RemoteExecution.lease(project, wait: 5_000)
       assert_receive {:claim_pending, node_call}
-      send(node_call, {:claim, {:ok, %{"exit_code" => 0, "duration_ms" => 2_500}}})
+      send(node_call, {:claim, {:ok, %{"exit_code" => 0, "duration_ms" => 2_500, "cpu_ms" => 600}}})
 
       eventually(fn ->
-        Enum.any?(usage_events(project), &(&1.mode == "leased" and &1.duration_ms == 2_500 and &1.sandbox_id == id))
+        Enum.any?(
+          usage_events(project),
+          &(&1.mode == "leased" and &1.duration_ms == 2_500 and &1.cpu_ms == 600 and &1.sandbox_id == id)
+        )
       end)
     end
 

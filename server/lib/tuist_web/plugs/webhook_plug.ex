@@ -9,6 +9,9 @@ defmodule TuistWeb.Plugs.WebhookPlug do
 
   import Plug.Conn
 
+  # Counted by Tuist.Kura.PromExPlugin.
+  @signature_verified_event [:tuist, :webhooks, :signature_verified]
+
   defmodule CacheBodyReader do
     @moduledoc false
 
@@ -36,22 +39,18 @@ defmodule TuistWeb.Plugs.WebhookPlug do
   @impl true
   def init(options) do
     read_timeout = Keyword.get(options, :read_timeout, 15_000)
-    body_length = Keyword.get(options, :body_length)
-
-    parser_options =
-      maybe_put_parser_option(
-        [
-          parsers: [:json],
-          body_reader: {CacheBodyReader, :read_body, []},
-          json_decoder: Phoenix.json_library(),
-          read_timeout: read_timeout
-        ],
-        :length,
-        body_length
-      )
+    # Plug 1.21 lowered the JSON parser's default length from 8MB to 1MB.
+    # Webhooks without `:body_length`, such as Kura's analytics batches, keep 8MB.
+    body_length = Keyword.get(options, :body_length, 8_000_000)
 
     parser_opts =
-      Plug.Parsers.init(parser_options)
+      Plug.Parsers.init(
+        parsers: [:json],
+        body_reader: {CacheBodyReader, :read_body, []},
+        json_decoder: Phoenix.json_library(),
+        read_timeout: read_timeout,
+        length: body_length
+      )
 
     Keyword.put(options, :parser_opts, parser_opts)
   end
@@ -120,12 +119,18 @@ defmodule TuistWeb.Plugs.WebhookPlug do
   end
 
   defp dispatch_after_signature_check(conn, secret, signature, signature_prefix, module) do
-    if valid_signature?(conn, secret, signature, signature_prefix) do
-      handle_verified_webhook(conn, module)
-    else
-      conn
-      |> send_resp(403, "Invalid signature")
-      |> halt()
+    case matching_secret(conn, secret, signature, signature_prefix) do
+      nil ->
+        conn
+        |> send_resp(403, "Invalid signature")
+        |> halt()
+
+      {label, _secret} ->
+        :telemetry.execute(@signature_verified_event, %{count: 1}, %{webhook: conn.request_path, key: label})
+        handle_verified_webhook(conn, module)
+
+      _secret ->
+        handle_verified_webhook(conn, module)
     end
   end
 
@@ -140,15 +145,20 @@ defmodule TuistWeb.Plugs.WebhookPlug do
   end
 
   # A list accepts a signature made with any of its secrets, so a sender's key
-  # can be rotated, or several senders keep keys of their own.
+  # can be rotated, or several senders keep keys of their own. An entry may be
+  # `{label, secret}`: the label of the one that verified is counted.
   defp checked_secret(secret, conn) when is_binary(secret), do: {:ok, secret, conn}
   defp checked_secret([], _conn), do: {:error, "no secret"}
 
   defp checked_secret(secrets, conn) when is_list(secrets) do
-    if Enum.all?(secrets, &is_binary/1), do: {:ok, secrets, conn}, else: {:error, "unexpected secret"}
+    if Enum.all?(secrets, &secret_entry?/1), do: {:ok, secrets, conn}, else: {:error, "unexpected secret"}
   end
 
   defp checked_secret(other, _conn), do: {:error, "unexpected secret: #{inspect(other)}"}
+
+  defp secret_entry?(secret) when is_binary(secret), do: true
+  defp secret_entry?({label, secret}) when is_binary(label) and is_binary(secret), do: true
+  defp secret_entry?(_entry), do: false
 
   defp handle_verified_webhook(conn, module) do
     result_conn = module.handle(conn, conn.body_params)
@@ -176,9 +186,15 @@ defmodule TuistWeb.Plugs.WebhookPlug do
     Plug.Crypto.secure_compare(signature_in_header, expected_signature_with_prefix)
   end
 
-  defp valid_signature?(conn, secrets, signature, signature_prefix) do
+  defp matching_secret(conn, secrets, signature, signature_prefix) do
     payload = conn.assigns.raw_body |> List.wrap() |> IO.iodata_to_binary()
-    secrets |> List.wrap() |> Enum.any?(&verify_signature(payload, &1, signature, signature_prefix))
+
+    secrets
+    |> List.wrap()
+    |> Enum.find(fn
+      {_label, secret} -> verify_signature(payload, secret, signature, signature_prefix)
+      secret -> verify_signature(payload, secret, signature, signature_prefix)
+    end)
   end
 
   defp parse_request_body(conn, parser_opts) do
@@ -198,9 +214,6 @@ defmodule TuistWeb.Plugs.WebhookPlug do
       |> send_resp(413, "Payload Too Large")
       |> halt()
   end
-
-  defp maybe_put_parser_option(options, _key, nil), do: options
-  defp maybe_put_parser_option(options, key, value), do: Keyword.put(options, key, value)
 
   defp parse_secret!({m, f, a}, _conn), do: apply(m, f, a)
   defp parse_secret!(fun, conn) when is_function(fun, 1), do: fun.(conn)

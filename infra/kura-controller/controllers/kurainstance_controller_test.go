@@ -314,6 +314,125 @@ func TestSharedSecretChangeRollsKuraPods(t *testing.T) {
 	}
 }
 
+// The operator-owned kura-overrides ConfigMap is the no-deploy switch the
+// write tier can edit. Only allow-listed keys reach the pod, as env (which
+// beats the shared Secret's envFrom); any other key, including one that
+// shadows a key in kura-shared-secrets, is ignored and rolls nothing. A change
+// to an allow-listed key rolls the pods.
+func TestOverridesConfigMapPassesOnlyAllowListedKeys(t *testing.T) {
+	ctx := context.Background()
+	scheme := runtime.NewScheme()
+	if err := clientgoscheme.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	if err := kurav1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	instance := &kurav1alpha1.KuraInstance{
+		ObjectMeta: metav1.ObjectMeta{Name: "kura-tuist-eu-1", Namespace: "kura"},
+		Spec: kurav1alpha1.KuraInstanceSpec{
+			AccountHandle:    "tuist",
+			TenantID:         "tuist",
+			Region:           "eu",
+			Image:            "ghcr.io/tuist/kura:0.5.2",
+			PublicHost:       "tuist-eu-1.kura.tuist.dev",
+			IngressClassName: "kura-eu-west",
+			StorageClassName: "hcloud-volumes",
+		},
+	}
+	sharedSecret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: sharedSecretsName, Namespace: instance.Namespace},
+		StringData: map[string]string{"KURA_AUTH_JWT_PUBLIC_KEY": "-----BEGIN PUBLIC KEY-----"},
+	}
+	reconciler := &KuraInstanceReconciler{
+		Client: fake.NewClientBuilder().WithScheme(scheme).
+			WithObjects(instance, sharedSecret).WithStatusSubresource(instance).Build(),
+		Scheme:            scheme,
+		GRPCClusterIssuer: "letsencrypt-prod",
+		Environment:       "canary",
+	}
+	request := ctrl.Request{NamespacedName: types.NamespacedName{Name: instance.Name, Namespace: instance.Namespace}}
+	template := func() corev1.PodTemplateSpec {
+		t.Helper()
+		if _, err := reconciler.Reconcile(ctx, request); err != nil {
+			t.Fatal(err)
+		}
+		sts := &appsv1.StatefulSet{}
+		if err := reconciler.Get(ctx, request.NamespacedName, sts); err != nil {
+			t.Fatal(err)
+		}
+		return sts.Spec.Template
+	}
+	envNames := func(spec corev1.PodTemplateSpec) map[string]string {
+		names := map[string]string{}
+		for _, variable := range spec.Spec.Containers[0].Env {
+			names[variable.Name] = variable.Value
+		}
+		return names
+	}
+
+	without := template()
+
+	// Only keys outside the allow-list, one shadowing a shared-Secret key.
+	overrides := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: overridesConfigMapName, Namespace: instance.Namespace},
+		Data: map[string]string{
+			"KURA_AUTH_JWT_PUBLIC_KEY": "attacker key",
+			"KURA_SENTRY_PULSE_DSN":    "http://attacker/1",
+		},
+	}
+	if err := reconciler.Create(ctx, overrides); err != nil {
+		t.Fatal(err)
+	}
+	ignored := template()
+	if !reflect.DeepEqual(ignored, without) {
+		t.Fatal("keys outside the allow-list must leave the template unchanged")
+	}
+
+	overrides.Data["KURA_SENTRY_PULSE_TLS_OVERRIDE"] = "off"
+	if err := reconciler.Update(ctx, overrides); err != nil {
+		t.Fatal(err)
+	}
+	with := template()
+	for _, source := range with.Spec.Containers[0].EnvFrom {
+		if source.ConfigMapRef != nil {
+			t.Fatalf("kura-overrides must never be envFrom'd whole, got %+v", source)
+		}
+	}
+	env := envNames(with)
+	if env["KURA_SENTRY_PULSE_TLS_OVERRIDE"] != "off" {
+		t.Fatalf("expected the allow-listed key in env, got %v", env)
+	}
+	for _, key := range []string{"KURA_AUTH_JWT_PUBLIC_KEY", "KURA_SENTRY_PULSE_DSN"} {
+		if _, ok := env[key]; ok {
+			t.Fatalf("%s must be ignored, got %v", key, env)
+		}
+	}
+	first := with.Annotations[overridesHashAnnotation]
+	if first == "" {
+		t.Fatal("an allow-listed key must change the template so the pods roll")
+	}
+
+	overrides.Data["KURA_AUTH_JWT_PUBLIC_KEY"] = "another attacker key"
+	if err := reconciler.Update(ctx, overrides); err != nil {
+		t.Fatal(err)
+	}
+	if got := template().Annotations[overridesHashAnnotation]; got != first {
+		t.Fatal("changing an ignored key must not roll the pods")
+	}
+
+	delete(overrides.Data, "KURA_SENTRY_PULSE_TLS_OVERRIDE")
+	if err := reconciler.Update(ctx, overrides); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(template(), without) {
+		t.Fatal("removing the allow-listed key must roll back to the original template")
+	}
+	if requests := reconciler.kuraInstancesForSharedSecret(ctx, overrides); len(requests) != 1 {
+		t.Fatalf("expected the ConfigMap to enqueue its instances, got %v", requests)
+	}
+}
+
 func TestKuraInstanceReconcileCreatesWorkloadResources(t *testing.T) {
 	ctx := context.Background()
 	scheme := runtime.NewScheme()

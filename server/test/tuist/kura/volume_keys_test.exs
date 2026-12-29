@@ -2,12 +2,14 @@ defmodule Tuist.Kura.VolumeKeysTest do
   use TuistTestSupport.Cases.DataCase, async: true
   use Mimic
 
+  alias Tuist.AccountKeys
+  alias Tuist.AccountKeys.HKDF
+  alias Tuist.AccountKeys.Key
+  alias Tuist.AccountKeys.Rotation
+  alias Tuist.AccountKeys.TuistRootShareProvider
   alias Tuist.Environment
   alias Tuist.Kura.VolumeKeys
-  alias Tuist.Kura.VolumeKeys.HKDF
-  alias Tuist.Kura.VolumeKeys.Rotation
-  alias Tuist.Kura.VolumeKeys.TenantKey
-  alias Tuist.Kura.VolumeKeys.TuistRootShareProvider
+  alias Tuist.Kura.VolumeKeys.MLKEM768
   alias Tuist.Repo
   alias TuistTestSupport.Fixtures.AccountsFixtures
 
@@ -22,7 +24,7 @@ defmodule Tuist.Kura.VolumeKeysTest do
       account: account,
       root_key: old_root
     } do
-      {:ok, key} = VolumeKeys.ensure_active_key(account)
+      {:ok, key} = AccountKeys.ensure_active_key(account)
       {:ok, before} = VolumeKeys.volume_passphrase(account, key, "pvc-a")
       new_root = :crypto.strong_rand_bytes(32)
       stub(Environment, :kura_volume_root_keys, fn -> [{"root-b", new_root}, {"root-a", old_root}] end)
@@ -31,7 +33,7 @@ defmodule Tuist.Kura.VolumeKeysTest do
       assert [%{key_id: "root-b", shares: 1}] = Rotation.inventory()
       stub(Environment, :kura_volume_root_keys, fn -> [{"root-b", new_root}] end)
       assert VolumeKeys.volume_passphrase(account, Repo.reload!(key), "pvc-a") == {:ok, before}
-      assert :ok = VolumeKeys.rewrap_key(key.id, {"tuist_root", "root-b"})
+      assert :ok = AccountKeys.rewrap_key(key.id, {"tuist_root", "root-b"})
       assert VolumeKeys.volume_passphrase(account, Repo.reload!(key), "pvc-a") == {:ok, before}
 
       # Restoring a pre-migration DB backup still requires the old root.
@@ -41,9 +43,9 @@ defmodule Tuist.Kura.VolumeKeysTest do
     end
 
     test "missing source key leaves the stored row unchanged", %{account: account} do
-      {:ok, key} = VolumeKeys.ensure_active_key(account)
+      {:ok, key} = AccountKeys.ensure_active_key(account)
       stub(Environment, :kura_volume_root_keys, fn -> [{"root-b", :crypto.strong_rand_bytes(32)}] end)
-      assert {:error, :unknown_root_key} = VolumeKeys.rewrap_key(key.id, {"tuist_root", "root-b"})
+      assert {:error, :unknown_root_key} = AccountKeys.rewrap_key(key.id, {"tuist_root", "root-b"})
 
       assert {:error, %{reason: :unknown_root_key, progress: %{processed: 0, after_id: nil, done: false}}} =
                Rotation.batch({"tuist_root", "root-b"})
@@ -52,9 +54,9 @@ defmodule Tuist.Kura.VolumeKeysTest do
     end
 
     test "pins the intended target and includes retired versions", %{account: account, root_key: old_root} do
-      {:ok, key} = VolumeKeys.ensure_active_key(account)
-      Repo.update_all(from(k in TenantKey, where: k.id == ^key.id), set: [state: :retired])
-      {:ok, active} = VolumeKeys.ensure_active_key(account)
+      {:ok, key} = AccountKeys.ensure_active_key(account)
+      Repo.update_all(from(k in Key, where: k.id == ^key.id), set: [state: :retired])
+      {:ok, active} = AccountKeys.ensure_active_key(account)
       new_root = :crypto.strong_rand_bytes(32)
       stub(Environment, :kura_volume_root_keys, fn -> [{"root-b", new_root}, {"root-a", old_root}] end)
       assert {:error, :wrapping_target_changed} = Rotation.batch({"tuist_root", "wrong"})
@@ -107,37 +109,37 @@ defmodule Tuist.Kura.VolumeKeysTest do
 
   describe "ensure_active_key/1" do
     test "creates version 1 once and returns it afterwards", %{account: account} do
-      result = VolumeKeys.ensure_active_key(account)
-      assert {:ok, %TenantKey{version: 1, state: :active, shares: [share]} = key} = result
+      result = AccountKeys.ensure_active_key(account)
+      assert {:ok, %Key{version: 1, state: :active, shares: [share]} = key} = result
       assert %{"provider" => "tuist_root", "key_id" => "root-a"} = share
 
-      assert {:ok, %TenantKey{id: id}} = VolumeKeys.ensure_active_key(account)
+      assert {:ok, %Key{id: id}} = AccountKeys.ensure_active_key(account)
       assert id == key.id
-      assert Repo.aggregate(from(k in TenantKey, where: k.account_id == ^account.id), :count) == 1
+      assert Repo.aggregate(from(k in Key, where: k.account_id == ^account.id), :count) == 1
     end
 
     test "returns the winner when another request created the key first", %{account: account} do
-      {:ok, winner} = VolumeKeys.ensure_active_key(account)
+      {:ok, winner} = AccountKeys.ensure_active_key(account)
 
       assert {:error, %Ecto.Changeset{}} =
                %{account_id: account.id, version: 2, shares: winner.shares, state: :active}
-               |> TenantKey.create_changeset()
+               |> Key.create_changeset()
                |> Repo.insert()
 
-      assert {:ok, %TenantKey{id: id}} = VolumeKeys.ensure_active_key(account)
+      assert {:ok, %Key{id: id}} = AccountKeys.ensure_active_key(account)
       assert id == winner.id
     end
 
     test "deleting the account deletes its keys", %{account: account} do
-      {:ok, key} = VolumeKeys.ensure_active_key(account)
+      {:ok, key} = AccountKeys.ensure_active_key(account)
       Repo.delete!(account)
-      assert Repo.get(TenantKey, key.id) == nil
+      assert Repo.get(Key, key.id) == nil
     end
   end
 
   describe "volume_passphrase/3" do
     test "is a deterministic 32-byte secret per volume", %{account: account} do
-      {:ok, key} = VolumeKeys.ensure_active_key(account)
+      {:ok, key} = AccountKeys.ensure_active_key(account)
 
       assert {:ok, passphrase} = VolumeKeys.volume_passphrase(account, key, "pvc-a")
       assert byte_size(passphrase) == 32
@@ -147,7 +149,7 @@ defmodule Tuist.Kura.VolumeKeysTest do
     end
 
     test "is HKDF over the unwrapped shares, bound to the tenant", %{account: account} do
-      {:ok, %TenantKey{shares: [share]} = key} = VolumeKeys.ensure_active_key(account)
+      {:ok, %Key{shares: [share]} = key} = AccountKeys.ensure_active_key(account)
       tenant_id = account.kura_tenant_id
       {:ok, secret} = TuistRootShareProvider.unwrap(share, "kura-tenant-key/v1|#{tenant_id}|1|0")
 
@@ -156,7 +158,7 @@ defmodule Tuist.Kura.VolumeKeysTest do
     end
 
     test "refuses shares moved to another tenant", %{account: account} do
-      {:ok, key} = VolumeKeys.ensure_active_key(account)
+      {:ok, key} = AccountKeys.ensure_active_key(account)
       other = AccountsFixtures.account_fixture()
 
       assert VolumeKeys.volume_passphrase(other, %{key | account_id: other.id}, "pvc-a") ==
@@ -164,30 +166,69 @@ defmodule Tuist.Kura.VolumeKeysTest do
     end
   end
 
-  describe "seal/5" do
-    test "seals the passphrase to the client key, authenticated by the transport key and key version" do
+  describe "seal/6" do
+    test "derives the sealing key from both the ML-KEM and the X25519 secrets" do
       {client_public, client_private} = :crypto.generate_key(:ecdh, :x25519)
       {static_public, _} = static_key = :crypto.generate_key(:ecdh, :x25519)
+      mlkem_public_key = mlkem_public_key()
       passphrase = :crypto.strong_rand_bytes(32)
+      capture_mlkem()
 
-      assert {:ok, %{ephemeral_public_key: ephemeral_public, nonce: nonce, ciphertext: sealed}} =
-               VolumeKeys.seal(passphrase, "pvc-a", 3, client_public, static_key)
+      assert {:ok, %{ephemeral_public_key: ephemeral_public, nonce: nonce, ciphertext: sealed, mlkem_ciphertext: ct}} =
+               VolumeKeys.seal(passphrase, "pvc-a", 3, client_public, static_key, mlkem_public_key)
 
-      assert byte_size(ephemeral_public) == 32
-      assert byte_size(nonce) == 12
-      assert byte_size(sealed) == 32 + 16
-      opened = &open(sealed, nonce, ephemeral_public, &1, client_public, client_private, &2)
-      assert opened.(static_public, "pvc-a\0" <> "3") == passphrase
-      assert opened.(static_public, "pvc-b\0" <> "3") == :error
-      assert opened.(static_public, "pvc-a\0" <> "4") == :error
-      assert opened.(elem(:crypto.generate_key(:ecdh, :x25519), 0), "pvc-a\0" <> "3") == :error
+      assert_received {:mlkem, ^mlkem_public_key, {:ok, mlkem_shared, ^ct}}
+      assert byte_size(ct) == 1088
+
+      ephemeral_shared = :crypto.compute_key(:ecdh, ephemeral_public, client_private, :x25519)
+      static_shared = :crypto.compute_key(:ecdh, static_public, client_private, :x25519)
+      transcript = ephemeral_public <> client_public <> static_public
+      v3 = "kura-volume-key-transport/v3"
+      opened = fn ikm, salt, info -> open_with(HKDF.derive(ikm, salt, info, 32), sealed, nonce, "pvc-a\0" <> "3") end
+
+      assert opened.(mlkem_shared <> ephemeral_shared <> static_shared, transcript <> mlkem_public_key <> ct, v3) ==
+               passphrase
+
+      # What a downgrade or a wrong combiner would derive does not open it.
+      assert opened.(ephemeral_shared <> static_shared, transcript, "kura-volume-key-transport/v2") == :error
+      assert opened.(ephemeral_shared <> static_shared, transcript <> mlkem_public_key <> ct, v3) == :error
+      assert opened.(mlkem_shared, transcript <> mlkem_public_key <> ct, v3) == :error
+      assert opened.(mlkem_shared <> ephemeral_shared <> static_shared, transcript, v3) == :error
     end
 
     test "rejects a low-order public key" do
       static_key = :crypto.generate_key(:ecdh, :x25519)
 
-      assert VolumeKeys.seal(:crypto.strong_rand_bytes(32), "pvc-a", 1, <<0::256>>, static_key) ==
+      assert VolumeKeys.seal(:crypto.strong_rand_bytes(32), "pvc-a", 1, <<0::256>>, static_key, mlkem_public_key()) ==
                {:error, :invalid_public_key}
+    end
+
+    test "refuses an ML-KEM key that is not an encapsulation key" do
+      {client_public, _} = :crypto.generate_key(:ecdh, :x25519)
+      static_key = :crypto.generate_key(:ecdh, :x25519)
+
+      assert VolumeKeys.seal(:crypto.strong_rand_bytes(32), "pvc-a", 1, client_public, static_key, <<0::1183*8>>) ==
+               {:error, :invalid_mlkem_public_key}
+    end
+  end
+
+  describe "hybrid_sealing_key/1" do
+    # The Go clients pin the same bytes (volumekeys and nodekey tests); the
+    # expected key was computed with Python's hmac, independently of both.
+    test "matches the vector the clients pin" do
+      key =
+        VolumeKeys.hybrid_sealing_key(%{
+          mlkem_shared: :binary.copy(<<1>>, 32),
+          ephemeral_shared: :binary.copy(<<2>>, 32),
+          static_shared: :binary.copy(<<3>>, 32),
+          ephemeral_public: :binary.copy(<<4>>, 32),
+          client_public: :binary.copy(<<5>>, 32),
+          server_public: :binary.copy(<<6>>, 32),
+          mlkem_public_key: :binary.copy(<<7>>, 1184),
+          mlkem_ciphertext: :binary.copy(<<8>>, 1088)
+        })
+
+      assert Base.encode16(key, case: :lower) == "0b0609895a55bfea7455172b8e4757449c757273eba04a28024053978988b847"
     end
   end
 
@@ -200,13 +241,40 @@ defmodule Tuist.Kura.VolumeKeysTest do
     end
   end
 
-  # The client side of the transport, written out from the documented format.
-  def open(sealed, nonce, ephemeral_public, static_public, client_public, client_private, aad) do
-    ikm =
-      :crypto.compute_key(:ecdh, ephemeral_public, client_private, :x25519) <>
-        :crypto.compute_key(:ecdh, static_public, client_private, :x25519)
+  describe "audience/2" do
+    test "names both request keys in the hybrid transport" do
+      key = :binary.copy(<<5>>, 32)
+      mlkem_public_key = :binary.copy(<<7>>, 1184)
 
-    key = HKDF.derive(ikm, ephemeral_public <> client_public <> static_public, "kura-volume-key-transport/v2", 32)
+      assert VolumeKeys.audience(key, mlkem_public_key) ==
+               "kura-volume-keys.tuist.dev/v2/65042b84b3b9f27bc4ac7a4d386f1becffbadbb9d3d5e293859f60ba1f399b89"
+
+      assert VolumeKeys.audience(key, mlkem_public_key) != VolumeKeys.audience(key)
+    end
+  end
+
+  defp mlkem_public_key do
+    [__DIR__, "volume_keys", "fixtures", "mlkem768.json"]
+    |> Path.join()
+    |> File.read!()
+    |> JSON.decode!()
+    |> hd()
+    |> Map.fetch!("ek")
+    |> Base.decode16!(case: :lower)
+  end
+
+  # Hands the test the ML-KEM shared secret a client would decapsulate.
+  defp capture_mlkem do
+    test = self()
+
+    expect(MLKEM768, :encapsulate, fn ek ->
+      result = Mimic.call_original(MLKEM768, :encapsulate, [ek])
+      send(test, {:mlkem, ek, result})
+      result
+    end)
+  end
+
+  defp open_with(key, sealed, nonce, aad) do
     ciphertext = binary_part(sealed, 0, byte_size(sealed) - 16)
     tag = binary_part(sealed, byte_size(sealed), -16)
     :crypto.crypto_one_time_aead(:aes_256_gcm, key, nonce, ciphertext, aad, tag, false)

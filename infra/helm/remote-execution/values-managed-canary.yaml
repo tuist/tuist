@@ -5,6 +5,11 @@
 # Set to false to stop installing or upgrading it.
 enabled: true
 serverURL: http://tuist-tuist-server.tuist-canary.svc.cluster.local:80
+# Call the server's internal API over TLS once the tuist release's
+# server.internalTLS.mode is serve; false first when stepping it back to off.
+# See "Internal API" in infra/helm/tuist/README.md.
+serverTLS:
+  enabled: false
 serverNamespace: tuist-canary
 gateway:
   ingress:
@@ -35,4 +40,4 @@ workers:
     inPlaceUpgrades: true
     # vmm holds Firecracker under the running VMs; moving it replaces the
     # worker, so it moves only on purpose.
-    tag: sha-70ff16fcc8b8
+    tag: sha-70ff16fcc8b8@sha256:a27e762ea9c342879ff3cb7e36b21ae350ec95108768ae9b105d89c69bae1335

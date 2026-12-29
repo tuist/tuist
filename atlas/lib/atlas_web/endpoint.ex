@@ -67,8 +67,10 @@ defmodule AtlasWeb.Endpoint do
 
   plug DemoGuard
 
+  # Plug 1.21 lowered the JSON default to 1MB; Orbit attachment uploads send
+  # up to 5MiB of file data as base64 JSON, so keep the previous 8MB limit.
   plug Plug.Parsers,
-    parsers: [:urlencoded, :multipart, :json],
+    parsers: [:urlencoded, :multipart, {:json, length: 8_000_000}],
     pass: ["*/*"],
     json_decoder: Phoenix.json_library(),
     body_reader: {CacheRawBody, :read_body, []}

@@ -118,7 +118,9 @@ defmodule Tuist.Accounts.Workers.DeleteAccountArtifactsWorkerTest do
 
     for attempt <- 1..4 do
       if attempt > 1, do: Oban.retry_job(job.id)
-      assert %{failure: 0, snoozed: 1, success: 0} = Oban.drain_queue(queue: :storage_retention)
+      # Struo detail cleanup completes on the first drain, independently of storage retries.
+      completed = if attempt == 1, do: 1, else: 0
+      assert %{failure: 0, snoozed: 1, success: ^completed} = Oban.drain_queue(queue: :storage_retention)
       failed = Repo.get!(Oban.Job, job.id)
       assert failed.state == "scheduled"
       assert failed.args == job.args

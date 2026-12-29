@@ -9,6 +9,8 @@
 
 As you add more features to your app, your bundle keeps growing. Some of that growth is unavoidable, but plenty of it is not: duplicated assets, unused symbols, and platform-specific waste all add up. Tuist Bundle Insights supports both **Apple** and **Android** bundles, providing you with tools and insights to help your app size stay small, and it tracks the trend over time.
 
+Use <.localized_link href="/guides/features/automations#project-regressions">Automations</.localized_link> to notify your team when install or download size increases on your release branch.
+
 <.home_cards>
   <.home_card
     title="Apple"

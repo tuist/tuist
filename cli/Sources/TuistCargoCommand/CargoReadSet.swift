@@ -1,3 +1,8 @@
+#if canImport(Glibc)
+    import Glibc
+#elseif canImport(Musl)
+    import Musl
+#endif
 import Foundation
 import TuistREAPI
 
@@ -237,12 +242,18 @@ struct CargoReadSet: Codable, Equatable {
         let limit = date.timeIntervalSince1970
         return entries.first { entry in
             guard entry.kind == "path", let path = relocation.absolute(entry.name) else { return false }
-            var value = stat()
-            guard stat(path, &value) == 0 else { return false }
+            #if os(Windows)
+                guard let value = CargoFileStatus(path) else { return true }
+                let directory = value.directory
+            #else
+                var value = stat()
+                guard stat(path, &value) == 0 else { return false }
+                let directory = value.st_mode & S_IFMT == S_IFDIR
+            #endif
             // A directory looked up is keyed only as a directory: entries created in it, as git does in `.git`, do
             // not change what the run saw, unless it is itself new, where the run may have seen something else.
             // Directories it listed are keyed by their listing.
-            if value.st_mode & S_IFMT == S_IFDIR, let born = Self.birth(of: path, status: value), born < limit {
+            if directory, let born = Self.birth(of: path, status: value), born < limit {
                 return false
             }
             #if os(Linux)
@@ -266,7 +277,7 @@ struct CargoReadSet: Codable, Equatable {
     #endif
 
     /// When `path` was created, if its file system records it.
-    private static func birth(of path: String, status: stat) -> Double? {
+    private static func birth(of path: String, status: CargoFileStatus) -> Double? {
         #if os(Linux)
             /// The kernel's `struct statx`: `stx_mask` first, `stx_btime` at byte 80.
             let birthTime: UInt32 = 0x800
@@ -332,19 +343,34 @@ struct CargoReadSet: Codable, Equatable {
     }
 
     private func state(of path: String, listing: Bool, hasher: CargoInputHasher) throws -> String {
-        var value = stat()
-        guard stat(path, &value) == 0 else { return "absent" }
-        switch value.st_mode & S_IFMT {
-        case S_IFDIR:
+        #if os(Windows)
+            guard let value = CargoFileStatus(path) else { return "absent" }
+            let directory = value.directory
+        #else
+            var value = stat()
+            guard stat(path, &value) == 0 else { return "absent" }
+            let directory = value.st_mode & S_IFMT == S_IFDIR
+            if !directory, value.st_mode & S_IFMT != S_IFREG { return "special:\(value.st_mode & S_IFMT)" }
+        #endif
+        if directory {
             guard listing else { return "directory" }
             let names = try FileManager.default.contentsOfDirectory(atPath: path).sorted()
             return "listing:" + REAPI.digest(Data(names.joined(separator: "\n").utf8)).hash
-        case S_IFREG:
-            let digest = try hasher.digest(URL(fileURLWithPath: path, isDirectory: false).resolvingSymlinksInPath(), shared: true)
-            return "file:\(digest.hash):\(digest.sizeBytes)"
-        default:
-            return "special:\(value.st_mode & S_IFMT)"
         }
+        let digest = try hasher.digest(Self.resolved(path), shared: true)
+        return "file:\(digest.hash):\(digest.sizeBytes)"
+    }
+
+    /// The file an existing path names. A key evaluates every recorded input, and on Linux Foundation resolves links
+    /// one component at a time, which `realpath` does several times faster.
+    private static func resolved(_ path: String) -> URL {
+        #if os(Linux)
+            if let real = realpath(path, nil) {
+                defer { free(real) }
+                return URL(fileURLWithPath: String(cString: real), isDirectory: false)
+            }
+        #endif
+        return URL(fileURLWithPath: path, isDirectory: false).resolvingSymlinksInPath()
     }
 
     private static func standardized(_ path: String) -> String {

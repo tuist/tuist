@@ -48,11 +48,24 @@ environment.
                   {{- if .Values.server.managedSecrets }}
                   name: {{ include "tuist.cnpgWebRoleSecretName" . }}
                   {{- else }}
-                  name: {{ include "tuist.cnpgAppSecretName" . }}
+                  name: {{ include "tuist.cnpgAppSecretName" . | quote }}
                   {{- end }}
                   key: uri
-            - name: TUIST_USE_SSL_FOR_DATABASE
-              value: "0"
+            {{- include "tuist.cnpgTLSEnv" (dict "root" . "pooled" false) | nindent 12 }}
+            {{- if .Values.server.managedSecrets }}
+            # The internal Atlas SQL runner logs in as this role on a connection
+            # of its own; Tuist.Release grants it every column but credentials.
+            # Optional so a missing Secret disables the runner (503) rather than
+            # keeping the server from starting.
+            - name: TUIST_ATLAS_DB_READONLY_ROLE
+              value: {{ .Values.postgresql.cnpg.roles.opsRo.name | quote }}
+            - name: TUIST_ATLAS_DB_READONLY_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "tuist.componentName" (dict "root" . "component" "pg-tuist-ops-ro") }}
+                  key: password
+                  optional: true
+            {{- end }}
             {{- end }}
             - name: TUIST_DATABASE_SCHEMA
               value: {{ .Values.postgresql.schema | quote }}
@@ -67,13 +80,54 @@ environment.
             {{- include "tuist.clickhouseUrlEnv" . | nindent 12 }}
             {{- include "tuist.secretKeyBaseEnv" . | nindent 12 }}
             {{- end }}
+            {{- with include "tuist.pulseTLSEnv" (dict "root" . "client" "server") }}{{ . | nindent 12 }}{{ end }}
             - name: TUIST_APP_URL
               value: {{ .Values.server.appUrl | quote }}
             - name: TUIST_LOG_LEVEL
               value: {{ .Values.server.logLevel | quote }}
             - name: TUIST_HOSTED
               value: {{ .Values.server.hosted | ternary "1" "0" | quote }}
+            {{- if and .Values.accountImages.enabled .Values.accountImages.builderImage }}
+            - name: TUIST_ACCOUNT_IMAGE_BUILDER
+              value: {{ .Values.accountImages.builderImage | quote }}
+            - name: TUIST_ACCOUNT_IMAGE_BUILDER_FLEET
+              value: {{ include "tuist.runnersFleetLinuxName" . | quote }}
+            {{- if .Values.accountImages.registry.enabled }}
+            {{- $registrySecret := .Values.accountImages.registry.auth.existingSecret | default (include "tuist.componentName" (dict "root" . "component" "account-image-registry")) }}
+            - name: TUIST_ACCOUNT_IMAGE_REGISTRY_HOST
+              value: {{ .Values.accountImages.registry.host | quote }}
+            {{- $registry := .Values.accountImages.registry }}
+            {{- if and (not $registry.s3.existingSecret) (not $registry.s3.endpoint) (eq .Values.objectStorage.mode "external") (eq $registry.s3.bucket (include "tuist.objectStorageBucketDefault" .)) }}
+            # The registry shares the server's own store, so the server can
+            # erase deleted images from it.
+            - name: TUIST_ACCOUNT_IMAGE_REGISTRY_STORAGE
+              value: {{ dict "image" (printf "%s:%s" $registry.image.repository $registry.image.tag) "root_directory" $registry.s3.rootDirectory "region" ($registry.s3.region | default (include "tuist.objectStorageRegion" .)) "endpoint" (include "tuist.objectStorageEndpoint" .) "node_selector" (mergeOverwrite (deepCopy .Values.global.nodeSelector) $registry.nodeSelector) | toJson | quote }}
+            {{- end }}
+            - name: TUIST_ACCOUNT_IMAGE_SOURCE_BUILDER
+              value: {{ .Values.accountImages.sourceBuilderImage | quote }}
+            {{- if and .Values.runnersFleetLinux.enabled .Values.runnersFleetLinux.cacheVolumes.enabled }}
+            - name: TUIST_ACCOUNT_IMAGE_BUILD_CACHE_URL
+              value: {{ printf "http://%s.%s.svc.cluster.local:8090" (include "tuist.componentName" (dict "root" . "component" "runner-cache-volumes")) (include "tuist.runnerCacheVolumesNamespace" .) | quote }}
+            - name: TUIST_ACCOUNT_IMAGE_BUILD_CACHE_ROOT
+              value: {{ .Values.runnersFleetLinux.cacheVolumes.hostPath | quote }}
+            {{- end }}
+            {{- range list "signing-key" "signing-cert" "pull-password" }}
+            - name: TUIST_ACCOUNT_IMAGE_REGISTRY_{{ . | upper | replace "-" "_" }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $registrySecret }}
+                  key: {{ . }}
+                  # Without it the server still runs; registry pushes and
+                  # pulls are refused instead.
+                  optional: true
+            {{- end }}
+            {{- end }}
+            {{- end }}
             {{- include "tuist.encryptionCurrentKeyEnv" . | nindent 12 }}
+            {{- with .Values.server.config.previousTokensKey.accessUntil }}
+            - name: TUIST_SECRET_KEY_TOKENS_PREVIOUS_ACCESS_UNTIL
+              value: {{ . | quote }}
+            {{- end }}
             {{- if .Values.server.atlasSupportIngest.enabled }}
             - name: TUIST_ATLAS_SUPPORT_INGEST_TOKEN_PATH
               value: /var/run/secrets/atlas-support-ingest/token
@@ -220,9 +274,9 @@ environment.
             {{- if .Values.xcresultProcessor.enabled }}
             # Hand off the :process_xcresult queue to the macOS xcresult-
             # processor Pods scheduled onto Mac mini nodes via tart-cri.
-            # Linux pods don't ship the macOS-only xcresult NIF, so
+            # Linux pods don't ship the macOS-only xcresult worker, so
             # without this flag the server's local Oban worker would
-            # claim jobs and crash on `:nif_not_loaded` for every
+            # claim jobs and fail to find it for every
             # test-result archive.
             - name: TUIST_DELEGATE_PROCESS_XCRESULT
               value: "1"
@@ -262,30 +316,60 @@ environment.
             - name: TUIST_AMP_PROVIDER_URL
               value: {{ .Values.ampOrbProvider.url | quote }}
             - name: TUIST_AMP_PROVIDER_IMAGE
-              value: {{ printf "%s:%s-provider" .Values.ampOrbProvider.image.repository .Values.sandboxes.templateImage.tag | quote }}
+              value: "{{ .Values.ampOrbProvider.image.repository }}:{{ .Values.sandboxes.templateImage.tag }}-provider{{ with (.Values.sandboxes.templateImage.digests | default dict).provider }}@{{ . }}{{ end }}"
             # Claude Code orchestrators share the provider namespace and identity review.
             - name: TUIST_CLAUDE_CODE_PROVIDER_IMAGE
-              value: {{ printf "%s:%s-claude-code-provider" .Values.ampOrbProvider.image.repository .Values.sandboxes.templateImage.tag | quote }}
+              value: "{{ .Values.ampOrbProvider.image.repository }}:{{ .Values.sandboxes.templateImage.tag }}-claude-code-provider{{ with (.Values.sandboxes.templateImage.digests | default dict).claudeCodeProvider }}@{{ . }}{{ end }}"
             - name: TUIST_AMP_PROVIDER_NODE_SELECTOR
               value: {{ .Values.ampOrbProvider.nodeSelector | toJson | quote }}
             {{- end }}
             {{- if .Values.sandboxes.macos.enabled }}
-            # The Xcodes macOS sandboxes serve, the default first, which
-            # `xcode_version` is validated against (Tuist.Sandboxes.Xcode).
+            # The Xcodes macOS sandboxes serve with an image of their own,
+            # the runner catalog's default first, which `xcode_version` is
+            # validated against with the bundles' (Tuist.Sandboxes.Xcode).
             - name: TUIST_MACOS_SANDBOX_XCODE_VERSIONS
               value: {{ include "tuist.macosSandboxXcodeVersions" . | fromJsonArray | join "," | quote }}
             {{- with include "tuist.macosSandboxBundles" . | fromJsonArray }}
-            # The Xcode bundles macOS sandboxes serve. A create for one of
-            # their Xcodes boots the bundle holding it (Tuist.Sandboxes.Xcode).
+            # The runner bundles macOS sandboxes serve. A create for one of
+            # their Xcodes boots the bundle holding it on the release asked
+            # for (Tuist.Sandboxes.Xcode).
             - name: TUIST_MACOS_SANDBOX_BUNDLES
               value: {{ . | toJson | quote }}
             {{- end }}
+            {{- end }}
+            {{- if .Values.macosFleet.tailscaleEgress.enabled }}
+            # Where each Mac's egress Service lives. The server dials a Mac's
+            # VNC and sandbox port relays at `<node>.<namespace>.svc.cluster.local`,
+            # never at an address the host reports (Tuist.Environment.macos_relay_host/1).
+            - name: TUIST_MACOS_EGRESS_NAMESPACE
+              value: {{ .Values.macosFleet.tailscaleEgress.namespace | quote }}
+            {{- end }}
+            {{- if .Values.sandboxPorts.enabled }}
+            - name: TUIST_SANDBOX_PORTS_SERVICE_ACCOUNT_USERNAME
+              value: "system:serviceaccount:{{ .Release.Namespace }}:{{ include "tuist.componentName" (dict "root" . "component" "sandbox-ports") }}"
+            {{- if .Values.sandboxPorts.advertise }}
+            - name: TUIST_SANDBOX_PORTS_DOMAIN
+              value: {{ required "sandboxPorts.domain is required" .Values.sandboxPorts.domain | quote }}
+            {{- end }}
+            {{- end }}
+            {{- if .Values.sandboxSsh.enabled }}
+            - name: TUIST_SANDBOX_SSH_SERVICE_ACCOUNT_USERNAME
+              value: "system:serviceaccount:{{ .Release.Namespace }}:{{ include "tuist.componentName" (dict "root" . "component" "sandbox-ssh") }}"
+            # Shows SSH keys in settings and names the host there.
+            - name: TUIST_SANDBOX_SSH_HOST
+              value: {{ required "sandboxSsh.host is required" .Values.sandboxSsh.host | quote }}
             {{- end }}
             {{- if or .Values.sandboxes.enabled .Values.sandboxes.macos.enabled }}
             # Sandboxes namespace: the principal namespace the server requires
             # on the sandboxd node connection's TokenReview.
             - name: TUIST_SANDBOXES_NAMESPACE
               value: {{ .Values.sandboxes.namespace | default "tuist-sandboxes" | quote }}
+            # The only ServiceAccounts in that namespace the server accepts as
+            # a Linux sandbox node: sandboxd and the remote execution workers.
+            # Any other, such as the `default` one a macOS host may mint
+            # tokens for, is refused.
+            - name: TUIST_LINUX_SANDBOX_NODE_SERVICE_ACCOUNTS
+              value: {{ printf "%s,%s" (include "tuist.componentName" (dict "root" . "component" "sandboxd")) (required "sandboxes.remoteExecutionServiceAccount is required" .Values.sandboxes.remoteExecutionServiceAccount) | quote }}
             {{- if .Values.sandboxes.encryptedData.enabled }}
             # The only identity POST /_internal/sandboxes/node-key releases
             # node keys to (Tuist.Sandboxes.NodeKeys).
@@ -297,10 +381,36 @@ environment.
             - name: TUIST_SANDBOXES_BILLING_STARTS_AT
               value: {{ . | quote }}
             {{- end }}
+            {{- with .Values.sandboxes.simulatorsBillingStartsAt }}
+            # When cloud simulator and emulator hosts start being billed (Tuist.Sandboxes.Pricing).
+            - name: TUIST_SIMULATORS_BILLING_STARTS_AT
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.sandboxes.simulatorsAndroidWarm }}
+            # Warm Android emulators kept for creates to claim (Tuist.Sandboxes.Simulators).
+            - name: TUIST_SIMULATORS_ANDROID_WARM
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.sandboxes.simulatorsIosWarm }}
+            # Warm Macs, each with a booted iPhone, kept for creates to claim (Tuist.Sandboxes.Simulators).
+            - name: TUIST_SIMULATORS_IOS_WARM
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.sandboxes.simulatorsMacCap }}
+            # Most Macs cloud iOS simulators hold at once, warm ones included (Tuist.Sandboxes.Simulators).
+            - name: TUIST_SIMULATORS_MAC_CAP
+              value: {{ . | quote }}
+            {{- end }}
             {{- with .Values.sandboxes.archiveAfterHours }}
             # Hours an Amp Orb stays paused on its node before its disks move
             # to object storage (Tuist.Sandboxes.Archives).
             - name: TUIST_SANDBOX_ARCHIVE_AFTER_HOURS
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.sandboxes.archiveCacheAfterMinutes }}
+            # Minutes before a paused Orb's archive is uploaded early and its
+            # jail kept as a cache (Tuist.Sandboxes.Archives).
+            - name: TUIST_SANDBOX_ARCHIVE_CACHE_AFTER_MINUTES
               value: {{ . | quote }}
             {{- end }}
             - name: TUIST_SANDBOX_ARCHIVE_DISK_HIGH_WATER_PERCENT
@@ -346,10 +456,21 @@ environment.
             {{- range . }}
             {{- $shape := dict "vcpus" (.vcpus | int) "memoryGb" (.memoryGb | int) }}
             {{- if .default }}{{- $_ := set $shape "default" true }}{{- end }}
+            {{- with .runsOn }}{{- $_ := set $shape "runsOn" (dict "vcpus" (.vcpus | int) "memoryGb" (.memoryGb | int)) }}{{- end }}
             {{- $serverShapes = append $serverShapes $shape }}
             {{- end }}
             - name: TUIST_RUNNER_LINUX_SHAPES
               value: {{ $serverShapes | toJson | quote }}
+            {{- if include "tuist.runnersLinuxImagePools" $ }}
+            # Each shape renders its account-image pool (`<shape>-images`),
+            # so runner profiles may pick an account image.
+            - name: TUIST_RUNNER_LINUX_IMAGE_POOLS
+              value: "1"
+            {{- end }}
+            {{- if include "tuist.runnersLinuxImageSwitch" $ }}
+            - name: TUIST_RUNNER_LINUX_IMAGE_SWITCH
+              value: "1"
+            {{- end }}
             # The Ubuntu releases the shape pools above run on, limited to
             # those with an image, so profiles only offer an OS with pools.
             {{- $serverOSVersions := list }}
@@ -459,6 +580,14 @@ environment.
               value: {{ .Values.server.cluster.applicationName | quote }}
             - name: TUIST_CLUSTER_DISTRIBUTION_PORT
               value: {{ .Values.server.cluster.distributionPort | quote }}
+            - name: TUIST_CLUSTER_DISTRIBUTION_TLS
+              value: {{ include "tuist.distributionTLSMode" . | quote }}
+            {{- if ne (include "tuist.distributionTLSMode" .) "off" }}
+            - name: TUIST_CLUSTER_TLS_DISTRIBUTION_PORT
+              value: {{ .Values.server.cluster.tls.port | quote }}
+            - name: TUIST_CLUSTER_TLS_SERVER_NAME
+              value: {{ .Values.server.cluster.tls.serverName | quote }}
+            {{- end }}
             - name: RELEASE_COOKIE
               valueFrom:
                 secretKeyRef:
@@ -562,8 +691,24 @@ environment.
             # domain before the lookup that answers.
             - name: TUIST_KURA_TUIST_BASE_URL
               value: {{ printf "http://%s.%s.svc.cluster.local.:%v" (include "tuist.componentName" (dict "root" . "component" "server")) .Release.Namespace (.Values.server.service.port | default 80) | quote }}
+            {{- if and (include "tuist.internalTLSKura" .) (eq (include "tuist.internalTLSMode" .) "use") }}
+            # Wins over the plaintext URL unless TUIST_INTERNAL_TLS_CAP is set
+            # (server.internalTLS.kura). Relative: Kura pods resolve with
+            # ndots:2, and a trailing dot would reach the TLS hostname check.
+            - name: TUIST_KURA_TUIST_TLS_URL
+              value: {{ include "tuist.serverInternalURL" . | quote }}
+            {{- end }}
             {{- $redisUrl := include "tuist.redisUrl" . }}
             {{- if and .Values.redis.enabled $redisUrl }}
+            {{- if include "tuist.redisTLS" . }}
+            - name: TUIST_REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "tuist.redisTLSSecretName" . }}
+                  key: password
+            - name: TUIST_REDIS_CA_CERT_FILE
+              value: /var/run/secrets/redis-ca/ca.crt
+            {{- end }}
             - name: TUIST_REDIS_URL
               value: {{ $redisUrl | quote }}
             {{- end }}

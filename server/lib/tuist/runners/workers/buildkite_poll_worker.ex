@@ -59,7 +59,14 @@ defmodule Tuist.Runners.Workers.BuildkitePollWorker do
 
   defp run_window(installation, deadline) do
     result = Buildkite.poll(installation)
-    Buildkite.record_poll_result(installation, normalize(result))
+
+    # The next pass reads this pass's `last_polled_at` as the bound on when
+    # a newly listed job became runnable, so it must see the updated row.
+    installation =
+      case Buildkite.record_poll_result(installation, normalize(result)) do
+        {:ok, updated} -> updated
+        _ -> installation
+      end
 
     cond do
       match?({:error, _reason}, result) ->

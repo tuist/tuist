@@ -12,6 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Modified by Tuist; see pulse/FORK.md.
+
+mod rebalance;
+
 use std::collections::{HashMap, HashSet};
 use std::fmt::Debug;
 use std::sync::{Arc, Mutex};
@@ -300,6 +304,7 @@ pub struct RegionSupervisor {
     kv_backend: KvBackendRef,
     /// The meta state, used to check if the current metasrv is the leader.
     state: Option<StateRef>,
+    rebalance: Option<rebalance::Rebalance>,
 }
 
 /// Controller for managing failure detectors for regions.
@@ -413,6 +418,7 @@ impl RegionSupervisor {
             peer_resolver,
             kv_backend,
             state: None,
+            rebalance: None,
         }
     }
 
@@ -460,6 +466,9 @@ impl RegionSupervisor {
                 }
                 Event::Tick => {
                     let regions = self.detect_region_failure();
+                    if regions.is_empty() && self.rebalance.is_some() {
+                        self.tick_rebalance();
+                    }
                     self.handle_region_failures(regions).await;
                 }
                 Event::RegisterFailureDetectors(detecting_regions) => {
@@ -473,6 +482,9 @@ impl RegionSupervisor {
                 }
                 Event::HeartbeatArrived(heartbeat) => self.on_heartbeat_arrived(heartbeat),
                 Event::Clear => {
+                    if let Some(rebalance) = &mut self.rebalance {
+                        rebalance.reset();
+                    }
                     self.clear();
                     info!("Region supervisor is initialized.");
                 }

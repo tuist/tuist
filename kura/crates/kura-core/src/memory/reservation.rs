@@ -9,6 +9,8 @@ use crate::metrics::ResponseStreamReservationMetrics;
 
 use super::{MemoryController, MemoryControllerInner};
 
+mod charges;
+
 pub(super) const FOREGROUND_ADMISSION_TIMEOUT: std::time::Duration =
     std::time::Duration::from_secs(30);
 pub(super) const RESPONSE_STREAM_ADMISSION_TIMEOUT: Duration = Duration::from_secs(5);
@@ -43,16 +45,50 @@ pub(super) enum AdmissionClass {
 }
 
 pub struct MemoryPermit {
-    pub(super) _transient: TransientMemoryReservation,
+    pub(super) _transient: Arc<TransientMemoryReservation>,
+}
+
+/// Keeps a permit's reservation after the permit is dropped.
+#[derive(Clone)]
+pub struct MemoryHold {
+    _transient: Arc<TransientMemoryReservation>,
+}
+
+tokio::task_local! {
+    static READ_HOLD: MemoryHold;
+}
+
+impl MemoryHold {
+    /// Runs `read` so that the blocking reads it starts hold this reservation
+    /// too. A blocking read outlives a request that is dropped, and memory it
+    /// is still filling must not be admitted to another one.
+    pub async fn during<T>(hold: Option<Self>, read: impl Future<Output = T>) -> T {
+        match hold {
+            Some(hold) => READ_HOLD.scope(hold, read).await,
+            None => read.await,
+        }
+    }
+
+    pub(crate) fn current() -> Option<Self> {
+        READ_HOLD.try_with(Clone::clone).ok()
+    }
 }
 
 impl MemoryPermit {
+    pub fn hold(&self) -> MemoryHold {
+        MemoryHold {
+            _transient: self._transient.clone(),
+        }
+    }
+
+    /// Fails while a [`MemoryHold`] still needs the whole reservation.
     pub fn shrink_to(&mut self, retained_bytes: usize) -> Result<(), ()> {
         let retained_bytes = u64::try_from(retained_bytes).map_err(|_| ())?;
-        if retained_bytes > self._transient.bytes {
+        let transient = Arc::get_mut(&mut self._transient).ok_or(())?;
+        if retained_bytes > transient.bytes {
             return Err(());
         }
-        self._transient.try_resize_foreground(retained_bytes)
+        transient.try_resize_foreground(retained_bytes)
     }
 }
 
@@ -235,7 +271,7 @@ impl ForegroundMemoryReservation {
             return Ok(None);
         }
         Ok(Some(MemoryPermit {
-            _transient: self.transient.try_split_off_floor_backed(bytes)?,
+            _transient: Arc::new(self.transient.try_split_off_floor_backed(bytes)?),
         }))
     }
 }
@@ -315,8 +351,7 @@ impl TransientMemoryReservation {
             .permit
             .as_ref()
             .map_or(0, OwnedSemaphorePermit::num_permits);
-        let from_self = requested.min(floor_held);
-        let from_pool = requested - from_self;
+        let (from_self, from_pool) = charges::split(requested, floor_held);
         if from_pool > 0 {
             if !self
                 .controller
@@ -428,12 +463,12 @@ impl TransientMemoryReservation {
             return Ok(released_bytes);
         };
         let held_bytes = permit.num_permits();
-        let released = released_bytes.min(held_bytes);
+        let (released, from_floor) = charges::split(released_bytes, held_bytes);
         if released == held_bytes {
             self.elastic_permit = None;
         } else if released > 0 {
             drop(permit.split(released).ok_or(())?);
         }
-        Ok(released_bytes - released)
+        Ok(from_floor)
     }
 }

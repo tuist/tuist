@@ -1,7 +1,19 @@
 # Canary workload-cluster overlay. Loaded by k8s:install-platform when
 # CLUSTER_NAME=tuist-canary.
 
+# Sandbox HTTPS ports (*.ports.canary.tuist.run). Its _acme-challenge record in tuist.run
+# is a manual CNAME to _acme-challenge.ports-canary-tuist-run.tuist.dev, so
+# the tuist.dev DNS token issues the wildcard without access to tuist.run.
+clusterIssuer:
+  delegatedChallengeZones: [ports.canary.tuist.run]
+
 disableMultipathTCP:
+  enabled: true
+
+etcdDefrag:
+  enabled: true
+
+onepasswordTokenSync:
   enabled: true
 
 cacheDNS:
@@ -44,6 +56,16 @@ ciliumEgressGateway:
 
 ingress-nginx:
   controller:
+    # Rolled out controller by controller; values.yaml takes these pins once
+    # every one runs them.
+    image: &rebuiltIngressNginxImage
+      tag: v1.15.16-tuist.4
+      digest: sha256:f504a5605ce40dd82da3c3c9fa6cc9cbac123edf14e7b5d5ec12597976d6a0cf
+    admissionWebhooks:
+      patch:
+        image:
+          tag: v1.15.16-tuist.4
+          digest: sha256:ad6916279079f716a0519be15891df9652664172f0d9ea0302df1bc4c2e7f8e6
     # Take the client address only from the PROXY header, which a client
     # cannot write. See the staging overlay and the base http-snippet for
     # why: with forwarded headers on, a direct client that sends
@@ -65,6 +87,7 @@ ingress-nginx:
 grpc-ingress-nginx:
   enabled: true
   controller:
+    image: *rebuiltIngressNginxImage
     service:
       annotations:
         load-balancer.hetzner.cloud/location: fsn1
@@ -77,6 +100,7 @@ kura-eu-west-ingress-nginx:
 kura-ca-east-ingress-nginx:
   enabled: true
   controller:
+    image: *rebuiltIngressNginxImage
     # ca-east runs on the OVH bare-metal box: the regional gateway runs on the
     # box's host network so serving traffic hits the box NIC directly (OVH has no
     # Hetzner LB). The DaemonSet binds
@@ -113,6 +137,15 @@ ipv4OptionsTcpDrop:
 # requests are dropped by the per-instance NetworkPolicy and answer 504.
 kuraGatewayNetworkPolicy:
   enabled: true
+
+# Canary first: a Kura destination this fence missed shows up here as failing
+# peer, auth or telemetry traffic before staging and production enable it.
+kuraEgressFence:
+  enabled: true
+  serverNamespace: tuist-canary
+  # Canary first; staging and production after it has soaked.
+  nodeAddresses:
+    restrict: true
 
 clusterPortsHostPolicy:
   enabled: true

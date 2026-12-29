@@ -5,6 +5,8 @@ defmodule Tuist.MCP.Transport.StreamableHTTP do
   import Plug.Conn
 
   alias EMCP.Transport.StreamableHTTP, as: EMCPTransport
+  alias Tuist.MCP.Analytics
+  alias Tuist.MCP.Server
   alias Tuist.MCP.Tool
   alias Tuist.MCP.Transport.Stateless
 
@@ -117,14 +119,22 @@ defmodule Tuist.MCP.Transport.StreamableHTTP do
   defp dispatch(conn, server) do
     request = conn.body_params
 
-    case EMCP.Server.handle_message(server, conn, request) do
+    response =
+      Analytics.measure(conn, server, fn ->
+        case EMCP.Server.handle_message(server, conn, request) do
+          %{"result" => result} = response -> Map.put(response, "result", decorate_result(result, request, server))
+          other -> other
+        end
+      end)
+
+    case response do
       nil ->
         send_resp(conn, 202, "")
 
-      %{"result" => result} = response ->
-        respond(conn, 200, Map.put(response, "result", decorate_result(result, request, server)))
+      %{"result" => _} ->
+        respond(conn, 200, response)
 
-      %{"error" => %{"code" => code}} = response ->
+      %{"error" => %{"code" => code}} ->
         status = if code in [-32_600, -32_602], do: 400, else: 200
         respond(conn, status, response)
     end
@@ -136,12 +146,14 @@ defmodule Tuist.MCP.Transport.StreamableHTTP do
 
     result
     |> Map.put("protocolVersion", version)
-    |> Map.put("capabilities", %{"tools" => %{}, "prompts" => %{}})
+    |> Map.put("capabilities", %{"tools" => %{}, "prompts" => %{}, "resources" => %{}})
   end
 
   defp decorate_result(result, %{"method" => "tools/list"}, server) do
     Map.put(result, "tools", Enum.map(result["tools"], &Tool.descriptor(Map.fetch!(server.tools, &1["name"]))))
   end
+
+  defp decorate_result(result, %{"method" => "resources/read"}, server), do: Server.put_resource_meta(result, server)
 
   defp decorate_result(result, _request, _server), do: result
 

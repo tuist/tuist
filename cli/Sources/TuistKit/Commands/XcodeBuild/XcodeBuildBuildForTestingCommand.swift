@@ -77,6 +77,12 @@ public struct XcodeBuildBuildForTestingCommand: AsyncParsableCommand, TrackableP
     )
     var shardArchivePath: String?
 
+    @Flag(
+        help: "When --no-selective-testing is passed, coverage-based test selection is off and the test run that follows runs every test.",
+        envKey: .testSelectiveTesting
+    )
+    var selectiveTesting: Bool = true
+
     @Argument(
         parsing: .captureForPassthrough,
         help: "Arguments that will be passed through to the xcodebuild CLI. All arguments are forwarded to xcodebuild. Example: tuist xcodebuild build-for-testing -scheme MyAppTests -destination 'platform=iOS Simulator,name=iPhone 15'"
@@ -102,7 +108,8 @@ public struct XcodeBuildBuildForTestingCommand: AsyncParsableCommand, TrackableP
                 shardTotal: shardTotal,
                 shardMaxDuration: shardMaxDuration,
                 shardSkipUpload: shardSkipUpload,
-                shardArchivePath: shardArchivePath
+                shardArchivePath: shardArchivePath,
+                selectiveTesting: selectiveTesting
             )
     }
 }

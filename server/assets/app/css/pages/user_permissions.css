@@ -1,0 +1,32 @@
+#user-permissions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noora-spacing-7);
+
+  /* Each area is its own Noora table, and Noora sizes columns to their content,
+     so a fixed width lines the toggle column up across areas. */
+  & [id^="area-"] {
+    & table {
+      min-width: 0;
+      table-layout: fixed;
+    }
+
+    & th:last-child {
+      width: 160px;
+      text-align: center;
+
+      & > * {
+        justify-content: center;
+      }
+    }
+
+    & td:last-child > [data-part="cell"] {
+      justify-content: center;
+    }
+
+    /* The unsaved marker. */
+    & [data-part="secondary_description"] {
+      color: var(--noora-surface-label-destructive);
+    }
+  }
+}

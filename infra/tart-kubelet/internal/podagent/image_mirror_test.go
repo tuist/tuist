@@ -232,6 +232,35 @@ func TestImageSourcesWaitsForASyncingMirrorThenGivesUp(t *testing.T) {
 	}
 }
 
+func TestImageSourcesWaitsLessForAnOverlay(t *testing.T) {
+	srv := fakeMirror(t, func(w http.ResponseWriter, r *http.Request) { <-r.Context().Done() })
+	now := time.Date(2026, 12, 8, 13, 45, 0, 0, time.UTC)
+	s := &ImageSources{
+		Mirrors:     []ImageMirror{mirrorFor(t, srv)},
+		HTTP:        &http.Client{Timeout: 100 * time.Millisecond},
+		SyncTimeout: 30 * time.Minute,
+		now:         func() time.Time { return now },
+	}
+	overlay := overlayPull(context.Background())
+
+	if _, err := s.sources(overlay, mirroredImage); !errors.Is(err, errMirrorSyncing) {
+		t.Fatalf("first probe: err = %v, want errMirrorSyncing", err)
+	}
+	now = now.Add(4 * time.Minute)
+	if _, err := s.sources(overlay, mirroredImage); !errors.Is(err, errMirrorSyncing) {
+		t.Fatalf("overlay probe after 4 minutes: err = %v, want errMirrorSyncing", err)
+	}
+	// A whole-image pull of the same image still waits out SyncTimeout.
+	now = now.Add(time.Minute)
+	if _, err := s.sources(context.Background(), mirroredImage); !errors.Is(err, errMirrorSyncing) {
+		t.Fatalf("whole-image probe after 5 minutes: err = %v, want errMirrorSyncing", err)
+	}
+	pulls, err := s.sources(overlay, mirroredImage)
+	if err != nil || len(pulls) != 0 {
+		t.Fatalf("overlay probe after 5 minutes = %+v, %v; want the upstream", pulls, err)
+	}
+}
+
 // fakeTartForGolden is a tart that has no golden yet, records every
 // invocation, and fails pulls over plain HTTP when failInsecure is set.
 func fakeTartForGolden(t *testing.T, failInsecure bool) (bin, log string) {
@@ -305,6 +334,33 @@ func TestEnsureGoldenFallsBackWhenTheMirrorPullFails(t *testing.T) {
 	}
 	if strings.Join(calls, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("tart calls:\n%s\nwant:\n%s", strings.Join(calls, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// Under MirrorOnly a failed mirror pull fails the golden rather than pulling
+// the upstream's private package, while a registry with no mirror is still
+// pulled from itself.
+func TestEnsureGoldenMirrorOnlyRefusesTheUpstream(t *testing.T) {
+	srv := fakeMirror(t, servesManifest)
+	mirror := mirrorFor(t, srv)
+	bin, log := fakeTartForGolden(t, true)
+	r := &Reconciler{Tart: &tart.Client{Binary: bin}, Images: &ImageSources{Mirrors: []ImageMirror{mirror}, MirrorOnly: true}}
+
+	if _, _, err := r.ensureGolden(context.Background(), mirroredImage); !errors.Is(err, errUpstreamRefused) {
+		t.Fatalf("err = %v, want errUpstreamRefused", err)
+	}
+	for _, call := range tartCalls(t, log) {
+		if strings.HasPrefix(call, "pull "+mirroredImage) {
+			t.Fatalf("pulled the upstream under MirrorOnly: %q", call)
+		}
+	}
+
+	other := "registry.example.com/tuist/other:1"
+	if !r.Images.upstreamAllowed(other) {
+		t.Fatalf("an image of a registry without a mirror is refused its upstream")
+	}
+	if r.Images.upstreamAllowed(mirroredImage) {
+		t.Fatalf("a mirrored registry's upstream is allowed under MirrorOnly")
 	}
 }
 

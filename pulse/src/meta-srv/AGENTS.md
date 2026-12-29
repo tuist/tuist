@@ -45,8 +45,7 @@ abstraction, election, key encoding, and the DDL manager live in `common-meta`;
   confirmed only after a successful save; cache invalidation remains best effort.
 - **DDL**: `service/procedure.rs` (`ddl`) is leader-only and hands off to
   `common-meta`'s `DdlManager`, executed via `common-procedure`.
-- **Region migration**: `procedure/region_migration/manager.rs` plus per-step
-  files; triggered by failover or an explicit command.
+- **Region migration**: keep automatic balancing on the leader's supervisor ticks. `procedure/region_migration/manager.rs` coordinates it with manual rollout drains. Neither should delay failover of other regions or recovery of persisted procedures.
 - **Leader election**: via `common-meta`'s election; transitions in `state.rs`.
 
 ## Public surface

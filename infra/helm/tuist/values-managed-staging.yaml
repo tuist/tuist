@@ -8,6 +8,41 @@
 #     -f infra/helm/tuist/values-managed-staging.yaml \
 #     --set server.image.tag=$GIT_SHA
 
+# Gateway, HTTPS ingress and advertise on: Phoenix grants exposures and
+# browser sign-ins for ports.staging.tuist.run. See
+# infra/sandbox-ports/README.md for the staged activation and rollback.
+sandboxPorts:
+  enabled: true
+  advertise: true
+  domain: ports.staging.tuist.run
+  nodeSelector:
+    node.cluster.x-k8s.io/pool: general
+  ingress:
+    enabled: true
+    certificateIssuer: letsencrypt-cloudflare
+    originHostname: ports-origin-staging.tuist.dev
+
+# `ssh staging.tuist.run` (infra/sandbox-ssh). The Service's Hetzner load
+# balancer publishes ssh-origin-staging.tuist.dev through external-dns, and
+# staging.tuist.run is a hand-made CNAME to it in the tuist.run zone, like
+# *.ports.staging. The cluster generates the host key once.
+sandboxSsh:
+  enabled: true
+  host: staging.tuist.run
+  nodeSelector:
+    node.cluster.x-k8s.io/pool: general
+  hostKeySecretName: tuist-sandbox-ssh-host-key
+  hostKeyGenerated: true
+  proxyProtocol: true
+  service:
+    annotations:
+      load-balancer.hetzner.cloud/name: tuist-staging-sandbox-ssh
+      load-balancer.hetzner.cloud/location: fsn1
+      load-balancer.hetzner.cloud/node-selector: topology.kubernetes.io/region=fsn1
+      load-balancer.hetzner.cloud/uses-proxyprotocol: "true"
+      external-dns.alpha.kubernetes.io/hostname: ssh-origin-staging.tuist.dev
+      external-dns.alpha.kubernetes.io/cloudflare-proxied: "false"
+
 dataNetworkPolicy:
   # Staging first, then canary and production once Hubble shows no drops.
   enabled: true
@@ -32,9 +67,14 @@ pdcAgent:
   replicas: 1
   # Pin the tunnel to CNPG, ClickHouse and the private Pulse query endpoint.
   # Without this the agent permits any destination reachable from its pod.
+  # ClickHouse only on HTTPS (8443): clickhouse.managed.tls.mode is only, so
+  # its NetworkPolicies no longer admit plaintext 8123.
+  # Pulse serves TLS on the same ports.
+  # Postgres through pg-active-ro, the stable replica endpoint of the
+  # PostgreSQL 18 migration (infra/cnpg/README.md).
   permitRemoteOpen:
-    - tuist-tuist-pg-ro.tuist-staging.svc.cluster.local:5432
-    - tuist-tuist-clickhouse.tuist-staging.svc.cluster.local:8123
+    - tuist-tuist-pg-active-ro.tuist-staging.svc.cluster.local:5432
+    - tuist-tuist-clickhouse.tuist-staging.svc.cluster.local:8443
     - pulse.observability.svc.cluster.local:4000
     - pulse.observability.svc.cluster.local:4003
 
@@ -49,6 +89,13 @@ capi:
     cidr: 172.30.241.0/24
 
 kuraController:
+  # Count managed peer dials to non-public addresses outside the pod's own
+  # deployment (TUIST-X8-06, kura_peer_dial_refusals_total) before any
+  # environment enforces them. Pods adopt it on their next Kura image change.
+  peerDialPolicy: audit
+  # Tenant-bound Kura credentials (TUIST-X10-01), staging first.
+  managedCredentials:
+    enabled: true
   privateReplication:
     enabled: true
   stableDNS:
@@ -120,6 +167,11 @@ registry:
       sentryDsn: SENTRY_DSN_REGISTRY_ATLAS
 
 server:
+  # The trixie image (OpenSSL 3.5), so Erlang TLS offers x25519mlkem768.
+  # Revert: delete this, or dispatch server-deployment.yml with
+  # debian_suite=bookworm and the previous image_tag.
+  image:
+    debianSuite: trixie
   cacheS3:
     bucket: tuist-stag-storage
     xcodeCacheBucket: tuist-xcode-cache-staging
@@ -146,6 +198,16 @@ server:
     # Static key authenticating sealed volume-key responses (KURA_VOLUME_TRANSPORT_KEYS).
     kuraVolumeTransportKeys:
       enabled: true
+    # Sign in with ChatGPT (Zero to Bazel): off until OpenAI issues Tuist a
+    # client ID approved for ChatGPT plan usage, stored as CHATGPT/client_id.
+    chatgpt:
+      enabled: false
+    # Zero to Bazel's GitHub App: ZERO_TO_BAZEL_GITHUB_APP in this env's vault.
+    zeroToBazelGithubApp:
+      enabled: true
+    # The server's read-only GitHub App: GITHUB_PUBLIC_READ_APP in this env's vault.
+    githubPublicReadApp:
+      enabled: true
     originAppKey:
       enabled: true
     # Rotation rehearsal, step 4 of the Tuist.Vault moduledoc: every value was
@@ -155,6 +217,14 @@ server:
       keyIds: [k2026-11]
       currentKeyId: k2026-11
       legacyKey: false
+    # Token signing key rotation, see infra/credential-rotation.md:
+    # SECRET_KEYS/tokens_previous holds the key that only verifies.
+    # The field must exist first: a missing one fails the whole sync.
+    previousTokensKey:
+      enabled: true
+      # Step (b), the swap: `tokens_previous` is now the retired key. From this
+      # time it verifies only refresh tokens.
+      accessUntil: "2026-12-29T00:00:00+00:00"
     apns:
       enabled: true
     fcm:
@@ -191,6 +261,21 @@ server:
   cluster:
     enabled: true
     applicationName: tuist
+    # TLS distribution, one step per deploy: off -> accept -> on -> only.
+    # Back the same way. See "Encrypting internal links" in README.md.
+    tls:
+      mode: "only"
+  # TLS for the internal API's in-cluster callers, one step per deploy:
+  # off -> serve -> use. Back the same way. See "Encrypting internal links"
+  # in README.md.
+  internalTLS:
+    mode: "use"
+    # Kura's control plane over TLS. Revert without a deploy:
+    # `mise run k8s:internal-tls-cap staging serve`.
+    kura: true
+    # Linux runner Pods poll dispatch over TLS. Revert without a deploy:
+    # `mise run k8s:internal-tls-cap staging serve`.
+    runnerDispatch: true
 
   # Non-secret runtime config. Traces go to the in-cluster Alloy receiver
   # (deployed by infra/helm/k8s-monitoring) via OTLP gRPC; Alloy forwards
@@ -267,6 +352,13 @@ server:
       # Faster than the hourly production default so staging lifecycle drills
       # move into drain promptly after the one-day eligibility window.
       value: "*/5 * * * *"
+    # Kura analytics webhooks accept only the tenant key of the account a
+    # body names, not the fleet key (TUIST-X10-06). Staging's managed pods
+    # receive tenant keys from the controller; set this in another
+    # environment only after its tuist_kura_analytics_webhooks_verified_count
+    # shows no key="fleet" signatures.
+    - name: TUIST_KURA_ANALYTICS_TENANT_KEYS_ONLY
+      value: "true"
     # Runner platforms whose fleets can reach their region's private
     # cache endpoint — the dispatch gate for handing out
     # `cache_endpoint_url` (Catalog.fleet_on_cluster_network?/1).
@@ -423,18 +515,32 @@ server:
       maxSurge: 0
       maxUnavailable: 1
 
-  # Staging is squeezed onto 2 cpx22 workers (~2.5Gi allocatable each, ~1.5Gi
-  # eaten by system DaemonSets). Requests are sized for *scheduling*, not for
-  # actual runtime memory usage — the BEAM regularly uses 700-900MiB. Limits
-  # carry the real headroom; the burstable QoS class is intentional given how
-  # idle staging stays.
+  # A server pod uses about 1.45Gi at rest: about 1Gi for the BEAM (690Mi of
+  # Erlang data, 206Mi of it loaded code) and about 0.45Gi for the two warm
+  # Chromium browsers that render Open Graph images. Production pods sit at
+  # 1.6 to 2Gi. A 1536Mi limit left under 100Mi for load, so the top-of-minute
+  # Oban burst OOM-killed a pod every few hours, often with its peer a minute
+  # later (six kills per pod on 2026-12-22). A `tuist rpc` or remote
+  # shell adds about 80Mi while it runs. A 384Mi request let the scheduler
+  # pack both replicas onto one md-0 worker during a rollout, which ran out
+  # of memory on 2026-12-05 and took staging down for 4 minutes. Request
+  # what the server uses, and prefer one replica per node.
   resources:
     requests:
       cpu: "250m"
-      memory: "384Mi"
+      memory: "1536Mi"
     limits:
       cpu: "1000m"
-      memory: "1536Mi"
+      memory: "3Gi"
+  affinity:
+    podAntiAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          podAffinityTerm:
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/component: server
+            topologyKey: kubernetes.io/hostname
 
   # The migration hook is an extra pod that starts before Helm can
   # terminate any existing workload pod. `Tuist.Release.migrate` only loads
@@ -447,6 +553,93 @@ server:
       requests:
         cpu: "100m"
         memory: "200Mi"
+
+  # Egress-only rollout, staging first: keeps the server pod from opening
+  # arbitrary connections inside the cluster (the macOS relay pivot) while
+  # leaving public egress and ingress as they are. Rollback is
+  # `enabled: false`. Destinations were inventoried from the server's
+  # env and the staging cluster; Cilium drops show up in Hubble as
+  # `policy-verdict:none DENIED` from the server Pods.
+  networkPolicy:
+    enabled: true
+    ingressEnabled: false
+    publicEgressPorts: []
+    cilium:
+      enabled: true
+      # Kura's regional ingress runs on hostNetwork, so its public
+      # hostnames resolve to node IPs (activation's `/up` check).
+      nodePorts: [80, 443]
+    extraEgress:
+      # Postgres (CNPG instances and pooler), ClickHouse, codebase-search.
+      - to:
+          - podSelector:
+              matchExpressions:
+                - key: app.kubernetes.io/component
+                  operator: In
+                  values: [database, pooler, clickhouse, codebase-search]
+        ports:
+          - {protocol: TCP, port: 5432}
+          - {protocol: TCP, port: 8123}
+          # ClickHouse HTTPS, from `clickhouse.managed.tls.mode: use`.
+          - {protocol: TCP, port: 8443}
+          - {protocol: TCP, port: 9000}
+          - {protocol: TCP, port: 4000}
+      # Symptoms evaluator.
+      - to:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: symptoms-staging
+            podSelector:
+              matchLabels:
+                app.kubernetes.io/instance: symptoms
+                app.kubernetes.io/component: evaluator
+        ports:
+          - {protocol: TCP, port: 4000}
+      # OTLP (alloy receiver) and Pulse.
+      - to:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: observability
+        ports:
+          - {protocol: TCP, port: 4317}
+          - {protocol: TCP, port: 4318}
+          - {protocol: TCP, port: 4000}
+      # Own public hostnames (staging.tuist.dev, registry-staging,
+      # events-staging): Cilium short-circuits in-cluster traffic to the
+      # LoadBalancer IPs straight to the ingress-nginx controllers.
+      - to:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: platform
+            podSelector:
+              matchLabels:
+                app.kubernetes.io/instance: platform
+                app.kubernetes.io/component: controller
+        ports:
+          - {protocol: TCP, port: 80}
+          - {protocol: TCP, port: 443}
+      # macOS VNC and port-forward relays: the Tailscale egress ProxyGroup.
+      # Its Pods listen on operator-assigned ports (10xxx), not the Service
+      # ports, so the rule pins the Pods rather than ports.
+      - to:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: tailscale-operator
+            podSelector:
+              matchLabels:
+                tailscale.com/parent-resource-type: proxygroup
+                tailscale.com/parent-resource: macmini-egress
+      # The in-rack store (Garage `shard-storage`) behind the Actions cache:
+      # the sweep deletes expired and over-quota entries through its S3 API.
+      - to:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: kura
+            podSelector:
+              matchLabels:
+                app.kubernetes.io/name: shard-storage
+        ports:
+          - {protocol: TCP, port: 3900}
 
 objectStorage:
   external:
@@ -470,6 +663,16 @@ clickhouse:
   # cache than as a reservation nothing fills.
   managed:
     enabled: true
+    # TLS to ClickHouse and Keeper, one step per deploy:
+    # off -> serve -> use -> only. Back the same way. See "Encrypting
+    # internal links" in README.md.
+    tls:
+      mode: "only"
+    # `use` needs a ClickHouse whose secure Keeper client verifies Keeper's
+    # host name, not its address (see clickhouse-managed.yaml). The chart's
+    # floating "26.3" left this node on 26.3.29.7.
+    image:
+      tag: "26.3.77.6"
     persistence:
       size: 60Gi
       localVolume:
@@ -498,6 +701,11 @@ clickhouse:
       # Switching needs the standalone proxy's device deleted by hand; see
       # the runbook in #14235.
       proxyGroup: tailnet-ingress
+    # The xcresult processors sign in as their own user, not `default`.
+    # Production follows once this env's processors ran on it without an
+    # ACCESS_DENIED (see infra/clickhouse/README.md).
+    xcresultProcessorUser:
+      enabled: true
     # On here so the backup path itself is exercised before production depends
     # on it. Staging's dataset is a few GiB, so a full costs almost nothing.
     backup:
@@ -537,6 +745,20 @@ registryCache:
 postgresql:
   mode: cnpg
   cnpg:
+    # The trixie operand (OpenSSL 3.5, glibc 2.41), the step before PostgreSQL
+    # 18 and ssl_groups; see "Operand Debian release and post-quantum TLS" in
+    # infra/cnpg/README.md. Keep the version on values.yaml's. Revert: delete
+    # this and deploy (CNPG rolls back replicas first, then switches over).
+    image:
+      tag: "16.16-standard-trixie"
+    # TLS to CNPG verified against the cluster CA. Turned on per env, staging
+    # first, in its own deploy; false reverts it. See "Encrypting internal
+    # links" in README.md.
+    clientTLS: true
+    # Clients dial the chart-owned pg-active Services, step 1 of the
+    # PostgreSQL 18 migration (infra/cnpg/README.md). Revert: false.
+    activeEndpoint:
+      enabled: true
     instances: 2
     # PostgreSQL config sized against the 4 GiB memory limit below. CNPG
     # otherwise leaves Postgres on its 128 MiB shared_buffers default;
@@ -552,7 +774,7 @@ postgresql:
     sharedPreloadLibraries:
       - pg_stat_statements
     # Expose pg_stat_statements as query-latency metrics. The library above
-    # is loaded; create the extension once via infra/cnpg/pg-stat-statements.sql.
+    # is loaded; the chart's `Database` resource creates the extension.
     queryStats:
       enabled: true
     # Route the processor through the transaction-mode PgBouncer pooler so
@@ -572,6 +794,14 @@ postgresql:
         tags: tag:tuist-k8s-staging
     storage:
       size: "10Gi"
+    # Trial of WAL on the node's local disk before canary and production:
+    # the production primary's WAL flushes take 3-5 ms on its hcloud volume,
+    # whose idle fdatasync floor is about 2 ms; the node's disk syncs in
+    # 0.33 ms. local-path pins each instance to its node and enforces no
+    # size, so a lost node means re-cloning that instance from the others.
+    walStorage:
+      size: "10Gi"
+      storageClass: "scw-local-nvme"
     resources:
       requests:
         cpu: "500m"
@@ -800,21 +1030,33 @@ ovhFleets:
 # operator orders each Mac mini, then SSH-bootstraps it with
 # tart-kubelet. The Mac mini joins the cluster as a real Node.
 macosFleet:
+  # The Scaleway Macs pull VM images (the xcresult processor) from this env's
+  # VM image registry before ghcr.io, whose Xcode packages are going private.
+  imageMirrors:
+    - ghcr.io=http://tuist-vm-images-staging.taild6d7bb.ts.net:5000
+  # Reload kvm_amd with AVIC on each runner host as it drains.
+  kataAVIC: "on"
   # Every Mac host this env runs, including the alder rack hosts production
-  # lends it. Keep the three envs on one release. 2.41.1-tuist.3 is 2.41.1
+  # lends it. Keep the three envs on one release. 2.41.1-tuist.5 is 2.41.1
   # with USB disk hot-plug (infra/tart-build), which block cache volumes
-  # need; tart-kubelet uses it only on macOS 27 hosts.
+  # need; tart-kubelet uses it only on macOS 27 hosts. It also sizes ASIF
+  # disks without `diskutil image info`, which leaks kernel wired memory on
+  # macOS 27.
   tart:
-    version: "2.41.1-tuist.3"
+    version: "2.41.1-tuist.5"
   # The cluster's own tag, for a proxy the Tailscale operator runs for one
   # Service (values.yaml).
   tailscaleEgress:
     proxyTags: tag:tuist-k8s-staging
   # macOS sandbox port forwarding, staging first (values.yaml). Needs
-  # tcp:5910 in the tailnet ACL (infra/tailscale/acls.json, applied by hand).
+  # tcp:5910 in the tailnet ACL (infra/tailscale/acls.json).
   sandboxPortRelay: true
   enabled: true
   replicas: 1
+  # Lets test Pods shrink Kata's 2 GiB guest base and hand freed guest memory
+  # back to the host, for the shared-CPU runner Phase 0 density tests. Staging
+  # only; no runner pool sets these annotations.
+  kataExtraEnableAnnotations: [default_memory, reclaim_guest_freed_memory]
   # Revoke tart-kubelet identities whose machine, lease and Node are gone.
   nodeIdentitySweep:
     revoke: true
@@ -936,6 +1178,21 @@ buildersFleet:
   externalSecrets:
     enabled: false
 
+# Qualifying the account image builder (no-exec OCI-to-ext4 conversion in a
+# non-root Kata Job) on staging before canary and production.
+accountImages:
+  enabled: true
+  builderImage: ghcr.io/tuist/tuist-sandbox-template@sha256:388d46133a160346dbda478a1da7233eb5231ccc57aa88345ba191d458f62c5f
+  registry:
+    enabled: true
+    host: images-staging.tuist.dev
+    s3:
+      bucket: tuist-stag-storage
+    ingress:
+      tlsSecretName: images-staging-tls
+      annotations:
+        cert-manager.io/cluster-issuer: letsencrypt-cloudflare
+
 # Firecracker sandboxes for coding-agent sessions, on the OVH RISE-S that also
 # hosts the Linux runner pool. The daemon starts at the chart's 1 GiB floor,
 # which holds no sandbox, and grows up to 40 GiB as sandboxes need memory; the
@@ -946,6 +1203,8 @@ buildersFleet:
 # validation Jobs can drive the daemon without going through the server.
 sandboxes:
   enabled: true
+  portRelay:
+    enabled: true
   # Keep 4 remote execution slots ready on staging's one worker (chart
   # floor 1, ceiling 10) through the compute allocator.
   remoteExecutionFloorSlots: 4
@@ -955,6 +1214,15 @@ sandboxes:
     tag: "sha-bea84a441ea2"
   templateImage:
     tag: "sha-56965cb61732"
+  # The ci template, installed by sandboxd on first use (step 3 of the
+  # custom guest images plan).
+  ciTemplate:
+    enabled: true
+    onDemand: true
+  # Cloud Android emulators: nodes install the android template on their
+  # first android sandbox.
+  androidTemplate:
+    enabled: true
   nodePools:
     - runners-linux
   tolerations:
@@ -973,20 +1241,46 @@ sandboxes:
     # vmm holds Firecracker under the running VMs; moving it replaces the
     # daemon Pod and pauses its sandboxes, so it moves only on purpose.
     image:
-      # Carries the data-key init container's binary and tools.
-      tag: sha-9ea21235a054
+      tag: sha-327d6c82fb10@sha256:be0db4f39bf51f5e96c7fab3a4306b4762a58f29d9646c0a6cfa51e25852b27b
+  # Qualifying the encrypted macOS sandbox store and its rollout, which
+  # converts the lent rack hosts one at a time.
+  macos:
+    encryptedStore:
+      enabled: true
+      rollout:
+        enabled: true
+    # arm64 Linux sandboxes with /dev/kvm on M3+ rack hosts, unflagged here
+    # while Gil (MobileNext) tries them out.
+    linuxImage: ghcr.io/tuist/linux-sandbox@sha256:bb1ccb3efd8f0d1dcf06c6b483f355f77d5ea741d46e122d68b02d247fe0040c # ubuntu-24.04-b109eb3a8cb0f7770f7e0f3730ad99b036bee363
   # Qualifying sandbox encryption at rest on the one runners-linux node. The
   # volume is a sparse file on /data, which remote execution and CI share, so
   # /data counts only what sandboxes hold, up to diskGiB.
   encryptedData:
     enabled: true
     sizeGB: 72
+    # Rehearses production's rollout: only labeled nodes create the volume.
+    nodeLabel: tuist.dev/sandbox-data-encryption
+    # The runners-controller encrypts unlabeled sandbox nodes one at a time.
+    rollout:
+      enabled: true
   prebuildShapes: "16x16384"
   # Memory bursting prototype: measure how much memory guests return.
   balloonFreePageReporting: true
   # Memory bursting: pauses write only what the guest changed.
   diffSnapshots: true
+  # Resumes serve memory through userfaultfd: anonymous guest memory, so
+  # balloon discards add no mappings. Soak here before canary.
+  uffdResumes: true
+  # New sandboxes run the guest binaries from the template's read-only tools
+  # drive, as on canary and production, so account images qualify on it.
+  toolsDrive: true
   diskGiB: 60
+  # Qualifying session cache drives in template creates before production:
+  # copies of CI cache volumes, out of diskGiB, that a template create
+  # attaches while still restoring from memory. Leaves room for one `linux`
+  # Orb (38 GiB).
+  cacheImagesGiB: 15
+  cacheDriveInTemplate: true
   archiveAfterHours: 24
   admin:
     enabled: true
@@ -1041,10 +1335,14 @@ runnersController:
 # virtio-fs.
 runnersFleetLinux:
   enabled: true
+  # Per-shape `-images` pools, so runner profiles can run account images.
+  accountImagePools:
+    enabled: true
   # Follow the controller's matching agent release, as production does.
   cacheVolumes:
     enabled: true
     hostPath: /var/lib/kubelet/tuist-runner-cache
+    imagePrefetchMinFreePercent: 40
     provisioning:
       enabled: true
       # 100 rather than the 200 default: the staging RISE-S /data (412 GB) also
@@ -1090,6 +1388,46 @@ runnersFleetLinux:
         enabled: true
         minWarmPoolFloor: 0
         maxReplicas: 2
+        scaleDownCooldownSeconds: 300
+    # Shared-CPU pricing Phase 0: the default 2 vCPU / 8 GB shape with a
+    # 512 MiB Kata guest base instead of 2 GiB, and freed guest memory handed
+    # back to the host, measured under real jobs before podFixed shrinks.
+    # Workflows target it by its dispatch label; it scales to zero.
+    - name: lean-2vcpu-8gb
+      dispatchLabel: tuist-staging-linux-lean
+      runtimeClass: kata-qemu
+      pod:
+        cpuMilli: 2000
+        memoryMB: 8192
+      kataAnnotations:
+        default_memory: "512"
+        reclaim_guest_freed_memory: "true"
+      # 2 GiB less than kataContainers.podFixed.memory: 1.5 GiB of guest base
+      # it no longer has and 0.5 GiB of unmeasured QEMU margin. With the 4%
+      # budget share that is a 2 GiB podFixed (kata-qemu-8g-f2048), so each VM
+      # is admitted at 10 GiB, not 12, and its 8.5 GiB guest keeps 1.5 GiB of
+      # host headroom.
+      kataPodFixedMemory: "1536Mi"
+      autoscaling:
+        enabled: true
+        minWarmPoolFloor: 0
+        maxReplicas: 4
+        scaleDownCooldownSeconds: 300
+    # A stock Ubuntu image Tuist did not build, which gets the runner agent
+    # from the `agent` image (externalImage). The Linux runners staging smoke
+    # test's `external_image` job targets it; it scales to zero.
+    - name: stock-2vcpu-8gb
+      dispatchLabel: tuist-staging-linux-stock
+      runnerImage: public.ecr.aws/docker/library/ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
+      externalImage: true
+      runtimeClass: kata-qemu
+      pod:
+        cpuMilli: 2000
+        memoryMB: 8192
+      autoscaling:
+        enabled: true
+        minWarmPoolFloor: 0
+        maxReplicas: 1
         scaleDownCooldownSeconds: 300
   # Shape-keyed pools backing Runner Profiles. Customers reference them
   # via account-scoped profiles (`runs-on: tuist-<name>`); the server
@@ -1149,6 +1487,25 @@ rackFleet:
     enabled: true
     hosts:
       - ber1-runner-b01
+  # Pins each VM's port on the shared network bridge to its own MAC and
+  # address, so one VM cannot take a sibling's address towards the Actions
+  # cache (X5-06). Report-only `observe` ran clean here first; see "VM network
+  # guard" in infra/tart-kubelet/AGENTS.md. Roll back with `off`, not an older
+  # binary, which would leave the permanent ARP entries behind.
+  vmNetworkGuard:
+    ber1-runner-b01: enforce
+  # The lent hosts pull golden bases through staging's VM image registry
+  # (infra/helm/vm-image-registry), the Tigris-backed replacement for pulling
+  # Xcode images from ghcr.io. It serves only what the registry's copy job put
+  # there; for any other image the probe gets a 404 and the host pulls from
+  # ghcr.io as before. A borrow-only env runs no zot (rack-nodes needs
+  # rackFleet.enabled), so only the mirror flag renders.
+  imageCache:
+    enabled: true
+    routeHosts: ["*"]
+    nodes:
+      - name: vm-image-registry
+        address: tuist-vm-images-staging.taild6d7bb.ts.net
   # Until staging takes ber1-runner-b01 over, it runs under the identity
   # staging's operator minted for it while the rack was here
   # (tart-kubelet-tuist-tuist-rack-fleet-ber1-runner-b01), which is not this
@@ -1191,6 +1548,12 @@ ampOrbProvider:
 # Atlas, to compare the two (sentryPulse in values.yaml). Needs
 # PULSE_SENTRY_WRITER/password in this vault and staging in the Pulse chart's
 # sentryWriter.environments.
+# TLS to staging's Pulse, which serves it (infra/helm/pulse tls.mode serve).
+# See "Pulse (`pulseTLS`)" in README.md for the no-deploy revert.
+pulseTLS:
+  server: true
+  registry: true
+
 sentryPulse:
   services:
     server: true

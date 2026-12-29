@@ -75,8 +75,9 @@ scraper:
   configMapName: docsearch-configs
   resources: {}
 
-# TYPESENSE_API_KEY and GITHUB_TOKEN. Provided inline for CI and dev, or synced
-# from 1Password via an ExternalSecret in production.
+# TYPESENSE_API_KEY and the GitHub credential of the indexers. Provided inline
+# for CI and dev (a GITHUB_TOKEN), or synced from 1Password via ExternalSecrets
+# in production (a GitHub App key the indexers mint short-lived tokens from).
 runtimeSecrets:
   secretName: ""
   inline:
@@ -88,11 +89,11 @@ runtimeSecrets:
     storeRef:
       kind: ClusterSecretStore
       name: onepassword
-    # 1Password item/field paths. The vault comes from the store (the per-env
-    # `tuist-k8s-<env>` vault), so these mirror the item names already used in
-    # the `cache` vault: two items, each with a `password` field.
+    # The vault comes from the store (the per-env `tuist-k8s-<env>` vault).
+    # apiKeyRef is an item/field path. githubAppRef is an item with the fields
+    # `app_id` and `installation_id` and the attachment `private-key.pem`.
     apiKeyRef: "TYPESENSE_API_KEY/password"
-    githubTokenRef: "SEARCH_GITHUB_TOKEN/password"
+    githubAppRef: "SEARCH_GITHUB_TOKEN"
 
 persistence:
   create: true

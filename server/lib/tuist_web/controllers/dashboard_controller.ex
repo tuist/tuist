@@ -16,7 +16,7 @@ defmodule TuistWeb.DashboardController do
       |> redirect(to: ~p"/#{project_account.account.name}/#{project_account.project.name}")
       |> halt()
     else
-      conn |> redirect(to: ~p"/#{current_user.account.name}/projects") |> halt()
+      conn |> redirect(to: TuistWeb.Authentication.home_path(current_user)) |> halt()
     end
   end
 end

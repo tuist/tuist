@@ -159,6 +159,7 @@ defmodule Tuist.Tests.LegacySuiteIdentity do
             event_type: e.event_type,
             actor_id: e.actor_id,
             alert_id: e.alert_id,
+            credential: e.credential,
             inserted_at: e.inserted_at
           }
         )

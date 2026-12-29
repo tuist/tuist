@@ -69,6 +69,34 @@ func TestBenchReads(t *testing.T) {
 	}
 }
 
+// TestBenchPorts logs what the switch prints for the port tables and what
+// ParsePorts makes of it, read from the logs since a bench port's link and
+// optics vary.
+func TestBenchPorts(t *testing.T) {
+	c := benchClient(t)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	out, err := c.RunCLI(ctx, portCommands)
+	t.Logf("%s", out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ports, err := ParsePorts(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range ports {
+		t.Logf("port %d: up %v temperature %v tx %v rx %v", p.Port, deref(p.Up), deref(p.Temperature), deref(p.TxPower), deref(p.RxPower))
+	}
+}
+
+func deref[T any](v *T) any {
+	if v == nil {
+		return nil
+	}
+	return *v
+}
+
 func TestBenchNetconfRepeat(t *testing.T) {
 	for i := 0; i < 6; i++ {
 		c := benchClient(t)

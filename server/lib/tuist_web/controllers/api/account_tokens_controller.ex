@@ -6,6 +6,7 @@ defmodule TuistWeb.API.AccountTokensController do
   alias Tuist.Accounts
   alias Tuist.Accounts.AccountToken
   alias Tuist.Authorization
+  alias Tuist.Authorization.TokenGrants
   alias Tuist.Projects
   alias TuistWeb.API.Schemas.Error
   alias TuistWeb.Authentication
@@ -139,18 +140,21 @@ defmodule TuistWeb.API.AccountTokensController do
     all_projects = project_handles == []
 
     with :ok <- Authorization.authorize(:account_token_create, current_user, selected_account),
+         [] <- scopes -- TokenGrants.grantable_scopes(current_user, selected_account, scopes),
          {:ok, projects} <- Projects.get_projects_by_handles_for_account(selected_account, project_handles) do
       project_ids = Enum.map(projects, & &1.id)
 
-      case Accounts.create_account_token(%{
-             account: selected_account,
-             scopes: scopes,
-             created_by_account: current_user.account,
-             name: name,
-             expires_at: expires_at,
-             all_projects: all_projects,
-             project_ids: project_ids
-           }) do
+      attrs = %{
+        account: selected_account,
+        scopes: scopes,
+        created_by_account: current_user.account,
+        name: name,
+        expires_at: expires_at,
+        all_projects: all_projects,
+        project_ids: project_ids
+      }
+
+      case Accounts.issue_account_access(current_user, fn -> Accounts.create_account_token(attrs) end) do
         {:ok, {token_record, token}} ->
           conn
           |> put_status(:ok)
@@ -159,6 +163,11 @@ defmodule TuistWeb.API.AccountTokensController do
             id: token_record.id,
             expires_at: token_record.expires_at
           })
+
+        {:error, :credentials_revoked} ->
+          conn
+          |> put_status(:forbidden)
+          |> json(%{message: "The authenticated subject is not authorized to perform this action"})
 
         {:error, changeset} ->
           conn
@@ -175,6 +184,11 @@ defmodule TuistWeb.API.AccountTokensController do
         conn
         |> put_status(:forbidden)
         |> json(%{message: "The authenticated subject is not authorized to perform this action"})
+
+      [_ | _] = refused ->
+        conn
+        |> put_status(:forbidden)
+        |> json(%{message: "Your role doesn't allow creating a token with these scopes: #{Enum.join(refused, ", ")}"})
     end
   end
 

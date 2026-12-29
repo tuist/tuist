@@ -1,9 +1,11 @@
 import FileSystem
 import FileSystemTesting
 import Foundation
+import TestCoverageAttribution
 import Testing
 @testable import TuistServer
 
+@Suite(.coverageAttribution)
 struct ExecutablePreviewManifestTests {
     @Test(.inTemporaryDirectory)
     func detectsArtifactTargetRatherThanUploadHost() throws {
@@ -17,6 +19,17 @@ struct ExecutablePreviewManifestTests {
         elf[18] = 183
         try Data(elf).write(to: executable)
         #expect(try ExecutablePreviewTarget.read(at: executable) == .init(platform: "linux", architectures: ["arm64"]))
+
+        var pe = [UInt8](repeating: 0, count: 256)
+        pe[0 ... 1] = [0x4D, 0x5A]
+        pe[0x3C] = 128
+        pe[128 ... 133] = [0x50, 0x45, 0, 0, 0x64, 0x86]
+        pe[150 ... 153] = [2, 0, 0x0B, 2]
+        try Data(pe).write(to: executable)
+        #expect(try ExecutablePreviewTarget.read(at: executable) == .init(platform: "windows", architectures: ["x86_64"]))
+        pe[151] = 0x20 // DLL, not an executable entry point.
+        try Data(pe).write(to: executable)
+        #expect(throws: (any Error).self) { try ExecutablePreviewTarget.read(at: executable) }
 
         var universal: [UInt8] = [
             0xCA, 0xFE, 0xBA, 0xBE, 0, 0, 0, 2,

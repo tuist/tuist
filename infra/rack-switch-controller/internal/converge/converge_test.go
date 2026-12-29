@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -123,6 +124,49 @@ func TestConvergeWritesTheSpanningTreeBlockWhole(t *testing.T) {
 	want := omada.Loopback{LoopbackDetectEnable: true, STP: omada.STPRSTP, Priority: 32768, HelloTime: 2, MaxAge: 20, ForwardDelay: 15, TxHoldCount: 5}
 	if got == nil || *got != want {
 		t.Fatalf("loopback = %+v, want %+v", got, want)
+	}
+}
+
+func TestFrameSizeIsTheSwitchsOwnAndKeepsItsHostname(t *testing.T) {
+	fake, engine := newEngine(t, converge.Gates{})
+	connectedTor(fake, 4)
+	fake.Update(torMAC, func(sw *omadatest.Switch) { sw.Hostname = "ber1-tor-b" })
+	rs := torB(4, func(cfg *v1alpha1.SwitchConfig) { cfg.FrameSize = 9216 })
+	ctx := context.Background()
+
+	report, err := engine.Converge(ctx, omadatest.SiteID, rs, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(report.Drift, "frame size is the site's, want 9216") {
+		t.Fatalf("drift = %v", report.Drift)
+	}
+
+	if report, err = engine.Converge(ctx, omadatest.SiteID, rs, true); err != nil {
+		t.Fatal(err)
+	}
+	var general []map[string]any
+	for _, w := range fake.Writes() {
+		if strings.HasSuffix(w.Path, "/general-config") {
+			general = append(general, w.Body)
+		}
+	}
+	if len(general) != 1 || general[0]["jumbo"] != float64(9216) || general[0]["jumboFollowSite"] != false || general[0]["name"] != nil {
+		t.Fatalf("general-config writes = %v, want one with only the frame size", general)
+	}
+	if sw := fake.Switch(torMAC); sw.Jumbo != 9216 || sw.Hostname != "ber1-tor-b" {
+		t.Fatalf("switch jumbo = %d, hostname = %q", sw.Jumbo, sw.Hostname)
+	}
+	if len(report.Drift) != 0 {
+		t.Fatalf("drift after apply = %v", report.Drift)
+	}
+
+	fake.ResetRequests()
+	if _, err := engine.Converge(ctx, omadatest.SiteID, rs, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := writePaths(fake.Writes()); !reflect.DeepEqual(got, []string{"PUT /config/loopback"}) {
+		t.Fatalf("second apply wrote %v", got)
 	}
 }
 

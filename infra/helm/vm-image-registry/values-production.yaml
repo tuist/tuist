@@ -1,0 +1,22 @@
+# Provision the bucket and the VM_IMAGE_REGISTRY_S3 item first. See README.md.
+bucket:
+  name: tuist-vm-images-production
+
+externalSecret:
+  enabled: true
+
+read:
+  tailnet:
+    # A standalone proxy device on a ClusterIP Service, not a Service on the
+    # tailnet-ingress ProxyGroup, which needs a LoadBalancer: the rack storage
+    # nodes are cluster nodes, and their Cilium rewrites connections to a
+    # LoadBalancer's tailnet address to a registry pod IP they cannot reach
+    # (see templates/registry.yaml). Staging's Macs run no Cilium. A new
+    # hostname, so the device does not race the Service the operator cleaned
+    # up for the old name.
+    proxyGroup: ""
+    hostname: tuist-vm-registry-production
+    tags: tag:tuist-vm-images-production
+
+nodeSelector:
+  node.cluster.x-k8s.io/pool: general

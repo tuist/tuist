@@ -2,14 +2,6 @@ import Foundation
 import TuistConstants
 import TuistEnvironment
 
-#if canImport(Glibc)
-    import Glibc
-#elseif canImport(Musl)
-    import Musl
-#elseif canImport(Darwin)
-    import Darwin
-#endif
-
 /// Reports command state using the Program Status Protocol (OSC 7501).
 /// https://www.superlogical.com/rex/docs/build/program-status
 public struct ProgramStatusReporter: Sendable {
@@ -35,7 +27,7 @@ public struct ProgramStatusReporter: Sendable {
     public init() {
         self.init(isEnabled: Self.shouldReport(
             arguments: Environment.current.arguments,
-            isInteractive: isatty(STDOUT_FILENO) != 0,
+            isInteractive: Environment.hasOutputTerminal,
             isCI: Environment.current.isCI,
             terminalType: Environment.current.variables["TERM"],
             isQuiet: Environment.current.variables[Constants.EnvironmentVariables.quiet] != nil

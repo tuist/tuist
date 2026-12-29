@@ -20,6 +20,8 @@ public protocol TargetContentHashing {
 
 public struct TargetContentHash: Equatable {
     public var binaryCacheFingerprints: [String: String] = [:]
+    /// Architectures per SDK, keyed like `binaryCacheFingerprints`, only where they are fewer than the SDK's standard set.
+    public var binaryCacheArchitectures: [String: [String]] = [:]
     public let hash: String
     public let hashedPaths: [AbsolutePath: String]
     public let subhashes: TargetContentHashSubhashes
@@ -275,8 +277,14 @@ public struct TargetContentHasher: TargetContentHashing { // swiftlint:disable:t
         // or changing an included file's content or compiler flags — would not change this target's hash, so stale
         // cache artifacts could be reused.
         let targetName = graphTarget.target.name
+        // Only siblings with an exception naming this target contribute, and a project can have hundreds of targets, so
+        // the others are left out before any work is scheduled for them.
         let foreignBuildableFolderHashes: [String] = try await graphTarget.project.targets.values
-            .filter { $0.name != targetName }
+            .filter { otherTarget in
+                otherTarget.name != targetName && otherTarget.buildableFolders.contains { folder in
+                    folder.exceptions.contains { $0.target == targetName }
+                }
+            }
             .sorted(by: { $0.name < $1.name })
             .concurrentFlatMap { (otherTarget: Target) -> [String] in
                 try await otherTarget.buildableFolders

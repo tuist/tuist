@@ -109,7 +109,7 @@ struct ResolvedPin: Codable, Equatable, Sendable {
 
     static func identity(package: String?, location: String) -> String {
         if !location.isEmpty {
-            let trimmed = location.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            let trimmed = location.slashSeparatedPath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
             let withoutGit = trimmed.hasSuffix(".git") ? String(trimmed.dropLast(4)) : trimmed
             if let name = withoutGit.split(separator: "/").last {
                 return String(name).lowercased()
@@ -119,7 +119,7 @@ struct ResolvedPin: Codable, Equatable, Sendable {
     }
 
     private static func sourceControlKind(location: String) -> String {
-        if location.hasPrefix("/") || URL(string: location)?.isFileURL == true {
+        if location.isAbsoluteFilePath || URL(string: location)?.isFileURL == true {
             return "localSourceControl"
         }
         return "remoteSourceControl"
@@ -145,7 +145,7 @@ struct ResolvedPin: Codable, Equatable, Sendable {
             normalized.location = original
         }
         if kind != "localSourceControl",
-           !location.hasPrefix("/"),
+           !location.isAbsoluteFilePath,
            URL(string: location)?.isFileURL != true
         {
             normalized.identity = identity.lowercased()
@@ -156,6 +156,11 @@ struct ResolvedPin: Codable, Equatable, Sendable {
     func revision() throws -> String {
         guard let revision = state.revision else {
             throw ToolError.message("\(identity) does not have a source-control revision")
+        }
+        // The revision comes from a repository's Package.resolved and reaches Git commands and
+        // cache paths, so anything but a commit hash, such as `--upload-pack=<command>`, is refused.
+        guard !revision.isEmpty, revision.allSatisfy({ $0.isASCII && $0.isHexDigit }) else {
+            throw ToolError.message("\(identity) has a source-control revision that is not a commit hash")
         }
         return revision
     }
@@ -250,7 +255,8 @@ enum PinKind {
     /// SwiftPM names a checkout after the repository it clones, which is the mirror when one
     /// applies.
     static func checkoutDirectoryName(_ pin: ResolvedPin, mirrors: MirrorConfig) -> String {
-        let trimmed = mirrors.effectiveLocation(of: pin).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let trimmed = mirrors.effectiveLocation(of: pin).slashSeparatedPath
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         let withoutGit = trimmed.hasSuffix(".git") ? String(trimmed.dropLast(4)) : trimmed
         let name = withoutGit.split(separator: "/").last.map(String.init).flatMap {
             $0.isEmpty ? nil : $0
@@ -484,7 +490,9 @@ struct RegistryDownloadPaths: Sendable {
                       let subpath = dependency["subpath"] as? String
                 else { continue }
 
-                guard !subpath.isEmpty, !subpath.hasPrefix("/"), !subpath.split(separator: "/").contains("..") else {
+                guard !subpath.isEmpty, !subpath.isAbsoluteFilePath,
+                      !subpath.slashSeparatedPath.split(separator: "/").contains("..")
+                else {
                     throw ToolError.message("invalid registry download subpath for \(pin.identity): \(subpath)")
                 }
                 // Without a known toolchain, the location native SwiftPM recorded is the

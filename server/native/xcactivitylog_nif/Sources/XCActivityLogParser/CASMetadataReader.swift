@@ -62,7 +62,7 @@ struct CASMetadataReader: Sendable {
         }
 
         guard let legacyCASMetadataPath else { return nil }
-        let path = legacyCASMetadataPath.appending(components: "cas", "\(checksum).json")
+        let path = legacyCASMetadataPath.appending(components: "cas", "\(sanitize(checksum)).json")
         return try? await fileSystem.readJSONFile(at: path)
     }
 

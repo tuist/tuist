@@ -10,9 +10,16 @@ import XCTest
 @testable import TuistSupport
 
 private final class RecordingSwifterPM: SwifterPMResolving {
+    struct NativeRun: Equatable {
+        var arguments: [String]
+        var environment: [String: String]
+        var netrcFile: String
+    }
+
     private struct State {
         var resolveRequests: [SwifterPMResolutionRequest] = []
         var updateRequests: [SwifterPMResolutionRequest] = []
+        var nativeRuns: [NativeRun] = []
     }
 
     private let state = Mutex(State())
@@ -31,6 +38,16 @@ private final class RecordingSwifterPM: SwifterPMResolving {
 
     func updateDependencies(_ request: SwifterPMResolutionRequest) async throws {
         state.withLock { $0.updateRequests.append(request) }
+    }
+
+    var nativeRuns: [NativeRun] {
+        state.withLock { $0.nativeRuns }
+    }
+
+    func runNativeSwiftPackage(
+        arguments: [String], environment: [String: String], netrcFile: String, printOutput _: Bool
+    ) async throws {
+        state.withLock { $0.nativeRuns.append(NativeRun(arguments: arguments, environment: environment, netrcFile: netrcFile)) }
     }
 }
 
@@ -427,6 +444,69 @@ final class SwiftPackageManagerControllerTests: TuistUnitTestCase {
             arguments: ["--replace-scm-with-registry"],
             printOutput: false
         )
+    }
+
+    func test_resolve_when_swifterpm_is_disabled_passesCredentialsOnlyThroughAPrivateNetrcFile() async throws {
+        // Given
+        let path = try temporaryPath()
+        // An empty configuration directory, so no registry the machine has configured applies.
+        let configuration = path.appending(component: "configuration").pathString
+        // A toolchain with environment credential providers, whatever this machine has installed.
+        let bin = path.appending(component: "bin")
+        try await fileSystem.makeDirectory(at: bin)
+        try await fileSystem.writeText("#!/bin/sh\necho 'Swift version 6.4'\n", at: bin.appending(component: "swift"))
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o755], ofItemAtPath: bin.appending(component: "swift").pathString
+        )
+        let searchPath = "\(bin.pathString):/usr/bin:/bin"
+        subject = SwiftPackageManagerController(
+            fileSystem: fileSystem,
+            commandRunner: { self.mockCommandRunner },
+            swifterPM: swifterPM,
+            environmentVariables: {
+                [
+                    "PATH": searchPath,
+                    "TUIST_USE_SWIFTERPM": "0",
+                    "SWIFTPM_SOURCE_CONTROL_TOKEN": "s3cret",
+                    "SWIFTPM_NETRC_DATA": "machine private.example login me password n3trc",
+                ]
+            }
+        )
+
+        // When
+        try await subject.resolve(
+            at: path, arguments: ["--config-path", configuration, "--disable-netrc"], printOutput: false
+        )
+
+        // Then
+        XCTAssertTrue(mockCommandRunner.calls.isEmpty)
+        XCTAssertEqual(swifterPM.nativeRuns, [
+            .init(
+                arguments: ["package", "--package-path", path.pathString, "--config-path", configuration, "--netrc", "resolve"],
+                environment: ["PATH": searchPath, "TUIST_USE_SWIFTERPM": "0"],
+                netrcFile: "machine api.github.com login token password s3cret\n"
+                    + "machine github.com login token password s3cret\n"
+                    + "machine private.example login me password n3trc\n"
+            ),
+        ])
+    }
+
+    func test_update_when_swifterpm_is_disabled_and_arguments_are_not_parsable_withholdsTheSourceControlToken() async throws {
+        // Given
+        let path = try temporaryPath()
+        subject = SwiftPackageManagerController(
+            fileSystem: fileSystem,
+            commandRunner: { self.mockCommandRunner },
+            swifterPM: swifterPM,
+            environmentVariables: { ["TUIST_USE_SWIFTERPM": "0", "SWIFTPM_SOURCE_CONTROL_TOKEN": "s3cret"] }
+        )
+        mockCommandRunner.succeedCommand(["swift", "package", "--package-path", path.pathString, "--unsupported", "update"])
+
+        // When
+        try await subject.update(at: path, arguments: ["--unsupported"], printOutput: false)
+
+        // Then
+        XCTAssertEqual(mockCommandRunner.env, ["TUIST_USE_SWIFTERPM": "0"])
     }
 
     func test_setToolsVersion_specificVersion() async throws {

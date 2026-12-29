@@ -6,7 +6,9 @@ defmodule TuistWeb.ProjectSettingsLiveTest do
 
   import Phoenix.LiveViewTest
 
+  alias Tuist.Accounts
   alias Tuist.Projects
+  alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
 
   test "renders the project settings page", %{
@@ -35,6 +37,35 @@ defmodule TuistWeb.ProjectSettingsLiveTest do
              lv,
              ~s(a[href="/#{organization.account.name}/#{project.name}/settings/authentication"])
            )
+  end
+
+  test "a member allowed to manage project settings can't delete the project", %{
+    conn: conn,
+    organization: organization,
+    project: project
+  } do
+    path = ~p"/#{organization.account.name}/#{project.name}/settings"
+    {:ok, admin_view, _html} = live(conn, path)
+    assert has_element?(admin_view, "#delete-project-form")
+
+    member = AccountsFixtures.user_fixture()
+    Accounts.add_user_to_organization(member, organization, role: :user)
+    role = organization |> Accounts.organization_roles() |> Enum.find(&(&1.preset == :user))
+    {:ok, _} = Accounts.update_organization_role(role, %{permissions: ["project:admin:write" | role.permissions]})
+
+    {:ok, view, html} = conn |> log_in_user(member) |> live(path)
+    assert html =~ "Rename project"
+    refute has_element?(view, "#delete-project-form")
+
+    Process.flag(:trap_exit, true)
+
+    assert {{%TuistWeb.Errors.UnauthorizedError{}, _}, _} =
+             catch_exit(render_hook(view, "delete_project", %{"name" => project.name}))
+
+    assert Projects.get_project_by_id(project.id)
+
+    render_hook(admin_view, "delete_project", %{"name" => project.name})
+    refute Projects.get_project_by_id(project.id)
   end
 
   test "groups project options under GitHub without organization connection management for Xcode and Gradle", %{
@@ -99,18 +130,18 @@ defmodule TuistWeb.ProjectSettingsLiveTest do
     end
   end
 
-  test "shows automations only for build systems that apply quarantine", %{
+  test "keeps automation management out of project settings", %{
     conn: conn,
     organization: organization
   } do
-    for {system, shown?} <- [xcode: true, bazel: true, mix: true, gradle: false, cargo: true] do
+    for system <- [:xcode, :bazel, :mix, :gradle, :cargo] do
       project = ProjectsFixtures.project_fixture(account: organization.account, build_system: system)
       base = "/#{organization.account.name}/#{project.name}"
 
-      for page <- ["/settings", "/settings/integrations", "/settings/automations"] do
+      for page <- ["/settings", "/settings/integrations", "/settings/notifications"] do
         {:ok, lv, _html} = live(conn, base <> page)
 
-        assert has_element?(lv, "a[href='#{base}/settings/automations']", "Automations") == shown?,
+        refute has_element?(lv, "a[href='#{base}/settings/automations']", "Automations"),
                "#{system} #{page}"
       end
     end
@@ -194,6 +225,58 @@ defmodule TuistWeb.ProjectSettingsLiveTest do
 
     assert html =~ "can&#39;t be blank"
     assert Projects.get_project_by_id(project.id).default_branch == "develop"
+  end
+
+  test "sets the sandbox snapshot rebuild schedule of a project connected to GitHub", %{
+    conn: conn,
+    organization: organization,
+    user: user
+  } do
+    stub(Tuist.FeatureFlags, :sandboxes_enabled?, fn _ -> true end)
+
+    project =
+      ProjectsFixtures.project_fixture(
+        account_id: organization.account.id,
+        vcs_connection: [repository_full_handle: "acme/app"]
+      )
+
+    {:ok, lv, _html} = live(conn, ~p"/#{organization.account.name}/#{project.name}/settings")
+    assert has_element?(lv, "#sandbox-prebuilds-card-section", "acme/app")
+    assert has_element?(lv, "#sandbox-prebuild-schedule-dropdown-label-portal", "Off")
+
+    Logger.put_module_level(TuistWeb.ProjectSettingsLive, :info)
+    on_exit(fn -> Logger.delete_module_level(TuistWeb.ProjectSettingsLive) end)
+
+    log =
+      ExUnit.CaptureLog.capture_log([level: :info], fn ->
+        render_click(lv, "update_sandbox_prebuild_schedule", %{"interval" => "24"})
+      end)
+
+    assert Projects.get_project_by_id(project.id).sandbox_prebuild_interval_hours == 24
+
+    assert log =~
+             "projects: sandbox prebuild schedule of project #{project.id} set to every 24 hours (was off) by user #{user.id}"
+
+    assert has_element?(lv, "#sandbox-prebuild-schedule-dropdown-label-portal", "Daily")
+
+    render_click(lv, "update_sandbox_prebuild_schedule", %{"interval" => "5"})
+    assert Projects.get_project_by_id(project.id).sandbox_prebuild_interval_hours == 24
+
+    render_click(lv, "update_sandbox_prebuild_schedule", %{"interval" => "off"})
+    assert is_nil(Projects.get_project_by_id(project.id).sandbox_prebuild_interval_hours)
+  end
+
+  test "hides the sandbox snapshot schedule without sandboxes", %{conn: conn, organization: organization} do
+    stub(Tuist.FeatureFlags, :sandboxes_enabled?, fn _ -> false end)
+
+    project =
+      ProjectsFixtures.project_fixture(
+        account_id: organization.account.id,
+        vcs_connection: [repository_full_handle: "acme/app"]
+      )
+
+    {:ok, lv, _html} = live(conn, ~p"/#{organization.account.name}/#{project.name}/settings")
+    refute has_element?(lv, "#sandbox-prebuilds-card-section")
   end
 
   describe "project logo" do

@@ -19,6 +19,8 @@ public struct ExecutablePreviewTarget: Equatable {
     public static var host: Self {
         #if os(macOS)
             let platform = "macos"
+        #elseif os(Windows)
+            let platform = "windows"
         #else
             let platform = "linux"
         #endif
@@ -39,7 +41,7 @@ public struct ExecutablePreviewTarget: Equatable {
         self.architectures = architectures
     }
 
-    /// Reads the target from Mach-O/ELF headers without executing publisher code.
+    /// Reads the target from Mach-O, ELF or PE headers without executing publisher code.
     /// Scripts require the publisher's OS and an interpreter supplied by the recipient.
     public static func read(at url: URL) throws -> Self {
         let handle = try FileHandle(forReadingFrom: url)
@@ -59,6 +61,13 @@ public struct ExecutablePreviewTarget: Equatable {
         }
         if bytes.starts(with: [0x23, 0x21]) {
             return Self(platform: host.platform, architectures: [])
+        }
+        if bytes.starts(with: [0x4D, 0x5A]), let offset = word(0x3C).map(Int.init), offset >= 64,
+           word(offset) == 0x4550, let machine = word(offset + 4), let flags = word(offset + 20),
+           flags & 0x2002_0000 == 0x0002_0000, word(offset + 24).map({ $0 & 0xFFFF }) == 0x20B,
+           let arch = [UInt32(0x8664): "x86_64", UInt32(0xAA64): "arm64"][machine & 0xFFFF]
+        {
+            return Self(platform: "windows", architectures: [arch])
         }
         if bytes.starts(with: [0x7F, 0x45, 0x4C, 0x46]), bytes.count >= 64, bytes[4] == 2, bytes[5] == 1 {
             let machine = UInt16(bytes[18]) | UInt16(bytes[19]) << 8
@@ -84,6 +93,6 @@ public struct ExecutablePreviewTarget: Equatable {
 
 private struct UnsupportedExecutable: LocalizedError {
     var errorDescription: String? {
-        "Expected a 64-bit macOS Mach-O, Linux ELF executable, or a script with a shebang. Package a distribution with a supported entry point."
+        "Expected a 64-bit macOS Mach-O, Linux ELF, Windows PE executable, or a script with a shebang. Package a distribution with a supported entry point."
     }
 }

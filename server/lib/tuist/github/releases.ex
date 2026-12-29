@@ -5,6 +5,7 @@ defmodule Tuist.GitHub.Releases do
   to minimize API calls.
   """
 
+  alias Tuist.GitHub.PublicAPI
   alias Tuist.GitHub.Retry
   alias Tuist.Marketing.ReleaseMetadata
 
@@ -29,19 +30,6 @@ defmodule Tuist.GitHub.Releases do
           fetch_latest_app_release()
         end
       )
-    end
-  end
-
-  defp github_auth_headers do
-    case Tuist.Environment.github_token_update_package_releases() do
-      nil ->
-        []
-
-      token ->
-        [
-          {"Accept", "application/vnd.github.v3+json"},
-          {"Authorization", "Bearer #{token}"}
-        ]
     end
   end
 
@@ -89,10 +77,9 @@ defmodule Tuist.GitHub.Releases do
   end
 
   defp fetch_release_page(url) do
-    headers = github_auth_headers()
-    req_opts = [finch: Tuist.Finch, headers: headers] ++ Retry.retry_options()
+    req_opts = [finch: Tuist.Finch, headers: [{"accept", "application/vnd.github+json"}]] ++ Retry.retry_options()
 
-    case Req.get(url, req_opts) do
+    case PublicAPI.get(url, req_opts) do
       {:ok, %Req.Response{status: 200, body: releases, headers: headers}} ->
         %{
           releases: Enum.map(releases, &map_release/1),

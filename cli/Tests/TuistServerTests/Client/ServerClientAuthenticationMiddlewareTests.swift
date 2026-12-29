@@ -8,8 +8,10 @@ import TuistHTTP
 import TuistSupport
 import TuistTesting
 
+import TestCoverageAttribution
 @testable import TuistServer
 
+@Suite(.coverageAttribution)
 struct ServerClientAuthenticationMiddlewareTests {
     private var subject: ServerClientAuthenticationMiddleware!
     private var serverAuthenticationController: MockServerAuthenticationControlling!

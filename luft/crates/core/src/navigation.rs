@@ -18,7 +18,7 @@ pub const ROUTES: &[&str] = &[
     "/dms",
     "/dms/{id}",
     "/profile",
-    "/ops",
+    "/profile/github",
 ];
 
 /// The tabs that hold a stack of one conversation, in catalog order.
@@ -36,9 +36,9 @@ pub enum Destination {
         dictate: bool,
     },
     Profile,
+    /// Profile with Connect GitHub offered over it; the person confirms before the browser opens.
+    ConnectGitHub,
     Home,
-    /// Collections and Releases.
-    Ops,
 }
 
 impl Destination {
@@ -53,7 +53,7 @@ impl Destination {
             Self::NewThread { dictate: false } => "/threads/new".into(),
             Self::NewThread { dictate: true } => "/threads/new/dictation".into(),
             Self::Profile => "/profile".into(),
-            Self::Ops => "/ops".into(),
+            Self::ConnectGitHub => "/profile/github".into(),
         }
     }
 
@@ -61,7 +61,7 @@ impl Destination {
         match path {
             "/home" => return Ok(Self::Home),
             "/profile" => return Ok(Self::Profile),
-            "/ops" => return Ok(Self::Ops),
+            "/profile/github" => return Ok(Self::ConnectGitHub),
             "/threads/new" => return Ok(Self::NewThread { dictate: false }),
             "/threads/new/dictation" => return Ok(Self::NewThread { dictate: true }),
             _ => {}
@@ -214,6 +214,8 @@ pub struct Navigation {
     pub compose: Option<&'static str>,
     /// Whether the open thread's snooze choices show over it.
     pub snooze: bool,
+    /// Whether Profile offers to connect GitHub (`/profile/github`).
+    pub connect_github: bool,
     pub path: String,
     pub revision: u64,
     #[serde(skip)]
@@ -229,6 +231,7 @@ impl Default for Navigation {
             dm_id: None,
             compose: None,
             snooze: false,
+            connect_github: false,
             path: "/home".into(),
             revision: 0,
             pending: None,
@@ -257,10 +260,14 @@ impl Navigation {
     pub fn navigate(&mut self, destination: Destination) {
         self.compose = None;
         self.snooze = false;
+        self.connect_github = false;
         match destination {
             Destination::Home => self.tab = "home",
             Destination::Profile => self.tab = "profile",
-            Destination::Ops => self.tab = "ops",
+            Destination::ConnectGitHub => {
+                self.tab = "profile";
+                self.connect_github = true;
+            }
             Destination::List(tab) => {
                 self.tab = tab;
                 *self.stack(tab) = None;
@@ -288,7 +295,7 @@ impl Navigation {
         if self.tab == "home" {
             return;
         }
-        let tab = if matches!(self.tab, "profile" | "ops") {
+        let tab = if self.tab == "profile" {
             "threads"
         } else {
             self.tab
@@ -300,11 +307,11 @@ impl Navigation {
         self.tab = match tab {
             "home" => "home",
             "profile" => "profile",
-            "ops" => "ops",
             _ => STACKS.into_iter().find(|t| *t == tab).ok_or(INVALID)?,
         };
         self.compose = None;
         self.snooze = false;
+        self.connect_github = false;
         self.changed();
         Ok(())
     }
@@ -333,8 +340,8 @@ impl Navigation {
         let tab = self.tab;
         self.path = match tab {
             "home" => "/home".into(),
+            "profile" if self.connect_github => Destination::ConnectGitHub.path(),
             "profile" => "/profile".into(),
-            "ops" => "/ops".into(),
             _ if self.compose.is_some() => Destination::NewThread {
                 dictate: self.compose == Some("dictation"),
             }

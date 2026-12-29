@@ -59,6 +59,8 @@ defmodule Tuist.Snapshots.Workers.ProcessBuildWorker do
   defp start_heartbeat(build) do
     parent = self()
 
+    # The heartbeat monitors the job and stops with it.
+    # credo:disable-for-lines:3 Credo.Checks.DisallowUnsupervisedProcesses
     {:ok, pid} =
       Task.start(fn ->
         ref = Process.monitor(parent)

@@ -3,15 +3,20 @@ defmodule Tuist.Push.Workers.DeliveryWorkerTest do
   use Mimic
 
   alias Boruta.Ecto.Token
+  alias Tuist.Accounts
   alias Tuist.Environment
+  alias Tuist.Notifications
   alias Tuist.OAuth.Clients
   alias Tuist.OAuth.TokenGenerator
   alias Tuist.Push
   alias Tuist.Push.APNs
   alias Tuist.Push.Installation
   alias Tuist.Push.Workers.DeliveryWorker
+  alias Tuist.Push.Workers.NewPreviewWorker
   alias Tuist.Repo
   alias TuistTestSupport.Fixtures.AccountsFixtures
+  alias TuistTestSupport.Fixtures.AppBuildsFixtures
+  alias TuistTestSupport.Fixtures.ProjectsFixtures
 
   @payload %{"aps" => %{"alert" => %{"title" => "App", "body" => "Version 1 is ready to install."}}}
 
@@ -51,6 +56,33 @@ defmodule Tuist.Push.Workers.DeliveryWorkerTest do
 
   defp perform(installation),
     do: perform_job(DeliveryWorker, %{"registration_id" => installation.id, "payload" => @payload})
+
+  test "a preview retry requires both a matching rule and the live sign-in", %{user: user, installation: device} do
+    stub(Environment, :apns_configured?, fn -> true end)
+    organization = AccountsFixtures.organization_fixture(preload: [:account])
+    Accounts.add_user_to_organization(user, organization)
+    project = ProjectsFixtures.project_fixture(account: organization.account)
+    preview = AppBuildsFixtures.preview_fixture(project: project)
+    {:ok, rule} = Notifications.create_rule(user, %{event: "preview_published", actions: [%{type: "push"}]})
+    assert :ok = perform_job(NewPreviewWorker, %{"preview_id" => preview.id})
+    [job] = all_enqueued(worker: DeliveryWorker)
+
+    expect(Req, :post, fn _, _ -> {:ok, %Req.Response{status: 429, body: ~s({"reason":"TooManyRequests"})}} end)
+    assert {:error, "TooManyRequests"} = DeliveryWorker.perform(job)
+
+    reject(&Req.post/2)
+    {:ok, disabled} = Notifications.update_rule(user, rule, %{enabled: false})
+    assert :ok = DeliveryWorker.perform(job)
+    {:ok, _} = Notifications.update_rule(user, disabled, %{enabled: true})
+    assert job.args["preview_grant_id"] == device.oauth_grant_id
+    assert :ok = DeliveryWorker.perform(%{job | args: Map.put(job.args, "preview_grant_id", Ecto.UUID.generate())})
+    Accounts.remove_user_from_organization(user, organization)
+    assert :ok = DeliveryWorker.perform(job)
+    Accounts.add_user_to_organization(user, organization)
+    grant = Repo.get!(Token, device.oauth_grant_id)
+    Repo.update!(Ecto.Changeset.change(grant, revoked_at: DateTime.utc_now()))
+    assert :ok = DeliveryWorker.perform(job)
+  end
 
   test "posts a signed alert to the registration's APNs environment", %{
     installation: installation,

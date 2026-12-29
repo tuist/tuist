@@ -62,9 +62,11 @@ jobs:
             exit 0
           fi
 
-          # Check allowlist first
-          ALLOWLIST="pepicrft,cschmatzler,asmitbm,fortmarek"
-          if echo "$ALLOWLIST" | grep -q "$PR_AUTHOR"; then
+          # Check allowlist first. Match exact user IDs, like the signature
+          # check below: logins can be renamed and reclaimed by someone else.
+          # pepicrft, cschmatzler, asmitbm, fortmarek
+          ALLOWLIST_IDS=(663605 8415974 81866614 9371695)
+          if [[ " ${ALLOWLIST_IDS[*]} " == *" $PR_AUTHOR_ID "* ]]; then
             echo "✅ User $PR_AUTHOR is in allowlist, CLA not required"
             echo "cla_required=false" >> $GITHUB_OUTPUT
             echo "missing_scopes=" >> $GITHUB_OUTPUT

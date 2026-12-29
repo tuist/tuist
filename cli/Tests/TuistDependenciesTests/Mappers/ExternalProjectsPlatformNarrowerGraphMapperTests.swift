@@ -6,6 +6,7 @@ import TuistTesting
 import XcodeGraph
 import XCTest
 
+import TestCoverageAttribution
 @testable import TuistDependencies
 
 final class ExternalProjectsPlatformNarrowerGraphMapperTests: TuistUnitTestCase {
@@ -697,6 +698,7 @@ final class ExternalProjectsPlatformNarrowerGraphMapperTests: TuistUnitTestCase 
     }
 }
 
+@Suite(.coverageAttribution)
 struct ExternalProjectsPlatformNarrowerGraphMapperConditionTests {
     /// A macro-only helper links SwiftPM's prebuilt swift-syntax on macOS and keeps its source dependency for the other
     /// platforms. Once narrowed to macOS, that dependency can never apply, and keeping the edge fails the dependency lint

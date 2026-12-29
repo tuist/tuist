@@ -27,8 +27,11 @@ defmodule Tuist.Sandboxes.Analytics do
   import Ecto.Query
 
   alias Tuist.ClickHouseRepo
+  alias Tuist.Repo
   alias Tuist.Sandboxes.Concurrency
   alias Tuist.Sandboxes.Events
+  alias Tuist.Sandboxes.Pricing
+  alias Tuist.Sandboxes.RepositorySnapshotBuild
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.SandboxEvent
   alias Tuist.Sandboxes.UsageEvent
@@ -73,21 +76,111 @@ defmodule Tuist.Sandboxes.Analytics do
   end
 
   @doc """
+  What the Prebuilds page charts for the window between
+  `start_datetime` and `end_datetime`, each with its trend against the
+  window of the same length before it:
+
+    * `builds`: prebuilds started (`ready` and `failed` per bucket
+      as `ready_values` and `failed_values`), from `RepositorySnapshotBuild`.
+    * `success_rate`: the percentage of finished prebuilds that ended
+      ready, its change in percentage points, and the same per bucket.
+    * `build_duration`: how long finished builds ran, by when they finished.
+  """
+  def prebuilds(account_id, opts) when is_integer(account_id) do
+    end_dt = Keyword.get(opts, :end_datetime, DateTime.utc_now())
+    start_dt = Keyword.get(opts, :start_datetime, DateTime.add(end_dt, -30, :day))
+    prev_start_dt = DateTime.add(start_dt, -DateTime.diff(end_dt, start_dt, :second), :second)
+    buckets = buckets(start_dt, end_dt, Keyword.get(opts, :bucket) || bucket_for_window(start_dt, end_dt))
+    query_end_dt = DateTime.add(end_dt, 1, :second)
+
+    builds =
+      Repo.all(
+        from(b in RepositorySnapshotBuild,
+          where: b.account_id == ^account_id and b.inserted_at >= ^prev_start_dt and b.inserted_at < ^query_end_dt,
+          select: %{state: b.state, inserted_at: b.inserted_at, started_at: b.started_at, finished_at: b.finished_at}
+        )
+      )
+
+    {current, previous} = Enum.split_with(builds, &(DateTime.compare(&1.inserted_at, start_dt) != :lt))
+    finished = Enum.filter(builds, &(&1.started_at && &1.finished_at && &1.state in ["ready", "failed"]))
+    build_ms = &DateTime.diff(&1.finished_at, &1.started_at, :millisecond)
+
+    %{
+      dates: Enum.map(buckets, & &1.date),
+      builds: %{
+        count: length(current),
+        failed: Enum.count(current, &(&1.state == "failed")),
+        trend: trend(length(previous), length(current)),
+        ready_values: per_bucket(Enum.filter(current, &(&1.state == "ready")), buckets),
+        failed_values: per_bucket(Enum.filter(current, &(&1.state == "failed")), buckets)
+      },
+      success_rate: success_rate(current, previous, buckets),
+      build_duration:
+        duration_summary(
+          Enum.filter(finished, &within?(&1.finished_at, start_dt, query_end_dt)),
+          Enum.filter(finished, &within?(&1.finished_at, prev_start_dt, start_dt)),
+          buckets,
+          & &1.finished_at,
+          build_ms,
+          nil
+        )
+    }
+  end
+
+  # The share of finished prebuilds (ready or failed) that ended ready, in
+  # percent; nil where none finished, so the chart shows a gap, not 0%.
+  defp success_rate(current, previous, buckets) do
+    rate = fn builds ->
+      case Enum.filter(builds, &(&1.state in ["ready", "failed"])) do
+        [] -> nil
+        finished -> Float.round(Enum.count(finished, &(&1.state == "ready")) * 100 / length(finished), 1)
+      end
+    end
+
+    by_bucket = Enum.group_by(current, &bucket_index(buckets, &1.inserted_at))
+    {value, previous_value} = {rate.(current), rate.(previous)}
+
+    %{
+      value: value,
+      # Percentage points against the previous period. Like the other
+      # widgets' `trend/2`, a period without data to compare reads as no change.
+      trend: if(value, do: if(previous_value, do: Float.round(value - previous_value, 1), else: 0.0)),
+      values: buckets |> Enum.with_index() |> Enum.map(fn {_bucket, index} -> rate.(Map.get(by_bucket, index, [])) end)
+    }
+  end
+
+  defp per_bucket(builds, buckets) do
+    by_bucket = Enum.frequencies_by(builds, &bucket_index(buckets, &1.inserted_at))
+    buckets |> Enum.with_index() |> Enum.map(fn {_bucket, index} -> Map.get(by_bucket, index, 0) end)
+  end
+
+  @doc """
   The peak of what each platform's limit counts on each UTC day from
   `start_date` to `end_date` included, as the dashboard's concurrency charts
-  show it: `vcpus` and `memory_gb` for Linux, `macos_vcpus` for Macs, one
-  value per day. `Tuist.Sandboxes.ConcurrencySizing` sizes limits from it.
+  show it: `vcpus` and `memory_gb` for Linux, `macos_vcpus` for Macs other
+  than simulators', and `simulators` for iOS simulators, one value per day.
+  `Tuist.Sandboxes.ConcurrencySizing` sizes limits from it.
   """
   def daily_peaks(account_id, %Date{} = start_date, %Date{} = end_date) when is_integer(account_id) do
     start_dt = DateTime.new!(start_date, ~T[00:00:00], "Etc/UTC")
     end_dt = end_date |> Date.add(1) |> DateTime.new!(~T[00:00:00], "Etc/UTC")
+    buckets = buckets(start_dt, DateTime.new!(end_date, ~T[00:00:00], "Etc/UTC"), :day)
+
+    simulators =
+      account_id
+      |> simulator_runs(start_dt, end_dt)
+      |> Enum.filter(&(&1.platform == :darwin))
+      |> clip(start_dt, end_dt)
+      |> peaks(buckets, & &1.devices)
 
     account_id
     |> lifecycle_events(start_dt, end_dt)
     |> Enum.chunk_by(& &1.sandbox_id)
     |> sessions(end_dt)
     |> clip(start_dt, end_dt)
-    |> concurrency(buckets(start_dt, DateTime.new!(end_date, ~T[00:00:00], "Etc/UTC"), :day))
+    |> Enum.reject(&(&1.simulator_host? and &1.platform == :darwin))
+    |> concurrency(buckets)
+    |> Map.put(:simulators, simulators)
   end
 
   @doc """
@@ -100,7 +193,7 @@ defmodule Tuist.Sandboxes.Analytics do
     query_end_dt = DateTime.add(end_dt, 1, :second)
 
     buckets = buckets(start_dt, end_dt, :day)
-    metered = metered_usage(account_id, start_dt, query_end_dt)
+    metered = metered_usage(account_id, start_dt, query_end_dt, true)
 
     sessions =
       account_id
@@ -141,11 +234,21 @@ defmodule Tuist.Sandboxes.Analytics do
   millisecond, as `Tuist.Sandboxes.Pricing` prices it: the milliseconds
   Macs ran (`macos_ms`, whatever their shape), and Linux sandboxes'
   vCPU-milliseconds (`linux_vcpu_ms`) and GiB-milliseconds of memory
-  (`linux_gib_ms`), measured like `compute/2`. Days with no usage are left out.
+  (`linux_gib_ms`), measured like `compute/2`, and the GiB-milliseconds of
+  archives sleeping persistent sandboxes kept beyond the account's free
+  storage (`linux_storage_gib_ms`). Days with no usage are left out.
+
+  A simulator host (events with source `simulator`) is billed as its
+  simulators, never as a Mac or a Linux sandbox: the milliseconds its iOS
+  simulators ran (`simulator_ms`, each simulator's own) or its Android
+  emulator ran (`emulator_ms`), from `simulator_runs/3`.
+  `:simulators_from` counts them only from that time, and none of them
+  when nil; without it, from `from`.
   """
-  def billable_usage(account_id, %DateTime{} = from, %DateTime{} = to) when is_integer(account_id) do
+  def billable_usage(account_id, %DateTime{} = from, %DateTime{} = to, opts \\ []) when is_integer(account_id) do
+    simulators_from = Keyword.get(opts, :simulators_from, from)
     buckets = buckets(from, DateTime.add(to, -1, :microsecond), :day)
-    metered = metered_usage(account_id, from, to)
+    metered = metered_usage(account_id, from, to, false)
 
     sessions =
       account_id
@@ -153,6 +256,20 @@ defmodule Tuist.Sandboxes.Analytics do
       |> Enum.chunk_by(& &1.sandbox_id)
       |> sessions(to)
       |> clip(from, to)
+      |> Enum.reject(&(&1.simulator_host? or &1.unbilled?))
+
+    {simulators, emulators} =
+      if simulators_from do
+        account_id
+        |> simulator_runs(from, to)
+        |> clip(Enum.max([from, simulators_from], DateTime), to)
+        |> Enum.split_with(&(&1.platform == :darwin))
+      else
+        {[], []}
+      end
+
+    simulator_ms = bucket_milliseconds(simulators, buckets, & &1.devices)
+    emulator_ms = bucket_milliseconds(emulators, buckets, & &1.devices)
 
     {macos, linux} = Enum.split_with(sessions, &(&1.platform == :darwin))
 
@@ -169,6 +286,7 @@ defmodule Tuist.Sandboxes.Analytics do
       |> add_metered(metered.memory_by_bucket.(buckets))
 
     macos_ms = bucket_milliseconds(macos, buckets, fn _session -> 1 end)
+    storage_gib_ms = metered.storage_by_bucket.(buckets)
 
     buckets
     |> Enum.with_index()
@@ -177,26 +295,84 @@ defmodule Tuist.Sandboxes.Analytics do
         date: bucket.date,
         macos_ms: round(Map.get(macos_ms, index, 0)),
         linux_vcpu_ms: round(Map.get(vcpu_ms, index, 0)),
-        linux_gib_ms: round(Map.get(gib_ms, index, 0))
+        linux_gib_ms: round(Map.get(gib_ms, index, 0)),
+        # `sum_by_bucket/3` sums seconds, as the sessions' do.
+        linux_storage_gib_ms: round(Map.get(storage_gib_ms, index, 0) * 1000),
+        simulator_ms: round(Map.get(simulator_ms, index, 0)),
+        emulator_ms: round(Map.get(emulator_ms, index, 0))
       }
     end)
-    |> Enum.reject(&(&1.macos_ms == 0 and &1.linux_vcpu_ms == 0 and &1.linux_gib_ms == 0))
+    |> Enum.reject(
+      &(&1.macos_ms == 0 and &1.linux_vcpu_ms == 0 and &1.linux_gib_ms == 0 and &1.linux_storage_gib_ms == 0 and
+          &1.simulator_ms == 0 and &1.emulator_ms == 0)
+    )
+  end
+
+  # How many simulators each simulator host of the account ran at once, as
+  # runs of a constant count (`devices`) on its platform: its
+  # `simulator_started` events add one, its `simulator_stopped` events take
+  # one away, and the host's own `deleted` or `failed` ends them all, since
+  # deleting a host deletes its simulators' rows without their events. A run
+  # still going lasts until now.
+  defp simulator_runs(account_id, from_dt, end_dt) do
+    lookback_dt = DateTime.add(from_dt, -@session_lookback_days, :day)
+    open_until = open_until(end_dt)
+
+    from(e in SandboxEvent,
+      where:
+        e.account_id == ^account_id and e.source == "simulator" and
+          e.event in ^["simulator_started", "simulator_stopped", "deleted", "failed"] and
+          e.inserted_at >= ^lookback_dt and e.inserted_at < ^end_dt,
+      order_by: [e.sandbox_id, e.inserted_at],
+      select: %{sandbox_id: e.sandbox_id, event: e.event, platform: e.platform, inserted_at: e.inserted_at}
+    )
+    |> ClickHouseRepo.all()
+    |> Enum.chunk_by(& &1.sandbox_id)
+    |> Enum.flat_map(&count_runs(&1, open_until))
+  end
+
+  defp count_runs([%{platform: platform} | _] = events, open_until) do
+    platform = if platform == "darwin", do: :darwin, else: :linux
+    run = &%{platform: platform, devices: &1, started_at: &2, ended_at: &3}
+
+    {runs, {devices, since}} =
+      Enum.reduce(events, {[], {0, nil}}, fn event, {runs, {devices, since}} ->
+        at = to_utc(event.inserted_at)
+        runs = if devices > 0, do: [run.(devices, since, at) | runs], else: runs
+
+        devices =
+          case event.event do
+            "simulator_started" -> devices + 1
+            "simulator_stopped" -> max(devices - 1, 0)
+            _host_gone -> 0
+          end
+
+        {runs, {devices, at}}
+      end)
+
+    if devices > 0, do: [run.(devices, since, Enum.max([since, open_until], DateTime)) | runs], else: runs
   end
 
   # Billed CPU of bursting sandboxes, by the bucket of the report that
-  # metered it, and each metered sandbox's first report.
-  defp metered_usage(account_id, start_dt, end_dt) do
+  # metered it, and each metered sandbox's first report. Billing leaves out
+  # simulator hosts' reports (`simulator_hosts?` false), since a host is
+  # billed as its simulators.
+  defp metered_usage(account_id, start_dt, end_dt, simulator_hosts?) do
     rows =
       ClickHouseRepo.all(
         from(u in UsageEvent,
           where: u.account_id == ^account_id and u.inserted_at >= ^start_dt and u.inserted_at < ^end_dt,
+          where: ^simulator_hosts? or u.source != "simulator",
           group_by: [u.sandbox_id, fragment("toStartOfHour(?)", u.inserted_at)],
           select: %{
             sandbox_id: u.sandbox_id,
             hour: fragment("toStartOfHour(?)", u.inserted_at),
-            first_at: min(u.inserted_at),
+            # A storage row is no report of the VM, so it never marks when
+            # metering of its CPU began.
+            first_at: fragment("minIfOrNull(?, ? != 'storage')", u.inserted_at, u.source),
             billed_cpu_ms: sum(u.billed_cpu_ms),
-            excess_memory_mib_ms: sum(u.excess_memory_mib_ms)
+            excess_memory_mib_ms: sum(u.excess_memory_mib_ms),
+            stored_mib_ms: sum(u.stored_mib_ms)
           }
         )
       )
@@ -204,12 +380,37 @@ defmodule Tuist.Sandboxes.Analytics do
     %{
       first_at:
         rows
+        |> Enum.reject(&is_nil(&1.first_at))
         |> Enum.group_by(& &1.sandbox_id, &to_utc(&1.first_at))
         |> Map.new(fn {id, ats} -> {id, Enum.min(ats, DateTime)} end),
       # CPU-seconds and GiB-seconds per bucket, as `bucket_seconds/3` sums.
       by_bucket: &sum_by_bucket(rows, &1, fn row -> row.billed_cpu_ms / 1000 end),
-      memory_by_bucket: &sum_by_bucket(rows, &1, fn row -> row.excess_memory_mib_ms / (1024 * 1000) end)
+      memory_by_bucket: &sum_by_bucket(rows, &1, fn row -> row.excess_memory_mib_ms / (1024 * 1000) end),
+      storage_by_bucket: &storage_by_bucket(rows, &1, start_dt, end_dt)
     }
+  end
+
+  # Stored GiB-seconds beyond the account's free storage, per bucket. The
+  # allowance (`Pricing.free_storage_gib/0`) is a size held free at every
+  # moment, so it is taken off each hour's total across the account's
+  # sandboxes, prorated to the part of the hour inside `[from, to)`, which
+  # keeps adjacent windows adding up. Storage rows never span an hour
+  # (`Tuist.Sandboxes.meter_storage/0`).
+  defp storage_by_bucket(rows, buckets, from, to) do
+    free_gib = Pricing.free_storage_gib()
+
+    rows
+    |> Enum.filter(&(&1.stored_mib_ms > 0))
+    |> Enum.group_by(&to_utc(&1.hour), & &1.stored_mib_ms)
+    |> Enum.map(fn {hour, stored} ->
+      hour_end = DateTime.add(hour, 1, :hour)
+
+      covered_ms =
+        max(0, DateTime.diff(Enum.min([hour_end, to], DateTime), Enum.max([hour, from], DateTime), :millisecond))
+
+      %{hour: hour, gib_seconds: max(0, Enum.sum(stored) / 1024 - free_gib * covered_ms) / 1000}
+    end)
+    |> sum_by_bucket(buckets, & &1.gib_seconds)
   end
 
   defp sum_by_bucket(rows, buckets, amount) do
@@ -431,6 +632,7 @@ defmodule Tuist.Sandboxes.Analytics do
           memory_mb: e.memory_mb,
           guaranteed_cpu_milli: e.guaranteed_cpu_milli,
           platform: e.platform,
+          template: e.template,
           inserted_at: e.inserted_at
         }
       )
@@ -483,7 +685,10 @@ defmodule Tuist.Sandboxes.Analytics do
       guaranteed_vcpus: guaranteed / 1000,
       bursting?: guaranteed < event.vcpus * 1000,
       memory_mb: event.memory_mb,
-      platform: platform(event, guaranteed)
+      platform: platform(event, guaranteed),
+      simulator_host?: event.source == "simulator",
+      # Linux VMs on Macs (`linux-arm64`) are an unpriced experiment.
+      unbilled?: match?("linux-" <> _, event.template)
     }
   end
 
@@ -522,7 +727,14 @@ defmodule Tuist.Sandboxes.Analytics do
 
   defp within?(at, start_dt, end_dt), do: not DateTime.before?(at, start_dt) and DateTime.before?(at, end_dt)
 
-  defp buckets(start_dt, end_dt, :day) do
+  @doc """
+  The chart buckets of `start_dt`..`end_dt`, a day or an hour each, as
+  `%{date, start, end}`: `date` labels the chart, `start` and `end` bound
+  what falls in it (`bucket_index/2`).
+  """
+  def buckets(start_dt, end_dt, bucket)
+
+  def buckets(start_dt, end_dt, :day) do
     start_dt
     |> DateTime.to_date()
     |> Date.range(DateTime.to_date(end_dt))
@@ -532,7 +744,7 @@ defmodule Tuist.Sandboxes.Analytics do
     end)
   end
 
-  defp buckets(start_dt, end_dt, :hour) do
+  def buckets(start_dt, end_dt, :hour) do
     floor_end = floor_to_hour(end_dt)
 
     start_dt
@@ -542,7 +754,8 @@ defmodule Tuist.Sandboxes.Analytics do
     |> Enum.map(&%{date: &1, start: &1, end: DateTime.add(&1, 1, :hour)})
   end
 
-  defp bucket_index(buckets, at) do
+  @doc "The index of the bucket `at` falls in, or `nil` outside them all."
+  def bucket_index(buckets, at) do
     Enum.find_index(buckets, &within?(at, &1.start, &1.end))
   end
 

@@ -8,9 +8,7 @@ defmodule TuistWeb.AccountTokenHelpers do
 
   @ci_scope AccountToken.ci_scope()
 
-  def scope_options do
-    user_creatable_scopes = AccountToken.user_creatable_scopes()
-
+  def scope_options(user_creatable_scopes \\ AccountToken.user_creatable_scopes()) do
     [
       %{
         key: "presets",
@@ -149,11 +147,14 @@ defmodule TuistWeb.AccountTokenHelpers do
   defp scope_label("previews", "write"), do: dgettext("dashboard_account", "Previews write")
   defp scope_label("registry", "read"), do: dgettext("dashboard_account", "Registry read")
   defp scope_label("registry", "write"), do: dgettext("dashboard_account", "Registry write")
+  defp scope_label("remote_builds", "write"), do: dgettext("dashboard_account", "Remote builds write")
   defp scope_label("runs", "read"), do: dgettext("dashboard_account", "Runs read")
   defp scope_label("runs", "write"), do: dgettext("dashboard_account", "Runs write")
   defp scope_label("runners", "read"), do: dgettext("dashboard_account", "Runners read")
   defp scope_label("runners", "write"), do: dgettext("dashboard_account", "Runners write")
   defp scope_label("sandboxes", "write"), do: dgettext("dashboard_account", "Sandboxes write")
+  defp scope_label("secrets", "read"), do: dgettext("dashboard_account", "Secrets read")
+  defp scope_label("secrets", "write"), do: dgettext("dashboard_account", "Secrets write")
   defp scope_label("tests", "read"), do: dgettext("dashboard_account", "Tests read")
   defp scope_label("tests", "write"), do: dgettext("dashboard_account", "Tests write")
   defp scope_label(subject, access), do: "#{String.capitalize(subject)} #{access}"
@@ -186,6 +187,10 @@ defmodule TuistWeb.AccountTokenHelpers do
     dgettext("dashboard_account", "Publish packages to the account registry.")
   end
 
+  defp scope_description("account", "remote_builds", "write") do
+    dgettext("dashboard_account", "Start, follow, and cancel remote builds of the account's projects.")
+  end
+
   defp scope_description("account", "runners", "read") do
     dgettext("dashboard_account", "Read runner jobs, workflows, profiles, and volumes.")
   end
@@ -196,6 +201,17 @@ defmodule TuistWeb.AccountTokenHelpers do
 
   defp scope_description("account", "sandboxes", "use") do
     dgettext("dashboard_account", "Create sandboxes and run commands in them.")
+  end
+
+  defp scope_description("account", "secrets", "read") do
+    dgettext("dashboard_account", "List vaults, their secrets, what receives them and their activity, never the values.")
+  end
+
+  defp scope_description("account", "secrets", "write") do
+    dgettext(
+      "dashboard_account",
+      "Create, disconnect and delete vaults, and change or delete their secrets. Only someone signed in can add a secret or connect a vault."
+    )
   end
 
   defp scope_description("project", "admin", "read") do

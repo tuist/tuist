@@ -14,6 +14,13 @@ defmodule Tuist.Runners.Buildkite.LogParser do
   A line with no marker carries the previous line's timestamp forward, so
   per-step slicing stays monotonic — the same rule the GitHub parser
   applies for the same reason.
+
+  A group header (`~~~ `, `--- ` or `+++ ` at the start of a line, which
+  is how Buildkite's own log view splits a job into collapsible groups)
+  starts a step: the agent writes one for each phase it runs (hooks,
+  checkout, "Running commands") and pipelines write their own. The row
+  carries it as a `start:<name>` step marker, which
+  `Tuist.Runners.JobSteps.record_from_log/3` folds into the job's steps.
   """
 
   @timestamp_marker ~r/\x1b_bk;t=(\d+)\x07/
@@ -22,6 +29,8 @@ defmodule Tuist.Runners.Buildkite.LogParser do
   # timestamps read above, keeps escape bytes we do not interpret out of
   # the stored message instead of rendering them at the customer.
   @any_marker ~r/\x1b_bk;[^\x07]*\x07/
+  @group_header ~r/^(?:\x1b\[[0-9;]*m)*(?:~~~|---|\+\+\+) (.*)$/
+  @ansi ~r/\x1b\[[0-9;]*[A-Za-z]/
 
   @doc """
   Parses `lines` into log rows, numbered from `first_line_number`.
@@ -35,7 +44,7 @@ defmodule Tuist.Runners.Buildkite.LogParser do
       |> Enum.with_index(first_line_number)
       |> Enum.map_reduce(fallback_ts, fn {line, line_number}, last_ts ->
         {ts, message} = parse_line(line, last_ts)
-        {%{line_number: line_number, ts: ts, message: message}, ts}
+        {%{line_number: line_number, ts: ts, message: message, step_markers: step_markers(message)}, ts}
       end)
 
     rows
@@ -48,6 +57,15 @@ defmodule Tuist.Runners.Buildkite.LogParser do
     case Regex.run(@timestamp_marker, line, capture: :all_but_first) do
       [milliseconds] -> {timestamp(milliseconds, last_ts), strip(line)}
       nil -> {last_ts, strip(line)}
+    end
+  end
+
+  defp step_markers(message) do
+    with [header] <- Regex.run(@group_header, message, capture: :all_but_first),
+         name when name != "" <- @ansi |> Regex.replace(header, "") |> String.trim() do
+      ["start:" <> name]
+    else
+      _ -> []
     end
   end
 

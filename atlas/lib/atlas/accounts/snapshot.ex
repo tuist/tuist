@@ -8,29 +8,40 @@ defmodule Atlas.Accounts.Snapshot do
   @zero Decimal.new("0")
   @days_per_month Decimal.new("30.4375")
 
-  def build(accounts, latest_term_events, exchange_rates) when is_list(accounts) do
+  def build(accounts, latest_term_events, exchange_rates, usage_invoices \\ []) when is_list(accounts) do
     exchange_rates = exchange_rates || %{published_on: nil, rates: %{}}
 
-    {monthly_revenue_eur, estimated_arr_eur, renewal_base_count} =
+    {monthly_revenue_eur, estimated_arr_eur, renewal_base_count, contracted_customer_ids} =
       accounts
       |> Enum.filter(&include_account?/1)
-      |> Enum.reduce({@zero, @zero, 0}, fn account, {monthly_total, arr_total, count} ->
+      |> Enum.reduce({@zero, @zero, 0, MapSet.new()}, fn account, {monthly_total, arr_total, count, customer_ids} ->
         case revenue_for_account(account, Map.get(latest_term_events, account.id), exchange_rates) do
           {:ok, monthly_value_eur, annual_value_eur} ->
             {
               Decimal.add(monthly_total, monthly_value_eur),
               Decimal.add(arr_total, annual_value_eur),
-              count + 1
+              count + 1,
+              put_customer_id(customer_ids, Map.get(account, :stripe_customer_id))
             }
 
           :skip ->
-            {monthly_total, arr_total, count}
+            {monthly_total, arr_total, count, customer_ids}
         end
       end)
 
+    {usage_monthly_revenue_eur, usage_customer_count} =
+      usage_revenue(usage_invoices, contracted_customer_ids, exchange_rates)
+
+    usage_arr_eur = Decimal.mult(usage_monthly_revenue_eur, @twelve)
+
     %{
-      monthly_revenue_eur: Decimal.round(monthly_revenue_eur, 2),
-      estimated_arr_eur: Decimal.round(estimated_arr_eur, 2),
+      monthly_revenue_eur: Decimal.round(Decimal.add(monthly_revenue_eur, usage_monthly_revenue_eur), 2),
+      estimated_arr_eur: Decimal.round(Decimal.add(estimated_arr_eur, usage_arr_eur), 2),
+      contracted_monthly_revenue_eur: Decimal.round(monthly_revenue_eur, 2),
+      contracted_arr_eur: Decimal.round(estimated_arr_eur, 2),
+      usage_monthly_revenue_eur: Decimal.round(usage_monthly_revenue_eur, 2),
+      usage_arr_eur: Decimal.round(usage_arr_eur, 2),
+      usage_customer_count: usage_customer_count,
       renewal_base_count: renewal_base_count,
       usd_to_eur_rate: usd_to_eur_rate(exchange_rates),
       published_on: exchange_rates.published_on
@@ -39,7 +50,28 @@ defmodule Atlas.Accounts.Snapshot do
 
   def note(_snapshot),
     do:
-      "MRR Equivalent normalizes each renewable customer contract by term length, preferring the term that is active today and otherwise the nearest signed term. Estimated ARR annualizes that normalized monthly value and assumes those contracts renew."
+      "MRR Equivalent normalizes each renewable customer contract by term length, preferring the term that is active today and otherwise the nearest signed term, and adds the Pro plan usage paid in the last 30 days by customers without a contract. Estimated ARR annualizes that monthly value and assumes those contracts renew."
+
+  # Usage invoices from customers already counted through a contract (seat
+  # subscriptions, prepaid runner instalments) are part of that contract.
+  defp usage_revenue(usage_invoices, contracted_customer_ids, exchange_rates) do
+    usage_invoices
+    |> Enum.reject(&MapSet.member?(contracted_customer_ids, &1.customer_id))
+    |> Enum.reduce({@zero, MapSet.new()}, fn invoice, {total, customer_ids} ->
+      with {:ok, value} <- billable_value(invoice.total_excluding_tax),
+           {:ok, value_eur} <- convert_to_eur(value, invoice.amount_currency, exchange_rates) do
+        {Decimal.add(total, value_eur), MapSet.put(customer_ids, invoice.customer_id)}
+      else
+        _skip -> {total, customer_ids}
+      end
+    end)
+    |> then(fn {total, customer_ids} -> {total, MapSet.size(customer_ids)} end)
+  end
+
+  defp put_customer_id(customer_ids, customer_id) when is_binary(customer_id) and customer_id != "",
+    do: MapSet.put(customer_ids, customer_id)
+
+  defp put_customer_id(customer_ids, _customer_id), do: customer_ids
 
   defp include_account?(account) do
     account.segment == :customer and not churned?(account) and not not_account?(account)

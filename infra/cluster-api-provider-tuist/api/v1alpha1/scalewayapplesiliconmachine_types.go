@@ -279,6 +279,16 @@ type GHActionsRunnerConfig struct {
 	// +kubebuilder:validation:MinLength=1
 	GHRunnerVersion string `json:"ghRunnerVersion"`
 
+	// GHRunnerSHA256 is the SHA-256 of that release's
+	// actions-runner-osx-arm64 archive, checked on the host before the
+	// archive is unpacked. The chart always sets it. Optional only
+	// because Machines created before the field exist without it; the
+	// resolver knows the digests of the versions those carry and refuses
+	// any other version without one.
+	// +optional
+	// +kubebuilder:validation:Pattern=`^[a-f0-9]{64}$`
+	GHRunnerSHA256 string `json:"ghRunnerSHA256,omitempty"`
+
 	// GHAppSecretName is the name of a Secret in the same namespace
 	// carrying the GitHub App credentials the reconciler uses to
 	// mint a fresh runner-registration token at every bootstrap.

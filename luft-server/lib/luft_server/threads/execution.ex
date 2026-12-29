@@ -18,7 +18,13 @@ defmodule LuftServer.Threads.Execution do
          {:ok, author_scope} <- Scope.load(author, handle),
          true <-
            author_scope.account_id == scope.account_id and author_scope.user_id == scope.user_id,
-         :ok <- Provider.validate_model(owner, selection.provider, selection.model),
+         :ok <-
+           Provider.validate_model(
+             owner,
+             selection.provider,
+             selection.model,
+             Map.get(selection, :subscription_id)
+           ),
          owner_context = %{
            owner_id: owner_scope.user_id,
            owner_session_id: owner_id,

@@ -31,7 +31,36 @@ if [ -z "${TAILSCALE_AUTH_KEY:-}" ]; then
   exit 1
 fi
 
-TAILSCALE=/opt/homebrew/bin/tailscale
+# The image carries each Tailscale release it may run under
+# /opt/tuist/tailscale/<version>/ and boots the one named in
+# /opt/tuist/tailscale/default as the system daemon. TAILSCALE_VERSION
+# (xcresultProcessor.tailscale.version) switches this boot to another
+# carried release before it joins, so an environment moves its VMs by a
+# Pod roll rather than an image rebuild, and back the same way. A release
+# the image lacks is ignored, so a typo cannot keep the processor off
+# the tailnet. The switch runs before `tailscale up`, while the VM has no
+# tailnet session to lose; on a launchd restart the daemon already
+# matches and nothing is reinstalled. TAILSCALE_VERSION_OVERRIDE, from a
+# ConfigMap no chart renders, wins over both, so an operator moves or rolls
+# back an environment's VMs with kubectl and a Pod roll, without a deploy.
+TAILSCALE_RELEASES=/opt/tuist/tailscale
+TAILSCALE_DEFAULT="$(cat "${TAILSCALE_RELEASES}/default")"
+TAILSCALE_RELEASE="${TAILSCALE_VERSION_OVERRIDE:-${TAILSCALE_VERSION:-${TAILSCALE_DEFAULT}}}"
+if [ ! -x "${TAILSCALE_RELEASES}/${TAILSCALE_RELEASE}/tailscaled" ]; then
+  echo "tailscale-up: this image carries no Tailscale ${TAILSCALE_RELEASE} ($(ls "${TAILSCALE_RELEASES}" | tr '\n' ' ')); running ${TAILSCALE_DEFAULT}" >&2
+  TAILSCALE_RELEASE="${TAILSCALE_DEFAULT}"
+fi
+TAILSCALE="${TAILSCALE_RELEASES}/${TAILSCALE_RELEASE}/tailscale"
+if ! cmp -s "${TAILSCALE_RELEASES}/${TAILSCALE_RELEASE}/tailscaled" /usr/local/bin/tailscaled; then
+  echo "tailscale-up: switching tailscaled to ${TAILSCALE_RELEASE}"
+  sudo "${TAILSCALE_RELEASES}/${TAILSCALE_RELEASE}/tailscaled" install-system-daemon
+  sudo ln -sf "${TAILSCALE}" /usr/local/bin/tailscale
+  for i in $(seq 1 30); do
+    ${TAILSCALE} status --json >/dev/null 2>&1 && break
+    sleep 1
+  done
+fi
+echo "tailscale-up: running Tailscale $(${TAILSCALE} version | head -1)"
 
 # Idempotency: launchd's KeepAlive restarts the wrapper every time
 # the BEAM exits, and `tailscale up --reset` on each restart

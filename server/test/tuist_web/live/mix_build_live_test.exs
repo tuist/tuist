@@ -5,10 +5,12 @@ defmodule TuistWeb.MixBuildLiveTest do
 
   import Phoenix.LiveViewTest
 
+  alias Tuist.Dependencies
   alias Tuist.Mix
   alias Tuist.Mix.Build.Buffer
   alias Tuist.Mix.Cache
   alias Tuist.Projects
+  alias Tuist.ReleaseIndex
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
   alias TuistWeb.Helpers.OpenGraph
@@ -36,6 +38,7 @@ defmodule TuistWeb.MixBuildLiveTest do
         project_id: project.id,
         account_id: user.account.id,
         duration_ms: 2_000,
+        started_at: ~U[2026-01-01 00:00:00Z],
         status: "success",
         elixir_version: "1.19.1",
         otp_version: "28",
@@ -94,6 +97,29 @@ defmodule TuistWeb.MixBuildLiveTest do
       path: ~p"/#{organization.account.name}/#{project.name}/builds/mix-builds/#{build_id}",
       timeline_path: ~p"/#{organization.account.name}/#{project.name}/builds/build-runs/#{build_id}/timeline.json"
     }
+  end
+
+  test "overview hides absent snapshots and links only matching rows", %{
+    conn: conn,
+    project: project,
+    build_id: id,
+    path: path
+  } do
+    {:ok, empty, _} = live(conn, path <> "?dependencies=all")
+    refute has_element?(empty, "#dependency-summary")
+    refute has_element?(empty, "#dependency-inventory")
+
+    rows = for name <- ["local", "demo"], do: %{namespace: "hex.public", name: name, version: "1.0.0"}
+    :ok = Dependencies.put(project, "mix", id, %{version: 1, scope: "mix:dev:host", dependencies: rows})
+    ReleaseIndex.publish("hex", [{"demo", %{"1.0.0" => 1, "1.1.0" => 2}}], "sample")
+    {:ok, view, _} = live(conn, path)
+    assert has_element?(view, "#dependency-summary", "1 of 1")
+    view |> element("#dependency-summary a", "1 of 1") |> render_click()
+    assert has_element?(view, "#build-dependencies-table", "demo")
+    refute has_element?(view, "#build-dependencies-table", "local")
+    view |> element("#dependency-summary a", "2") |> render_click()
+    assert has_element?(view, "#build-dependencies-table", "local")
+    assert has_element?(view, "#build-dependencies-table", "Unknown")
   end
 
   @tag :build_environment

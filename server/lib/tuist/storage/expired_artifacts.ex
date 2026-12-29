@@ -35,13 +35,18 @@ defmodule Tuist.Storage.ExpiredArtifacts do
   alias Tuist.Tests.Test
   alias Tuist.Tests.TestCaseRunAttachment
 
+  # The store can take longer to remove a batch than the few seconds
+  # `Tuist.Storage` allows a delete by default. The task has time for a second
+  # attempt after one that stalled.
+  @delete_opts [receive_timeout: 30_000, task_timeout: 75_000]
+
   def delete_previews(%Account{} = account, batch_size, opts \\ []) do
     plan = RetentionPolicy.current_plan(account)
     cutoff = RetentionPolicy.cutoff(:preview_app_build, plan, Keyword.get(opts, :retention_days))
     cursor = initial_cursor(account, :preview_app_build, opts, :utc)
 
     rows =
-      AppBuild
+      from(app_build in AppBuild, as: :build)
       |> join(:inner, [app_build], preview in Preview, on: app_build.preview_id == preview.id)
       |> join(:inner, [_app_build, preview], project in Project, on: preview.project_id == project.id)
       |> where([app_build, _preview, project], project.account_id == ^account.id and app_build.inserted_at < ^cutoff)
@@ -51,7 +56,8 @@ defmodule Tuist.Storage.ExpiredArtifacts do
       |> select([app_build, preview, project], %{
         app_build: app_build,
         id: app_build.id,
-        preview_id: preview.id,
+        retained_sibling:
+          exists(from b in AppBuild, where: b.preview_id == parent_as(:build).preview_id and b.inserted_at >= ^cutoff),
         inserted_at: app_build.inserted_at,
         project_name: project.name
       })
@@ -59,21 +65,17 @@ defmodule Tuist.Storage.ExpiredArtifacts do
 
     object_keys =
       Enum.flat_map(rows, fn candidate ->
-        app_build_key =
-          AppBuilds.storage_key(%{
-            account_handle: account.name,
-            project_handle: candidate.project_name,
-            app_build: candidate.app_build
-          })
+        build = candidate.app_build
 
-        icon_key =
-          AppBuilds.icon_storage_key(%{
-            account_handle: account.name,
-            project_handle: candidate.project_name,
-            preview_id: candidate.preview_id
-          })
+        scope = %{
+          account_handle: account.name,
+          project_handle: candidate.project_name,
+          app_build: build,
+          preview_id: build.preview_id
+        }
 
-        if candidate.app_build.artifact_storage_key, do: [icon_key], else: [app_build_key, icon_key]
+        icons = if candidate.retained_sibling, do: [], else: [AppBuilds.icon_storage_key(scope)]
+        if build.artifact_storage_key, do: icons, else: [AppBuilds.storage_key(scope) | icons]
       end)
 
     delete_and_continue(account, object_keys, next_cursor(rows, batch_size), progress_cursor(:preview_app_build, rows))
@@ -143,10 +145,6 @@ defmodule Tuist.Storage.ExpiredArtifacts do
 
       delete_prefixes_and_continue(account, prefixes, next_cursor(rows, batch_size), progress_cursor(:run_session, rows))
     end
-  end
-
-  def delete_run_sessions(%Account{} = account, batch_size, opts \\ []) do
-    delete_run_artifacts(account, batch_size, opts)
   end
 
   def delete_test_attachments(%Account{} = account, batch_size, opts \\ []) do
@@ -253,14 +251,9 @@ defmodule Tuist.Storage.ExpiredArtifacts do
   end
 
   defp delete_and_continue(%Account{} = account, object_keys, next_cursor, progress_cursor) do
-    case object_keys |> Enum.uniq() |> Storage.delete_objects(account) do
-      :ok ->
-        with :ok <- persist_progress_cursor(account, progress_cursor) do
-          {:ok, next_cursor}
-        end
-
-      {:error, reason} ->
-        {:error, reason}
+    with :ok <- Storage.delete_objects(Enum.uniq(object_keys), account, @delete_opts),
+         :ok <- persist_progress_cursor(account, progress_cursor) do
+      {:ok, next_cursor}
     end
   end
 

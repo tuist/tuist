@@ -8,21 +8,26 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
-	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
+
+	"github.com/tuist/tuist/infra/sandboxd/internal/egress"
 	"github.com/tuist/tuist/infra/sandboxd/internal/fakevm"
 	"github.com/tuist/tuist/infra/sandboxd/internal/firecracker"
 	"github.com/tuist/tuist/infra/sandboxd/internal/network"
-	"github.com/tuist/tuist/infra/sandboxd/pkg/protocol"
 	"github.com/tuist/tuist/infra/sandboxd/internal/template"
 	"github.com/tuist/tuist/infra/sandboxd/internal/vm"
 	"github.com/tuist/tuist/infra/sandboxd/internal/vsock"
+	"github.com/tuist/tuist/infra/sandboxd/pkg/protocol"
 )
 
 type eventSink struct {
@@ -612,6 +617,51 @@ func TestCreateFailureCleansUp(t *testing.T) {
 	}
 }
 
+// A sandbox whose VM died (an OOM kill) keeps its disks; recovering it
+// cold boots them at the next resume. One that never saw its VM exit, or
+// whose disks were still arriving from an archive, is refused.
+func TestRecoverSandboxColdBootsAVMThatDied(t *testing.T) {
+	h := newHarness(t)
+	h.create(t, testID, 0)
+	if err := h.m.RecoverSandbox(context.Background(), testID); !errors.Is(err, ErrNotRecoverable) {
+		t.Fatalf("recover of a running sandbox: %v", err)
+	}
+	h.launcher.Last().Crash()
+	h.events.wait(t, protocol.EventSandboxDied, 5*time.Second)
+	root := vm.RootDir(h.jailBase, testID)
+
+	fill := filepath.Join(root, firecracker.WorkspacePath+lazyDiskSuffix)
+	if err := os.WriteFile(fill, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.m.RecoverSandbox(context.Background(), testID); !errors.Is(err, ErrNotRecoverable) {
+		t.Fatalf("recover with a disk still loading: %v", err)
+	}
+	if err := os.Remove(fill); err != nil {
+		t.Fatal(err)
+	}
+
+	for range 2 { // a retried recover answers as recovered
+		if err := h.m.RecoverSandbox(context.Background(), testID); err != nil {
+			t.Fatalf("recover: %v", err)
+		}
+	}
+	if meta, _ := LoadMetadata(root); meta.State != protocol.StatePaused || !meta.ColdBoot || meta.Error != "" {
+		t.Fatalf("recovered metadata %+v", meta)
+	}
+	if _, err := h.m.Resume(context.Background(), testID); err != nil {
+		t.Fatalf("resume after recover: %v", err)
+	}
+	for _, call := range h.launcher.Last().Calls() {
+		if call.Path == "/snapshot/load" {
+			t.Fatal("a recovered sandbox must cold boot, never load its stale memory image")
+		}
+	}
+	if meta, _ := LoadMetadata(root); meta.State != protocol.StateRunning || meta.ColdBoot {
+		t.Fatalf("after cold boot %+v", meta)
+	}
+}
+
 func TestSandboxDeathIsReported(t *testing.T) {
 	h := newHarness(t)
 	h.create(t, testID, 0)
@@ -668,6 +718,53 @@ func TestPauseSnapshotFailureKeepsRunning(t *testing.T) {
 	}
 }
 
+// A Firecracker that stops answering is killed and left for the server to
+// recover, instead of failing every pause until the daemon restarts; a pause
+// whose caller gave up first leaves it alone.
+func TestPauseKillsAVMWhoseFirecrackerStoppedAnswering(t *testing.T) {
+	timeout := wedgedAPITimeout
+	wedgedAPITimeout = 200 * time.Millisecond
+	t.Cleanup(func() { wedgedAPITimeout = timeout })
+	h := newHarness(t)
+	h.create(t, testID, 0)
+	inst := h.launcher.Last()
+	inst.HangPauseVM = true
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if _, err := h.m.Pause(ctx, testID); err == nil {
+		t.Fatal("expected the pause to fail")
+	}
+	if info, _ := h.m.Status(context.Background(), testID); info.State != protocol.StateRunning || inst.Killed() {
+		t.Fatalf("a pause its caller gave up on killed the vm: %+v killed=%v", info, inst.Killed())
+	}
+
+	if _, err := h.m.Pause(context.Background(), testID); err == nil {
+		t.Fatal("expected the pause to fail")
+	}
+	if !inst.Killed() {
+		t.Fatal("a vm that stopped answering must be killed")
+	}
+	died := h.events.wait(t, protocol.EventSandboxDied, 5*time.Second)
+	if died.SandboxID != testID || !strings.HasPrefix(died.Reason, vmExitedReason) {
+		t.Fatalf("sandbox_died %+v: the server recovers only %q", died, vmExitedReason)
+	}
+	if n := testutil.ToFloat64(h.m.metrics.Deaths.WithLabelValues("wedged")); n != 1 {
+		t.Fatalf("wedged deaths %v", n)
+	}
+	if err := h.m.RecoverSandbox(context.Background(), testID); err != nil {
+		t.Fatalf("recover: %v", err)
+	}
+	if _, err := h.m.Resume(context.Background(), testID); err != nil {
+		t.Fatalf("resume after recover: %v", err)
+	}
+	for _, call := range h.launcher.Last().Calls() {
+		if call.Path == "/snapshot/load" {
+			t.Fatal("a recovered sandbox must cold boot, never load its stale memory image")
+		}
+	}
+}
+
 func TestPauseWhileDisksLoadKeepsRunning(t *testing.T) {
 	h := newHarness(t)
 	h.create(t, testID, 0)
@@ -703,6 +800,28 @@ func TestPauseWhileDisksLoadKeepsRunning(t *testing.T) {
 	}
 	if loaded := h.events.wait(t, protocol.EventMemoryLoaded, 5*time.Second); loaded.SandboxID != testID {
 		t.Fatalf("memory_loaded for %q", loaded.SandboxID)
+	}
+}
+
+// The worker learns that its disks still load, and only then.
+func TestWorkerIsToldWhileDisksLoad(t *testing.T) {
+	for _, loading := range []bool{true, false} {
+		h := newHarness(t)
+		h.create(t, testID, 0)
+		sb, err := h.m.get(testID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sb.mu.Lock()
+		sb.disksPending = loading
+		sb.mu.Unlock()
+		if _, err := h.m.StartWorker(context.Background(), protocol.StartWorkerArgs{SandboxID: testID, Env: map[string]string{"KEPT": "yes"}}); err != nil {
+			t.Fatal(err)
+		}
+		env, _ := h.launcher.Last().Agent.RequestsOf("exec")[0]["env"].(map[string]any)
+		if _, told := env[protocol.DisksLoadingEnv]; told != loading || env["KEPT"] != "yes" {
+			t.Fatalf("loading=%t: worker env %v", loading, env)
+		}
 	}
 }
 
@@ -891,7 +1010,7 @@ func TestShutdownStopsWorkersAndPausesEverything(t *testing.T) {
 	h := newHarness(t)
 	h.create(t, "idle", 0)
 	h.create(t, "busy", 0)
-	if _, err := h.m.StartWorker(context.Background(), protocol.StartWorkerArgs{SandboxID: "busy"}); err != nil {
+	if _, err := h.m.StartWorker(context.Background(), protocol.StartWorkerArgs{SandboxID: "busy", WorkID: "work-1"}); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -911,6 +1030,11 @@ func TestShutdownStopsWorkersAndPausesEverything(t *testing.T) {
 	if busy.State != protocol.StatePaused || busy.WorkerRunning {
 		t.Fatalf("busy sandbox should have its worker stopped and be paused: %+v", busy)
 	}
+	// The worker_exited event has no connection left to go out on; the
+	// next daemon's hello carries the finished work instead.
+	if meta, _ := LoadMetadata(vm.RootDir(h.jailBase, "busy")); meta.Info(false).FinishedWorkID != "work-1" {
+		t.Fatalf("the stopped worker's work must be recorded: %+v", meta)
+	}
 }
 
 // Step 2b: an in-place upgrade of the daemon leaves its VMs running, and
@@ -922,7 +1046,7 @@ func TestHandoverLeavesVMsRunningForTheNextDaemon(t *testing.T) {
 	h.create(t, "idle", 0)
 	h.create(t, "busy", 0)
 	h.create(t, "restored", 0)
-	if _, err := h.m.StartWorker(ctx, protocol.StartWorkerArgs{SandboxID: "busy"}); err != nil {
+	if _, err := h.m.StartWorker(ctx, protocol.StartWorkerArgs{SandboxID: "busy", WorkID: "work-1"}); err != nil {
 		t.Fatal(err)
 	}
 	// A warm restore's memory is served by this process until it is all on
@@ -971,6 +1095,18 @@ func TestHandoverLeavesVMsRunningForTheNextDaemon(t *testing.T) {
 		if meta, _ := LoadMetadata(vm.RootDir(h.jailBase, id)); meta.Handover != nil {
 			t.Fatalf("%s still records a handover: %+v", id, meta)
 		}
+	}
+	// The stopped worker's worker_exited event was lost with the old
+	// connection, so the next daemon reports its work as finished until
+	// another worker starts.
+	if busy, _ := next.m.Status(ctx, "busy"); busy.FinishedWorkID != "work-1" || busy.WorkerRunning {
+		t.Fatalf("busy after the handover must report work-1 finished: %+v", busy)
+	}
+	if _, err := next.m.StartWorker(ctx, protocol.StartWorkerArgs{SandboxID: "busy", WorkID: "work-2"}); err != nil {
+		t.Fatal(err)
+	}
+	if busy, _ := next.m.Status(ctx, "busy"); busy.FinishedWorkID != "" {
+		t.Fatalf("a started worker must clear the finished work: %+v", busy)
 	}
 	res, err := next.m.Exec(ctx, protocol.ExecArgs{SandboxID: "idle", Cmd: []string{"echo", "hi"}}, nil)
 	if err != nil || res.ExitCode != 0 {
@@ -1065,6 +1201,22 @@ func TestTemplatesAdvertiseReadyShapes(t *testing.T) {
 	}
 }
 
+func TestRemoteExecutionWorkersReportRootfsSourceWithoutToolsDrive(t *testing.T) {
+	h := newHarness(t)
+	if err := os.WriteFile(filepath.Join(h.tmplDir, "metadata.json"), []byte(`{"name":"default","rootfs_source":"sha-rootfs"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// An agent sandbox daemon without the tools drive keeps it to itself:
+	// its disk snapshots boot their own binaries.
+	if infos := h.m.Templates(); infos[0].RootfsSource != "" {
+		t.Fatalf("rootfs source %q without the tools drive", infos[0].RootfsSource)
+	}
+	h.m.cfg.ReportRootfsSource = true
+	if infos := h.m.Templates(); infos[0].RootfsSource != "sha-rootfs" {
+		t.Fatalf("rootfs source %q, want sha-rootfs", infos[0].RootfsSource)
+	}
+}
+
 func TestMetadataRoundTrip(t *testing.T) {
 	root := t.TempDir()
 	meta := Metadata{ID: "s1", Template: "default", Tag: "t1", VCPUs: 2, MemoryMB: 4096, WorkspaceGB: 10, Hostname: "sbx-s1", State: protocol.StatePaused, Slot: 4, Generation: 3, CreatedAt: time.Now().UTC().Truncate(time.Second)}
@@ -1149,6 +1301,10 @@ func (f *fakeOps) CopyDisks(ctx context.Context, args protocol.CopyDisksArgs) (p
 }
 func (f *fakeOps) Delete(ctx context.Context, id string) error {
 	f.calls = append(f.calls, "delete "+id)
+	return nil
+}
+func (f *fakeOps) RecoverSandbox(ctx context.Context, id string) error {
+	f.calls = append(f.calls, "recover "+id)
 	return nil
 }
 func (f *fakeOps) Exec(ctx context.Context, args protocol.ExecArgs, out vsock.OutputFunc) (protocol.ExecResult, error) {
@@ -1368,6 +1524,80 @@ func TestPausingRefusesExecAndWorker(t *testing.T) {
 	sb.mu.Unlock()
 	if stillPausing {
 		t.Fatal("pause left the pausing flag set")
+	}
+}
+
+// The `ssh tuist.run` gateway dials the node right after the server admits
+// its terminal or port: a pause in progress, or one starting in between,
+// refused it with 503 (2026-12-23).
+func TestTerminalAndPortTicketsAreNotAdmittedOrPausedUnder(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.create(t, testID, 0)
+	sb, err := h.m.get(testID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ticket := func(name string, life time.Duration) protocol.OpenPTYArgs {
+		args := ptyArgs(name, time.Now().Add(life))
+		args.SandboxID = testID
+		return args
+	}
+	port := func(args protocol.OpenPTYArgs) protocol.OpenPortArgs {
+		return protocol.OpenPortArgs{SandboxID: testID, Port: 22, TicketSHA256: args.TicketSHA256, ExpiresAtMs: args.ExpiresAtMs}
+	}
+
+	sb.mu.Lock()
+	sb.pausing = true
+	sb.mu.Unlock()
+	if err := h.m.AdmitPTY(ticket("during-pty", time.Minute)); !errors.Is(err, ErrPausing) {
+		t.Fatalf("open_pty during a pause: %v", err)
+	}
+	if err := h.m.AdmitPort(port(ticket("during-port", time.Minute))); !errors.Is(err, ErrPausing) {
+		t.Fatalf("open_port during a pause: %v", err)
+	}
+	sb.mu.Lock()
+	sb.pausing = false
+	sb.mu.Unlock()
+
+	// An admitted terminal keeps the sandbox up until its ticket is redeemed.
+	if err := h.m.AdmitPTY(ticket("pty", time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.m.Pause(ctx, testID); !errors.Is(err, ErrBusy) {
+		t.Fatalf("paused under an admitted terminal: %v", err)
+	}
+	// The fake agent opens no terminals, which still redeems the ticket.
+	if _, _, err := h.m.OpenPTY(ctx, "pty", vsock.PTYRequest{}); err == nil || errors.Is(err, ErrPTYRefused) || errors.Is(err, ErrPausing) {
+		t.Fatalf("open the terminal: %v", err)
+	}
+	// An admitted port keeps it up until its ticket expires unused.
+	if err := h.m.AdmitPort(port(ticket("port", 200*time.Millisecond))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.m.Pause(ctx, testID); !errors.Is(err, ErrBusy) {
+		t.Fatalf("paused under an admitted port: %v", err)
+	}
+	time.Sleep(400 * time.Millisecond)
+	if _, err := h.m.Pause(ctx, testID); err != nil {
+		t.Fatalf("pause after the tickets were redeemed or expired: %v", err)
+	}
+	if err := h.m.AdmitPTY(ticket("paused", time.Minute)); !errors.Is(err, ErrNotRunning) {
+		t.Fatalf("open_pty on a paused sandbox: %v", err)
+	}
+	// A shutdown still pauses a sandbox whose terminal was never opened.
+	if _, err := h.m.Resume(ctx, testID); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.m.AdmitPTY(ticket("unused", time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	h.m.Shutdown(ctx)
+	sb.mu.Lock()
+	state := sb.meta.State
+	sb.mu.Unlock()
+	if state != protocol.StatePaused {
+		t.Fatalf("shutdown left the sandbox %s under an unused ticket", state)
 	}
 }
 
@@ -1643,6 +1873,26 @@ func TestCPUTimeIsReportedWhileRunningAndAtPause(t *testing.T) {
 	}
 }
 
+func TestExecReportsTheCPUTimeTheCommandRan(t *testing.T) {
+	h := newHarness(t)
+	h.create(t, testID, 1)
+	inst := h.launcher.Last()
+	// CPU the VM used before the exec, such as its boot, is not the command's.
+	inst.SetCPUTime(4 * time.Second)
+	inst.Agent.ExecHook = func(map[string]any, func(string, []byte)) (int, bool) {
+		inst.SetCPUTime(4*time.Second + 2750*time.Millisecond)
+		return 0, true
+	}
+
+	res, err := h.m.Exec(context.Background(), protocol.ExecArgs{SandboxID: testID, Cmd: []string{"/usr/local/bin/sbx-executor"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.CPUMs == nil || *res.CPUMs != 2750 {
+		t.Fatalf("exec cpu_ms = %v, want 2750", res.CPUMs)
+	}
+}
+
 func TestListReportsMemoryOfRunningSandboxesOnly(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
@@ -1796,20 +2046,20 @@ func TestBurstingGuestIsHeldToItsMemoryRequest(t *testing.T) {
 		t.Fatalf("deflated a guest past its container's room: %v", got)
 	}
 	// With room, a guest is left alone.
-	inst.SetBalloonStatistics(firecracker.BalloonStatistics{TargetMiB: 3072, ActualMiB: 1000, AvailableMemory: mib(1500)})
+	inst.SetBalloonStatistics(firecracker.BalloonStatistics{TargetMiB: 3072, ActualMiB: 1000, AvailableMemory: mib(2000)})
 	if given, short := h.m.deflateBalloon(ctx, inst.API(), meta, -1); given != 0 || short {
 		t.Fatalf("deflated a guest with room: %d MiB, short %v", given, short)
 	}
 	if got := balloonTargets(inst); len(got) != 3 {
 		t.Fatalf("deflated a guest with room: %v", got)
 	}
-	// Once 1500 MiB is available again it inflates by that, less a margin.
+	// Once 2000 MiB is available again it inflates by that, less a margin.
 	h.m.holdBalloon(ctx, inst.API(), meta, -1)
-	if got := balloonTargets(inst); len(got) != 4 || got[3] != 1000+1500-balloonMarginMiB {
+	if got := balloonTargets(inst); len(got) != 4 || got[3] != 1000+2000-balloonMarginMiB {
 		t.Fatalf("balloon targets after the burst ended %v", got)
 	}
 	// And to the whole target when the guest has room for it.
-	inst.SetBalloonStatistics(firecracker.BalloonStatistics{TargetMiB: 1476, ActualMiB: 1476, AvailableMemory: mib(3000)})
+	inst.SetBalloonStatistics(firecracker.BalloonStatistics{TargetMiB: 1476, ActualMiB: 1476, AvailableMemory: mib(3200)})
 	h.m.holdBalloon(ctx, inst.API(), meta, -1)
 	if got := balloonTargets(inst); len(got) != 5 || got[4] != 3072 {
 		t.Fatalf("balloon targets with room %v", got)
@@ -1931,6 +2181,87 @@ func lastSnapshotType(inst *fakevm.Instance) any {
 		}
 	}
 	return got
+}
+
+// A lost snapshot clears the dirty log but does not update the restore
+// base. Check restored bytes, not just which snapshot type the manager asks
+// for: writes before the loss, writes after it, and untouched pages must all
+// survive. The ordinary Diff case also checks the fake's merge semantics.
+func TestDiffSnapshotsPreserveGuestMemory(t *testing.T) {
+	for _, interruption := range []string{"none", "cancelled_pause", "handover"} {
+		t.Run(interruption, func(t *testing.T) {
+			h := newHarness(t)
+			h.launcher.ModelMemory = true
+			h.m.cfg.DiffSnapshots = true
+			ctx := context.Background()
+			h.create(t, testID, 1)
+			for page, value := range []byte{0x17, 0x39, 0x5b} {
+				h.launcher.Last().WriteGuestPage(page, value)
+			}
+			if _, err := h.m.Pause(ctx, testID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := h.m.Resume(ctx, testID); err != nil {
+				t.Fatal(err)
+			}
+			inst := h.launcher.Last()
+			inst.WriteGuestPage(0, 0x7d)
+			switch interruption {
+			case "cancelled_pause":
+				pauseCtx, cancel := context.WithCancel(ctx)
+				defer cancel()
+				var once sync.Once
+				inst.AfterSnapshot = func(requestCtx context.Context) {
+					once.Do(func() {
+						cancel()
+						<-requestCtx.Done()
+					})
+				}
+				if _, err := h.m.Pause(pauseCtx, testID); !errors.Is(err, context.Canceled) {
+					t.Fatalf("pause after snapshot creation: %v, want cancellation", err)
+				}
+			case "handover":
+				// Model an older daemon that took a snapshot without
+				// recording the loss of tracking before handing the VM over.
+				if err := inst.API().PatchVMState(ctx, firecracker.VMPaused); err != nil {
+					t.Fatal(err)
+				}
+				if err := inst.API().CreateSnapshot(ctx, firecracker.SnapshotCreateParams{
+					SnapshotType: firecracker.SnapshotFull,
+					SnapshotPath: inst.GuestPath("/discarded.snapshot"),
+					MemFilePath:  inst.GuestPath("/discarded.mem"),
+				}); err != nil {
+					t.Fatal(err)
+				}
+				if err := inst.API().PatchVMState(ctx, firecracker.VMResumed); err != nil {
+					t.Fatal(err)
+				}
+				h.m.Handover(ctx)
+				h = h.restart(t)
+				h.m.cfg.DiffSnapshots = true
+				h.net.Existing = []string{"sbx-" + testID}
+				if err := h.m.Recover(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// Include a nonzero-to-zero change: a diff must write dirty
+			// zero pages too, not leave their old nonzero contents behind.
+			inst.WriteGuestPage(1, 0)
+			want := append(bytes.Repeat([]byte{0x7d}, 4096), make([]byte, 4096)...)
+			want = append(want, bytes.Repeat([]byte{0x5b}, 4096)...)
+			for cycle := range 2 {
+				if _, err := h.m.Pause(ctx, testID); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := h.m.Resume(ctx, testID); err != nil {
+					t.Fatal(err)
+				}
+				if got := h.launcher.Last().GuestBytes(); !bytes.Equal(got, want) {
+					t.Fatalf("cycle %d: restored guest memory differs from writes before/after interruption or untouched pages", cycle)
+				}
+			}
+		})
+	}
 }
 
 // A snapshot Firecracker was asked for cleared KVM's dirty log even when
@@ -2075,5 +2406,196 @@ func TestBalloonReinflationIsBoundedPerProcess(t *testing.T) {
 	next.m.holdRunning(ctx, adopted)
 	if got := balloonTargets(inst); len(got) != before {
 		t.Fatalf("re-inflated an adopted process: %v", got)
+	}
+}
+
+// With UffdResumes, a resume serves the guest's memory from its jail's
+// memory file through userfaultfd: the guest gets exactly that image as
+// anonymous memory, the file stays the base of a Diff, and with no file
+// mapping for discards to split, the balloon re-inflates without the
+// per-process budget. Template creates still map the template memfile.
+func TestUffdResumesServeTheJailsMemoryImage(t *testing.T) {
+	if !fakevm.UserfaultfdSupported() {
+		t.Skip("this kernel has no unprivileged userfaultfd")
+	}
+	h := newHarness(t)
+	h.m.builder.Balloon = true
+	h.m.cfg.UffdResumes = true
+	h.launcher.SizedMemory = true
+	ctx := context.Background()
+	if _, err := h.m.Create(ctx, protocol.CreateArgs{SandboxID: testID, Template: "default", VCPUs: 2, MemoryMB: 4096, MemoryRequestMB: 512}); err != nil {
+		t.Fatal(err)
+	}
+	if got := loadBackend(h.launcher.Last()); got != "File" {
+		t.Fatalf("a template create loaded %v memory, want File", got)
+	}
+	if _, err := h.m.Pause(ctx, testID); err != nil {
+		t.Fatal(err)
+	}
+	h.m.cfg.DiffSnapshots = true
+	// What the guest had in memory, which the resume must hand back.
+	memPath := filepath.Join(vm.RootDir(h.jailBase, testID), "mem")
+	mem, err := os.OpenFile(memPath, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	marks := map[int64][]byte{}
+	for _, at := range []int64{5 << 20, 33<<20 + 123, 4096<<20 - 8192} {
+		marks[at] = bytes.Repeat([]byte(fmt.Sprintf("page@%d ", at)), 300)
+		if _, err := mem.WriteAt(marks[at], at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mem.Close()
+	if _, err := h.m.Resume(ctx, testID); err != nil {
+		t.Fatal(err)
+	}
+	inst := h.launcher.Last()
+	var tracked any
+	for _, c := range inst.Calls() {
+		if c.Path == "/snapshot/load" {
+			tracked = c.Body["track_dirty_pages"]
+		}
+	}
+	if got := loadBackend(inst); got != "Uffd" || tracked != true {
+		t.Fatalf("resumed with %v memory and track_dirty_pages %v, want Uffd and true", got, tracked)
+	}
+	// Loaded, the memory is released and no longer blocks a handover.
+	deadline := time.Now().Add(10 * time.Second)
+	for _, served := h.m.HandoverBlocked(); served != 0; _, served = h.m.HandoverBlocked() {
+		if time.Now().After(deadline) {
+			t.Fatal("the resumed guest's memory was never released")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	for at, want := range marks {
+		if got := inst.Memory()[at : at+int64(len(want))]; !bytes.Equal(got, want) {
+			t.Fatalf("the guest's memory at %d differs from its image", at)
+		}
+	}
+	// The image it was served from is the base its next pause merges a
+	// Diff onto.
+	saved, err := LoadMetadata(vm.RootDir(h.jailBase, testID))
+	if err != nil || !saved.MemoryAnonymous || !saved.MemoryTracked {
+		t.Fatalf("memory_anonymous %v and memory_tracked %v recorded (%v), want both", saved.MemoryAnonymous, saved.MemoryTracked, err)
+	}
+	sb, err := h.m.get(testID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mib := func(n int64) *int64 { n <<= 20; return &n }
+	inst.SetBalloonStatistics(firecracker.BalloonStatistics{TargetMiB: 3584, ActualMiB: 100, AvailableMemory: mib(3300)})
+	h.m.holdRunning(ctx, sb)
+	if got := balloonTargets(inst); len(got) == 0 || got[len(got)-1] != 100+3300-balloonMarginMiB {
+		t.Fatalf("re-inflation %v of anonymous memory, want one not bounded by the budget", got)
+	}
+}
+
+func loadBackend(inst *fakevm.Instance) any {
+	for _, c := range inst.Calls() {
+		if c.Path == "/snapshot/load" {
+			return c.Body["mem_backend"].(map[string]any)["backend_type"]
+		}
+	}
+	return nil
+}
+
+func TestEgressPolicyHoldsAcrossAResume(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	args := protocol.CreateArgs{SandboxID: testID, Template: "default", VCPUs: 2, MemoryMB: 4096, Egress: &protocol.Egress{Domains: []string{"api.example.com"}}}
+	bad := args
+	bad.Egress = &protocol.Egress{CIDRs: []string{"not-an-address"}}
+	if _, err := h.m.Create(ctx, bad); err == nil {
+		t.Fatal("created a sandbox with an invalid egress policy")
+	}
+	if _, err := h.m.Create(ctx, args); err != nil {
+		t.Fatal(err)
+	}
+	h.net.Resolved = map[netip.Addr]string{netip.MustParseAddr("203.0.113.7"): "api.example.com"}
+	if _, err := h.m.Pause(ctx, testID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.m.Resume(ctx, testID); err != nil {
+		t.Fatal(err)
+	}
+	created := "egress " + network.NamespaceName(testID) + " 0 cidrs=[] domains=[api.example.com]"
+	resumed := created + " resolved=map[203.0.113.7:api.example.com]"
+	calls := h.net.Snapshot()
+	if !slices.Contains(calls, created) || !slices.Contains(calls, resumed) {
+		t.Fatalf("the policy must apply at create, and at resume with what the guest resolved:\n%s", strings.Join(calls, "\n"))
+	}
+}
+
+func TestSetEgressChangesARunningGuestAndAPausedOnesNextResume(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	ns := network.NamespaceName(testID)
+	if _, err := h.m.Create(ctx, protocol.CreateArgs{SandboxID: testID, Template: "default", VCPUs: 2, MemoryMB: 4096}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.m.SetEgress(ctx, protocol.SetEgressArgs{SandboxID: testID, Egress: &protocol.Egress{Mode: "loud"}}); err == nil {
+		t.Fatal("took an invalid policy")
+	}
+	observe := &protocol.Egress{Domains: []string{"api.example.com"}, Mode: protocol.EgressObserve}
+	if err := h.m.SetEgress(ctx, protocol.SetEgressArgs{SandboxID: testID, Egress: observe}); err != nil {
+		t.Fatal(err)
+	}
+	calls := strings.Join(h.net.Snapshot(), "\n")
+	if !strings.Contains(calls, "change egress "+ns+" 0 cidrs=[] domains=[api.example.com] mode=observe") {
+		t.Fatalf("the running guest was not changed:\n%s", calls)
+	}
+	if _, err := h.m.Pause(ctx, testID); err != nil {
+		t.Fatal(err)
+	}
+	before := len(h.net.Snapshot())
+	if err := h.m.SetEgress(ctx, protocol.SetEgressArgs{SandboxID: testID, Egress: &protocol.Egress{}}); err != nil {
+		t.Fatal(err)
+	}
+	if after := h.net.Snapshot()[before:]; len(after) != 0 {
+		t.Fatalf("a paused sandbox has no network to change: %v", after)
+	}
+	if _, err := h.m.Resume(ctx, testID); err != nil {
+		t.Fatal(err)
+	}
+	if last := h.net.Snapshot(); !slices.Contains(last[before:], "egress "+ns+" 0 cidrs=[] domains=[]") {
+		t.Fatalf("the resume did not apply the new policy:\n%s", strings.Join(last[before:], "\n"))
+	}
+	sb, err := h.m.get(testID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta, err := LoadMetadata(sb.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if meta.Egress == nil || len(meta.Egress.Domains) != 0 || meta.Egress.Mode != "" {
+		t.Fatalf("saved policy %+v", meta.Egress)
+	}
+}
+
+func TestEgressLogNamesSandboxesByID(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	if _, err := h.m.Create(ctx, protocol.CreateArgs{SandboxID: testID, Template: "default", VCPUs: 2, MemoryMB: 4096}); err != nil {
+		t.Fatal(err)
+	}
+	traffic := &egress.Log{}
+	if h.m.EgressLog(traffic) != nil {
+		t.Fatal("an empty log sends a frame")
+	}
+	traffic.Record(network.NamespaceName(testID), protocol.EgressRecord{Kind: protocol.EgressDNS, Host: "example.com", Verdict: protocol.EgressDenied}, netip.Addr{})
+	traffic.Record("sbx-gone", protocol.EgressRecord{Kind: protocol.EgressDNS, Host: "example.com", Verdict: protocol.EgressDenied}, netip.Addr{})
+	frame := h.m.EgressLog(traffic)
+	if frame == nil || frame.Type != protocol.FrameEgressLog || len(frame.Sandboxes) != 1 || frame.Sandboxes[0].SandboxID != testID || frame.Sandboxes[0].Records[0].Host != "example.com" {
+		t.Fatalf("frame %+v", frame)
+	}
+
+	// A sandbox's drops name it and add up to the node's.
+	for i := range egress.MaxSandboxLogRecords + 3 {
+		traffic.Record(network.NamespaceName(testID), protocol.EgressRecord{Kind: protocol.EgressDNS, Host: fmt.Sprintf("h%d.test", i), Verdict: protocol.EgressDenied}, netip.Addr{})
+	}
+	if frame = h.m.EgressLog(traffic); frame == nil || frame.Dropped != 3 || len(frame.Sandboxes) != 1 || frame.Sandboxes[0].Dropped != 3 {
+		t.Fatalf("frame %+v", frame)
 	}
 }

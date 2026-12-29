@@ -164,6 +164,9 @@ public struct UploadBuildRunService: UploadBuildRunServicing {
             )
         }
         await RunMetadataStorage.current.update(buildRunURL: build.url)
+        await BuildDependencyInventory.swiftPM(workspace: generationWorkspacePath.url).upload(
+            fullHandle: fullHandle, serverURL: serverURL, buildID: build.id, authentication: serverAuthenticationController
+        )
         return build.url
     }
 

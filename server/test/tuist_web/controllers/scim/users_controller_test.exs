@@ -161,6 +161,20 @@ defmodule TuistWeb.SCIM.UsersControllerTest do
       assert Accounts.belongs_to_organization?(existing, org)
     end
 
+    test "returns conflict without the user's details for an existing user outside the verified domain", %{
+      conn: conn,
+      organization: org
+    } do
+      existing = user_fixture(email: "someone-#{System.unique_integer([:positive])}@elsewhere.test")
+
+      conn = post(conn, "/scim/v2/Users", JSON.encode!(%{userName: existing.email, active: true}))
+
+      body = json_response(conn, 409)
+      assert body["scimType"] == "uniqueness"
+      refute Map.has_key?(body, "id")
+      refute Accounts.belongs_to_organization?(existing, org)
+    end
+
     test "returns conflict when active=false targets an existing non-member", %{conn: conn, organization: org} do
       existing = user_fixture(email: "inactive@scimusers-example.com")
       refute Accounts.belongs_to_organization?(existing, org)
@@ -296,8 +310,25 @@ defmodule TuistWeb.SCIM.UsersControllerTest do
       conn: conn,
       organization: org
     } do
+      stub(Tuist.Environment, :tuist_hosted?, fn -> true end)
+      stub(Tuist.Environment, :skip_email_confirmation?, fn -> false end)
+
+      org =
+        org
+        |> Ecto.Changeset.change(sso_provider: :google, sso_organization_id: "scimusers-example.com")
+        |> Tuist.Repo.update!()
+
       {:ok, user} = SCIM.provision_user(org, %{user_name: "before-rename@scimusers-example.com"})
-      {:ok, _} = Accounts.record_mailbox_proof(user)
+
+      # Signing in through the organization's own Google provider proves the address.
+      {:ok, _} =
+        Accounts.link_oauth_identity_by_email(user, %{
+          provider: :google,
+          id_in_provider: "before-rename-google-id",
+          provider_organization_id: "scimusers-example.com"
+        })
+
+      assert Accounts.get_user_by_id(user.id).email_verified_at
 
       conn = patch(conn, "/scim/v2/Users/#{user.id}", rename_body("after-rename@scimusers-example.com"))
 
@@ -330,6 +361,84 @@ defmodule TuistWeb.SCIM.UsersControllerTest do
       assert json_response(conn, 200)["userName"] == "sso-member-renamed@scimusers-example.com"
     end
 
+    test "refuses to rename someone who signed in to a Google organization that hasn't verified the domain", %{
+      conn: conn,
+      organization: org
+    } do
+      org
+      |> Ecto.Changeset.change(
+        sso_provider: :google,
+        sso_organization_id: "scimusers-example.com",
+        sso_login_domain_verified_at: nil
+      )
+      |> Tuist.Repo.update!()
+
+      stub(Tuist.Environment, :skip_email_confirmation?, fn -> false end)
+      {:ok, user} = SCIM.provision_user(org, %{user_name: "unverified@scimusers-example.com"})
+
+      {:ok, _} =
+        Accounts.link_oauth_identity_by_email(user, %{
+          provider: :google,
+          id_in_provider: "unverified-google-id",
+          provider_organization_id: "scimusers-example.com"
+        })
+
+      body = rename_body("loot@scimusers-example.com")
+      replacement = JSON.encode!(%{userName: "loot@scimusers-example.com"})
+
+      for refused <- [
+            patch(conn, "/scim/v2/Users/#{user.id}", body),
+            put(conn, "/scim/v2/Users/#{user.id}", replacement)
+          ] do
+        assert json_response(refused, 400)["scimType"] == "mutability"
+      end
+
+      assert Accounts.get_user_by_id(user.id).email == user.email
+      # Everything but the rename still works.
+      assert conn |> get("/scim/v2/Users/#{user.id}") |> json_response(200)
+    end
+
+    test "keeps a person as the admin of the organization that is their own account" do
+      owner = user_fixture(preload: [:account])
+      {:ok, organization} = Accounts.get_organization_by_id(owner.account.organization_id)
+      {:ok, {_token, token}} = SCIM.create_token(organization, %{name: "own"})
+      path = "/scim/v2/Users/#{owner.id}"
+
+      conn =
+        build_conn()
+        |> put_req_header("authorization", "Bearer #{token}")
+        |> put_req_header("content-type", "application/scim+json")
+
+      assert %{"scimType" => "mutability"} = conn |> delete(path) |> json_response(400)
+
+      deactivation = JSON.encode!(%{userName: owner.email, active: false})
+      assert %{"scimType" => "mutability"} = conn |> put(path, deactivation) |> json_response(400)
+      assert %{"scimType" => "mutability"} = conn |> post("/scim/v2/Users", deactivation) |> json_response(400)
+
+      demotion = JSON.encode!(%{userName: owner.email, active: true, roles: [%{value: "viewer"}]})
+      assert conn |> put(path, demotion) |> json_response(200)
+      assert Accounts.organization_admin?(owner, organization)
+    end
+
+    test "answers as for a stranger once the owner of an address outside the verified domain claimed it", %{
+      conn: conn,
+      organization: org
+    } do
+      stub(Tuist.Environment, :skip_email_confirmation?, fn -> false end)
+      {:ok, user} = SCIM.provision_user(org, %{user_name: "owner@scimusers-elsewhere.com"})
+      path = "/scim/v2/Users/#{user.id}"
+      assert conn |> get(path) |> json_response(200)
+
+      {:ok, _} = Accounts.link_oauth_identity_by_email(user, %{provider: :github, id_in_provider: "claiming-owner"})
+
+      replacement = JSON.encode!(%{userName: user.email, active: true})
+      assert conn |> get(path) |> json_response(404)
+      assert conn |> put(path, replacement) |> json_response(404)
+      assert conn |> patch(path, rename_body("loot@scimusers-elsewhere.com")) |> json_response(404)
+      assert conn |> delete(path) |> json_response(404)
+      assert %{"scimType" => "uniqueness"} = conn |> post("/scim/v2/Users", replacement) |> json_response(409)
+    end
+
     test "refuses to rename a provisioned account that claimed an agent registration", %{
       conn: conn,
       organization: org
@@ -349,6 +458,38 @@ defmodule TuistWeb.SCIM.UsersControllerTest do
       conn = patch(conn, "/scim/v2/Users/#{user.id}", rename_body("loot@scimusers-example.com"))
 
       assert json_response(conn, 400)["scimType"] == "mutability"
+    end
+
+    test "refuses to rename a provisioned account while it has an authenticator app", %{conn: conn, organization: org} do
+      {:ok, user} = SCIM.provision_user(org, %{user_name: "with-app@scimusers-example.com"})
+      now = DateTime.utc_now(:second)
+
+      app =
+        Tuist.Repo.insert!(%Tuist.Accounts.UserMFA{
+          user_id: user.id,
+          secret: "s",
+          enrollment_session_hash: "h",
+          enrollment_expires_at: now,
+          confirmed_at: now
+        })
+
+      body = rename_body("admin+with-app@scimusers-example.com")
+      replacement = JSON.encode!(%{userName: "admin+with-app@scimusers-example.com"})
+
+      for refused <- [
+            patch(conn, "/scim/v2/Users/#{user.id}", body),
+            put(conn, "/scim/v2/Users/#{user.id}", replacement)
+          ] do
+        assert %{"scimType" => "mutability", "detail" => detail} = json_response(refused, 400)
+        assert detail =~ "authenticator app"
+      end
+
+      unchanged = Tuist.Repo.reload!(user)
+      assert unchanged.email == user.email
+      refute unchanged.scim_address_unproven
+
+      Tuist.Repo.delete!(app)
+      assert conn |> patch("/scim/v2/Users/#{user.id}", body) |> json_response(200)
     end
 
     test "refuses to rename a provisioned account that also belongs to another organization", %{
@@ -372,7 +513,8 @@ defmodule TuistWeb.SCIM.UsersControllerTest do
 
       conn = patch(conn, "/scim/v2/Users/#{user.id}", rename_body("cfo@victim.test"))
 
-      assert json_response(conn, 400)["scimType"] == "invalidValue"
+      assert %{"scimType" => "mutability", "detail" => detail} = json_response(conn, 400)
+      assert detail =~ "verified login email domain"
     end
 
     test "refuses to rename an attached user who signed up on their own", %{conn: conn, organization: org} do
@@ -450,7 +592,7 @@ defmodule TuistWeb.SCIM.UsersControllerTest do
 
       conn = patch(conn, "/scim/v2/Users/#{user.id}", rename_body("probe@TUIST.dev"))
 
-      assert json_response(conn, 400)["scimType"] == "invalidValue"
+      assert json_response(conn, 400)["scimType"] == "mutability"
       assert Accounts.get_user_by_id(user.id).email == "would-be-operator@scimusers-example.com"
     end
 
@@ -497,9 +639,33 @@ defmodule TuistWeb.SCIM.UsersControllerTest do
 
       conn = patch(conn, "/scim/v2/Users/#{user.id}", body)
 
-      assert json_response(conn, 400)["scimType"] == "invalidValue"
+      assert json_response(conn, 400)["scimType"] == "mutability"
       assert Accounts.get_user_by_id(user.id).email == "member@scimusers-example.com"
       refute Accounts.tuist_operator?(Accounts.get_user_by_id(user.id))
+    end
+
+    test "refuses to rename within the operator domain for an organization that only saved it", %{
+      conn: conn,
+      organization: org,
+      operator_email: operator_email
+    } do
+      stub(Tuist.Environment, :sso_require_login_domain_verification?, fn -> false end)
+      {:ok, user} = SCIM.provision_user(org, %{user_name: "early-operator@scimusers-example.com"})
+      user |> Tuist.Repo.reload!() |> Ecto.Changeset.change(email: operator_email) |> Tuist.Repo.update!()
+
+      org
+      |> Ecto.Changeset.change(
+        sso_provider: :okta,
+        sso_organization_id: "scimusers-operator.okta.example",
+        sso_login_domain: Tuist.Environment.operator_email_domain(),
+        sso_login_domain_verified_at: nil
+      )
+      |> Tuist.Repo.update!()
+
+      conn = patch(conn, "/scim/v2/Users/#{user.id}", rename_body("probe-#{operator_email}"))
+
+      assert json_response(conn, 400)["scimType"] == "mutability"
+      assert Accounts.get_user_by_id(user.id).email == operator_email
     end
 
     test "creates operator-domain users for an organization that DNS-verified that domain", %{
@@ -529,12 +695,18 @@ defmodule TuistWeb.SCIM.UsersControllerTest do
       assert json_response(conn, 201)["userName"] == operator_email
     end
 
-    test "still attaches an existing operator-domain user", %{
+    test "still attaches an existing operator-domain user who signed in through the organization's SSO", %{
       conn: conn,
       organization: org,
       operator_email: operator_email
     } do
+      workspace = "scimusers-workspace.example"
+
+      {:ok, org} =
+        org |> Ecto.Changeset.change(sso_provider: :google, sso_organization_id: workspace) |> Tuist.Repo.update()
+
       existing = user_fixture(email: operator_email)
+      oauth2_identity_fixture(user: existing, provider: :google, provider_organization_id: workspace)
 
       conn = post(conn, "/scim/v2/Users", JSON.encode!(%{userName: operator_email, active: true}))
 

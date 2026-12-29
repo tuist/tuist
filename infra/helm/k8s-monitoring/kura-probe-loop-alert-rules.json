@@ -11,7 +11,7 @@
         "datasourceUid": "cg3i1jh2k1v5sb",
         "model": {
           "editorMode": "code",
-          "expr": "(\n  sum by (cluster, kura_instance) (label_replace(increase(kura_artifact_reads_total_total{cluster=\"tuist-production\", result=\"not_found\"}[24h]), \"kura_instance\", \"$1\", \"pod\", \"kura-(.*)-[0-9]+\"))\n  > 1e6\n)\nand on (cluster, kura_instance) (\n  (\n    sum by (cluster, kura_instance) (label_replace(increase(kura_artifact_reads_total_total{cluster=\"tuist-production\", result=\"ok\"}[24h]), \"kura_instance\", \"$1\", \"pod\", \"kura-(.*)-[0-9]+\"))\n    or on (cluster, kura_instance) (0 * sum by (cluster, kura_instance) (label_replace(increase(kura_artifact_reads_total_total{cluster=\"tuist-production\", result=\"not_found\"}[24h]), \"kura_instance\", \"$1\", \"pod\", \"kura-(.*)-[0-9]+\")))\n  )\n  / sum by (cluster, kura_instance) (label_replace(increase(kura_artifact_reads_total_total{cluster=\"tuist-production\", result=~\"ok|not_found\"}[24h]), \"kura_instance\", \"$1\", \"pod\", \"kura-(.*)-[0-9]+\"))\n  < 0.01\n)\nand on (cluster, kura_instance) (\n  (\n    sum by (cluster, kura_instance) (label_replace(increase(kura_artifact_writes_total_total{cluster=\"tuist-production\", result=\"ok\"}[24h]), \"kura_instance\", \"$1\", \"pod\", \"kura-(.*)-[0-9]+\"))\n    or on (cluster, kura_instance) (0 * sum by (cluster, kura_instance) (label_replace(increase(kura_artifact_reads_total_total{cluster=\"tuist-production\", result=\"not_found\"}[24h]), \"kura_instance\", \"$1\", \"pod\", \"kura-(.*)-[0-9]+\")))\n  )\n  / sum by (cluster, kura_instance) (label_replace(increase(kura_artifact_reads_total_total{cluster=\"tuist-production\", result=~\"ok|not_found\"}[24h]), \"kura_instance\", \"$1\", \"pod\", \"kura-(.*)-[0-9]+\"))\n  < 0.01\n)",
+          "expr": "(\n  sum by (cluster, kura_instance) (label_replace(increase(kura_artifact_reads_total_total{cluster=\"tuist-production\", result=\"not_found\"}[24h]), \"kura_instance\", \"$1\", \"pod\", \"kura-(.*)-[0-9]+\"))\n  > 1e6\n)\nunless on (cluster, kura_instance) (\n  sum by (cluster, kura_instance) (label_replace(increase(kura_artifact_reads_total_total{cluster=\"tuist-production\", result=\"ok\"}[24h]), \"kura_instance\", \"$1\", \"pod\", \"kura-(.*)-[0-9]+\"))\n  >= 0.01 * sum by (cluster, kura_instance) (label_replace(increase(kura_artifact_reads_total_total{cluster=\"tuist-production\", result=~\"ok|not_found\"}[24h]), \"kura_instance\", \"$1\", \"pod\", \"kura-(.*)-[0-9]+\"))\n)\nunless on (cluster, kura_instance) (\n  sum by (cluster, kura_instance) (label_replace(increase(kura_artifact_writes_total_total{cluster=\"tuist-production\", result=\"ok\"}[24h]), \"kura_instance\", \"$1\", \"pod\", \"kura-(.*)-[0-9]+\"))\n  >= 0.01 * sum by (cluster, kura_instance) (label_replace(increase(kura_artifact_reads_total_total{cluster=\"tuist-production\", result=~\"ok|not_found\"}[24h]), \"kura_instance\", \"$1\", \"pod\", \"kura-(.*)-[0-9]+\"))\n)",
           "instant": true,
           "intervalMs": 1000,
           "legendFormat": "__auto",
@@ -70,7 +70,7 @@
         }
       }
     ],
-    "execErrState": "OK",
+    "execErrState": "KeepLast",
     "folderUID": "df5dn1g4rckxsf",
     "for": "6h",
     "isPaused": false,

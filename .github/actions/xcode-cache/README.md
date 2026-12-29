@@ -45,6 +45,20 @@ clear. A larger size grows the cache, keeping its contents, from its next job.
 A smaller one applies after the cache is next cleared or expires. Runner images
 without size support keep the current size and warn.
 
+## Separate caches per app
+
+Jobs of one repository share one cache. Set `key` to give jobs that build
+different apps their own, such as `rider`, up to 64 letters, digits, `.`, `_`
+or `-`. Each key is a separate volume with its own size, saves and retention:
+
+```yaml
+  - uses: tuist/xcode-cache@v1
+    with:
+      key: rider
+```
+
+Runner images without key support warn and use the shared cache.
+
 ## Other runners
 
 On runners that are not Tuist macOS runners, the action does nothing. If the

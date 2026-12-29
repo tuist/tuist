@@ -58,7 +58,7 @@ defmodule Atlas.Inbox.Workers.IngestEmailTest do
       Please schedule renewal planning.
       """
 
-      stub(Dkim, :verified_domains, fn _raw -> [] end)
+      stub(Dkim, :verified_domains, fn _raw -> ["acme.example"] end)
 
       stub(EmailEventAgent, :run, fn email ->
         {:ok, event} =
@@ -127,7 +127,7 @@ defmodule Atlas.Inbox.Workers.IngestEmailTest do
       Hi.
       """
 
-      stub(Dkim, :verified_domains, fn _raw -> [] end)
+      stub(Dkim, :verified_domains, fn _raw -> ["acme.example"] end)
       stub(EmailEventAgent, :run, fn _email -> {:error, :openai_overloaded} end)
 
       {:ok, inbox_email} =
@@ -158,7 +158,7 @@ defmodule Atlas.Inbox.Workers.IngestEmailTest do
       Hi.
       """
 
-      stub(Dkim, :verified_domains, fn _raw -> [] end)
+      stub(Dkim, :verified_domains, fn _raw -> ["acme.example"] end)
 
       stub(EmailEventAgent, :run, fn _email ->
         {:error, {:api_error, %{status: 402, body: %{"error" => "credit_limit"}}}}

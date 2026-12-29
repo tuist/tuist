@@ -30,6 +30,13 @@ inputs:
       this image size: see the comment on the push call below.
     required: false
     default: "3"
+  populate-cache:
+    description: >-
+      "true" keeps the pushed image in this host's Tart cache under its
+      digest (`tart push --populate-cache`, an APFS clone of the local VM),
+      so a later clone of it on this host skips the pull.
+    required: false
+    default: "false"
 
 runs:
   using: composite
@@ -42,6 +49,7 @@ runs:
         TART_PUSH_ATTEMPTS: ${{ inputs.attempts }}
         TART_PUSH_CONCURRENCY: ${{ inputs.concurrency }}
         TART_PUSH_CHUNK_SIZE: ${{ inputs.chunk-size }}
+        TART_PUSH_POPULATE_CACHE: ${{ inputs.populate-cache }}
         # Tart can prune its local Open Container Initiative cache while
         # staging a push. The workflow reclaims disk before reaching this
         # action, so pruning during the upload adds risk without saving space.
@@ -109,6 +117,11 @@ runs:
           exit 1
         fi
 
+        populate_cache_flag=()
+        if [ "$TART_PUSH_POPULATE_CACHE" = "true" ]; then
+          populate_cache_flag=(--populate-cache)
+        fi
+
         echo "Tart version: $(tart --version)"
         echo "Host macOS version: $(sw_vers -productVersion)"
         echo "Registry concurrency: ${TART_PUSH_CONCURRENCY}"
@@ -154,6 +167,7 @@ runs:
           if tart push \
             --concurrency "$TART_PUSH_CONCURRENCY" \
             --chunk-size "$TART_PUSH_CHUNK_SIZE" \
+            ${populate_cache_flag[@]+"${populate_cache_flag[@]}"} \
             "$TART_PUSH_LOCAL_NAME" \
             "${remote_names[@]}" 2>&1 | tee "$attempt_log"; then
             echo "Pushed ${remote_names[*]} on attempt ${attempt}"

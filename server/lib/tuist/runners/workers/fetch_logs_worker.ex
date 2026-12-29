@@ -41,8 +41,14 @@ defmodule Tuist.Runners.Workers.FetchLogsWorker do
   finalises the log archive. Those first misses are expected, so
   we snooze the job instead of returning an error: a snooze
   records no exception and keeps Sentry clean for the log fetches
-  that are genuinely broken. Oban bumps `max_attempts` per snooze,
-  so real retries for other failure modes stay intact.
+  that are genuinely broken. A snooze spends no attempt, so the
+  snoozes are bounded by counting runs (`Tuist.Oban.Run`) and real
+  retries for other failure modes stay intact.
+
+  A rate-limited request snoozes until GitHub's limit resets, up to an
+  hour away, because the retries' backoff would run out first and drop the
+  log. Up to `@rate_limit_jitter_seconds` more spreads an account's waiting
+  fetches out, since they share the `:webhooks` queue with job dispatch.
 
   After the snooze budget is exhausted, a 404 is quietly accepted.
   Some jobs have no log archive at all — `Tuist.Runners.Dispatch`
@@ -59,6 +65,7 @@ defmodule Tuist.Runners.Workers.FetchLogsWorker do
   alias Tuist.GitHub.App
   alias Tuist.GitHub.Retry
   alias Tuist.OAuth2.SSRFGuard
+  alias Tuist.Oban.Run
   alias Tuist.Runners.JobLogs
   alias Tuist.Runners.Workers.ArchiveLogsWorker
   alias Tuist.VCS
@@ -70,6 +77,8 @@ defmodule Tuist.Runners.Workers.FetchLogsWorker do
   @log_not_ready_snoozes 5
   @log_not_ready_snooze_seconds 15
 
+  @rate_limit_jitter_seconds 300
+
   # Lines per ClickHouse insert. Sized so the in-memory accumulator
   # stays bounded (~hundreds of KB for typical messages) while
   # amortising the per-INSERT overhead across enough rows to keep
@@ -78,15 +87,18 @@ defmodule Tuist.Runners.Workers.FetchLogsWorker do
   @max_log_redirects 5
 
   @impl Oban.Worker
-  def perform(%Oban.Job{
-        args: %{
-          "workflow_job_id" => workflow_job_id,
-          "account_id" => account_id,
-          "installation_id" => installation_id,
-          "repository" => repository
-        },
-        attempt: attempt
-      }) do
+  def perform(
+        %Oban.Job{
+          args: %{
+            "workflow_job_id" => workflow_job_id,
+            "account_id" => account_id,
+            "installation_id" => installation_id,
+            "repository" => repository
+          }
+        } = job
+      ) do
+    run = Run.number(job)
+
     with {:ok, installation} <- fetch_installation(installation_id, account_id),
          api_url = VCS.installation_api_url(installation),
          {:ok, %{token: token}} <- App.get_installation_token(installation, api_url: api_url),
@@ -104,7 +116,7 @@ defmodule Tuist.Runners.Workers.FetchLogsWorker do
 
         :ok
 
-      {:error, :log_not_ready_yet} when attempt <= @log_not_ready_snoozes ->
+      {:error, :log_not_ready_yet} when run <= @log_not_ready_snoozes ->
         {:snooze, @log_not_ready_snooze_seconds}
 
       {:error, :log_not_ready_yet} ->
@@ -117,6 +129,14 @@ defmodule Tuist.Runners.Workers.FetchLogsWorker do
         )
 
         :ok
+
+      {:error, {:rate_limited, seconds}} ->
+        Logger.warning("runners: fetch-logs rate limited by GitHub; asking again after #{seconds}s",
+          workflow_job_id: workflow_job_id,
+          installation_id: installation_id
+        )
+
+        {:snooze, seconds + :rand.uniform(@rate_limit_jitter_seconds)}
 
       {:error, reason} ->
         {:error, reason}
@@ -175,8 +195,10 @@ defmodule Tuist.Runners.Workers.FetchLogsWorker do
       {:ok, %{status: status} = resp} when status in [301, 302, 303, 307, 308] ->
         follow_log_redirect(url, resp, workflow_job_id, account_id, redirect_count)
 
-      {:ok, %{status: status, body: body}} ->
-        {:error, {:unexpected_status, status, body}}
+      {:ok, %{status: status, body: body} = resp} ->
+        if Retry.rate_limited?(resp),
+          do: {:error, {:rate_limited, Retry.rate_limit_delay(resp)}},
+          else: {:error, {:unexpected_status, status, body}}
 
       {:error, reason} ->
         {:error, reason}

@@ -18,6 +18,11 @@ defmodule TuistWeb.TestCaseRunAttachmentsController do
     with {:ok, project} <-
            Projects.get_project_by_slug("#{account_handle}/#{project_handle}", preload: [:account]),
          :ok <- Authorization.authorize(:test_read, user, project),
+         # Attachments carry no project, so resolve their test case run within the
+         # authorized project first: another project's run is a 404 whether or not
+         # the file exists.
+         {:ok, test_case_run_id} <- Ecto.UUID.cast(test_case_run_id),
+         {:ok, _test_case_run} <- Tests.get_test_case_run_by_id(test_case_run_id, project_id: project.id),
          {:ok, attachment} <- Tests.get_attachment(test_case_run_id, file_name) do
       s3_object_key =
         Tests.attachment_storage_key(%{

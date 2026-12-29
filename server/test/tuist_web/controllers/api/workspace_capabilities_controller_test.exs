@@ -2,11 +2,16 @@ defmodule TuistWeb.API.WorkspaceCapabilitiesControllerTest do
   use TuistTestSupport.Cases.ConnCase, async: true
   use Mimic
 
+  import ExUnit.CaptureLog
+
   alias Boruta.Ecto.Token
   alias Tuist.FeatureFlags
   alias Tuist.OAuth.Clients
   alias Tuist.OAuth.TokenGenerator
   alias Tuist.Repo
+  alias Tuist.Sandboxes
+  alias Tuist.Sandboxes.Commands
+  alias Tuist.Sandboxes.ProviderEnvironment
   alias Tuist.Sandboxes.Sandbox
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.VCSFixtures
@@ -21,8 +26,7 @@ defmodule TuistWeb.API.WorkspaceCapabilitiesControllerTest do
     stub(FeatureFlags, :sandboxes_enabled?, fn _ -> true end)
     stub(FeatureFlags, :organization_luft_enabled?, fn _ -> true end)
     stub(Authentication, :oauth_user, fn _ -> user end)
-    sandbox = Repo.insert!(%Sandbox{account_id: user.account.id, state: :running})
-    %{user: user, client: client, sandbox: sandbox}
+    %{user: user, client: client, sandbox: workspace(user.account)}
   end
 
   test "only a configured scoped Luft grant can use capabilities", c do
@@ -48,6 +52,27 @@ defmodule TuistWeb.API.WorkspaceCapabilitiesControllerTest do
     assert request(c, bearer, %{"operation" => "show", "sandbox_id" => foreign.id}).status == 409
     Repo.update!(Ecto.Changeset.change(c.user, active: false))
     assert request(c, bearer, %{"operation" => "show", "sandbox_id" => c.sandbox.id}).status == 404
+  end
+
+  test "a member allowed to manage organization settings reaches neither workspaces nor repositories", c do
+    organization = AccountsFixtures.organization_fixture(preload: [:account])
+    :ok = Tuist.Accounts.add_user_to_organization(c.user, organization, role: :user)
+    AccountsFixtures.grant_role_permissions(organization, :user, ["account:organization:write"])
+    workspace = workspace(organization.account)
+    handle = organization.account.name
+
+    for {scope, body} <- [
+          {"account:sandboxes:write", %{"operation" => "show", "sandbox_id" => workspace.id}},
+          {"account:repositories:read", %{"operation" => "repositories"}}
+        ] do
+      bearer = oauth(c, "luft:app #{scope}")
+      assert c |> request(bearer, body, handle) |> json_response(409) == %{"code" => "forbidden"}
+    end
+
+    # The same request succeeds for an administrator.
+    {:ok, _} = Tuist.Accounts.update_user_role_in_organization(c.user, organization, :admin)
+    show = %{"operation" => "show", "sandbox_id" => workspace.id}
+    assert c |> request(oauth(c, "luft:app account:sandboxes:write"), show, handle) |> json_response(200)
   end
 
   test "repository listing is exposed only to the repository-read grant", c do
@@ -86,10 +111,67 @@ defmodule TuistWeb.API.WorkspaceCapabilitiesControllerTest do
     assert request(c, bearer, Map.put(command, "extra", "not admitted")).status == 409
   end
 
-  defp request(c, bearer, body) do
+  test "capabilities never reach a member's sandbox or a legacy thread's sandbox", c do
+    organization = AccountsFixtures.organization_fixture(creator: c.user, preload: [:account])
+    account = organization.account |> Ecto.Changeset.change(sandbox_creator_only_access: true) |> Repo.update!()
+    member = AccountsFixtures.user_fixture()
+    :ok = Tuist.Accounts.add_user_to_organization(member, organization, role: :user)
+    member_sandbox = Repo.insert!(%Sandbox{account_id: account.id, state: :running, created_by_user_id: member.id})
+    thread = Repo.insert!(%ProviderEnvironment{account_id: account.id, external_key: "threads/#{Ecto.UUID.generate()}"})
+    thread_sandbox = Repo.insert!(%Sandbox{account_id: account.id, state: :running, provider_environment_id: thread.id})
+    test_pid = self()
+
+    stub(Sandboxes, :exec, fn _sandbox, _argv, _opts ->
+      send(test_pid, :guest_reached)
+      {:ok, %{exit_code: 0, stdout: "", stderr: ""}}
+    end)
+
+    reject(Commands, :start, 2)
+    bearer = oauth(c, "luft:app account:sandboxes:write")
+
+    for sandbox <- [member_sandbox, thread_sandbox] do
+      assert request(c, bearer, %{"operation" => "exec", "sandbox_id" => sandbox.id, "argv" => ["env"]}, account.name).status ==
+               409
+
+      start = %{
+        "operation" => "command_start",
+        "sandbox_id" => sandbox.id,
+        "command_id" => Ecto.UUID.generate(),
+        "command" => "env",
+        "stdin" => false,
+        "residency" => "work",
+        "timeout_ms" => 1000
+      }
+
+      assert request(c, bearer, start, account.name).status == 409
+      assert request(c, bearer, %{"operation" => "show", "sandbox_id" => sandbox.id}, account.name).status == 409
+    end
+
+    refute_received :guest_reached
+    workspace = workspace(account)
+    Logger.put_module_level(Sandboxes, :info)
+
+    log =
+      capture_log([level: :info], fn ->
+        assert request(c, bearer, %{"operation" => "exec", "sandbox_id" => workspace.id, "argv" => ["env"]}, account.name).status ==
+                 200
+      end)
+
+    assert_received :guest_reached
+    assert log =~ "sandboxes: luft exec in #{workspace.id} of account #{account.id} by user #{c.user.id}"
+  end
+
+  defp workspace(account) do
+    binding =
+      Repo.insert!(%ProviderEnvironment{account_id: account.id, external_key: "workspaces/#{Ecto.UUID.generate()}"})
+
+    Repo.insert!(%Sandbox{account_id: account.id, state: :running, provider_environment_id: binding.id})
+  end
+
+  defp request(c, bearer, body, handle \\ nil) do
     conn = put_req_header(build_conn(), "authorization", "Bearer #{bearer}")
     conn = %{conn | body_params: body}
-    WorkspaceCapabilitiesController.call_capability(conn, %{"account_handle" => c.user.account.name})
+    WorkspaceCapabilitiesController.call_capability(conn, %{"account_handle" => handle || c.user.account.name})
   end
 
   defp oauth(c, scope) do

@@ -116,7 +116,9 @@ defmodule TuistWeb.API.OIDCWorkloadControllerTest do
     assert {:ok, claims} = Guardian.decode_and_verify(response["access_token"])
     assert {:ok, subject} = Guardian.resource_from_claims(claims)
     assert claims["all_projects"] == true
-    assert Authorization.authorize(:project_cache_update, subject, project) == :ok
+    assert Authorization.authorize(:project_cache_create, subject, project) == :ok
+    stub(Tuist.Time, :utc_now, fn -> ~U[2027-01-04 08:00:00Z] end)
+    assert Authorization.authorize(:project_cache_clean, subject, project) == {:error, :forbidden}
     assert Authorization.authorize(:run_create, subject, project) == :ok
 
     for {action, resource} <- [
@@ -146,13 +148,7 @@ defmodule TuistWeb.API.OIDCWorkloadControllerTest do
          "https://token.actions.githubusercontent.com/.well-known/jwks", %{"repository" => "tuist/oidc-security"}},
         {"CircleCI", "https://oidc.circleci.com/org/tuist-org",
          "https://oidc.circleci.com/org/tuist-org/.well-known/jwks-pub.json",
-         %{"oidc.circleci.com/vcs-origin" => "github.com/tuist/oidc-security"}},
-        {"Bitrise", "https://token.builds.bitrise.io", "https://token.builds.bitrise.io/.well-known/jwks",
-         %{
-           "repository_owner" => "tuist",
-           "repository_slug" => "oidc-security",
-           "repository_url" => "https://github.com/tuist/oidc-security"
-         }}
+         %{"oidc.circleci.com/vcs-origin" => "github.com/tuist/oidc-security"}}
       ] do
     test "#{provider} stays repository-scoped even with a directly inserted reserved-issuer policy", %{
       conn: conn,

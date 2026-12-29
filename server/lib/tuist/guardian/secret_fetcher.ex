@@ -10,13 +10,21 @@ defmodule Tuist.Guardian.SecretFetcher do
   a `kid` was signed before keys had ids, so with the key that was current
   then: the previous key while one is set, otherwise the current one.
 
-  To rotate: set the previous key to the current value and deploy (nothing
-  changes), then set the current key to a new value right before a deploy.
-  Changing the current key before the previous one is in place leaves pods
-  that start in between rejecting every live token, and during the rolling
-  restart tokens a new pod issues fail on old pods until they restart. Unset
-  the previous key once every token signed with it has expired: OAuth refresh tokens live 30 days, CLI refresh tokens four
-  weeks.
+  To rotate without signing anyone out, first set the previous key to the new
+  value and deploy, so every pod verifies tokens signed with it. Then swap the
+  two and deploy again. This relies on the `kid` that tokens carry since
+  November 2026: wait 30 days after upgrading from an older version. Unset the
+  previous key once every token signed with it has expired: OAuth refresh tokens
+  live 30 days, CLI refresh tokens four weeks.
+
+  Whoever holds a leaked key can sign tokens for anyone. To end that before the
+  30 days are over, set `:previous_secret_key_access_until`
+  (`TUIST_SECRET_KEY_TOKENS_PREVIOUS_ACCESS_UNTIL`) at the swap, to 24 hours
+  after the last server signing with it stops: access tokens live at most that
+  long. From then on the previous key verifies
+  only refresh tokens, which are worth nothing unless they are exactly as the
+  database recorded them, and which `Tuist.Authentication` never accepts as a
+  credential.
   """
 
   @behaviour Guardian.Token.Jwt.SecretFetcher
@@ -49,6 +57,33 @@ defmodule Tuist.Guardian.SecretFetcher do
   the key without revealing it.
   """
   def kid(key), do: :sha256 |> :crypto.hash(key) |> binary_part(0, 12) |> Base.url_encode64(padding: false)
+
+  @doc """
+  Whether a verified token may still be used, given the key that signed it.
+  """
+  def accepted?(mod, token, claims) do
+    refresh_token?(claims) or not previous_key?(mod, token) or previous_key_signs_access?(mod)
+  end
+
+  @doc "Whether the previous key still verifies tokens other than refresh tokens."
+  def previous_key_signs_access?(mod) do
+    case mod.config(:previous_secret_key_access_until) do
+      nil -> true
+      until -> DateTime.before?(Tuist.Time.utc_now(), until)
+    end
+  end
+
+  @doc """
+  Whether the token only buys new tokens. The API's refresh tokens have the
+  type `refresh` and OAuth's, which Boruta names, `refresh_token`.
+  """
+  def refresh_token?(claims), do: claims["typ"] in ["refresh", "refresh_token"]
+
+  defp previous_key?(mod, token) do
+    {:ok, verifying} = fetch_verifying_secret(mod, JOSE.JWT.peek_protected(token).fields, [])
+    {:ok, signing} = fetch_signing_secret(mod, [])
+    verifying != signing
+  end
 
   # A blank key is unset, not a key: a whitespace-only previous key would
   # otherwise verify tokens with a value anyone can guess.

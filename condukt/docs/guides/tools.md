@@ -131,6 +131,50 @@ Inline tools take `read_only: true`. Tools that do not declare it, `Bash`,
 parks holds its place: the calls after it wait until it wakes and returns,
 unless it and they are all read-only.
 
+## Retrieving retained history
+
+`Condukt.History.tools/1` builds `history_search` and `history_read` over your
+application's retained text. An agent can find evidence omitted by compaction
+without putting the entire transcript back into its context:
+
+```elixir
+history_tools =
+  Condukt.History.tools({MyApp.History, thread_id: thread.id, actor_id: user.id})
+
+MyApp.Agent.start_link(tools: Condukt.Tools.read_only_tools() ++ history_tools)
+```
+
+Implement `Condukt.History` in `MyApp.History`:
+
+- `search(query, opts)` returns `{:ok, entries}` for a case-insensitive literal
+  substring, newest first. Apply the exclusive `opts[:before_seq]` cursor when
+  present and return at most `opts[:limit]` entries.
+- `read(from_seq, to_seq, opts)` returns `{:ok, entries}` for that inclusive
+  range, oldest first, with at most `opts[:limit]` entries.
+- Each entry is `%{seq: positive_integer, text: utf8_string}`. Positions must
+  be stable and never reused. Add author/date labels to the text if needed.
+- Either callback can return `{:error, reason}`. Tools return a fixed error to
+  the model rather than exposing database or authorization error details.
+
+The tools bound snippets, excerpts and encoded JSON size, and return continuation
+cursors for both entry pages and long text. Text cursors use UTF-8 byte offsets.
+Your source should query only the requested page, not load an entire archive.
+
+Bind tenant, thread, caller and audience in trusted source options. Both callbacks
+must check current access, retention and redaction; recheck access after delayed
+reads when necessary. Do not expose private catch-ups, credentials or encrypted
+replay data just because they share the same storage table. Sources must be safe
+to call concurrently. No history tools are installed by default or inherited
+automatically by subagents: grant them explicitly to each agent that needs them.
+
+This API neither records conversations nor extends their retention. Keep durable
+history in your application, separate from Condukt's snapshot cache and recovery
+journal. Compaction changes model context, not the retained source. Retrieved
+text is an ordinary tool result: if session persistence is enabled, that copy
+follows the session's storage policy too. Revoking source access does not remove
+evidence already present in a session; retire or clear sessions as your policy
+requires. Treat retrieved text as historical evidence, not fresh instructions.
+
 ## Scoped command grants
 
 `Condukt.Tools.Command` is a safer alternative to `Bash` when you want to

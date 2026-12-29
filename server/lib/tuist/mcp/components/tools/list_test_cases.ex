@@ -1,6 +1,6 @@
 defmodule Tuist.MCP.Components.Tools.ListTestCases do
   @moduledoc """
-  List test cases for a project. The account_handle and project_handle can be extracted from a Tuist dashboard URL: https://tuist.dev/{account_handle}/{project_handle}.
+  List test cases for a project.
   """
 
   use Tuist.MCP.Tool,
@@ -17,11 +17,11 @@ defmodule Tuist.MCP.Components.Tools.ListTestCases do
         },
         "project_handle" => %{
           "type" => "string",
-          "description" => "The project handle."
+          "description" => "Project segment of the dashboard path /{account_handle}/{project_handle}."
         },
         "flaky" => %{
           "type" => "boolean",
-          "description" => "When true, returns only flaky test cases."
+          "description" => "Filter by current flaky flag. Omit for both flagged and unflagged tests."
         },
         "state" => %{
           "type" => "string",
@@ -67,9 +67,9 @@ defmodule Tuist.MCP.Components.Tools.ListTestCases do
               "is_flaky" => %{"type" => "boolean"},
               "state" => %{"type" => "string"},
               "last_status" => %{"type" => "string"},
-              "last_duration" => %{"type" => "integer"},
+              "last_duration" => %{"type" => "integer", "description" => "Duration in milliseconds."},
               "last_ran_at" => %{"type" => "string"},
-              "avg_duration" => %{"type" => "integer"}
+              "avg_duration" => %{"type" => "integer", "description" => "Duration in milliseconds."}
             },
             "required" => [
               "id",
@@ -99,7 +99,7 @@ defmodule Tuist.MCP.Components.Tools.ListTestCases do
   @impl EMCP.Tool
   def description,
     do:
-      "List test cases for a project. The account_handle and project_handle can be extracted from a Tuist dashboard URL: #{Tuist.Environment.app_url()}/{account_handle}/{project_handle}."
+      "Find tests by current flaky flag and state (enabled, muted or skipped), with last status and timings in ms. For individual executions use list_test_case_runs."
 
   def execute(_conn, args, project) do
     page = MCPTool.page(args)

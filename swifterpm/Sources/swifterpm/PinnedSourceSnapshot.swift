@@ -77,9 +77,9 @@ enum PinnedSourceSnapshot {
             guard fields.count == 3, fields[0] == "160000", fields[1] == "commit" else { continue }
             let child = destination.appendingPathComponent(path).syntacticallyStandardizedFileURL
             let nativeChild = nativeDirectory.appendingPathComponent(path).syntacticallyStandardizedFileURL
-            guard child.path.hasPrefix(destination.syntacticallyStandardizedFileURL.path + "/"),
-                  child.resolvingSymlinksInPath().path.hasPrefix(destination.resolvingSymlinksInPath().path + "/"),
-                  nativeChild.path.hasPrefix(nativeDirectory.syntacticallyStandardizedFileURL.path + "/"),
+            guard child.isDescendant(of: destination.syntacticallyStandardizedFileURL),
+                  child.resolvingSymlinksInPath().isDescendant(of: destination.resolvingSymlinksInPath()),
+                  nativeChild.isDescendant(of: nativeDirectory.syntacticallyStandardizedFileURL),
                   !fileSystem.existsIncludingSymlinks(child) || fileSystem.isDirectoryAndNotSymlink(child)
             else { throw ToolError.message("invalid submodule path \(path)") }
             let childGit: URL
@@ -95,7 +95,7 @@ enum PinnedSourceSnapshot {
                 ).trimmingCharacters(in: .whitespacesAndNewlines)
                 let modules = URL(fileURLWithPath: common).appendingPathComponent("modules").syntacticallyStandardizedFileURL
                 childGit = modules.appendingPathComponent(name).syntacticallyStandardizedFileURL
-                guard childGit.path.hasPrefix(modules.path + "/") else {
+                guard childGit.isDescendant(of: modules) else {
                     throw ToolError.message("invalid submodule name \(name)")
                 }
                 if try await !fileSystem.exists(childGit.absolutePath) {

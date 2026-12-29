@@ -226,6 +226,30 @@ func TestLargerVMsAreRequestedFromTheControlPlaneInsteadOfLeased(t *testing.T) {
 	}
 }
 
+// A lease holds a Linux VM; a macOS action goes to the control plane with
+// its Xcode even while one is ready.
+func TestMacOSActionsGoToTheControlPlaneInsteadOfLeases(t *testing.T) {
+	lab := newDirectLab(t, http.StatusOK)
+	auth := jwt(time.Now().Add(time.Hour))
+	lab.capabilities(auth)
+	lab.execute(auth)
+	lab.awaitLease()
+
+	command := lab.store.message(&re.Command{Arguments: []string{"true"}})
+	action := lab.store.message(&re.Action{CommandDigest: command, Platform: &re.Platform{Properties: []*re.Platform_Property{
+		{Name: "Arch", Value: "arm64"}, {Name: "OSFamily", Value: "Darwin"}, {Name: "tuist-xcode-version", Value: "27.2"},
+	}}})
+	if code := lab.executeAction(auth, action); code != 3 || lab.operations.Load() != 2 || len(lab.claims) != 0 {
+		t.Fatalf("exit %d, operations %d, claims %d; want the control plane", code, lab.operations.Load(), len(lab.claims))
+	}
+	if body := lab.submitted.Load().(map[string]any); body["platform"] != "darwin" || body["xcode_version"] != "27.2" {
+		t.Fatalf("submitted %v", body)
+	}
+	if code := lab.execute(auth); code != 7 || lab.operations.Load() != 2 {
+		t.Fatalf("exit %d, operations %d; the Linux action wants the lease", code, lab.operations.Load())
+	}
+}
+
 // An account with task sizing leases smaller VMs than DefaultMemoryGB: an
 // action without the property runs on one, told its size, and one that asks
 // for the default size does not.

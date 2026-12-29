@@ -118,14 +118,18 @@ struct CoverageShowCommandService {
     }
 
     private static func summary(of coverage: Operations.getCommitCoverage.Output.Ok.Body.jsonPayload) -> Summary {
-        Summary(
+        let figure = coverage.reported
+        return Summary(
             branch: nil,
             gitCommitSHA: coverage.git_commit_sha,
-            coverage: coverage.coverage,
-            coveredLines: coverage.covered_lines,
-            executableLines: coverage.executable_lines,
+            coverage: figure?.coverage ?? coverage.coverage,
+            coveredLines: figure?.covered_lines ?? coverage.covered_lines,
+            executableLines: figure?.executable_lines ?? coverage.executable_lines,
             measuredFilesCount: coverage.measured_files_count,
             complete: coverage.complete,
+            incomplete: figure?.kind == .partial,
+            carriedFrom: figure?.carried_from ?? [],
+            gapReasons: figure?.gap_reasons ?? [],
             schemes: coverage.schemes,
             targets: coverage.targets.map {
                 Target(name: $0.name, coverage: $0.coverage, coveredLines: $0.covered_lines, executableLines: $0.executable_lines)
@@ -134,14 +138,18 @@ struct CoverageShowCommandService {
     }
 
     private static func summary(of coverage: Operations.getBranchCoverage.Output.Ok.Body.jsonPayload) -> Summary {
-        Summary(
+        let figure = coverage.reported
+        return Summary(
             branch: coverage.branch,
             gitCommitSHA: coverage.git_commit_sha,
-            coverage: coverage.coverage,
-            coveredLines: coverage.covered_lines,
-            executableLines: coverage.executable_lines,
+            coverage: figure?.coverage ?? coverage.coverage,
+            coveredLines: figure?.covered_lines ?? coverage.covered_lines,
+            executableLines: figure?.executable_lines ?? coverage.executable_lines,
             measuredFilesCount: coverage.measured_files_count,
             complete: coverage.complete,
+            incomplete: figure?.kind == .partial,
+            carriedFrom: figure?.carried_from ?? [],
+            gapReasons: figure?.gap_reasons ?? [],
             schemes: coverage.schemes,
             targets: coverage.targets.map {
                 Target(name: $0.name, coverage: $0.coverage, coveredLines: $0.covered_lines, executableLines: $0.executable_lines)
@@ -164,18 +172,34 @@ struct CoverageShowCommandService {
         let executableLines: Int
         let measuredFilesCount: Int
         let complete: Bool
+        let incomplete: Bool
+        let carriedFrom: [String]
+        let gapReasons: [String]
         let schemes: [String]
         let targets: [Target]
     }
 
     private func render(_ summary: Summary) {
         let targets = summary.targets
+        let completeStatus = if !summary.complete {
+            "No"
+        } else if summary.incomplete {
+            "Incomplete"
+        } else {
+            "Yes"
+        }
         var info = ["Coverage".bold()] + (summary.branch.map { ["Branch: \($0)"] } ?? []) + [
             "Commit: \(summary.gitCommitSHA)",
             "Coverage: \(CoverageReadContext.percentage(summary.coverage)) (\(summary.coveredLines) of \(summary.executableLines) lines)",
             "Measured Files: \(summary.measuredFilesCount)",
-            "Complete: \(summary.complete ? "Yes" : "No")",
+            "Complete: \(completeStatus)",
         ]
+        if !summary.carriedFrom.isEmpty {
+            info.append("Carried From: \(summary.carriedFrom.joined(separator: ", "))")
+        }
+        if summary.incomplete, !summary.gapReasons.isEmpty {
+            info.append("Gap Reasons: \(summary.gapReasons.joined(separator: ", "))")
+        }
         let schemes = summary.schemes.filter { !$0.isEmpty }
         if !schemes.isEmpty { info.append("Schemes: \(schemes.joined(separator: ", "))") }
 

@@ -3,6 +3,7 @@
     "js-yaml": "^4.1.1"
   },
   "devDependencies": {
+    "@actions/expressions": "0.3.62",
     "postcss": "^8.5.26",
     "postcss-value-parser": "^4.2.0",
     "stylelint": "^16.26.1",

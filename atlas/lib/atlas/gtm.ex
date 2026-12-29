@@ -58,6 +58,7 @@ defmodule Atlas.GTM do
     as: :send
 
   defdelegate queue_direct_email(attrs, sender \\ nil), to: DirectEmails, as: :queue
+  defdelegate validate_direct_email_addresses(attrs), to: DirectEmails, as: :validate_addresses
 
   defdelegate change_email_audience(audience, attrs \\ %{}), to: Audiences, as: :change_audience
   defdelegate create_email_audience(attrs, actor \\ nil), to: Audiences, as: :create_audience
@@ -78,6 +79,13 @@ defmodule Atlas.GTM do
   defdelegate queue_email_broadcast(audience, attrs, sender \\ nil),
     to: Broadcasts,
     as: :queue_broadcast
+
+  defdelegate list_waiting_email_broadcasts(opts \\ []), to: Broadcasts, as: :list_waiting_broadcasts
+  defdelegate can_approve_email_broadcast?(broadcast, user), to: Broadcasts, as: :can_approve?
+  defdelegate can_reject_email_broadcast?(broadcast, user), to: Broadcasts, as: :can_reject?
+  defdelegate get_email_broadcast(id), to: Broadcasts, as: :get_broadcast
+  defdelegate approve_email_broadcast(broadcast, user), to: Broadcasts, as: :approve_broadcast
+  defdelegate reject_email_broadcast(broadcast, user), to: Broadcasts, as: :reject_broadcast
 
   @doc """
   Bearer token the Loops-compatible email endpoints expect. Nil until

@@ -1,0 +1,77 @@
+# The GPUI desktop workspace. distribution/release.sh packages it from a copy
+# that holds only this file and the Cargo graph, so nothing else belongs here.
+def desktop():
+    cargo_workspace(
+        name = "LuftDesktop",
+        srcs = [
+            "Cargo.toml",
+            "Cargo.lock",
+            "*/Cargo.toml",
+            "crates/*/Cargo.toml",
+            "gpui/src/**/*.rs",
+            "gpui/resources/**/*",
+            "crates/*/src/**/*.rs",
+            "crates/*/src/**/*.txt",
+        ],
+        manifest = "Cargo.toml",
+        lockfile = "Cargo.lock",
+        resolver_inputs = ["Cargo.toml", "Cargo.lock", "gpui/Cargo.toml", "crates/*/Cargo.toml"],
+        # Each test runs alone with LLVM coverage on Linux and macOS (Struo ignores
+        # this on Windows), and CI's Linux job reports it to Tuist for test selection.
+        # Sources are listed one by one: a file that compiles no functions, such as a
+        # generated token table or a lib.rs that only declares modules, never appears
+        # in the coverage map and would leave every test's coverage partial.
+        coverage_per_test = True,
+        coverage_sources = [
+            "crates/core/src/ai_subscriptions.rs",
+            "crates/core/src/bridge.rs",
+            "crates/core/src/builder_preview.rs",
+            "crates/core/src/client.rs",
+            "crates/core/src/client/reads.rs",
+            "crates/core/src/client/resources.rs",
+            "crates/core/src/compose.rs",
+            "crates/core/src/home.rs",
+            "crates/core/src/lib.rs",
+            "crates/core/src/live.rs",
+            "crates/core/src/lounges.rs",
+            "crates/core/src/mcp_servers.rs",
+            "crates/core/src/model_routing.rs",
+            "crates/core/src/navigation.rs",
+            "crates/core/src/palette.rs",
+            "crates/core/src/plugins.rs",
+            "crates/core/src/presence.rs",
+            "crates/core/src/prompts.rs",
+            "crates/core/src/request.rs",
+            "crates/core/src/store.rs",
+            "crates/core/src/sync.rs",
+            "crates/core/src/theme.rs",
+            "crates/core/src/theme/omarchy.rs",
+            "crates/core/src/threads.rs",
+            "crates/core/src/updates.rs",
+            "crates/core/src/workspace.rs",
+            "crates/credentials/src/directories.rs",
+            "crates/credentials/src/lock.rs",
+            "crates/credentials/src/store.rs",
+            "crates/jwt/src/lib.rs",
+            "crates/navigation/src/lib.rs",
+            "crates/navigation/src/route.rs",
+            "crates/oauth/src/callback.rs",
+            "crates/oauth/src/client.rs",
+            "crates/oauth/src/error.rs",
+            "crates/oauth/src/lib.rs",
+            "crates/oauth/src/pkce.rs",
+            "crates/session/src/accounts.rs",
+            "crates/session/src/error.rs",
+            "crates/session/src/server.rs",
+            "crates/session/src/session.rs",
+        ],
+        build_script_sources = {
+            "gpui_apple@0.1.0": {
+                "../gpui/src/scene.rs": "gpui@0.2.2/src/scene.rs",
+                "../gpui/src/geometry.rs": "gpui@0.2.2/src/geometry.rs",
+                "../gpui/src/color.rs": "gpui@0.2.2/src/color.rs",
+                "../gpui/src/window.rs": "gpui@0.2.2/src/window.rs",
+                "../gpui/src/platform.rs": "gpui@0.2.2/src/platform.rs",
+            },
+        },
+    )

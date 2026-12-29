@@ -53,7 +53,7 @@ defmodule TuistWeb.Docs.Layouts do
         icon: "brand_mastodon",
         href: "https://fosstodon.org/@tuist"
       },
-      %{label: dgettext("docs", "Slack"), icon: "brand_slack", href: "https://slack.tuist.dev"},
+      %{label: dgettext("docs", "Discord"), icon: "brand_discord", href: "https://discord.gg/VDX5Tq8x99"},
       %{
         label: dgettext("docs", "Bluesky"),
         icon: "brand_bluesky",

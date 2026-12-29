@@ -26,11 +26,21 @@ Tuist Runners are managed macOS and Linux CI runners for GitHub Actions, GitLab 
 | Self-hosted runners | Full control over hardware and network. | You maintain machines, images, toolchains, and capacity. |
 | Optimize the project first | Expensive or repeated work dominates job time. | Fix the project before assuming new machines will solve it. |
 
-## Project first, runners second
+## Estimate monthly compute cost
 
-Faster machines do not remove unnecessary work, so improve the project before changing its execution environment. Inspect invalidation, expensive operations, and repeated work with [Build Insights](/en/docs-markdown/guides/features/build-insights), [Cache](/marketing-markdown/cache), and [Tests](/marketing-markdown/tests). These do not require moving jobs to Tuist Runners.
+Choose a machine in the [runner calculator](/runners#runners-pricing) and enter the combined monthly hours of your jobs, counting parallel jobs separately. The estimate uses [published rates](/marketing-markdown/pricing) and assumes the full monthly allowance is available. Sandboxes share that allowance. Cache usage and account-specific discounts are separate.
 
-Connect the provider using the [Runners guide](/en/docs-markdown/guides/features/runners), choose a profile, and move one representative job. Current shapes and versions are listed in the dashboard.
+## Start with one CI job
+
+You can adopt runners directly; project restructuring and cache adoption are not prerequisites. Keep your CI provider and choose one representative job to evaluate. If you already use [Tuist Cache](/marketing-markdown/cache), that job can access compatible outputs on the same private network.
+
+Agents can select an account through [Tuist MCP](https://tuist.dev/mcp): authenticate as the user, call `list_accounts`, and reuse the intended account or call `create_organization` for an agreed new team account. Then use `get_runner_catalog` and `list_runner_profiles` to inspect machine shapes and existing profiles; an authorized user can create a profile with `create_runner_profile`. No Tuist CLI is needed for these hosted actions.
+
+Connect the provider using the [Runners guide](/en/docs-markdown/guides/features/runners), choose a profile, and move one representative job. Creating a profile does not install or authorize the CI provider; provider consent and billed job execution require the account owner's approval. Verify the actual job through `list_runner_jobs` and `get_runner_job`, rather than treating a saved profile as activation.
+
+For a team-level evaluation of migration, capacity, security, or commercial fit, [talk to us](https://cal.tuist.dev/team/tuist/tuist?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=agents-runners). You can also start directly without a sales call.
+
+Compare queue time, time to a successful result, total billed usage, and operating effort before moving more jobs. Include cold and repeat runs, failures, retries, and [all workflow costs](/marketing-markdown/solutions/ci-costs). Faster machines do not remove unnecessary work: use [Build Insights](/en/docs-markdown/guides/features/build-insights), caching, and [Tests](/marketing-markdown/tests) to improve the workload alongside or after the runner pilot.
 
 ## Questions before you start
 

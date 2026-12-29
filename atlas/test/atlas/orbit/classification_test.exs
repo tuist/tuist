@@ -9,6 +9,7 @@ defmodule Atlas.Orbit.ClassificationTest do
   alias Atlas.Agents.Sessions.Event
   alias Atlas.Agents.Sessions.Session
   alias Atlas.Audit.Activity
+  alias Atlas.LLMs.PlugAdapter
   alias Atlas.LLMs.Runner
   alias Atlas.Orbit
   alias Atlas.Orbit.Classification
@@ -72,7 +73,7 @@ defmodule Atlas.Orbit.ClassificationTest do
       [
         model: ReqLLM.model!(%{id: "atlas-orbit", provider: :openai}),
         api_key: "fixture-only",
-        llm_request_options: [req_http_options: [plug: plug]]
+        llm_request_options: [req_http_options: PlugAdapter.http_options(plug)]
       ]
     end)
 

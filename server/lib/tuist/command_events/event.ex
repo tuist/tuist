@@ -4,6 +4,8 @@ defmodule Tuist.CommandEvents.Event do
   use Ecto.Schema
   use Tuist.Ingestion.Bufferable
 
+  alias Tuist.CommandEvents.CommandLine
+
   @derive {
     Flop.Schema,
     filterable: [
@@ -161,10 +163,16 @@ defmodule Tuist.CommandEvents.Event do
     Map.put(attrs, field, ndt_with_usec)
   end
 
-  def normalize_enums(event) do
+  @doc """
+  Prepares a stored event for reading. Every read goes through here, because
+  events stored before their command lines were redacted can hold secrets.
+  """
+  def normalize(event) do
     %{
       event
-      | status: status_int_to_atom(event.status)
+      | status: status_int_to_atom(event.status),
+        command_arguments: CommandLine.redact(event.command_arguments),
+        error_message: CommandLine.redact_error_message(event.error_message, event.command_arguments)
     }
   end
 

@@ -1,6 +1,6 @@
 defmodule Tuist.MCP.Components.Tools.ListXcodeBuilds do
   @moduledoc """
-  List Xcode build runs for a project. Only available for projects with build_system=xcode. The account_handle and project_handle can be extracted from a Tuist dashboard URL: https://tuist.dev/{account_handle}/{project_handle}.
+  List Xcode build runs for a project. Only available for projects with build_system=xcode.
   """
 
   use Tuist.MCP.Tool,
@@ -17,7 +17,7 @@ defmodule Tuist.MCP.Components.Tools.ListXcodeBuilds do
         },
         "project_handle" => %{
           "type" => "string",
-          "description" => "The project handle."
+          "description" => "Project segment of the dashboard path /{account_handle}/{project_handle}."
         },
         "git_branch" => %{
           "type" => "string",
@@ -56,7 +56,7 @@ defmodule Tuist.MCP.Components.Tools.ListXcodeBuilds do
             "properties" => %{
               "id" => %{"type" => "string"},
               "actor" => Tuist.MCP.Tool.report_actor_schema(),
-              "duration" => %{"type" => "integer"},
+              "duration" => %{"type" => "integer", "description" => "Duration in milliseconds."},
               "status" => %{"type" => "string"},
               "category" => %{"type" => ["string", "null"]},
               "scheme" => %{"type" => "string"},
@@ -105,7 +105,7 @@ defmodule Tuist.MCP.Components.Tools.ListXcodeBuilds do
   @impl EMCP.Tool
   def description,
     do:
-      "List Xcode build runs for a project. Only available for projects with build_system=xcode. The account_handle and project_handle can be extracted from a Tuist dashboard URL: #{Tuist.Environment.app_url()}/{account_handle}/{project_handle}."
+      "Compare Xcode builds by status, duration (ms), cacheable tasks and local and remote hits. Filter by branch, scheme or configuration. Hits alone don't measure time saved."
 
   def execute(_conn, args, project) do
     page = MCPTool.page(args)

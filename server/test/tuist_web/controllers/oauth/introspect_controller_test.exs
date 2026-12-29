@@ -5,6 +5,7 @@ defmodule TuistWeb.Oauth.IntrospectControllerTest do
   alias Boruta.Oauth.Client
   alias Tuist.Accounts
   alias Tuist.Environment
+  alias Tuist.Kura.ManagedCredentials
   alias Tuist.Kura.SelfHostedClients
   alias Tuist.OAuth.Clients
   alias TuistTestSupport.Fixtures.AccountsFixtures
@@ -160,6 +161,38 @@ defmodule TuistWeb.Oauth.IntrospectControllerTest do
                "error" => "invalid_client",
                "error_description" => "Invalid client_id or client_secret."
              }
+    end
+
+    test "scopes a managed pod's introspection to its own account (TUIST-X10-01)", %{conn: conn} do
+      stub(Environment, :kura_control_plane_client_secret, fn -> "kura-secret" end)
+      stub(Environment, :kura_fleet_credential_accepted?, fn -> false end)
+      user = AccountsFixtures.user_fixture(preload: [:account])
+      pod_org = AccountsFixtures.organization_fixture(name: "pod-org", creator: user)
+      other_org = AccountsFixtures.organization_fixture(name: "other-org")
+      Accounts.add_user_to_organization(user, other_org, role: :admin)
+      tenant = pod_org.account.kura_tenant_id
+      token = AccountsFixtures.user_access_token(user)
+
+      response =
+        conn
+        |> post("/oauth2/introspect", %{
+          client_id: ManagedCredentials.client_id(tenant),
+          client_secret: ManagedCredentials.secret(tenant),
+          token: token
+        })
+        |> json_response(200)
+
+      assert %{"active" => true, "cache_grants" => %{"account" => %{"read" => ["pod-org"], "write" => ["pod-org"]}}} =
+               response
+
+      # The deployment-wide credential no longer answers for every tenant.
+      build_conn()
+      |> post("/oauth2/introspect", %{
+        client_id: "00000000-0000-0000-0000-000000000001",
+        client_secret: "kura-secret",
+        token: token
+      })
+      |> json_response(401)
     end
 
     test "accepts a self-hosted node credential generated in the dashboard", %{conn: conn} do

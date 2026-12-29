@@ -24,4 +24,10 @@ Condukt.Test.LLMProvider.start_event_server()
 #
 #   mix test --only microsandbox_sandbox
 #
-ExUnit.start(exclude: [virtual_sandbox: true, k8s_sandbox: true, microsandbox_sandbox: true])
+# Many tests wait for a message that crosses a local HTTP server or several
+# processes, which can take longer than ExUnit's 100 ms default on a busy CI
+# runner. A passing assertion returns as soon as the message arrives.
+ExUnit.start(
+  exclude: [virtual_sandbox: true, k8s_sandbox: true, microsandbox_sandbox: true],
+  assert_receive_timeout: 1_000
+)

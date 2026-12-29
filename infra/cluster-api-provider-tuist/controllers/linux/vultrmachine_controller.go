@@ -146,6 +146,10 @@ type VultrMachineReconciler struct {
 	// established pinned bootstrap connection. Tests replace it without touching
 	// hosts. Nil uses runScriptOverSSH.
 	runScript func(ctx context.Context, user, host string, privateKey []byte, script string, hk *bootstrap.HostKeyState) (string, error)
+
+	// OpenSSHBackport is the OpenSSH the image carries for hosts annotated
+	// tuist.dev/openssh=backport (host_openssh.go); nil when it has none.
+	OpenSSHBackport *OpenSSHBackportPackages
 }
 
 func (r *VultrMachineReconciler) runner() func(context.Context, string, string, []byte, string, *bootstrap.HostKeyState) (string, error) {
@@ -153,6 +157,29 @@ func (r *VultrMachineReconciler) runner() func(context.Context, string, string, 
 		return r.runScript
 	}
 	return runScriptOverSSH
+}
+
+// runPinnedHostScript runs script on the host over the bootstrap connection,
+// pinned to the host key recorded at first contact.
+func (r *VultrMachineReconciler) runPinnedHostScript(ctx context.Context, machine *infrav1.VultrMachine, purpose, script string) error {
+	fleet := firstNonEmpty(machine.Spec.FleetName, machine.Namespace+"-"+machine.Name)
+	key, err := r.CredentialsManager.EnsureFleetSSHKey(ctx, fleet)
+	if err != nil {
+		return err
+	}
+	creds, err := r.CredentialsManager.GetMachineBootstrap(ctx, machine.Name)
+	if err != nil {
+		return err
+	}
+	if creds == nil || creds.HostFingerprint == "" {
+		return fmt.Errorf("%s requires the established SSH host fingerprint", purpose)
+	}
+	public := vultrPrivatePublicAddress(machine)
+	if public == "" {
+		return fmt.Errorf("%s requires the primary public IPv4 address", purpose)
+	}
+	_, err = r.runner()(ctx, vultrBootstrapUser, public, key, script, bootstrap.NewHostKeyState(creds.HostFingerprint))
+	return err
 }
 
 // +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=vultrmachines,verbs=get;list;watch;create;update;patch;delete
@@ -383,6 +410,9 @@ func (r *VultrMachineReconciler) reconcileNormal(ctx context.Context, machine *i
 			} else if requeue {
 				return ctrl.Result{RequeueAfter: 20 * time.Second}, nil
 			}
+			reconcileHostOpenSSH(ctx, r.Client, r.Recorder, machine, node, r.OpenSSHBackport, func(ctx context.Context, script string) error {
+				return r.runPinnedHostScript(ctx, machine, "OpenSSH switch", script)
+			})
 		}
 		if privateErr != nil {
 			return ctrl.Result{RequeueAfter: 20 * time.Second}, nil

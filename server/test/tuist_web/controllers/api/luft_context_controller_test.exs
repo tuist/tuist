@@ -39,23 +39,37 @@ defmodule TuistWeb.API.LuftContextControllerTest do
     end
   end
 
+  test "a member allowed to manage organization settings still cannot create threads", %{
+    member: member,
+    organization: organization,
+    account: account
+  } do
+    AccountsFixtures.grant_role_permissions(organization, :user, ["account:organization:write"])
+    assert %{"can_create_threads" => false} = member |> token() |> request(account.name) |> json_response(200)
+  end
+
   test "viewers are members but cannot create threads", %{member: member, organization: organization, account: account} do
     Accounts.update_user_role_in_organization(member, organization, :viewer)
     assert %{"can_create_threads" => false} = member |> token() |> request(account.name) |> json_response(200)
   end
 
-  test "only the owner can access a personal account and its sole person is self", %{user: user, member: member} do
-    reject(FeatureFlags, :organization_luft_enabled?, 1)
+  test "only the owner can access their account and its sole person is self until its organization has Luft", %{
+    user: user,
+    member: member
+  } do
+    stub(FeatureFlags, :organization_luft_enabled?, fn _ -> false end)
 
-    assert user |> token() |> request(user.account.name) |> json_response(200) == %{
-             "user_id" => user.id,
-             "account_id" => user.account.id,
-             "organization_id" => nil,
-             "can_create_threads" => true,
-             "people" => [person(user)]
-           }
+    for user <- [user, AccountsFixtures.personal_user_fixture()] do
+      assert user |> token() |> request(user.account.name) |> json_response(200) == %{
+               "user_id" => user.id,
+               "account_id" => user.account.id,
+               "organization_id" => nil,
+               "can_create_threads" => true,
+               "people" => [person(user)]
+             }
 
-    assert_not_found(request(token(member), user.account.name))
+      assert_not_found(request(token(member), user.account.name))
+    end
   end
 
   test "missing and foreign accounts have identical not found responses", %{account: account} do
@@ -101,10 +115,14 @@ defmodule TuistWeb.API.LuftContextControllerTest do
     stale_user = Accounts.put_organization_roles(user)
     stub(Authentication, :app_user, fn _ -> stale_user end)
 
-    Accounts.update_user_role_in_organization(user, organization, :user)
+    Accounts.update_user_role_in_organization(user, organization, :user,
+      enforce_last_admin: false,
+      may_change_admins: true
+    )
+
     assert %{"can_create_threads" => false} = user |> token() |> request(account.name) |> json_response(200)
 
-    Accounts.remove_user_from_organization(user, organization)
+    Accounts.remove_user_from_organization(user, organization, enforce_last_admin: false, may_change_admins: true)
     assert_not_found(request(token(user), account.name))
   end
 

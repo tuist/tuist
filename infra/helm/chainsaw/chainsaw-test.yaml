@@ -1,0 +1,56 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: server-rollout
+spec:
+  steps:
+    - name: install-at-production-capacity
+      try:
+        - script:
+            content: bash rollout.sh install
+        - assert:
+            file: original.yaml
+    - name: interrupt-while-clickhouse-is-unreachable
+      try:
+        - script:
+            content: bash rollout.sh interrupt
+        - assert:
+            file: original.yaml
+    - name: failed-migration-after-dependency-recovery
+      try:
+        - script:
+            content: bash rollout.sh fail
+        - assert:
+            file: original.yaml
+    - name: stalled-rollout-retains-serving-replicas
+      try:
+        - script:
+            content: bash rollout.sh stalled
+        - assert:
+            resource:
+              apiVersion: apps/v1
+              kind: Deployment
+              metadata: {name: tuist-tuist-server}
+              spec:
+                strategy:
+                  rollingUpdate: {maxUnavailable: 0, maxSurge: 2}
+              status: {availableReplicas: 8, updatedReplicas: 2, replicas: 10}
+        - script:
+            content: bash rollout.sh endpoints
+    - name: supersede-stalled-version
+      try:
+        - script:
+            content: bash rollout.sh healthy
+        - assert:
+            resource:
+              apiVersion: apps/v1
+              kind: Deployment
+              metadata: {name: tuist-tuist-server}
+              spec:
+                template:
+                  metadata:
+                    labels: {version: healthy}
+              status: {availableReplicas: 8, updatedReplicas: 8, replicas: 8}
+  catch:
+    - script:
+        content: kubectl -n "$NAMESPACE" get deploy,rs,pods,job,endpointslice

@@ -52,16 +52,26 @@ type rackConvergeOptions struct {
 	// site to go out through, which keeps it on its first uplink as its
 	// install's netplan put it there (rackinstall.EdgeNetwork).
 	FirstEdgeWAN *infrav1.RackLinuxHostEdgeWAN
-	NodeIP       string
-	ProviderID   string
+	// NetdevBudget doubles an edge's softirq budget (rackEdgeFiles). It is on
+	// for the edges of the sites --rack-edge-netdev-budget-site lists.
+	NetdevBudget bool
+	// StoreRings raises a storage node's Broadcom N225P rings to their 2047
+	// maximum (RackNodeConfig.Rings). It is on for the storage nodes of the
+	// sites --rack-store-ring-site lists.
+	StoreRings bool
+	NodeIP     string
+	ProviderID string
 	// KubeletVersion is the exact kubelet release to run, without the `v`.
 	KubeletVersion string
 	// K8sMinor is the pkgs.k8s.io channel, e.g. "v1.34".
-	K8sMinor     string
-	ClusterCAPEM []byte
-	ClusterDNS   string
-	NodeLabels   map[string]string
-	NodeTaints   []corev1.Taint
+	K8sMinor string
+	// TailscaleVersion is the exact Tailscale release to run; empty leaves the
+	// package as the install put it.
+	TailscaleVersion string
+	ClusterCAPEM     []byte
+	ClusterDNS       string
+	NodeLabels       map[string]string
+	NodeTaints       []corev1.Taint
 
 	// ManagementMAC is the management port's, the one AMT shares with the
 	// host: the host's boot MAC on a host with AMT, empty on one without.
@@ -225,6 +235,9 @@ func rackNodeConfig(o rackConvergeOptions) infrav1.RackNodeConfig {
 		Containerd: infrav1.RackNodeContainerd{ConfigPath: "/etc/containerd/config.toml"},
 		Kubelet:    infrav1.RackNodeKubelet{Channel: o.K8sMinor, Version: o.KubeletVersion},
 	}
+	if o.TailscaleVersion != "" {
+		cfg.Tailscale = &infrav1.RackNodeTailscale{Version: o.TailscaleVersion}
+	}
 	// Cilium writes its own CNI configuration on a cluster-network node, and
 	// the bridge's would shadow it.
 	if o.ClusterNetwork == nil {
@@ -253,6 +266,15 @@ func rackNodeConfig(o rackConvergeOptions) infrav1.RackNodeConfig {
 		cfg.Nftables = append(cfg.Nftables, rackClusterForwardsPath)
 		cfg.ClusterNodeSets = []infrav1.RackNodeNftSet{{Family: "ip", Table: rackClusterForwardsTable, Name: rackClusterForwardsSet}}
 	}
+	// Optional: machines0 is the rack-edge pod's, so it may not exist yet.
+	// The agent reapplies it, and udev applies it when the pod adds the link.
+	// Only edges name it, so no other host's hash (and kubelet) moves.
+	if o.Role == "edge" && len(o.Forwards) > 0 {
+		cfg.Files = append(cfg.Files, file(rackEdgeClusterSysctlPath, "sysctl", rackEdgeClusterSysctl))
+		cfg.Sysctl = append(cfg.Sysctl, infrav1.RackNodeSysctl{Path: rackEdgeClusterSysctlPath, Optional: true})
+	} else if o.Role == "edge" {
+		cfg.Absent = append(cfg.Absent, infrav1.RackNodeFile{Path: rackEdgeClusterSysctlPath, Group: "sysctl"})
+	}
 	if o.ManagementMAC != "" {
 		cfg.Files = append(cfg.Files, file(rackManagementNetworkPath, "network", rackManagementNetwork(o.ManagementMAC)))
 	} else {
@@ -265,6 +287,14 @@ func rackNodeConfig(o rackConvergeOptions) infrav1.RackNodeConfig {
 	cfg.Absent = append(cfg.Absent, edgeAbsent...)
 	if o.Role == "edge" {
 		cfg.Sysctl = append(cfg.Sysctl, infrav1.RackNodeSysctl{Path: rackEdgeSysctlPath})
+	}
+	// A storage node takes the cluster's traffic to its cache through one
+	// N225P port, and at bnxt_en's default of 511 descriptors its receive
+	// ring overflowed (rx_total_ring_discards; larch-store-a, 73 million by
+	// 2026-12-19). It changes the node's hash, which restarts containerd and
+	// the kubelet, and resizing resets the port for a moment.
+	if o.Role == "storage" && o.StoreRings {
+		cfg.Rings = []infrav1.RackNodeRing{{Driver: "bnxt_en", Size: 2047}}
 	}
 	body, _ := json.Marshal(cfg)
 	sum := sha256.Sum256(body)
@@ -317,6 +347,8 @@ const (
 	rackClusterHealthPath    = "/etc/tuist/cluster-health.nft"
 	rackCiliumSysctlPath     = "/etc/sysctl.d/99-cilium.conf"
 
+	rackEdgeClusterSysctlPath = "/etc/sysctl.d/99-tuist-cluster-tunnel.conf"
+
 	rackClusterForwardsPath  = "/etc/tuist/cluster-forwards.nft"
 	rackClusterForwardsTable = "tuist_cluster_forwards"
 	rackClusterForwardsSet   = "nodes"
@@ -358,19 +390,42 @@ Address=%s/32
 const rackCiliumSysctl = `net.ipv4.conf.lxc*.rp_filter = 0
 `
 
+// rackEdgeClusterSysctl lets an edge forward the VXLAN its site's
+// cluster-network hosts send from the public address (rackClusterHealthRules),
+// which is the edge's own WAN address: without accept_local the kernel drops
+// it as a martian, and strict reverse-path filtering would too, since the
+// address is local rather than routed through machines0, the rack-edge pod's
+// interface on the machines segment. The masquerade onto the WAN matches only
+// the segment's own addresses, so it leaves these as they are.
+const rackEdgeClusterSysctl = `net.ipv4.conf.machines0.accept_local = 1
+net.ipv4.conf.machines0.rp_filter = 2
+`
+
 // rackClusterHealthRules hands Cilium's health probe to the public address.
 // The edge forwards it to the host's own address, and the responder listens
 // on the public one only.
+//
+// It also sends the host's VXLAN from the public address. The kernel picks
+// the tunnel's outer source by route, which is the host's own address, and
+// the edge's masquerade made that the public one on the way out. With
+// WireGuard on, Cilium hands that packet to cilium_wg0 whole, and a peer
+// accepts from it only the node's InternalIP and pod CIDRs, so it dropped
+// every packet from the host (production, 2026-12: every pair to and from
+// the rack storage nodes). The edge forwards it as it is (rackEdgeFiles).
 func rackClusterHealthRules(cn infrav1.RackLinuxHostClusterNetwork) string {
 	return fmt.Sprintf(`table ip tuist_cluster_health
 delete table ip tuist_cluster_health
 table ip tuist_cluster_health {
   chain prerouting {
     type nat hook prerouting priority dstnat; policy accept;
-    ip daddr %s tcp dport %d dnat to %s
+    ip daddr %[1]s tcp dport %[3]d dnat to %[2]s
+  }
+  chain postrouting {
+    type nat hook postrouting priority srcnat; policy accept;
+    ip saddr %[1]s udp dport %[4]d snat to %[2]s
   }
 }
-`, cn.Address, ciliumHealthPort, cn.PublicAddress)
+`, cn.Address, cn.PublicAddress, ciliumHealthPort, ciliumTunnelPort)
 }
 
 // rackClusterForwardsRules forwards the cluster's ports on the site's public
@@ -381,7 +436,10 @@ table ip tuist_cluster_health {
 // to the internet. WireGuard's port is forwarded with it: once both ends of a
 // pair publish keys, Cilium sends their pod traffic only over 51871/udp, so a
 // host behind an edge without the forward loses it. The WAN filter lets what this translates through
-// (infra/rack-switch-fleet, `ct status dnat`).
+// (infra/rack-switch-fleet, `ct status dnat`). The same ports arrive on
+// sites0, the carrier link to another site's rack, from that site's storage
+// node under its WAN address (fleet_edge_inter_site), and are let through
+// there the same way.
 func rackClusterForwardsRules(forwards []infrav1.RackLinuxHostClusterNetwork) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "add table ip %s\n", rackClusterForwardsTable)
@@ -389,7 +447,7 @@ func rackClusterForwardsRules(forwards []infrav1.RackLinuxHostClusterNetwork) st
 	fmt.Fprintf(&b, "add chain ip %s prerouting { type nat hook prerouting priority dstnat; policy accept; }\n", rackClusterForwardsTable)
 	fmt.Fprintf(&b, "flush chain ip %s prerouting\n", rackClusterForwardsTable)
 	for _, f := range forwards {
-		match := fmt.Sprintf(`add rule ip %s prerouting iifname "wan0" ip daddr %s ip saddr @%s`, rackClusterForwardsTable, f.PublicAddress, rackClusterForwardsSet)
+		match := fmt.Sprintf(`add rule ip %s prerouting iifname { "wan0", "sites0" } ip daddr %s ip saddr @%s`, rackClusterForwardsTable, f.PublicAddress, rackClusterForwardsSet)
 		fmt.Fprintf(&b, "%s udp dport { %d, %d } dnat to %s\n", match, ciliumTunnelPort, ciliumWireGuardPort, f.Address)
 		fmt.Fprintf(&b, "%s tcp dport { %d, %d } dnat to %s\n", match, ciliumHealthPort, kubeletPort, f.Address)
 	}
@@ -470,10 +528,29 @@ ConfigureWithoutCarrier=yes
 // routes to the ToRs are multipath over both uplinks. No interface takes
 // router advertisements by default, so wan0, which the pod creates, never
 // takes one from upstream.
+//
+// The edge forwards the whole rack's internet traffic through one uplink's
+// receive queues, whose rings are already at the X710's 4096 maximum. At the
+// kernel's default softirq budget (300 packets or 2 ms per poll) ber1-edge-a
+// ran out of budget before emptying them (node_softnet_times_squeezed_total)
+// and the NIC dropped what no longer fit (rx_missed_errors), which stalled
+// the runners' downloads. Twice the budget lets one poll drain more of a ring.
+// It is on per site (NetdevBudget): changing the file changes the edges'
+// configuration hash, which restarts networkd, resolved, containerd and the
+// kubelet on each, one edge at a time (siteEdgeRollingOut).
 func rackEdgeFiles(o rackConvergeOptions) (files, absent []infrav1.RackNodeFile) {
 	var uplinks []string
 	if o.Edge != nil {
 		uplinks = o.Edge.Uplinks
+	}
+	sysctl := `net.ipv4.conf.all.ignore_routes_with_linkdown = 1
+net.ipv6.conf.all.accept_ra = 0
+net.ipv6.conf.default.accept_ra = 0
+`
+	if o.NetdevBudget {
+		sysctl += `net.core.netdev_budget = 600
+net.core.netdev_budget_usecs = 4000
+`
 	}
 	all := []infrav1.RackNodeFile{
 		{Path: rackEdgeUplinksNetworkPath, Group: "network", Content: "[Match]\nDriver=i40e\n\n" + rackEdgeUplinkNetwork},
@@ -482,10 +559,7 @@ ManageForeignRoutes=no
 ManageForeignRoutingPolicyRules=no
 `},
 		{Path: rackinstall.EdgeResolvedPath, Group: "resolved", Content: rackinstall.EdgeResolvedConf},
-		{Path: rackEdgeSysctlPath, Group: "sysctl", Content: `net.ipv4.conf.all.ignore_routes_with_linkdown = 1
-net.ipv6.conf.all.accept_ra = 0
-net.ipv6.conf.default.accept_ra = 0
-`},
+		{Path: rackEdgeSysctlPath, Group: "sysctl", Content: sysctl},
 	}
 	for n := 1; n <= rackEdgeMaxUplinks; n++ {
 		f := infrav1.RackNodeFile{Path: rackEdgeUplinkNetworkPath(n), Group: "network"}

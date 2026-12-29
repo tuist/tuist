@@ -3,6 +3,7 @@ defmodule Atlas.LLMs.RunnerTest do
 
   alias Atlas.Documents.Agents.DocumentClassifierAgent
   alias Atlas.LLMs.LocalTransport
+  alias Atlas.LLMs.PlugAdapter
   alias Atlas.LLMs.Runner
   alias Atlas.Slack.ConversationAgent
   alias Condukt.AgentRuntimes.Native
@@ -130,7 +131,7 @@ defmodule Atlas.LLMs.RunnerTest do
       # `req_http_options` through to ReqLLM when it arrives nested there. A
       # top-level `req_http_options` is silently dropped, which sends every
       # local-mode agent call to the sentinel host instead of the plug.
-      assert opts[:llm_request_options] == [req_http_options: [plug: {LocalTransport, []}]]
+      assert opts[:llm_request_options] == [req_http_options: PlugAdapter.http_options({LocalTransport, []})]
       refute Keyword.has_key?(opts, :req_http_options)
       # Base URL is a sentinel that Req uses to construct a valid URL before
       # the plug intercepts. It should never leave the process.
@@ -221,7 +222,7 @@ defmodule Atlas.LLMs.RunnerTest do
     %{mode: :local}
     |> Runner.client_opts()
     |> Keyword.put(:load_project_instructions, false)
-    |> Keyword.put(:llm_request_options, req_http_options: [plug: plug])
+    |> Keyword.put(:llm_request_options, req_http_options: PlugAdapter.http_options(plug))
   end
 
   defp completion(message, finish_reason \\ "stop") do

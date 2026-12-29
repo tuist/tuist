@@ -2,6 +2,7 @@ defmodule Atlas.OrbitFixtures do
   @moduledoc false
 
   alias Atlas.Inference
+  alias Atlas.LLMs.PlugAdapter
   alias Atlas.LLMs.Runner
   alias Atlas.Orbit.Attachments
   alias Atlas.Users.User
@@ -101,6 +102,6 @@ defmodule Atlas.OrbitFixtures do
   def client_opts(plug) do
     :orbit
     |> Runner.profile_client_opts()
-    |> Keyword.put(:llm_request_options, req_http_options: [plug: plug])
+    |> Keyword.put(:llm_request_options, req_http_options: PlugAdapter.http_options(plug))
   end
 end

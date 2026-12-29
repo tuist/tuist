@@ -147,6 +147,9 @@ pub struct MetricsInner {
     multipart_upload_admissions: Family<MultipartAdmissionLabels, Counter>,
     multipart_upload_admission_duration: Histogram,
     tmp_dir_bytes: Gauge,
+    index_budget_bytes: Gauge,
+    index_floor_timestamp_ms: Gauge,
+    index_trimmed_records: Counter,
     data_dir_bytes: Family<DataDirComponentLabels, Gauge>,
     discovered_peer_nodes: Gauge,
     backfill_horizon_age_ms: Gauge,
@@ -248,6 +251,7 @@ pub struct MetricsInner {
     promotion_queue_depth: Gauge,
     promotion_failures: Counter,
     peer_connection_failures: Counter,
+    peer_dial_refusals: Family<PeerDialRefusalLabels, Counter>,
     promotion_drops: Family<RefreshTriggerLabels, Counter>,
 }
 
@@ -766,6 +770,9 @@ impl Metrics {
         let multipart_upload_admission_duration =
             Histogram::new(exponential_buckets(0.001, 2.0, 14));
         let tmp_dir_bytes = Gauge::default();
+        let index_budget_bytes = Gauge::default();
+        let index_floor_timestamp_ms = Gauge::default();
+        let index_trimmed_records = Counter::default();
         let data_dir_bytes = Family::<DataDirComponentLabels, Gauge>::default();
         let discovered_peer_nodes = Gauge::default();
         let backfill_horizon_age_ms = Gauge::default();
@@ -989,6 +996,7 @@ impl Metrics {
         let promotion_queue_depth = Gauge::default();
         let promotion_failures = Counter::default();
         let peer_connection_failures = Counter::default();
+        let peer_dial_refusals = Family::<PeerDialRefusalLabels, Counter>::default();
         let promotion_drops = Family::<RefreshTriggerLabels, Counter>::default();
         let process_start_time_seconds = Gauge::<i64>::default();
         process_start_time_seconds.set(
@@ -1462,6 +1470,21 @@ impl Metrics {
             "kura_tmp_dir_bytes",
             "Bytes currently held under the staging tmp directory",
             tmp_dir_bytes.clone(),
+        );
+        registry.register(
+            "kura_index_budget_bytes",
+            "Bytes the metadata index (RocksDB) may take on the data volume, or 0 when the volume size is unknown",
+            index_budget_bytes.clone(),
+        );
+        registry.register(
+            "kura_index_floor_timestamp_ms",
+            "Newest record version the index budget has deleted, in milliseconds since the epoch, or 0 before the first trim",
+            index_floor_timestamp_ms.clone(),
+        );
+        registry.register(
+            "kura_index_trimmed_records_total",
+            "Inline records deleted to keep the metadata index within its budget",
+            index_trimmed_records.clone(),
         );
         registry.register(
             "kura_data_dir_bytes",
@@ -1959,6 +1982,11 @@ impl Metrics {
             peer_connection_failures.clone(),
         );
         registry.register(
+            "kura_peer_dial_refusals_total",
+            "Peer dials the managed dial policy refused (mode=enforce) or would refuse (mode=audit), by reason",
+            peer_dial_refusals.clone(),
+        );
+        registry.register(
             "kura_promotion_drops_total",
             "Promotions dropped for lack of queue room, by the trigger that queued them",
             promotion_drops.clone(),
@@ -2083,6 +2111,9 @@ impl Metrics {
                 multipart_upload_admissions,
                 multipart_upload_admission_duration,
                 tmp_dir_bytes,
+                index_budget_bytes,
+                index_floor_timestamp_ms,
+                index_trimmed_records,
                 data_dir_bytes,
                 discovered_peer_nodes,
                 backfill_horizon_age_ms,
@@ -2184,6 +2215,7 @@ impl Metrics {
                 promotion_queue_depth,
                 promotion_failures,
                 peer_connection_failures,
+                peer_dial_refusals,
                 promotion_drops,
             }),
         };
@@ -2570,6 +2602,15 @@ impl Metrics {
         if result == "error" {
             self.note_peer_connection_failure();
         }
+    }
+
+    pub fn record_peer_dial_refusal(&self, mode: &'static str, reason: &'static str) {
+        self.peer_dial_refusals
+            .get_or_create(&PeerDialRefusalLabels {
+                mode: mode.to_owned(),
+                reason: reason.to_owned(),
+            })
+            .inc();
     }
 
     pub fn note_peer_connection_failure(&self) {
@@ -2998,6 +3039,18 @@ impl Metrics {
 
     pub fn update_tmp_dir_bytes(&self, bytes: u64) {
         self.tmp_dir_bytes.set(bytes as i64);
+    }
+
+    pub fn update_index_budget_bytes(&self, bytes: u64) {
+        self.index_budget_bytes.set(bytes as i64);
+    }
+
+    pub fn update_index_floor_ms(&self, version_ms: u64) {
+        self.index_floor_timestamp_ms.set(version_ms as i64);
+    }
+
+    pub fn record_index_trimmed_records(&self, records: u64) {
+        self.index_trimmed_records.inc_by(records);
     }
 
     pub fn update_data_dir_bytes(&self, component: &str, bytes: u64) {
@@ -3924,6 +3977,12 @@ struct MemoryPressureTransitionLabels {
 #[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
 struct BackgroundWorkerLabels {
     worker: String,
+}
+
+#[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
+struct PeerDialRefusalLabels {
+    mode: String,
+    reason: String,
 }
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]

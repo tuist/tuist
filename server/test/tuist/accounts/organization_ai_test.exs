@@ -319,7 +319,12 @@ defmodule Tuist.Accounts.OrganizationAITest do
         operation <- operations.(actor),
         do: assert(operation.() == {:error, :forbidden})
 
-    assert {:ok, _} = Accounts.update_user_role_in_organization(user, org, :user)
+    assert {:ok, _} =
+             Accounts.update_user_role_in_organization(user, org, :user,
+               enforce_last_admin: false,
+               may_change_admins: true
+             )
+
     for operation <- operations.(user), do: assert(operation.() == {:error, :forbidden})
 
     stub(FeatureFlags, :organization_luft_enabled?, fn actor ->
@@ -359,7 +364,7 @@ defmodule Tuist.Accounts.OrganizationAITest do
       assert {:error, :not_found} = OrganizationAI.set_default(user, account, id)
     end
 
-    personal = AccountsFixtures.user_fixture(preload: [:account])
+    personal = AccountsFixtures.personal_user_fixture()
     assert {:error, :forbidden} = OrganizationAI.save_connection(personal, personal.account, %{})
     assert {:error, :not_configured} = OrganizationAI.complete(personal.account, [])
   end

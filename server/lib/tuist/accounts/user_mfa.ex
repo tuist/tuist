@@ -10,8 +10,10 @@ defmodule Tuist.Accounts.UserMFA do
 
   alias Tuist.Accounts
   alias Tuist.Accounts.User
+  alias Tuist.Accounts.UserPasskey
   alias Tuist.Accounts.UserToken
   alias Tuist.Accounts.Workers.SecurityNotificationWorker
+  alias Tuist.Environment
   alias Tuist.Repo
   alias Tuist.Time
 
@@ -42,13 +44,33 @@ defmodule Tuist.Accounts.UserMFA do
     ) || 0
   end
 
-  @doc false
+  @doc """
+  Whether `session` may change the user's security settings (factors, SSH
+  keys): it signed in, or confirmed it's the user, in the last five minutes.
+
+  A user who has a passkey must also have passed a second factor in this
+  session. Otherwise their password alone could set up an authenticator app,
+  add or remove a passkey, and so satisfy an organization's two-factor
+  requirement without the passkey. Sessions of users with an authenticator
+  app always passed it (see `Tuist.Accounts.get_user_session/2`).
+  """
   def fresh_session?(%UserToken{token: token}, %User{id: id}) do
     # Re-read after acquiring the user lock: logout or reset may have revoked
     # the session while this request was waiting to change the factor.
     case Accounts.get_user_session(token) do
-      %UserToken{user_id: ^id, auth_provider: provider, inserted_at: created_at} when is_binary(provider) ->
-        NaiveDateTime.diff(DateTime.to_naive(Time.utc_now()), created_at) in 0..300
+      %UserToken{user_id: ^id, auth_provider: provider} = session when is_binary(provider) ->
+        # A confirmation on the session's own page counts like a new sign-in.
+        signed_in_at =
+          Enum.max(
+            [
+              DateTime.from_naive!(session.inserted_at, "Etc/UTC"),
+              session.reauthenticated_at || ~U[1970-01-01 00:00:00Z]
+            ],
+            DateTime
+          )
+
+        DateTime.diff(Time.utc_now(), signed_in_at) in 0..300 and
+          (not is_nil(session.mfa_verified_at) or not passkey?(id))
 
       _ ->
         false
@@ -201,9 +223,59 @@ defmodule Tuist.Accounts.UserMFA do
     :ok
   end
 
+  @doc """
+  Whether a password or provider sign-in by `user` must pass a second factor
+  before it gets a session: when they enrolled an authenticator app, or when
+  they have a passkey and one of their organizations requires two-factor
+  authentication, so the passkey is asked for at sign-in instead of the
+  organization sending them to set up an app.
+
+  A passkey alone does not make every password sign-in ask for it: a
+  passkey-only account has no recovery codes, so losing the passkey would lock
+  the account.
+
+  `auth` describes the sign-in in progress, as for
+  `Tuist.Accounts.generate_user_session_token/2`: a sign-in through the
+  provider of an organization that enforces single sign-on already satisfies
+  that organization's requirement.
+  """
+  def challenge_required?(user, auth \\ %{}) do
+    enabled?(user) or
+      (Environment.email_auth_enabled?() and passkey?(user.id) and
+         match?(
+           {:mfa_required, _},
+           Accounts.mfa_requirement(user, elem(UserToken.build_session_token(user, auth), 1))
+         ))
+  end
+
   # `proof` is an authenticator or recovery code, or a function that verifies
   # another factor (a passkey assertion) for the challenged user.
   def complete_challenge(token, proof) when is_binary(token) do
+    consume_challenge(token, &verify_proof(&1, proof), &issue_session/2)
+  end
+
+  def complete_challenge(_, _), do: {:error, :challenge_expired}
+
+  @doc """
+  Ends a challenge without a second factor, for a user who has no
+  authenticator app and was asked for a passkey they can't use. The session is
+  not MFA-verified, so it can't use organizations that require two-factor
+  authentication or change security settings (`fresh_session?/2`): it reaches
+  only what a password alone could before. Refused once an app is enrolled.
+  """
+  def skip_challenge(token) when is_binary(token) do
+    consume_challenge(
+      token,
+      fn user -> if enabled?(user), do: {:error, :factor_required}, else: {:ok, user} end,
+      fn user, auth ->
+        user |> Accounts.generate_user_session_token(auth) |> Accounts.get_user_session(preload: [:account])
+      end
+    )
+  end
+
+  def skip_challenge(_), do: {:error, :challenge_expired}
+
+  defp consume_challenge(token, verify, issue) do
     transaction(fn ->
       if challenge = get_challenge(token) do
         lock_user(challenge.user_id)
@@ -218,9 +290,9 @@ defmodule Tuist.Accounts.UserMFA do
 
         _ ->
           with %UserToken{} = challenge <- get_challenge(token),
-               {:ok, _} <- verify_proof(challenge.user, proof) do
+               {:ok, _} <- verify.(challenge.user) do
             Repo.delete!(challenge)
-            {:ok, issue_session(challenge.user, auth_params(challenge))}
+            {:ok, issue.(challenge.user, auth_params(challenge))}
           else
             nil -> {:error, :challenge_expired}
             error -> error
@@ -229,10 +301,82 @@ defmodule Tuist.Accounts.UserMFA do
     end)
   end
 
-  def complete_challenge(_, _), do: {:error, :challenge_expired}
-
   defp verify_proof(user, verifier) when is_function(verifier, 1), do: verifier.(user)
   defp verify_proof(user, code), do: verify(user, code)
+
+  @doc """
+  Confirms that the user of this browser's `session` is still who signed in,
+  so they can change security settings without signing out: the session counts
+  as fresh (`fresh_session?/2`) for five minutes. `proof` is
+  `{:passkey, verifier}` (see `Tuist.Accounts.UserPasskey.challenge_verifier/2`)
+  or `{:password, password, code}`, where the code is required when an
+  authenticator app is enrolled, as a new sign-in would require it.
+
+  The session's token is replaced, but its creation time and sign-in method
+  stay, so neither its absolute lifetime nor the organization SSO it proved is
+  extended. A passkey or authenticator code also verifies a second factor now.
+  Returns the new session and the live socket of the replaced one.
+  """
+  def reauthenticate(%User{} = user, %UserToken{token: token}, proof) do
+    transaction(fn ->
+      locked_user = lock_user(user.id)
+
+      with %UserToken{user_id: user_id} = current when user_id == user.id <-
+             Accounts.get_user_session(token) || {:error, :session_expired},
+           {:ok, verified_at} <- verify_reauthentication(locked_user, current, proof),
+           {:ok, new_token} <-
+             Accounts.issue_user_credential(locked_user, fn ->
+               new_token = :crypto.strong_rand_bytes(32)
+
+               Repo.insert!(%UserToken{
+                 token: new_token,
+                 context: "session",
+                 user_id: current.user_id,
+                 inserted_at: current.inserted_at,
+                 last_active_at: now(),
+                 auth_provider: current.auth_provider,
+                 auth_provider_organization_id: current.auth_provider_organization_id,
+                 auth_organization_id: current.auth_organization_id,
+                 mfa_verified_at: verified_at,
+                 reauthenticated_at: now()
+               })
+
+               {:ok, new_token}
+             end) do
+        Repo.delete!(current)
+
+        {:ok,
+         %{
+           session: Accounts.get_user_session(new_token, preload: [:account]),
+           revoked_sessions: [UserToken.live_socket_id(current)]
+         }}
+      else
+        %UserToken{} -> {:error, :session_expired}
+        error -> error
+      end
+    end)
+  end
+
+  defp verify_reauthentication(user, _current, {:passkey, verifier}) do
+    with {:ok, _passkey} <- verifier.(user), do: {:ok, now()}
+  end
+
+  defp verify_reauthentication(user, current, {:password, password, code}) do
+    cond do
+      # The confirmation would not make the session fresh (`fresh_session?/2`).
+      is_nil(current.mfa_verified_at) and passkey?(user.id) ->
+        {:error, :passkey_required}
+
+      not (is_binary(password) and User.valid_password?(user, password)) ->
+        {:error, :invalid_password}
+
+      enabled?(user) ->
+        with {:ok, _factor} <- verify(user, code), do: {:ok, now()}
+
+      true ->
+        {:ok, current.mfa_verified_at}
+    end
+  end
 
   @doc """
   Issues a new session for `user` when `token` is this browser's current
@@ -346,6 +490,8 @@ defmodule Tuist.Accounts.UserMFA do
       end
     end)
   end
+
+  defp passkey?(user_id), do: Repo.exists?(from(p in UserPasskey, where: p.user_id == ^user_id))
 
   @doc false
   def lock_user(id), do: Repo.one!(from user in User, where: user.id == ^id, lock: "FOR UPDATE")

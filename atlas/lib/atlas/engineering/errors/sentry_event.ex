@@ -36,6 +36,7 @@ defmodule Atlas.Engineering.Errors.SentryEvent do
   ]
 
   @levels ~w(fatal error warning info debug)
+  @retention_days 90
 
   @doc """
   Parses a raw decoded event map. Missing fields are tolerated; the
@@ -273,28 +274,38 @@ defmodule Atlas.Engineering.Errors.SentryEvent do
     |> Base.encode16(case: :lower)
   end
 
-  defp parse_timestamp(nil), do: DateTime.utc_now()
+  # `errors_events` is partitioned by the month of this value and drops rows
+  # older than 90 days, so the client can't choose any date. A date outside that window
+  # comes from a wrong clock, and the time the event was received is closer.
+  defp parse_timestamp(value) do
+    now = DateTime.utc_now()
 
-  defp parse_timestamp(value) when is_number(value) do
-    micros = round(value * 1_000_000)
-    DateTime.from_unix!(micros, :microsecond)
-  end
-
-  defp parse_timestamp(value) when is_binary(value) do
-    case DateTime.from_iso8601(value) do
-      {:ok, dt, _offset} -> dt
-      {:error, :missing_offset} -> parse_naive_timestamp(value)
-      _ -> DateTime.utc_now()
+    with {:ok, timestamp} <- reported_timestamp(value),
+         true <- DateTime.after?(timestamp, DateTime.add(now, -@retention_days, :day)),
+         true <- DateTime.before?(timestamp, DateTime.add(now, 1, :day)) do
+      timestamp
+    else
+      _ -> now
     end
   end
 
-  defp parse_timestamp(_), do: DateTime.utc_now()
+  # Floats near the largest one overflow when multiplied.
+  defp reported_timestamp(value) when is_number(value) and abs(value) < 1.0e12 do
+    DateTime.from_unix(round(value * 1_000_000), :microsecond)
+  end
+
+  defp reported_timestamp(value) when is_binary(value) do
+    case DateTime.from_iso8601(value) do
+      {:ok, timestamp, _offset} -> {:ok, timestamp}
+      {:error, :missing_offset} -> parse_naive_timestamp(value)
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp reported_timestamp(_), do: :error
 
   defp parse_naive_timestamp(value) do
-    case NaiveDateTime.from_iso8601(value) do
-      {:ok, naive} -> DateTime.from_naive!(naive, "Etc/UTC")
-      _ -> DateTime.utc_now()
-    end
+    with {:ok, naive} <- NaiveDateTime.from_iso8601(value), do: DateTime.from_naive(naive, "Etc/UTC")
   end
 
   defp string(nil, default), do: default

@@ -1,7 +1,8 @@
 // Package picostest is an in-process PicOS switch: an SSH server whose `cli
 // -c` takes the configure, set, delete, commit and commit confirmed lines the
-// driver writes, and whose netconf subsystem answers get-config with the
-// shapes an S5860-24XMG on PicOS 4.7.1M-EC1 returned on the bench. The CLI
+// driver writes, prints what a test gives it for a show command, and whose
+// netconf subsystem answers get-config with the shapes an S5860-24XMG on PicOS
+// 4.7.1M-EC1 returned on the bench. The CLI
 // echoes each line the way pica_sh does, so a refusal looks like the real one.
 package picostest
 
@@ -35,6 +36,7 @@ type Switch struct {
 	passwords  map[string]string
 	refuse     func(line string) bool
 	writes     [][]string
+	shows      map[string]string
 
 	cli, netconf net.Listener
 }
@@ -146,6 +148,17 @@ func (s *Switch) Expire() {
 	}
 }
 
+// Show makes the CLI print output for command, as the switch prints a show
+// command's table after echoing it.
+func (s *Switch) Show(command, output string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.shows == nil {
+		s.shows = map[string]string{}
+	}
+	s.shows[command] = output
+}
+
 // Writes is every `cli -c` that set or deleted something, line by line.
 func (s *Switch) Writes() [][]string {
 	s.mu.Lock()
@@ -218,6 +231,10 @@ func (s *Switch) runCLI(command string) string {
 		if s.refuse != nil && s.refuse(line) {
 			fmt.Fprintf(&out, "ERROR: path %q is not valid.\r\nFailed to execute command line %q\r\n", line, line)
 			return out.String()
+		}
+		if output, ok := s.shows[line]; ok {
+			out.WriteString(output)
+			continue
 		}
 		switch {
 		case line == "configure":
@@ -323,8 +340,8 @@ func readMessage(r *bufio.Reader) (string, error) {
 }
 
 type iface struct {
-	description, lag, lacp, portMode, native string
-	members                                  []string
+	description, mtu, lag, lacp, portMode, native string
+	members                                       []string
 }
 
 func esc(s string) string {
@@ -371,6 +388,8 @@ func runningXML(config map[string]string) string {
 			switch rest := strings.Join(f[3:], " "); {
 			case rest == "description":
 				i.description = unquote(v)
+			case rest == "mtu":
+				i.mtu = v
 			case rest == "ether-options 802.3ad":
 				i.lag = v
 			case rest == "aggregated-ether-options lacp enable":
@@ -396,7 +415,11 @@ func runningXML(config map[string]string) string {
 	b.WriteString(`</vlans><interface xmlns="http://pica8.com/xorplus/interface">`)
 	for _, name := range sortedKeys(ports) {
 		p := ports[name]
-		fmt.Fprintf(&b, "<gigabit-ethernet><name>%s</name><description>%s</description><mtu>1514</mtu>", name, esc(p.description))
+		mtu := p.mtu
+		if mtu == "" {
+			mtu = "1514"
+		}
+		fmt.Fprintf(&b, "<gigabit-ethernet><name>%s</name><description>%s</description><mtu>%s</mtu>", name, esc(p.description), mtu)
 		if p.lag != "" {
 			fmt.Fprintf(&b, "<ether-options><flow-control>false</flow-control><_802.3ad>%s</_802.3ad></ether-options>", p.lag)
 		}

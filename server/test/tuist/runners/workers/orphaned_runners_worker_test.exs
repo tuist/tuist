@@ -85,7 +85,7 @@ defmodule Tuist.Runners.Workers.OrphanedRunnersWorkerTest do
         {:ok, %{status: "completed", conclusion: "startup_failure"}}
       end)
 
-      reject(&Claims.release/2)
+      reject(&Claims.release/3)
       # Nothing ran the job, so the claim naming it is left for its Pod's stop.
       # Asserted on the row: the worker rescues errors from the release, which
       # would swallow a Mimic rejection.
@@ -186,7 +186,7 @@ defmodule Tuist.Runners.Workers.OrphanedRunnersWorkerTest do
       end)
 
       reject(&GitHubClient.workflow_run_status/3)
-      reject(&Claims.release/2)
+      reject(&Claims.release/3)
 
       assert :ok = OrphanedRunnersWorker.perform(%Oban.Job{})
       refute_enqueued(worker: OrphanedRunnersWorker)
@@ -206,7 +206,7 @@ defmodule Tuist.Runners.Workers.OrphanedRunnersWorkerTest do
         {:ok, %{status: "queued", conclusion: nil, runner_name: nil}}
       end)
 
-      reject(&Claims.release/2)
+      reject(&Claims.release/3)
 
       assert :ok = OrphanedRunnersWorker.perform(%Oban.Job{})
       assert :ok = OrphanedRunnersWorker.perform(%Oban.Job{})
@@ -223,7 +223,7 @@ defmodule Tuist.Runners.Workers.OrphanedRunnersWorkerTest do
       expect(Jobs, :list_orphaned_running, fn _ -> [orphan] end)
       expect(Buildkite, :orphan_status, fn _orphan -> {:ok, {"queued", ""}} end)
 
-      expect(Claims, :release, fn wfid, handle ->
+      expect(Claims, :release, fn wfid, handle, _reason ->
         assert wfid == orphan.workflow_job_id
         assert handle == orphan.claimed_at
         :ok
@@ -259,7 +259,7 @@ defmodule Tuist.Runners.Workers.OrphanedRunnersWorkerTest do
         {:ok, %{status: "queued", conclusion: nil, runner_name: nil}}
       end)
 
-      expect(Claims, :release, fn _wfid, _handle -> :ok end)
+      expect(Claims, :release, fn _wfid, _handle, _reason -> :ok end)
 
       # Every recovery worker emits this event and telemetry handlers are
       # VM-global, so `:telemetry_test.attach_event_handlers/2` would forward
@@ -307,7 +307,7 @@ defmodule Tuist.Runners.Workers.OrphanedRunnersWorkerTest do
         {:ok, %{status: "in_progress", conclusion: nil, runner_name: "runner-x"}}
       end)
 
-      reject(&Claims.release/2)
+      reject(&Claims.release/3)
 
       assert :ok = OrphanedRunnersWorker.perform(%Oban.Job{})
     end
@@ -346,7 +346,7 @@ defmodule Tuist.Runners.Workers.OrphanedRunnersWorkerTest do
         {:ok, %{}}
       end)
 
-      reject(&Claims.release/2)
+      reject(&Claims.release/3)
 
       assert :ok = OrphanedRunnersWorker.perform(%Oban.Job{})
     end
@@ -403,7 +403,7 @@ defmodule Tuist.Runners.Workers.OrphanedRunnersWorkerTest do
 
       expect(Jobs, :complete, fn _wfid, "" -> {:ok, %{}} end)
 
-      reject(&Claims.release/2)
+      reject(&Claims.release/3)
 
       assert :ok = OrphanedRunnersWorker.perform(%Oban.Job{})
       assert Repo.get(Claim, "pod-1")
@@ -426,7 +426,7 @@ defmodule Tuist.Runners.Workers.OrphanedRunnersWorkerTest do
         {:error, {:http, 502, "bad gateway"}}
       end)
 
-      reject(&Claims.release/2)
+      reject(&Claims.release/3)
 
       assert :ok = OrphanedRunnersWorker.perform(%Oban.Job{})
     end
@@ -497,7 +497,7 @@ defmodule Tuist.Runners.Workers.OrphanedRunnersWorkerTest do
 
       stub(Claims, :executing?, fn _wfid -> true end)
 
-      reject(&Claims.release/2)
+      reject(&Claims.release/3)
 
       assert :ok = OrphanedRunnersWorker.perform(%Oban.Job{})
       refute_enqueued(worker: OrphanedRunnersWorker)
@@ -529,7 +529,7 @@ defmodule Tuist.Runners.Workers.OrphanedRunnersWorkerTest do
         {:ok, %{"metadata" => %{"name" => "pod-1", "annotations" => %{"tuist.dev/runner-heartbeat-state" => "claimed"}}}}
       end)
 
-      reject(&Claims.release/2)
+      reject(&Claims.release/3)
 
       assert :ok = OrphanedRunnersWorker.perform(%Oban.Job{})
       refute_enqueued(worker: OrphanedRunnersWorker)
@@ -555,8 +555,8 @@ defmodule Tuist.Runners.Workers.OrphanedRunnersWorkerTest do
         {:ok, %{"metadata" => %{"name" => "pod-1", "annotations" => %{"tuist.dev/runner-heartbeat-state" => "claimed"}}}}
       end)
 
-      reject(&Claims.release/2)
-      reject(&WorkflowJobs.requeue_by_handle/2)
+      reject(&Claims.release/3)
+      reject(&WorkflowJobs.requeue_by_handle/3)
 
       assert :ok = perform_job(OrphanedRunnersWorker, confirmation_args(orphan, "aged_out"))
     end
@@ -588,7 +588,7 @@ defmodule Tuist.Runners.Workers.OrphanedRunnersWorkerTest do
          }}
       end)
 
-      reject(&Claims.release/2)
+      reject(&Claims.release/3)
 
       assert :ok = OrphanedRunnersWorker.perform(%Oban.Job{})
       refute_enqueued(worker: OrphanedRunnersWorker)
@@ -656,7 +656,7 @@ defmodule Tuist.Runners.Workers.OrphanedRunnersWorkerTest do
       expect(Jobs, :list_orphaned_running, fn _ -> [orphan] end)
       expect(Buildkite, :orphan_status, fn _orphan -> {:ok, {"in_progress", ""}} end)
       reject(&Jobs.complete/2)
-      reject(&Claims.release/2)
+      reject(&Claims.release/3)
 
       assert :ok = OrphanedRunnersWorker.perform(%Oban.Job{})
     end
@@ -697,7 +697,7 @@ defmodule Tuist.Runners.Workers.OrphanedRunnersWorkerTest do
         {:ok, %{status: "queued", conclusion: nil, runner_name: nil}}
       end)
 
-      reject(&Claims.release/2)
+      reject(&Claims.release/3)
 
       assert :ok = OrphanedRunnersWorker.perform(%Oban.Job{})
       assert_confirmation_scheduled(orphan, "pod_stopped")
@@ -759,7 +759,7 @@ defmodule Tuist.Runners.Workers.OrphanedRunnersWorkerTest do
       end)
 
       reject(&GitHubClient.get_workflow_job/3)
-      reject(&Claims.release/2)
+      reject(&Claims.release/3)
 
       assert :ok = OrphanedRunnersWorker.perform(%Oban.Job{})
     end
@@ -774,7 +774,7 @@ defmodule Tuist.Runners.Workers.OrphanedRunnersWorkerTest do
       expect(K8sClient, :list_pods, fn _namespace, _selector -> {:error, :timeout} end)
 
       reject(&GitHubClient.get_workflow_job/3)
-      reject(&Claims.release/2)
+      reject(&Claims.release/3)
 
       assert :ok = OrphanedRunnersWorker.perform(%Oban.Job{})
     end
@@ -789,7 +789,7 @@ defmodule Tuist.Runners.Workers.OrphanedRunnersWorkerTest do
       expect(K8sClient, :list_pods, fn _namespace, _selector -> {:ok, []} end)
 
       reject(&GitHubClient.get_workflow_job/3)
-      reject(&Claims.release/2)
+      reject(&Claims.release/3)
 
       assert :ok = OrphanedRunnersWorker.perform(%Oban.Job{})
     end
@@ -818,7 +818,7 @@ defmodule Tuist.Runners.Workers.OrphanedRunnersWorkerTest do
       end)
 
       reject(&GitHubClient.get_workflow_job/3)
-      reject(&Claims.release/2)
+      reject(&Claims.release/3)
 
       assert :ok = OrphanedRunnersWorker.perform(%Oban.Job{})
     end
@@ -848,7 +848,7 @@ defmodule Tuist.Runners.Workers.OrphanedRunnersWorkerTest do
         {:ok, %{status: "queued", conclusion: nil, runner_name: nil}}
       end)
 
-      reject(&Claims.release/2)
+      reject(&Claims.release/3)
 
       assert :ok =
                OrphanedRunnersWorker.perform(%Oban.Job{
@@ -877,8 +877,8 @@ defmodule Tuist.Runners.Workers.OrphanedRunnersWorkerTest do
         {:ok, %{status: "queued", conclusion: nil, runner_name: nil}}
       end)
 
-      reject(&Claims.release/2)
-      reject(&WorkflowJobs.requeue_by_handle/2)
+      reject(&Claims.release/3)
+      reject(&WorkflowJobs.requeue_by_handle/3)
 
       assert :ok =
                OrphanedRunnersWorker.perform(%Oban.Job{
@@ -907,7 +907,7 @@ defmodule Tuist.Runners.Workers.OrphanedRunnersWorkerTest do
         {:ok, %{status: "completed", conclusion: "success", runner_name: "runner-x"}}
       end)
 
-      reject(&Claims.release/2)
+      reject(&Claims.release/3)
       reject(&Claims.complete/1)
       expect(Claims, :complete_by_runner_name, fn "runner-x", _account_id, _wfid -> %{released: 1, requeued: []} end)
       expect(Jobs, :complete, fn _wfid, "success" -> {:ok, %{}} end)
@@ -923,7 +923,7 @@ defmodule Tuist.Runners.Workers.OrphanedRunnersWorkerTest do
       expect(Jobs, :get_orphaned_running, fn _wfid -> replacement end)
 
       reject(&GitHubClient.get_workflow_job/3)
-      reject(&Claims.release/2)
+      reject(&Claims.release/3)
 
       assert :ok = perform_job(OrphanedRunnersWorker, confirmation_args(orphan, "pod_stopped"))
     end
@@ -945,7 +945,7 @@ defmodule Tuist.Runners.Workers.OrphanedRunnersWorkerTest do
         {:ok, %{status: "in_progress", conclusion: nil, runner_name: "runner-x"}}
       end)
 
-      reject(&Claims.release/2)
+      reject(&Claims.release/3)
 
       assert :ok =
                OrphanedRunnersWorker.perform(%Oban.Job{
@@ -1009,7 +1009,7 @@ defmodule Tuist.Runners.Workers.OrphanedRunnersWorkerTest do
 
       reject(&Tuist.VCS.get_github_app_installation_for_account/1)
       reject(&GitHubClient.get_workflow_job/3)
-      reject(&Claims.release/2)
+      reject(&Claims.release/3)
 
       assert :ok =
                OrphanedRunnersWorker.perform(%Oban.Job{
@@ -1185,7 +1185,7 @@ defmodule Tuist.Runners.Workers.OrphanedRunnersWorkerTest do
   defp stub_release do
     test_pid = self()
 
-    stub(Claims, :release, fn wfid, handle ->
+    stub(Claims, :release, fn wfid, handle, _reason ->
       send(test_pid, {:released, wfid, handle})
       :ok
     end)

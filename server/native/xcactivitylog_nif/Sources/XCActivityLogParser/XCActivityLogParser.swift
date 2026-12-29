@@ -1,6 +1,23 @@
 import Foundation
+import Gzip
 import Path
 import XCLogParser
+
+public enum XCActivityLogParserError: LocalizedError, Equatable {
+    /// The log's gzip stream is truncated or damaged, so its contents are lost.
+    case corruptLog(path: String)
+    /// The log decompresses, but its contents aren't valid UTF-8.
+    case invalidTextEncoding(path: String)
+
+    public var errorDescription: String? {
+        switch self {
+        case let .corruptLog(path):
+            return "The activity log at \(path) is truncated or damaged"
+        case let .invalidTextEncoding(path):
+            return "The activity log at \(path) contains text that is not valid UTF-8"
+        }
+    }
+}
 
 public struct XCActivityLogParser: Sendable {
     public init() {}
@@ -11,11 +28,7 @@ public struct XCActivityLogParser: Sendable {
         legacyCASMetadataPath: AbsolutePath? = nil,
         onBuildStep: (@Sendable (BuildStepData) throws -> Void)? = nil
     ) async throws -> BuildData {
-        let activityLog = try ActivityParser().parseActivityLogInURL(
-            xcactivitylogURL,
-            redacted: false,
-            withoutBuildSpecificInformation: false
-        )
+        let activityLog = try readActivityLog(at: xcactivitylogURL)
 
         let buildStep = try ParserBuildSteps(
             omitWarningsDetails: false,
@@ -85,6 +98,24 @@ public struct XCActivityLogParser: Sendable {
     }
 
     // MARK: - Build Steps
+
+    /// XCLogParser throws `invalidFile` whether the log can't be read, decompressed or decoded as text.
+    /// Only a log that fails to decompress is lost for good, so callers need to tell them apart.
+    private func readActivityLog(at url: URL) throws -> IDEActivityLog {
+        do {
+            return try ActivityParser().parseActivityLogInURL(
+                url,
+                redacted: false,
+                withoutBuildSpecificInformation: false
+            )
+        } catch LogError.invalidFile {
+            let contents = try Data(contentsOf: url)
+            guard (try? contents.gunzipped()) != nil else {
+                throw XCActivityLogParserError.corruptLog(path: url.path)
+            }
+            throw XCActivityLogParserError.invalidTextEncoding(path: url.path)
+        }
+    }
 
     private func extractBuildSteps(from steps: [BuildStep], build: BuildStep, activityLog: IDEActivityLog, onBuildStep: (@Sendable (BuildStepData) throws -> Void)?) throws -> [BuildStepData] {
         let logs = BuildStepLog(root: activityLog.mainSection)

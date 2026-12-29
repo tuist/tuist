@@ -52,7 +52,7 @@ defmodule TuistTestSupport.Fixtures.ProjectsFixtures do
     if !Keyword.get(opts, :with_default_alert, false) do
       Repo.delete_all(
         from a in Tuist.Automations.Alerts.Alert,
-          where: a.project_id == ^project.id
+          where: a.project_id == ^project.id and is_nil(a.account_rule_id)
       )
     end
 

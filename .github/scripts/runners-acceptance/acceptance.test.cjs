@@ -82,8 +82,9 @@ for (const environment of ['canary', 'production']) {
   }
 }
 
-// Production has no macOS probe while the alder one is paused; restore 3 with it.
-for (const [environment, label, count, dockerCache] of [['canary', 'tuist-canary-linux', 7, 'true'], ['canary', 'tuist-canary-linux', 4, 'false'], ['production', 'tuist-linux', 2, 'true']]) {
+// Production has no macOS probe while the alder one is paused; add 1 back with
+// it. Its third probe is the account image's; canary has no such profile.
+for (const [environment, label, count, dockerCache] of [['canary', 'tuist-canary-linux', 7, 'true'], ['canary', 'tuist-canary-linux', 4, 'false'], ['production', 'tuist-linux', 3, 'true']]) {
   test(`${environment} (Docker cache ${dockerCache}) plans native and container Linux probes in the watchdog count`, () => {
     const work = fs.mkdtempSync(path.join(os.tmpdir(), 'runner-plan-'));
     try {
@@ -107,6 +108,11 @@ for (const [environment, label, count, dockerCache] of [['canary', 'tuist-canary
         assert.notEqual(job['continue-on-error'], true);
       }
       assert.ok(workflow.jobs['linux-container'].container.image.startsWith('ubuntu:22.04@sha256:'));
+      // The watchdog bounds and counts only jobs named `Linux ...`.
+      const images = JSON.parse(values.linux_image);
+      assert.equal(images.length, environment === 'production' ? 1 : 0);
+      assert.ok(workflow.jobs['linux-image'].name.startsWith('Linux '));
+      for (const target of images) assert.match(`Linux ${target.name} `, /^Linux account image /);
     } finally {
       fs.rmSync(work, { recursive: true, force: true });
     }
@@ -141,7 +147,7 @@ const successfulJobs = [
 // `runs` lists the probe runs the gate dispatches after the first, as
 // { jobs, conclusion, annotations }; annotations map a job id to the gate's
 // filtered "level<TAB>title<TAB>message" lines.
-function runScript(script, jobs, conclusion = 'success', env = {}, annotations = {}, runs = []) {
+function runScript(script, jobs, conclusion = 'success', env = {}, annotations = {}, runs = [], bin = '') {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'runner-gate-'));
   try {
     [{ jobs, conclusion, annotations }, ...runs].forEach((run, index) => {
@@ -177,7 +183,7 @@ esac
 `, { mode: 0o755 });
     const result = spawnSync('bash', [path.join(__dirname, script)], {
       encoding: 'utf8', timeout: 5000,
-      env: { ...process.env, PATH: `${work}:${process.env.PATH}`, TEST_WORK: work,
+      env: { ...process.env, PATH: `${work}:${bin ? `${bin}:` : ''}${process.env.PATH}`, TEST_WORK: work,
         GITHUB_REPOSITORY: 'tuist/tuist',
         GITHUB_RUN_ID: '42', GITHUB_RUN_ATTEMPT: '1', GITHUB_STEP_SUMMARY: path.join(work, 'summary'),
         DOCKER_CACHE_PROBES: 'true', ENVIRONMENT: 'canary', EXPECTED_LINUX_IMAGE: 'ghcr.io/tuist/tuist-linux-runner@sha256:' + 'a'.repeat(64), EXPECTED_PROBE_JOBS: '7', MACOS_PICKUP_MINUTES: '15', LINUX_PICKUP_MINUTES: '10',
@@ -289,6 +295,75 @@ test('watchdog fails and cancels when only the Linux container probe never start
   assert.match(result.stdout, /Linux container/);
 });
 
+// Tuist's answer about the stuck job comes from a stand-in for curl. `sleep`
+// ends the script, so SIGTERM means the watchdog chose to keep waiting.
+function runLimitedWatchdog(waitedMinutes, answer) {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'watchdog-limit-'));
+  try {
+    fs.writeFileSync(path.join(work, 'sleep'), '#!/usr/bin/env bash\nkill -TERM "$PPID"\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(work, 'curl'), `#!/usr/bin/env bash
+case "$*" in
+  *oidc.example*) echo '{"value":"oidc"}' ;;
+  *api/auth/oidc/token) cat > /dev/null; echo '{"access_token":"token"}' ;;
+  *api/accounts/tuist/runners/jobs/6) echo '${answer}' ;;
+  *) echo "Unexpected curl call: $*" >&2; exit 1 ;;
+esac
+`, { mode: 0o755 });
+    const jobs = successfulJobs.map(job => job.id === 6 ? { ...job, status: 'queued', conclusion: null,
+      started_at: null, created_at: new Date(Date.now() - waitedMinutes * 60000).toISOString().replace(/\.\d+Z/, 'Z') } : job);
+    return runScript('dispatch-watchdog.sh', jobs, 'success', {
+      TUIST_URL: 'https://tuist.example', LIMIT_WAIT_MINUTES: '45',
+      ACTIONS_ID_TOKEN_REQUEST_URL: 'https://oidc.example?v=1', ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'request',
+    }, {}, [], work);
+  } finally {
+    fs.rmSync(work, { recursive: true, force: true });
+  }
+}
+
+test('watchdog keeps waiting while the account is at its concurrency limit', () => {
+  const result = runLimitedWatchdog(20, '{"waiting_for_concurrency_limit":true}');
+  assert.equal(result.signal, 'SIGTERM', result.stdout + result.stderr);
+  assert.equal(result.cancelled, false);
+  assert.match(result.stdout, /waiting for the account's concurrency limit/);
+  assert.doesNotMatch(result.stdout, /::error/);
+});
+
+test('watchdog reports a limit that never cleared as inconclusive', () => {
+  const result = runLimitedWatchdog(46, '{"waiting_for_concurrency_limit":true}');
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.equal(result.cancelled, true);
+  assert.match(result.stdout, /::warning title=Dispatch inconclusive::/);
+});
+
+for (const answer of ['{"waiting_for_concurrency_limit":false}', '{"message":"Runner job not found."}', '{"status":"queued"}', 'not json']) {
+  test(`watchdog still fails a stuck job when Tuist answers ${answer}`, () => {
+    const result = runLimitedWatchdog(20, answer);
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.equal(result.cancelled, true);
+    assert.match(result.stdout, /::error title=Dispatch::/);
+  });
+}
+
+test('time to start leaves out a probe cancelled before it got a runner', () => {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'image-start-'));
+  try {
+    const job = { name: 'Linux account image (a)', created_at: '2026-01-01T00:00:00Z' };
+    fs.writeFileSync(path.join(work, 'jobs.json'), JSON.stringify({ jobs: [
+      { ...job, started_at: '2026-01-01T00:00:00Z', runner_id: 0, conclusion: 'cancelled' },
+      { ...job, name: 'Linux account image (b)', started_at: '2026-01-01T00:00:10Z', runner_id: 7, conclusion: 'success' },
+    ] }));
+    fs.writeFileSync(path.join(work, 'gh'), `#!/usr/bin/env bash\ncat '${work}/jobs.json'\n`, { mode: 0o755 });
+    const result = spawnSync('bash', ['-c', workflow.jobs['linux-image-start'].steps[0].run], {
+      encoding: 'utf8', env: { ...process.env, PATH: `${work}:${process.env.PATH}`, GITHUB_REPOSITORY: 'tuist/tuist',
+        GITHUB_RUN_ID: '1', GITHUB_RUN_ATTEMPT: '1', GITHUB_STEP_SUMMARY: path.join(work, 'summary'), WARN_SECONDS: '90' },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, 'Linux account image (b): started 10s after it was queued\n');
+  } finally {
+    fs.rmSync(work, { recursive: true, force: true });
+  }
+});
+
 test('Docker phases are sequential, canary-only, and use one immutable workflow revision', () => {
   let previous = 'plan';
   for (const phase of dockerPhases) {
@@ -336,17 +411,18 @@ test('macOS digests flow from canary to the probe, which rejects any other image
 test('canary waits for staged macOS images instead of holding; other environments hold once', () => {
   const step = deployment.jobs.deploy.steps.find(step => step.id === 'macos-images');
   const digests = JSON.stringify({ '26.6': 'sha256:' + 'a'.repeat(64) });
-  const held = JSON.stringify({ digests: { '26.6': 'sha256:' + 'b'.repeat(64) }, stacked: {} });
-  const want = JSON.stringify({ digests: JSON.parse(digests), stacked: {} });
-  for (const environment of ['canary', 'production']) {
+  const now = Math.floor(Date.now() / 1000);
+  // Runs the step against a gate that prints each of `outputs` in turn.
+  const runStep = (environment, outputs) => {
     const work = fs.mkdtempSync(path.join(os.tmpdir(), 'macos-staging-'));
     try {
       fs.mkdirSync(path.join(work, '.github/scripts'), { recursive: true });
       fs.mkdirSync(path.join(work, 'bin'));
-      // Held twice, then staged. Records the age allowance each call used.
+      fs.writeFileSync(path.join(work, 'outputs'), outputs.map(output => JSON.stringify(output)).join('\n') + '\n');
+      // Records the age allowance each call used.
       fs.writeFileSync(path.join(work, '.github/scripts/runner-image-staging-gate.sh'), `#!/usr/bin/env bash
 echo "\${RUNNER_IMAGE_STAGING_TIMEOUT_SECONDS:-default}" >> calls
-if [ "$(wc -l < calls)" -le 2 ]; then echo '${held}'; else echo '${want}'; fi
+sed -n "$(wc -l < calls)p" outputs
 `, { mode: 0o755 });
       fs.writeFileSync(path.join(work, 'bin/sleep'), `#!/usr/bin/env bash
 [ "$TARGET_ENVIRONMENT" = canary ] || { echo 'production must not wait' >&2; exit 1; }
@@ -356,22 +432,44 @@ if [ "$(wc -l < calls)" -le 2 ]; then echo '${held}'; else echo '${want}'; fi
       const result = spawnSync('bash', ['-e', '-c', step.run], { cwd: work, encoding: 'utf8', env: { ...process.env,
         PATH: `${path.join(work, 'bin')}:${process.env.PATH}`, TARGET_ENVIRONMENT: environment,
         RUNNER_IMAGE_DIGESTS: digests, GITHUB_ENV: path.join(work, 'env'), GITHUB_OUTPUT: path.join(work, 'output') } });
-      assert.equal(result.status, 0, result.stderr);
-      const calls = fs.readFileSync(path.join(work, 'calls'), 'utf8').trim().split('\n');
-      const env = fs.readFileSync(path.join(work, 'env'), 'utf8');
-      if (environment === 'canary') {
-        assert.equal(calls.length, 3);
-        assert.ok(calls.every(call => Number(call) >= 86400), 'canary must not accept announcement age');
-        assert.equal(env, '');
-      } else {
-        assert.deepEqual(calls, ['default']);
-        assert.match(env, /RUNNER_IMAGE_DIGESTS=\{"26.6":"sha256:b+"\}/);
-      }
-      assert.match(fs.readFileSync(path.join(work, 'output'), 'utf8'), /^macos_runner_images=\["ghcr.io\/tuist\/tuist-runner@sha256:a{64}"\]$/m);
+      const read = file => fs.readFileSync(path.join(work, file), 'utf8');
+      return { result, calls: read('calls').trim().split('\n'), env: read('env'), output: read('output') };
     } finally {
       fs.rmSync(work, { recursive: true, force: true });
     }
-  }
+  };
+  const a = { '26.6': 'sha256:' + 'a'.repeat(64) };
+  const b = { '26.6': 'sha256:' + 'b'.repeat(64) };
+  const staging = { digests: b, stacked: {}, staging: { '26.6.standalone': now - 600 } };
+  const staged = { digests: a, stacked: {}, staging: {} };
+
+  // Canary waits while the hosts stage the release, then qualifies it.
+  let run = runStep('canary', [staging, staging, staged]);
+  assert.equal(run.result.status, 0, run.result.stderr);
+  assert.equal(run.calls.length, 3);
+  assert.ok(run.calls.every(call => Number(call) >= 86400), 'canary must not accept announcement age');
+  assert.match(run.env, /RUNNER_IMAGE_DIGESTS=\{"26.6":"sha256:a+"\}/);
+  assert.match(run.output, /^macos_runner_images=\["ghcr.io\/tuist\/tuist-runner@sha256:a{64}"\]$/m);
+
+  // Production holds once, and acceptance expects the release's images.
+  run = runStep('production', [staging]);
+  assert.equal(run.result.status, 0, run.result.stderr);
+  assert.deepEqual(run.calls, ['default']);
+  assert.match(run.env, /RUNNER_IMAGE_DIGESTS=\{"26.6":"sha256:b+"\}/);
+  assert.match(run.output, /^macos_runner_images=\["ghcr.io\/tuist\/tuist-runner@sha256:a{64}"\]$/m);
+
+  // Canary gives up 90 minutes after the announcement, not after its own start.
+  run = runStep('canary', [{ ...staging, staging: { '26.6.standalone': now - 5401 } }]);
+  assert.notEqual(run.result.status, 0);
+  assert.equal(run.calls.length, 1);
+  assert.match(run.result.stdout, /within 90 minutes of their announcement/);
+
+  // A line a newer release replaced keeps its image on canary, and
+  // acceptance expects that image.
+  run = runStep('canary', [{ digests: b, stacked: {}, staging: {} }]);
+  assert.equal(run.result.status, 0, run.result.stderr);
+  assert.match(run.env, /RUNNER_IMAGE_DIGESTS=\{"26.6":"sha256:b+"\}/);
+  assert.match(run.output, /^macos_runner_images=\["ghcr.io\/tuist\/tuist-runner@sha256:b{64}"\]$/m);
 });
 
 test('publication windows cannot make the watchdog finish before cache probes appear', () => {
@@ -443,16 +541,17 @@ test('probe rejects an older candidate image before any build', () => {
   assert.match(result.stdout, /Acceptance ran on candidate@sha256:old, expected candidate@sha256:new/);
 });
 
-for (const mounted of [true, false]) {
-  test(`candidate probe requires a real mount: mounted=${mounted}`, () => {
+for (const [mounted, bundled] of [[true, false], [false, false], [true, true], [false, true]]) {
+  test(`candidate probe requires a real mount: mounted=${mounted}, agent bundle=${bundled}`, () => {
     const work = fs.mkdtempSync(path.join(os.tmpdir(), 'docker-probe-'));
     try {
       const probe = yaml.load(fs.readFileSync(path.join(root, '.github/workflows/runners-docker-cache-probe.yml'), 'utf8'));
       const check = probe.jobs.build.steps.find(step => step.name === 'Require candidate runner and mounted cache');
-      const state = path.join(work, 'state.json');
-      fs.writeFileSync(state, JSON.stringify({ mounted, reason: 'denied', token: 'must-not-log' }));
-      const result = spawnSync('bash', ['-c', check.run.replaceAll('/home/runner/.tuist-docker.json', state)], {
-        encoding: 'utf8', env: { ...process.env, EXPECTED_LINUX_IMAGE: 'candidate', TUIST_RUNNER_IMAGE: 'candidate', GITHUB_STEP_SUMMARY: path.join(work, 'summary') },
+      const stateDir = bundled ? path.join(work, 'state') : work;
+      fs.mkdirSync(stateDir, { recursive: true });
+      fs.writeFileSync(path.join(stateDir, '.tuist-docker.json'), JSON.stringify({ mounted, reason: 'denied', token: 'must-not-log' }));
+      const result = spawnSync('bash', ['-c', check.run.replaceAll('/home/runner', bundled ? '/nonexistent' : work)], {
+        encoding: 'utf8', env: { ...process.env, EXPECTED_LINUX_IMAGE: 'candidate', TUIST_RUNNER_IMAGE: 'candidate', TUIST_AGENT_ROOT: bundled ? work : '', GITHUB_STEP_SUMMARY: path.join(work, 'summary') },
       });
       assert.equal(result.status === 0, mounted);
       if (!mounted) {

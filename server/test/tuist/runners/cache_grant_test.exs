@@ -56,6 +56,24 @@ defmodule Tuist.Runners.CacheGrantTest do
     assert {:error, :invalid_runner_grant} = CacheGrant.runner_site("malformed", 42)
   end
 
+  test "stamps kid and runner routing checks it" do
+    {private_pem, _} = keypair()
+    stub(Environment, :cache_grant_private_key, fn -> private_pem end)
+    jwk = JOSE.JWK.from_pem(private_pem)
+    header = fn token -> token |> JOSE.JWS.peek_protected() |> JSON.decode!() end
+
+    with_kid = CacheGrant.mint(42, platform: :linux, site: "gra")
+    assert header.(with_kid) == %{"alg" => "EdDSA", "kid" => JOSE.JWK.thumbprint(jwk), "typ" => "JWT"}
+    assert {:ok, :linux, "gra"} = CacheGrant.runner_site(with_kid, 42)
+
+    {true, %JOSE.JWT{fields: claims}, _} = JOSE.JWT.verify_strict(jwk, ["EdDSA"], with_kid)
+    resign = fn h -> jwk |> JOSE.JWT.sign(h, claims) |> JOSE.JWS.compact() |> elem(1) end
+
+    # Grants minted before the header carry no kid and stay valid until they expire.
+    assert {:ok, :linux, "gra"} = CacheGrant.runner_site(resign.(%{"alg" => "EdDSA"}), 42)
+    assert {:error, :invalid_runner_grant} = CacheGrant.runner_site(resign.(%{"alg" => "EdDSA", "kid" => "other"}), 42)
+  end
+
   test "mint/1 returns nil for a non-integer account id" do
     assert CacheGrant.mint("42") == nil
     assert CacheGrant.mint(nil) == nil

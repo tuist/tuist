@@ -133,9 +133,10 @@ defmodule LuftServer.ConversationImport do
     {:ok, _} = module.load_journal(config)
   end
 
-  defp destination("halls"), do: "lounges"
-  defp destination("hall_members"), do: "lounge_members"
-  defp destination("hall_messages"), do: "lounge_messages"
+  # The conversation tables fill each row's `account_id` and event `kind`.
+  defp destination("halls"), do: "conversations"
+  defp destination("hall_members"), do: "conversation_members"
+  defp destination("hall_messages"), do: "conversation_events"
   defp destination(table), do: table
 
   defp transform("threads", row), do: Map.put(row, "owner_session_id", nil)
@@ -167,7 +168,7 @@ defmodule LuftServer.ConversationImport do
 
   defp transform(table, row) when table in ["hall_members", "hall_messages"] do
     {id, row} = Map.pop!(row, "hall_id")
-    Map.put(row, "lounge_id", id)
+    Map.put(row, "conversation_id", id)
   end
 
   defp transform("thread_runs", row), do: encrypt_field(row, "checkpoint")

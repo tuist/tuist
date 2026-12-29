@@ -2,7 +2,11 @@ import Foundation
 import Synchronization
 import Testing
 @testable import SwifterPMCore
+#if canImport(TestCoverageAttribution)
+    import TestCoverageAttribution
+#endif
 
+@Suite(.coverageAttribution)
 struct RestoreTests {
     @Test
     func restorePackageWithNoPinsUsesScopedScratchAndCache() async throws {
@@ -187,6 +191,31 @@ struct RestoreTests {
                 .readFile(at: source.appendingPathComponent("Package.swift").absolutePath) == expectedManifest)
             #expect(try await !fileSystem.exists(source.appendingPathComponent(".git").absolutePath))
             #expect(try await !fileSystem.exists(source.appendingPathComponent("new-file").absolutePath))
+        }
+    }
+
+    /// A `Package.resolved` comes from the repository being built, so a revision such as
+    /// `--upload-pack=<command>` must never reach Git as an option.
+    @Test
+    func ensureSourceRejectsRevisionThatIsNotACommitHash() async throws {
+        try await withTemporaryDirectory { root in
+            let repo = root.appendingPathComponent("Dependency")
+            try await writeMinimalPackageManifest(at: repo, name: "Dependency")
+            _ = try await initCommittedGitRepository(at: repo)
+            let proof = root.appendingPathComponent("upload-pack-ran")
+            let pin = ResolvedPin(
+                identity: "dependency",
+                kind: "localSourceControl",
+                location: repo.path,
+                state: ResolvedState(branch: nil, revision: "--upload-pack=touch \(proof.path) #", version: "1.0.0")
+            )
+            let cache = try await Cache(root: root.appendingPathComponent("cache"))
+
+            let error = await #expect(throws: ToolError.self) {
+                try await WorkspaceRestorer.ensureSource(cache: cache, pin: pin, location: repo.path)
+            }
+            #expect(error?.description == "dependency has a source-control revision that is not a commit hash")
+            #expect(try await !fileSystem.exists(proof.absolutePath))
         }
     }
 

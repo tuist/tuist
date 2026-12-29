@@ -3,6 +3,7 @@ import FileSystemTesting
 import Foundation
 import Mockable
 import Path
+import TestCoverageAttribution
 import Testing
 import struct TSCUtility.Version
 import TuistCore
@@ -12,6 +13,7 @@ import XcodeProj
 @testable import TuistGenerator
 @testable import TuistTesting
 
+@Suite(.coverageAttribution)
 struct SwiftPackageHeaderGenerationTests {
     @Test(arguments: [1, 10000]) func headerCountDoesNotIncreaseBuildGraph(count: Int) throws {
         let root: AbsolutePath = "/Package"
@@ -252,6 +254,53 @@ struct SwiftPackageHeaderGenerationTests {
             return try #require(try pbx.dataRepresentation(outputSettings: PBXOutputSettings()))
         }
         #expect(try generate() == generate())
+    }
+
+    /// An edge keeps the linking status its dependent declared, but importing a module needs the module maps of the
+    /// package targets it imports whatever that status is.
+    @Test(arguments: [LinkingStatus.required, .optional, .none])
+    func packageModuleMapsReachTransitiveDependentsWhateverTheLinkingStatus(status: LinkingStatus) throws {
+        let root: AbsolutePath = "/Package"
+        let include = root.appending(component: "include")
+        let package = Target.test(name: "CLib", headers: .test(sourceLayout: .init(
+            root: root, publicHeaders: include, moduleMap: include.appending(component: "module.modulemap"),
+            moduleName: "CLib", usesDirectoryModuleMap: false
+        )))
+        let project = Project.test(
+            path: root,
+            xcodeProjPath: root.appending(components: "Derived", "Package.xcodeproj"),
+            targets: [
+                package, .test(name: "Feature"), .test(name: "FeatureConsumer"), .test(name: "App"),
+                .test(name: "DirectConsumer"), .test(name: "Unrelated"),
+            ]
+        )
+        let graph = Graph.test(
+            path: root,
+            projects: [root: project],
+            dependencies: [
+                .target(name: "App", path: root): [.target(name: "FeatureConsumer", path: root, status: status)],
+                .target(name: "FeatureConsumer", path: root): [.target(name: "Feature", path: root, status: status)],
+                .target(name: "Feature", path: root): [.target(name: "CLib", path: root)],
+                .target(name: "DirectConsumer", path: root): [.target(name: "CLib", path: root, status: status)],
+                .target(name: "CLib", path: root): [],
+                .target(name: "Unrelated", path: root): [],
+            ]
+        )
+
+        let (mapped, _, _) = try SwiftPackageSourceHeadersMapper().map(graph: graph, environment: MapperEnvironment())
+
+        let targets = try #require(mapped.projects[root]?.targets)
+        let moduleMapFlag = "-fmodule-map-file=\"$(PROJECT_DIR)/../include/module.modulemap\""
+        for name in ["Feature", "FeatureConsumer", "App", "DirectConsumer"] {
+            let settings = targets[name]?.settings?.base
+            #expect(settings?["OTHER_SWIFT_FLAGS"] == .array(["$(inherited)", "-Xcc", moduleMapFlag]), "\(name)")
+            #expect(settings?["OTHER_CFLAGS"] == .array(["$(inherited)", moduleMapFlag]), "\(name)")
+            #expect(
+                settings?["HEADER_SEARCH_PATHS"] == .array(["$(inherited)", "\"$(PROJECT_DIR)/../include\""]),
+                "\(name)"
+            )
+        }
+        #expect(targets["Unrelated"]?.settings == project.targets["Unrelated"]?.settings)
     }
 
     @Test func packageModuleMapsAreBoundAfterBinaryReplacement() throws {

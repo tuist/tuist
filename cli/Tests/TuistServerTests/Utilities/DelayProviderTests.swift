@@ -1,8 +1,10 @@
 import Testing
 import TuistTesting
 
+import TestCoverageAttribution
 @testable import TuistServer
 
+@Suite(.coverageAttribution)
 struct DelayProviderTests {
     @Test(.withMockedEnvironment()) func keeps_a_100_millisecond_base_delay_by_default() {
         let subject = DelayProvider()

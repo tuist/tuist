@@ -8,8 +8,10 @@ import TuistCore
 import TuistTesting
 import XcodeGraph
 
+import TestCoverageAttribution
 @testable import TuistHasher
 
+@Suite(.coverageAttribution)
 struct AdditionalHashingInputsHasherTests {
     private let contentHasher = MockContentHashing()
     private let commandRunner = MockCommandRunner()

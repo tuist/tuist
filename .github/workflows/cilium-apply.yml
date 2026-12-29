@@ -34,6 +34,9 @@ jobs:
   apply:
     name: Cilium (${{ inputs.environment }})
     runs-on: tuist-linux
+    permissions:
+      contents: read
+      id-token: write
     environment:
       name: server-k8s-${{ inputs.environment }}
     # Shares a lane with hccm-deployment.yml and csi-deployment.yml, which
@@ -53,11 +56,12 @@ jobs:
     # a time, and --atomic may add a rollback on top. A job timeout is a
     # cancellation, so the rollback step (`failure()`) never runs after one:
     # the budget must cover the worst forward path AND a full rollback.
-    # Forward: WireGuard port preflight 6 + full-size baseline 6 + helm 10
-    # + reconcile 4x15 + gate 15 (wall-clock) + one in-flight sample +
-    # full-size check 2x6 = about 115. Rollback:
-    # helm (no wait) + reconcile 4x15 = 60. Plus setup.
-    timeout-minutes: 200
+    # Sized for production's 70 nodes. Forward: WireGuard port preflight 6
+    # + full-size baseline 6 + helm 10 + reconcile (two DaemonSets at a
+    # minute per two nodes, 35 each, plus two Deployments at 15) + gate
+    # (4 probe intervals, 20) + one in-flight sample + full-size check 2x6
+    # = about 155. Rollback: helm (no wait) + reconcile 100. Plus setup.
+    timeout-minutes: 270
     env:
       KUBECONFIG: ${{ github.workspace }}/.kube/config
     steps:
@@ -67,15 +71,11 @@ jobs:
           install_args: "--locked helm kubectl jq"
           cache: "false"
 
-      - uses: 1password/install-cli-action@9a0c9dd934086b7ab1d90115d455bda1c53c2bdb # v2.0.2
-      - name: Load kubeconfig from 1Password
-        env:
-          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
-        run: |
-          mkdir -p "$(dirname "$KUBECONFIG")"
-          op document get "kubeconfig: tuist-${{ inputs.environment }}" \
-            --vault "tuist-k8s-${{ inputs.environment }}" --output "$KUBECONFIG"
-          chmod 600 "$KUBECONFIG"
+      - name: Authenticate to the cluster with GitHub OIDC
+        # No stored credential: see infra/k8s/ci-deployers.md.
+        uses: ./.github/actions/kube-oidc
+        with:
+          cluster: tuist-${{ inputs.environment }}
 
       - name: Verify cluster reachability
         # Same pre-flight as server-deployment.yml — fail fast if the
@@ -177,6 +177,8 @@ jobs:
         # here, with nothing changed, if any direction is missing. Runs only
         # on the run that turns WireGuard on: afterwards cilium_wg0 holds the
         # port, and the key and reachability gates below cover the cluster.
+        # It also stops if a node's VXLAN leaves from anything but its
+        # InternalIP, which the peer's WireGuard drops once encrypted.
         run: |
           set -euo pipefail
           ENV_FILE="infra/k8s/mgmt/bootstrap/cilium-values-${{ inputs.environment }}.yaml"
@@ -195,7 +197,7 @@ jobs:
             exit 0
           fi
           if ! bash .github/scripts/cilium-udp-probe.sh wg-port > "$RUNNER_TEMP/wg-preflight.txt"; then
-            echo "ERROR: 51871/udp is not open between these nodes; open it before enabling WireGuard:" >&2
+            echo "ERROR: 51871/udp is not open between these nodes, or a node's VXLAN does not leave from its InternalIP; fix it before enabling WireGuard:" >&2
             cat "$RUNNER_TEMP/wg-preflight.txt" >&2
             exit 1
           fi
@@ -423,7 +425,15 @@ jobs:
           fi
           clean=0
           attempt=0
-          DEADLINE=$((SECONDS + 900))
+          # Every agent probes every node once per interval, which Cilium
+          # sets to 60s x ln(1 + probed IPs), two IPs per node: 3.5 minutes
+          # on canary's 16 nodes, 5 on production's 70. A pair needs a probe
+          # taken after the roll and two clean samples, which took canary 2.2
+          # intervals, so allow four, and never less than 15 minutes.
+          AGENTS="$(kubectl -n kube-system get daemonset cilium -o jsonpath='{.status.desiredNumberScheduled}')"
+          LIMIT="$(awk -v n="${AGENTS:-0}" 'BEGIN { s = 4 * 60 * log(1 + 2 * n); print (s > 900 ? int(s) : 900) }')"
+          echo "Waiting up to ${LIMIT}s for ${AGENTS} agents' probes."
+          DEADLINE=$((SECONDS + LIMIT))
           while [ "$SECONDS" -lt "$DEADLINE" ]; do
             attempt=$((attempt + 1))
             bash .github/scripts/cilium-health-pairs.sh | sed 's/ pending$//' | sort -u > "$RUNNER_TEMP/pairs-after.txt"

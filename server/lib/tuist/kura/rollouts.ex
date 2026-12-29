@@ -1573,7 +1573,6 @@ defmodule Tuist.Kura.Rollouts do
       rollout
       |> Rollout.update_changeset(%{
         status: :paused,
-        paused_at: now(),
         wave_healthy_since: nil,
         pause_reason: Atom.to_string(reason)
       })
@@ -1605,7 +1604,6 @@ defmodule Tuist.Kura.Rollouts do
           rollout
           |> Rollout.update_changeset(%{
             status: :paused,
-            paused_at: now(),
             wave_healthy_since: nil,
             pause_reason: "manual"
           })
@@ -1631,13 +1629,13 @@ defmodule Tuist.Kura.Rollouts do
   """
   def resume(%Rollout{} = rollout, actor, reason, opts \\ []) when is_binary(actor) do
     reset_tick_health_cache()
-    expected_paused_at = Keyword.get(opts, :expected_paused_at)
+    expected_paused_at = Keyword.get(opts, :expected_paused_at, rollout.paused_at)
 
     with_locked_rollout(rollout.id, fn
       # A caller that read the pause (Atlas) names it, so a resume decided
       # for one pause never lifts a later one.
       %Rollout{status: :paused, paused_at: paused_at}
-      when not is_nil(expected_paused_at) and paused_at != expected_paused_at ->
+      when paused_at != expected_paused_at ->
         {:error, :stale_revision}
 
       %Rollout{status: :paused} = rollout ->
@@ -1647,8 +1645,6 @@ defmodule Tuist.Kura.Rollouts do
           rollout
           |> Rollout.update_changeset(%{
             status: :running,
-            paused_at: nil,
-            pause_reason: nil,
             wave_started_at: now(),
             wave_healthy_since: nil
           })
@@ -1683,8 +1679,6 @@ defmodule Tuist.Kura.Rollouts do
           |> Rollout.update_changeset(%{
             status: :running,
             mode: :expedited,
-            paused_at: nil,
-            pause_reason: nil,
             wave_healthy_since: nil
           })
           |> Repo.update!()

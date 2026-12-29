@@ -26,7 +26,7 @@ type ApplyRackNode func(ctx context.Context, user, host string, privateKey []byt
 // applyRackNodeOverSSH runs `rack-node apply` with the request on its stdin.
 func applyRackNodeOverSSH(binary []byte) ApplyRackNode {
 	return func(ctx context.Context, user, host string, privateKey []byte, hk *bootstrap.HostKeyState, req racknode.Request) (racknode.Result, error) {
-		sshClient, closeSSH, err := dialSSH(ctx, user, host, privateKey, rackConvergeTimeout, hk)
+		sshClient, closeSSH, err := dialRackSSH(ctx, user, host, privateKey, rackConvergeTimeout, hk)
 		if err != nil {
 			return racknode.Result{}, err
 		}

@@ -105,3 +105,8 @@ bash "$source_dir/gitlab/package.sh" "$fixture/gitlab-package"
 [[ $(ls -A "$fixture/gitlab-package" | LC_ALL=C sort) == $'LICENSE.md\nREADME.md\nSOURCE_COMMIT\ncache-volume.yml' ]]
 [[ $(cat "$fixture/gitlab-package/SOURCE_COMMIT") == "$(git -C "$source_dir" rev-parse HEAD)" ]]
 echo 'ok: GitLab package is self-contained and records its source'
+
+bash "$source_dir/bitrise/package.sh" "$fixture/bitrise-package"
+[[ $(ls -A "$fixture/bitrise-package" | LC_ALL=C sort) == $'LICENSE.md\nREADME.md\nSOURCE_COMMIT\nstep.sh\nstep.yml' ]]
+[[ -x "$fixture/bitrise-package/step.sh" ]]
+echo 'ok: Bitrise package is self-contained with an executable step'

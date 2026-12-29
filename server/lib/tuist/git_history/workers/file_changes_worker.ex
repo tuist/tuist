@@ -9,13 +9,11 @@ defmodule Tuist.GitHistory.Workers.FileChangesWorker do
   read may predate it. A commit that moved comes back after the commits below
   it that are queued to move.
 
-  A write is not given up while it can still be done. A listing whose files
-  have not all reached the replica the write reads (`:unavailable`) brings the
-  job back, half a minute later at first and then less and less often, up to
-  once an hour, until they add up or the listing expires. A write fails while
-  a ClickHouse replica is away (its inserts wait for every replica), so the
-  attempts span about an hour; one that failed them all, or whose job was
-  lost, is queued again by the daily
+  A write is not given up while it can still be done. A listing whose staged
+  files don't add up to its count yet (`:unavailable`) brings the job back,
+  half a minute later at first and then less and less often, up to once an
+  hour, until they add up or the listing expires. A write that failed every
+  attempt, or whose job was lost, is queued again by the daily
   `Tuist.GitHistory.FileChanges.enqueue_unwritten/0`.
 
   A repository's writes take turns under its ref lock,
@@ -30,6 +28,7 @@ defmodule Tuist.GitHistory.Workers.FileChangesWorker do
   import Ecto.Query
 
   alias Tuist.GitHistory.FileChanges
+  alias Tuist.Oban.Run
   alias Tuist.Repo
 
   @deferred_seconds 5
@@ -55,12 +54,13 @@ defmodule Tuist.GitHistory.Workers.FileChangesWorker do
   end
 
   @impl Oban.Worker
-  def perform(%Oban.Job{args: %{"repository_id" => repository_id, "sha" => sha}, attempt: attempt}) do
+  def perform(%Oban.Job{args: %{"repository_id" => repository_id, "sha" => sha}} = job) do
     case FileChanges.write(repository_id, sha) do
-      # The listing's files have not all reached this replica yet. Once the
-      # listing expired the write answers `:skipped`, which ends the job.
+      # The listing's staged files don't add up yet. Once the listing
+      # expired the write answers `:skipped`, which ends the job.
       :unavailable ->
-        {:snooze, unavailable_seconds(attempt)}
+        # Every snooze waits longer; a snooze spends no attempt, so count runs.
+        {:snooze, unavailable_seconds(Run.number(job))}
 
       # A commit below it moves first; this one comes back after it.
       :deferred ->
@@ -72,6 +72,6 @@ defmodule Tuist.GitHistory.Workers.FileChangesWorker do
     end
   end
 
-  defp unavailable_seconds(attempt),
-    do: min(@unavailable_seconds * Integer.pow(2, min(attempt - 1, 10)), @unavailable_seconds_limit)
+  defp unavailable_seconds(run),
+    do: min(@unavailable_seconds * Integer.pow(2, min(run - 1, 10)), @unavailable_seconds_limit)
 end

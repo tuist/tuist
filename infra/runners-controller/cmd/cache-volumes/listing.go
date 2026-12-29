@@ -19,6 +19,11 @@ import (
 // listingResponseMaxBytes bounds the server's list, a few dozen entries.
 const listingResponseMaxBytes = 1 << 20
 
+// listingBackoff is how long a listed master refused for space is left alone.
+// Free space moves with jobs over hours, and a pass every ten minutes refused
+// the same lineages about 4,000 times a day across 18 hosts (2026-12-11).
+const listingBackoff = time.Hour
+
 // listing asks the server which custom and checkout HEADs this node should hold
 // (`/runners/cache-volumes/masters`) and restores the ones it lacks, one at a
 // time and only into free space, in the server's order: volumes runs keep
@@ -31,11 +36,18 @@ type listing struct {
 	local                func(cachevolumes.Identity) bool
 	restore              func(context.Context, cachevolumes.Slot) error
 	// checkout queues a spare restore of a listed checkout HEAD (prefetchCheckout).
-	checkout         func(cachevolumes.CheckoutTask) bool
+	checkout func(cachevolumes.CheckoutTask) bool
+	// images keeps the listed job images pulled and pinned; nil skips them.
+	images           *imagePrefetch
 	observe          cachevolumes.Observer
 	installed        func(reason string, bytes int64)
 	logger           *slog.Logger
 	interval, budget time.Duration
+	// now defaults to time.Now.
+	now func() time.Time
+	// refused records when each listed HEAD (scope and generation) was last
+	// refused for space, so passes within listingBackoff skip it.
+	refused map[string]time.Time
 }
 
 type listedMaster struct {
@@ -49,6 +61,10 @@ type listedMaster struct {
 	VolumeBytes   int64  `json:"volume_bytes"`
 	HeadSizeBytes int64  `json:"head_size_bytes"`
 	Reason        string `json:"reason"`
+
+	// Image is a digest-pinned job image an image pool on this node's fleet
+	// ran recently (kind "image"), kept pulled by imagePrefetch.
+	Image string `json:"image"`
 
 	CheckoutGeneration int64  `json:"checkout_generation"`
 	CloneURL           string `json:"clone_url"`
@@ -97,6 +113,27 @@ func (l *listing) once(ctx context.Context) {
 		l.logger.Warn("list the masters to prefetch", "error", signedURL.ReplaceAllString(err.Error(), "<url>"))
 		return
 	}
+	now := time.Now()
+	if l.now != nil {
+		now = l.now()
+	}
+	if l.refused == nil {
+		l.refused = map[string]time.Time{}
+	}
+	for key, at := range l.refused {
+		if now.Sub(at) >= listingBackoff {
+			delete(l.refused, key)
+		}
+	}
+	// Job images first: one is a minute's pull, where a volume restore can take
+	// the whole budget.
+	var images []string
+	for _, master := range masters {
+		if master.Kind == "image" && strings.Contains(master.Image, "@sha256:") {
+			images = append(images, master.Image)
+		}
+	}
+	l.images.sync(ctx, images)
 	for _, master := range masters {
 		if master.Kind == cachevolumes.KindCheckout {
 			if l.checkout != nil {
@@ -110,6 +147,10 @@ func (l *listing) once(ctx context.Context) {
 		}
 		if l.local(identity) {
 			l.decided(master, "held", nil)
+			continue
+		}
+		key := fmt.Sprintf("%s/%d", master.Scope, master.Generation)
+		if at, ok := l.refused[key]; ok && now.Sub(at) < listingBackoff {
 			continue
 		}
 		if ctx.Err() != nil {
@@ -126,6 +167,7 @@ func (l *listing) once(ctx context.Context) {
 			l.installed(listingReason(master.Reason), identity.HeadSizeBytes)
 			l.decided(master, "restored", nil)
 		case errors.Is(err, cachevolumes.ErrCapacity):
+			l.refused[key] = now
 			l.decided(master, "no_space", err)
 		default:
 			l.decided(master, "failed", err)

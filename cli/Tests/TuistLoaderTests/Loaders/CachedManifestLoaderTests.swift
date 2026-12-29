@@ -10,10 +10,13 @@ import struct TuistCore.Plugins
 import TuistEnvironment
 import TuistSupport
 import TuistTesting
+import struct XcodeGraph.PackageInfo
 
+import TestCoverageAttribution
 @testable import TuistLoader
 @testable import TuistTesting
 
+@Suite(.coverageAttribution)
 class CachedManifestLoaderTests {
     private var cacheDirectory: AbsolutePath!
     private var manifestLoader = MockManifestLoading()
@@ -28,6 +31,8 @@ class CachedManifestLoaderTests {
     private var recordedLoadProjectCalls: Int = 0
     private var recordedLoadConfigCalls: Int = 0
     private var recordedLoadPluginCalls: Int = 0
+    private var recordedLoadPackageCalls: Int = 0
+    private var recordedLoadPackageSettingsCalls: Int = 0
     private let fileSystem = FileSystem()
     private var subject: CachedManifestLoader!
 
@@ -134,6 +139,37 @@ class CachedManifestLoaderTests {
         #expect(lastUsed > cachedAt)
     }
 
+    @Test(.inTemporaryDirectory, .withMockedEnvironment())
+    func load_packageAndPackageSettingsOfTheSameManifestAreBothCached() async throws {
+        // Given
+        let path = try #require(FileSystem.temporaryTestDirectory)
+        try await fileSystem.writeText("// swift-tools-version: 5.9", at: path.appending(component: "Package.swift"))
+        let package = PackageInfo.test(name: "Dependencies")
+        let settings = ProjectDescription.PackageSettings(productTypes: ["Alamofire": .framework])
+        given(manifestLoader)
+            .loadPackage(at: .any, disableSandbox: .any)
+            .willProduce { [unowned self] _, _ in
+                recordedLoadPackageCalls += 1
+                return package
+            }
+        given(manifestLoader)
+            .loadPackageSettings(at: .any, disableSandbox: .any)
+            .willProduce { [unowned self] _, _ in
+                recordedLoadPackageSettingsCalls += 1
+                return settings
+            }
+
+        // When
+        for _ in 0 ..< 2 {
+            #expect(try await subject.loadPackageSettings(at: path, disableSandbox: false) == settings)
+            #expect(try await subject.loadPackage(at: path, disableSandbox: false) == package)
+        }
+
+        // Then
+        #expect(recordedLoadPackageSettingsCalls == 1)
+        #expect(recordedLoadPackageCalls == 1)
+    }
+
     @Test(.inTemporaryDirectory, .withMockedEnvironment()) func load_manifestHashChanged() async throws {
         // Given
         let path = try #require(FileSystem.temporaryTestDirectory).appending(component: "App")
@@ -190,18 +226,66 @@ class CachedManifestLoaderTests {
         #expect(recordedLoadProjectCalls == 2)
     }
 
+    @Test(.inTemporaryDirectory, .withMockedEnvironment()) func loadConfig_ignoresPlugins() async throws {
+        // Given
+        let path = try #require(FileSystem.temporaryTestDirectory).appending(component: "App")
+        try await stub(deprecatedManifest: ProjectDescription.Config(), at: path)
+        given(manifestLoader)
+            .register(plugins: .any)
+            .willReturn()
+        _ = try await subject.loadConfig(at: path)
+
+        // When
+        subject = try createSubject()
+        try await stubPlugins(withHash: "hash")
+        _ = try await subject.loadConfig(at: path)
+
+        // Then
+        #expect(recordedLoadConfigCalls == 1)
+    }
+
+    @Test(.inTemporaryDirectory, .withMockedEnvironment(), .withMockedSwiftVersionProvider)
+    func loadPackage_reloadsWhenSwiftVersionChanges_butNotWhenHelpersChange() async throws {
+        // Given
+        let path = try #require(FileSystem.temporaryTestDirectory).appending(component: "Package")
+        try await fileSystem.makeDirectory(at: path)
+        try await fileSystem.writeText("// swift-tools-version: 6.0", at: path.appending(component: "Package.swift"))
+        let swiftVersionProvider = try #require(SwiftVersionProvider.mocked)
+        var swiftVersion = "6.0"
+        given(swiftVersionProvider).swiftlangVersion().willProduce { swiftVersion }
+        given(manifestLoader)
+            .loadPackage(at: .any, disableSandbox: .any)
+            .willProduce { [unowned self] _, _ in
+                recordedLoadPackageCalls += 1
+                return .test()
+            }
+        try stubHelpers(withHash: "hash")
+        _ = try await subject.loadPackage(at: path, disableSandbox: false)
+
+        // When / Then
+        try stubHelpers(withHash: "updatedHash")
+        subject = try createSubject() // we need to re-create the subject as it internally caches hashes
+        _ = try await subject.loadPackage(at: path, disableSandbox: false)
+        #expect(recordedLoadPackageCalls == 1)
+
+        swiftVersion = "6.1"
+        _ = try await subject.loadPackage(at: path, disableSandbox: false)
+        #expect(recordedLoadPackageCalls == 2)
+    }
+
     @Test(.inTemporaryDirectory, .withMockedEnvironment()) func load_environmentVariablesRemainTheSame() async throws {
         // Given
         let path = try #require(FileSystem.temporaryTestDirectory).appending(component: "App")
         let project = Project.test(name: "App")
         try await stubProject(project, at: path)
         let mockEnvironment = try #require(TuistEnvironment.Environment.mocked)
-        mockEnvironment.manifestLoadingVariables = ["NAME": "A"]
 
         // When
-        _ = try await subject.loadProject(at: path, disableSandbox: false)
-        _ = try await subject.loadProject(at: path, disableSandbox: false)
-        _ = try await subject.loadProject(at: path, disableSandbox: false)
+        for logLevel in [[:], ["TUIST_CONFIG_VERBOSE": "true"], ["TUIST_CONFIG_QUIET": "true"]] {
+            mockEnvironment.variables = logLevel.merging(["TUIST_NAME": "A"]) { $1 }
+            _ = try await subject.loadProject(at: path, disableSandbox: false)
+        }
+        mockEnvironment.variables = ["TUIST_NAME": "A"]
         let result = try await subject.loadProject(at: path, disableSandbox: false)
 
         // Then
@@ -215,11 +299,11 @@ class CachedManifestLoaderTests {
         let project = Project.test(name: "App")
         try await stubProject(project, at: path)
         let mockEnvironment = try #require(TuistEnvironment.Environment.mocked)
-        mockEnvironment.manifestLoadingVariables = ["NAME": "A"]
+        mockEnvironment.variables = ["TUIST_NAME": "A"]
         _ = try await subject.loadProject(at: path, disableSandbox: false)
 
         // When
-        mockEnvironment.manifestLoadingVariables = ["NAME": "B"]
+        mockEnvironment.variables = ["TUIST_NAME": "B", "TUIST_CONFIG_QUIET": "true"]
         _ = try await subject.loadProject(at: path, disableSandbox: false)
 
         // Then
@@ -238,7 +322,11 @@ class CachedManifestLoaderTests {
         _ = try await subject.loadProject(at: path, disableSandbox: false)
 
         // When
-        mockEnvironment.manifestLoadingVariables = ["NAME": "A", "TUIST_COMMAND_ID": "2", "TUIST_OIDC_TOKEN": "b"]
+        mockEnvironment.manifestLoadingVariables = [
+            "NAME": "A", "TUIST_COMMAND_ID": "2", "TUIST_OIDC_TOKEN": "b",
+            "TUIST_CACHE_ENDPOINT": "https://ber1.example",
+            "TUIST_TOKEN": "job-2", "TUIST_REMOTE_BUILD_SOURCE_URL": "https://storage.example/2",
+        ]
         let result = try await subject.loadProject(at: path, disableSandbox: false)
 
         // Then

@@ -20,8 +20,8 @@ clickhouse_database_exists() {
 }
 
 bootstrap_postgres_database() {
-  # The project's ecto.create alias starts the application. Call Ecto directly
-  # while bootstrapping, before all databases exist (as db:migrate --create does).
+  # Call Ecto directly to create only Tuist.Repo while bootstrapping, before all
+  # databases exist (as db:migrate --create does).
   mix run --no-start -e 'Mix.Tasks.Ecto.Create.run(["-r", "Tuist.Repo"])'
   mix ecto.migrate -r Tuist.Repo
 }

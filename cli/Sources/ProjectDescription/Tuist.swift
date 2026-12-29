@@ -106,11 +106,60 @@ public struct Tuist: Codable, Equatable, Sendable {
             /// When `false` (default), test runs are uploaded without their coverage.
             public let upload: Bool
 
+            /// The coverage paths: glob patterns (`*`, `**`, `?`, `[...]`), relative to the directory of `Tuist.swift`,
+            /// of the files code coverage and coverage-based test selection act on, for a repository that holds other
+            /// projects. A pattern starting with `!` excludes, and excludes win; with only excludes, everything else
+            /// is in scope. `..` reaches code elsewhere in the repository, such as `../Shared/**`. Files outside them
+            /// are left out of the uploaded coverage and the per-test evidence, and a change to them neither selects
+            /// a test nor runs every test. When at least one include is set, the local Swift packages the project
+            /// builds from inside the repository are added. Empty (default) is the whole repository.
+            public let paths: [String]
+
+            /// What a run that uploads coverage records.
+            public enum Scope: String, Codable, Equatable, Sendable {
+                /// The run's coverage alone. Tests need no attribution and Swift Testing tests may run in parallel.
+                case run
+                /// The run's coverage and which files each test and suite executed, the evidence coverage-based
+                /// test selection selects from. Needs test targets that link TestCoverageAttribution.
+                case test
+            }
+
+            /// What a run that uploads coverage records. A run scoped to `.run` still selects, from the evidence other
+            /// runs recorded, but doesn't refresh it, so a test it passes keeps being selected until a run scoped to
+            /// `.test` passes it. `nil` (default) is `.test` with the coverage selective testing strategy, even on runs
+            /// that turn selection off, and `.run` otherwise.
+            public let scope: Scope?
+
             /// Creates code coverage options.
-            /// - Parameter upload: Whether to upload the code coverage a test run gathered. Defaults to `false`.
-            ///   The `TUIST_COVERAGE_UPLOAD` environment variable takes precedence over this value.
-            public static func coverage(upload: Bool = false) -> Self {
-                Coverage(upload: upload)
+            /// - Parameters:
+            ///   - upload: Whether to upload the code coverage a test run gathered. Defaults to `false`.
+            ///     The `TUIST_COVERAGE_UPLOAD` environment variable takes precedence over this value.
+            ///   - paths: Glob patterns, relative to the directory of `Tuist.swift`, of the files coverage and
+            ///     coverage-based test selection act on; `!` excludes. Defaults to the whole repository.
+            ///   - scope: What a run that uploads coverage records: `.run`, its coverage alone, or `.test`, also which
+            ///     files each test executed, for coverage-based test selection. Defaults to `.test` with the coverage
+            ///     selective testing strategy and to `.run` otherwise. The
+            ///     `TUIST_TEST_COVERAGE_SCOPE` environment variable (`run` or `test`) takes precedence over this value,
+            ///     so CI can record evidence on the default branch only.
+            public static func coverage(upload: Bool = false, paths: [String] = [], scope: Scope? = nil) -> Self {
+                Coverage(upload: upload, paths: paths, scope: scope)
+            }
+
+            private init(upload: Bool, paths: [String], scope: Scope?) {
+                self.upload = upload
+                self.paths = paths
+                self.scope = scope
+            }
+
+            private enum CodingKeys: String, CodingKey {
+                case upload, paths, scope
+            }
+
+            public init(from decoder: Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                upload = try container.decode(Bool.self, forKey: .upload)
+                paths = try container.decodeIfPresent([String].self, forKey: .paths) ?? []
+                scope = try container.decodeIfPresent(Scope.self, forKey: .scope)
             }
         }
 
@@ -141,29 +190,53 @@ public struct Tuist: Codable, Equatable, Sendable {
                 /// a dependency or build setting, the run uses the default. Every branch selects: pass
                 /// `--no-selective-testing` where every test should run, such as on the default branch.
                 ///
-                /// It requires uploading coverage (`coverage: .coverage(upload: true)`), and test targets that link
-                /// [TestCoverageAttribution](https://github.com/tuist/TestCoverageAttribution) so that runs record
-                /// which files each test executes.
+                /// It selects from the evidence of runs that upload coverage scoped to tests
+                /// (`coverage: .coverage(upload: true, scope: .test)`) from test targets that link
+                /// [TestCoverageAttribution](https://github.com/tuist/TestCoverageAttribution), which record which files
+                /// each test executes. Any other run, without coverage or with coverage scoped to the run, still selects,
+                /// from what other runs recorded, such as the default branch's, but records nothing, so a test it
+                /// passes keeps being selected until a run that records evidence passes it. `TUIST_TEST_SELECTIVE_TESTING=0`
+                /// turns selection off, as `--no-selective-testing` does.
+                ///
+                /// Coverage selects on CI only: a local `tuist test` runs every test in scope, as with the default.
+                /// Pass `local: true` to select locally too; `TUIST_TEST_SELECTIVE_TESTING_LOCAL` (`1`/`0`) overrides it
+                /// for one run.
                 ///
                 /// - Parameter trackedFiles: Glob patterns, relative to the project's root, whose change runs every
                 ///   test in scope, on top of Tuist's defaults; `!` excludes. Defaults to none.
                 public static func coverage(trackedFiles: [String] = []) -> Self {
-                    Strategy(kind: .coverage, trackedFiles: trackedFiles)
+                    Strategy(kind: .coverage, trackedFiles: trackedFiles, local: false)
                 }
 
-                private init(kind: Kind, trackedFiles: [String]) {
+                /// Selects tests by the code coverage of earlier runs, as `coverage(trackedFiles:)` does.
+                ///
+                /// - Parameters:
+                ///   - trackedFiles: Glob patterns, relative to the project's root, whose change runs every test in
+                ///     scope, on top of Tuist's defaults; `!` excludes. Defaults to none.
+                ///   - local: Whether runs outside CI select too. `TUIST_TEST_SELECTIVE_TESTING_LOCAL` (`1`/`0`)
+                ///     overrides it for one run.
+                public static func coverage(trackedFiles: [String] = [], local: Bool) -> Self {
+                    Strategy(kind: .coverage, trackedFiles: trackedFiles, local: local)
+                }
+
+                /// Whether runs outside CI select too. `false` by default.
+                public let local: Bool
+
+                private init(kind: Kind, trackedFiles: [String], local: Bool) {
                     self.kind = kind
                     self.trackedFiles = trackedFiles
+                    self.local = local
                 }
 
                 private enum CodingKeys: String, CodingKey {
-                    case kind, trackedFiles
+                    case kind, trackedFiles, local
                 }
 
                 public init(from decoder: Decoder) throws {
                     let container = try decoder.container(keyedBy: CodingKeys.self)
                     kind = try container.decode(Kind.self, forKey: .kind)
                     trackedFiles = try container.decodeIfPresent([String].self, forKey: .trackedFiles) ?? []
+                    local = try container.decodeIfPresent(Bool.self, forKey: .local) ?? false
                 }
             }
 

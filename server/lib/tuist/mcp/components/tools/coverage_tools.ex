@@ -26,7 +26,7 @@ defmodule Tuist.MCP.Components.Tools.CoverageTools do
       "branch" => %{
         "type" => "string",
         "description" =>
-          "The branch to read, as its latest complete commit (the newest one whose coverage pipeline signalled it finished, with a whole figure). The project's default branch when neither git_commit_sha nor branch is given."
+          "The branch to read, as its latest complete commit (the newest one whose coverage pipeline signalled it finished, or that no run reported to for two hours, with a whole figure). The project's default branch when neither git_commit_sha nor branch is given."
       }
     }
   end
@@ -202,7 +202,7 @@ defmodule Tuist.MCP.Components.Tools.ListCoverageBranches do
   @impl EMCP.Tool
   def description,
     do:
-      "List the branches with code coverage: those whose runs never named a pull request, the most recently measured first, with the project's default branch leading. Use one as `branch` in the other coverage tools."
+      "List the branches with code coverage that are long-lived (the patterns in Project settings → Test selection) or whose runs never named a pull request: the project's default branch, then the long-lived ones, then the others, the most recently measured first. Any other branch still works as `branch`. Use one as `branch` in the other coverage tools."
 
   def execute(_conn, _args, project) do
     CoverageTools.with_coverage(project, fn -> Query.branches(project) end)
@@ -285,7 +285,7 @@ defmodule Tuist.MCP.Components.Tools.ListCoverageRuns do
   @impl EMCP.Tool
   def description,
     do:
-      "List the test runs with code coverage behind a commit (git_commit_sha) or a branch (the runs that named it; the default branch unless one is given), newest first, each marked full, partial (it skipped tests on purpose, every test when it measured no lines) or discarded (a dirty checkout, whose coverage doesn't join the commit's). Page with the returned cursors."
+      "List the test runs with code coverage behind a commit (git_commit_sha) or a branch (the runs that named it; the default branch unless one is given), newest first, each marked full or partial (it skipped tests on purpose, every test when it measured no lines), with git_dirty saying whether its checkout had uncommitted changes (such runs count like any other). Page with the returned cursors."
 
   def execute(_conn, args, project) do
     CoverageTools.with_coverage(project, fn ->

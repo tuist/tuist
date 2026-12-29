@@ -124,6 +124,17 @@ defmodule Tuist.NotificationsTest do
     assert Notifications.list_rules(user) == []
   end
 
+  test "project replacements apply to current membership even with a stale rule", %{user: user, admin: admin} do
+    {:ok, original} = Notifications.create_rule(user, rule_attrs(%{projects: ["acme/ios-shop"]}))
+    {:ok, _} = Notifications.update_rule(user, original, %{projects: ["acme/android-admin"]})
+    {:ok, current} = Notifications.update_rule(user, original, %{projects: ["acme/ios-shop"]})
+    assert Notifications.rule_to_map(current)["projects"] == ["acme/ios-shop"]
+    assert recipient_ids(admin, AppBuildsFixtures.preview_fixture(project: admin)) == []
+    assert :ok = Notifications.delete_rule(user, current)
+    assert {:error, :not_found} = Notifications.update_rule(user, original, %{enabled: false})
+    assert :ok = Notifications.delete_rule(user, original)
+  end
+
   test "suggests the tracks and branches of the project's recent previews", %{user: user, shop: shop} do
     AppBuildsFixtures.preview_fixture(project: shop, track: "beta", git_branch: "main")
     AppBuildsFixtures.preview_fixture(project: shop, track: "", git_branch: "feature/a")

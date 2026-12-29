@@ -33,6 +33,7 @@
 @import "./pages/integrations.css";
 @import "./pages/module_cache.css";
 @import "./pages/members.css";
+@import "./pages/user_permissions.css";
 @import "./pages/overview.css";
 @import "./pages/preview.css";
 @import "./pages/previews.css";
@@ -46,6 +47,8 @@
 @import "./pages/project_bundle_settings.css";
 @import "./pages/project_notifications.css";
 @import "./pages/project_settings.css";
+@import "./pages/project_test_selection_settings.css";
+@import "./pages/project_coverage_settings.css";
 @import "./pages/account_workload_identities.css";
 @import "./pages/run_detail.css";
 @import "./pages/runner_job.css";
@@ -65,8 +68,11 @@
 @import "./pages/flaky_tests.css";
 @import "./pages/quarantined_tests.css";
 @import "./pages/shards.css";
+@import "./pages/vaults.css";
 @import "./pages/snapshots.css";
 @import "./pages/authentication_settings.css";
+@import "./pages/sandbox_settings.css";
+@import "./pages/images.css";
 @import "./pages/webhooks.css";
 @import "./pages/webhook.css";
 @import "./pages/webhook_event.css";
@@ -77,3 +83,5 @@
 
 @import "./pages/runner_volumes.css";
 @import "./pages/sandboxes.css";
+@import "./pages/sandbox_instances.css";
+@import "./pages/simulator.css";

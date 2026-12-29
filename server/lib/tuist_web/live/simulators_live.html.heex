@@ -1,0 +1,200 @@
+<div id="simulators">
+  <div data-part="page-header">
+    <h1 data-part="title">{dgettext("dashboard_sandboxes", "Simulators")}</h1>
+    <span data-part="subtitle">
+      {dgettext(
+        "dashboard_sandboxes",
+        "The account's cloud iOS simulators and Android emulators. Open one to use it in the browser."
+      )}
+    </span>
+  </div>
+
+  <.flash_alerts flash={@flash} />
+
+  <.card
+    title={dgettext("dashboard_sandboxes", "Simulators")}
+    icon="device_mobile"
+    id="simulators-list"
+  >
+    <:actions :if={@can_create}>
+      <.modal
+        id="create-simulator-modal"
+        title={dgettext("dashboard_sandboxes", "Create simulator")}
+        description={
+          dgettext("dashboard_sandboxes", "Boots a device on Tuist's Macs or Android hosts.")
+        }
+        on_dismiss="dismiss_create"
+      >
+        <:trigger :let={attrs}>
+          <.button
+            id="create-simulator-button"
+            label={dgettext("dashboard_sandboxes", "Create simulator")}
+            variant="secondary"
+            size="medium"
+            {attrs}
+          >
+            <:icon_left><.icon name="plus" /></:icon_left>
+          </.button>
+        </:trigger>
+        <.content_divider />
+        <.form for={%{}} id="create-simulator-form" phx-submit="create">
+          <div data-part="create-simulator-body">
+            <div data-part="create-simulator-field">
+              <.label label={dgettext("dashboard_sandboxes", "Platform")} />
+              <.select
+                id="create-simulator-platform"
+                name="platform"
+                label={dgettext("dashboard_sandboxes", "Platform")}
+                value={@create_platform}
+                on_value_change="select_platform"
+              >
+                <:item
+                  value="ios"
+                  label={dgettext("dashboard_sandboxes", "iOS simulator")}
+                  icon="brand_apple"
+                />
+                <:item
+                  value="android"
+                  label={dgettext("dashboard_sandboxes", "Android emulator")}
+                  icon="brand_android"
+                />
+              </.select>
+            </div>
+            <div data-part="create-simulator-field">
+              <.label
+                label={dgettext("dashboard_sandboxes", "Device")}
+                tooltip={
+                  if @create_platform == "android",
+                    do: dgettext("dashboard_sandboxes", "The Android hardware profile to boot."),
+                    else:
+                      dgettext(
+                        "dashboard_sandboxes",
+                        "The iPhone or iPad to boot, on the newest iOS the Macs have."
+                      )
+                }
+                tooltip_id="create-simulator-device-tooltip"
+              />
+              <%!-- Keyed by platform, so switching it resets the choice. --%>
+              <.select
+                id={"create-simulator-device-#{@create_platform}"}
+                name="device_choice"
+                label={dgettext("dashboard_sandboxes", "Device")}
+                value={@create_device}
+                on_value_change="select_device"
+              >
+                <:item
+                  :for={device <- device_choices(@create_platform)}
+                  value={device}
+                  label={device}
+                />
+              </.select>
+            </div>
+            <div :if={@create_platform == "ios"} data-part="create-simulator-field">
+              <.label
+                label={dgettext("dashboard_sandboxes", "Runtime")}
+                tooltip={
+                  dgettext(
+                    "dashboard_sandboxes",
+                    "The iOS version to run. It starts on the newest the Macs have."
+                  )
+                }
+                tooltip_id="create-simulator-runtime-tooltip"
+              />
+              <.select
+                id="create-simulator-runtime"
+                name="runtime"
+                label={dgettext("dashboard_sandboxes", "Runtime")}
+                value={@create_runtime}
+                on_value_change="select_runtime"
+              >
+                <:item :for={runtime <- runtime_choices()} value={runtime} label={runtime} />
+              </.select>
+            </div>
+          </div>
+        </.form>
+        <.content_divider />
+        <:footer>
+          <.modal_footer>
+            <:action>
+              <.button
+                label={dgettext("dashboard_sandboxes", "Cancel")}
+                variant="secondary"
+                type="button"
+                phx-click="dismiss_create"
+              />
+            </:action>
+            <:action>
+              <.button
+                id="create-simulator-submit"
+                label={
+                  if @creating,
+                    do: dgettext("dashboard_sandboxes", "Creating…"),
+                    else: dgettext("dashboard_sandboxes", "Create")
+                }
+                variant="primary"
+                type="submit"
+                form="create-simulator-form"
+                disabled={@creating}
+              />
+            </:action>
+          </.modal_footer>
+        </:footer>
+      </.modal>
+    </:actions>
+    <.card_section data-part="table-section">
+      <.table
+        id="simulators-table"
+        rows={@simulators}
+        row_key={fn {simulator, _creator} -> "simulator-#{simulator.id}" end}
+        row_navigate={
+          fn {simulator, _creator} ->
+            ~p"/#{@selected_account.name}/simulators/#{simulator.id}"
+          end
+        }
+      >
+        <:col :let={{simulator, _creator}} label={dgettext("dashboard_sandboxes", "Device")}>
+          <.text_and_description_cell
+            label={simulator.device_type}
+            description={
+              Enum.join(
+                Enum.reject([platform(simulator), simulator.runtime], &(&1 in [nil, ""])),
+                " · "
+              )
+            }
+          />
+        </:col>
+        <:col :let={{simulator, _creator}} label={dgettext("dashboard_sandboxes", "Status")}>
+          <% status = status(simulator) %>
+          <.badge_cell label={status.label} color={status.color} style="light-fill" />
+        </:col>
+        <:col :let={{_simulator, creator}} label={dgettext("dashboard_sandboxes", "Created by")}>
+          <SandboxesLive.creator_badge_cell creator={creator_actor(creator)} />
+        </:col>
+        <:col :let={{simulator, _creator}} label={dgettext("dashboard_sandboxes", "Last active")}>
+          <.text_cell
+            label={relative_time(simulator.last_active_at)}
+            title={time(simulator.last_active_at)}
+          />
+        </:col>
+        <:col :let={{simulator, _creator}} label={dgettext("dashboard_sandboxes", "Created")}>
+          <.text_cell
+            label={relative_time(simulator.inserted_at)}
+            title={time(simulator.inserted_at)}
+          />
+        </:col>
+        <:empty_state>
+          <.table_empty_state
+            icon="device_mobile"
+            title={dgettext("dashboard_sandboxes", "No simulators yet")}
+            subtitle={
+              dgettext(
+                "dashboard_sandboxes",
+                "Create one here or with tuist simulator create --device \"iPhone 18 Pro\"."
+              )
+            }
+          />
+        </:empty_state>
+      </.table>
+    </.card_section>
+  </.card>
+</div>

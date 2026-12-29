@@ -33,8 +33,11 @@ defmodule Tuist.Runners.Workers.ArchiveLogsWorker do
     unique: [period: 300, keys: [:workflow_job_id]]
 
   alias Tuist.Accounts
+  alias Tuist.Repo
   alias Tuist.Runners.JobLogs
   alias Tuist.Runners.Jobs
+  alias Tuist.Runners.JobSteps
+  alias Tuist.Runners.WorkflowJob
   alias Tuist.Storage
 
   # Lines read from ClickHouse per batch. Bounds peak memory for the
@@ -47,10 +50,25 @@ defmodule Tuist.Runners.Workers.ArchiveLogsWorker do
 
   @impl Oban.Worker
   def perform(%Oban.Job{args: %{"workflow_job_id" => workflow_job_id, "account_id" => account_id}}) do
+    record_log_steps(workflow_job_id, account_id)
+
     case Accounts.get_account_by_id(account_id) do
       {:ok, account} -> archive(workflow_job_id, account)
       # Account deleted between finalize and archive — nothing to do.
       {:error, :not_found} -> :ok
+    end
+  end
+
+  # Buildkite and GitLab report no steps of their own, so their steps are
+  # read off the log's step markers here, where the log is known to be
+  # whole. GitHub's come from its webhook.
+  defp record_log_steps(workflow_job_id, account_id) do
+    case Repo.get(WorkflowJob, workflow_job_id) do
+      %WorkflowJob{provider: provider, conclusion: conclusion} when provider in ["buildkite", "gitlab"] ->
+        JobSteps.record_from_log(workflow_job_id, account_id, conclusion)
+
+      _ ->
+        :ok
     end
   end
 

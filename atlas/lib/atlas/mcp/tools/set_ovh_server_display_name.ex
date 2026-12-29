@@ -79,6 +79,9 @@ defmodule Atlas.MCP.Tools.SetOVHServerDisplayName do
 
   def execute(conn, args) do
     with :ok <- Tool.authorize_authenticated(conn, "OVH renames"),
+         # Slack runs as a shared operator, whose own OVH session this would use.
+         true <-
+           not Tool.shared_slack_session?(conn) || {:error, "OVH renames are unavailable in shared Slack sessions."},
          :ok <- validate(args),
          {:ok, token} <- access_token(Tool.current_user(conn)),
          {:ok, service_id} <- service_id(token, args["serviceName"]),

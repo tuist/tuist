@@ -95,13 +95,26 @@ func main() {
 }
 
 // mountTools mounts dev read-only at toolsMount in the new root, which may be
-// an image without that directory.
+// an image without that directory. A virtio-pmem device is mounted with DAX,
+// so the binaries are read and executed from the host's pages of the drive
+// (shared by every guest on the node and never part of a memory snapshot)
+// rather than copied into the guest's page cache. A drive that cannot take
+// DAX (blocks smaller than a page) is mounted without it.
 func mountTools(dev string) error {
 	target := newRoot + toolsMount
 	if err := os.MkdirAll(target, 0o755); err != nil {
 		return err
 	}
-	if err := unix.Mount(dev, target, "ext4", unix.MS_RDONLY|unix.MS_NOSUID|unix.MS_NODEV, ""); err != nil {
+	const flags = unix.MS_RDONLY | unix.MS_NOSUID | unix.MS_NODEV
+	if toolsdrive.IsPmem(dev) {
+		err := unix.Mount(dev, target, "ext4", flags, "dax=always")
+		if err == nil {
+			logf("mounted %s with DAX", dev)
+			return nil
+		}
+		logf("mount %s with DAX: %v; mounting it without", dev, err)
+	}
+	if err := unix.Mount(dev, target, "ext4", flags, ""); err != nil {
 		return fmt.Errorf("mount %s: %w", dev, err)
 	}
 	return nil

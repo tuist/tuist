@@ -30,7 +30,8 @@ defmodule LuftServerWeb.Endpoint do
   plug Plug.Static,
     at: "/brand",
     from: {:luft_server, "priv/static/brand"},
-    only: ~w(wind-wave.png wind-wave.webp favicon.png Caveat.ttf),
+    only:
+      ~w(favicon.png apple-touch-icon.png share.png LibreFranklin-Regular.woff2 LibreFranklin-Bold.woff2),
     cache_control_for_etags: "public, max-age=300"
 
   # The GPUI web edge (`../luft/gpui-web`), which the Dockerfile builds into
@@ -44,7 +45,9 @@ defmodule LuftServerWeb.Endpoint do
     cache_control_for_etags: "public, no-cache"
 
   plug Plug.Parsers,
-    parsers: [:urlencoded, :json],
+    # Plug 1.21 caps JSON at 1MB by default; thread messages carry up to four
+    # base64 attachments of 1MiB each (LuftServer.Threads.Attachments).
+    parsers: [:urlencoded, {:json, length: 8_000_000}],
     pass: ["application/json", "application/x-www-form-urlencoded"],
     json_decoder: Phoenix.json_library()
 

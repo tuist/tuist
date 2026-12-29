@@ -2,9 +2,14 @@ defmodule TuistWeb.API.BuildsControllerTest do
   use TuistTestSupport.Cases.ConnCase, async: false
   use Mimic
 
+  import Ecto.Query
+
   alias Tuist.Builds
   alias Tuist.Builds.Build
+  alias Tuist.Builds.BuildTarget
   alias Tuist.Builds.Workers.ProcessBuildWorker
+  alias Tuist.ClickHouseRepo
+  alias Tuist.Processor.BuildProcessor
   alias Tuist.Storage
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
@@ -551,7 +556,7 @@ defmodule TuistWeb.API.BuildsControllerTest do
 
       stub(Builds, :get_build, fn _id, _opts -> {:error, :not_found} end)
 
-      stub(Builds, :create_build, fn _attrs ->
+      stub(Builds, :create_build, fn _attrs, _opts ->
         {:ok,
          %Build{
            id: build_id,
@@ -588,7 +593,7 @@ defmodule TuistWeb.API.BuildsControllerTest do
         {:error, :not_found}
       end)
 
-      stub(Builds, :create_build, fn _attrs ->
+      stub(Builds, :create_build, fn _attrs, _opts ->
         {:error,
          %Ecto.Changeset{
            errors: [id: {"has already been taken", [constraint: :unique]}],
@@ -609,28 +614,70 @@ defmodule TuistWeb.API.BuildsControllerTest do
              }
     end
 
+    test "rejects an existing build identifier from another project, so its issues stay with that project", %{
+      conn: conn,
+      user: user,
+      project: project
+    } do
+      other_project = ProjectsFixtures.project_fixture()
+
+      {:ok, other_build} =
+        RunsFixtures.build_fixture(
+          project_id: other_project.id,
+          issues: [
+            %{
+              type: "error",
+              target: "Payments",
+              project: "App",
+              title: "cannot find 'internalToken' in scope",
+              signature: "error:cannot-find",
+              step_type: "swift_compilation",
+              path: "Sources/Payments/Ledger.swift",
+              message: "cannot find 'internalToken' in scope",
+              starting_line: 1,
+              ending_line: 1,
+              starting_column: 1,
+              ending_column: 1
+            }
+          ]
+        )
+
+      create_conn =
+        conn
+        |> put_req_header("content-type", "application/json")
+        |> post("/api/projects/#{user.account.name}/#{project.name}/builds", %{
+          id: other_build.id,
+          is_ci: false,
+          issues: [
+            %{
+              type: "warning",
+              target: "Injected",
+              project: "App",
+              title: "injected",
+              signature: "warning:injected",
+              step_type: "swift_compilation",
+              starting_line: 1,
+              ending_line: 1,
+              starting_column: 1,
+              ending_column: 1
+            }
+          ]
+        })
+
+      assert json_response(create_conn, :bad_request) == %{"message" => "The request parameters are invalid"}
+
+      issues_conn = get(conn, "/api/projects/#{user.account.name}/#{project.name}/xcode/builds/#{other_build.id}/issues")
+
+      assert json_response(issues_conn, :not_found)
+      assert [%{target: "Payments"}] = Builds.list_build_issues(other_build.id)
+    end
+
     test "attributes the run to the authenticated user while keeping storage under the project account", %{conn: conn} do
       user = AccountsFixtures.user_fixture(preload: [:account])
       organization = AccountsFixtures.organization_fixture(creator: user, preload: [:account])
       project = ProjectsFixtures.project_fixture(account_id: organization.account.id)
       conn = Authentication.put_current_user(conn, user)
       build_id = UUIDv7.generate()
-
-      stub(Builds, :get_build, fn _id, _opts -> {:error, :not_found} end)
-
-      stub(Builds, :create_build, fn attrs ->
-        assert attrs.account_id == user.account.id
-
-        {:ok,
-         %Build{
-           id: build_id,
-           status: "processing",
-           duration: 0,
-           project_id: project.id,
-           account_id: attrs.account_id,
-           project: %{project | account: organization.account}
-         }}
-      end)
 
       conn =
         conn
@@ -642,6 +689,9 @@ defmodule TuistWeb.API.BuildsControllerTest do
         })
 
       assert json_response(conn, 200)
+
+      assert {:ok, %{account_id: account_id}} = Builds.get_build(build_id, project_id: project.id)
+      assert account_id == user.account.id
 
       assert_enqueued(
         worker: ProcessBuildWorker,
@@ -660,20 +710,7 @@ defmodule TuistWeb.API.BuildsControllerTest do
       conn = Authentication.put_current_user(conn, user)
       build_id = UUIDv7.generate()
 
-      stub(Builds, :get_build, fn _id, _opts -> {:error, :not_found} end)
       stub(Tuist.VCS, :enqueue_vcs_pull_request_comment, fn _ -> :ok end)
-
-      stub(Builds, :create_build, fn attrs ->
-        {:ok,
-         %Build{
-           id: build_id,
-           status: "processing",
-           duration: 0,
-           project_id: project.id,
-           account_id: attrs.account_id,
-           project: project
-         }}
-      end)
 
       conn =
         conn
@@ -690,12 +727,298 @@ defmodule TuistWeb.API.BuildsControllerTest do
 
       assert_enqueued(
         worker: ProcessBuildWorker,
-        args: %{
-          "build_id" => build_id,
+        args: %{"build_id" => build_id},
+        meta: %{
           "build_metadata" => %{"git_remote_url_origin" => "https://github.com/tuist/tuist.git"},
           "vcs_comment_params" => %{"git_remote_url_origin" => "https://github.com/tuist/tuist.git"}
         }
       )
+    end
+  end
+
+  describe "POST /api/projects/:account_handle/:project_handle/xcode/builds when enqueuing the processing job" do
+    setup %{conn: conn} do
+      user = AccountsFixtures.user_fixture(preload: [:account])
+      project = ProjectsFixtures.project_fixture(account_id: user.account.id)
+
+      create = fn build_id ->
+        conn
+        |> Authentication.put_current_user(user)
+        |> put_req_header("content-type", "application/json")
+        |> post("/api/projects/#{user.account.name}/#{project.name}/xcode/builds", %{
+          id: build_id,
+          status: "processing",
+          is_ci: false
+        })
+      end
+
+      %{project: project, create: create}
+    end
+
+    test "leaves no build behind when it fails, so a retry processes the build", %{project: project, create: create} do
+      build_id = UUIDv7.generate()
+      expect(Oban, :insert!, fn _changeset -> raise DBConnection.ConnectionError, "connection not available" end)
+
+      assert_raise DBConnection.ConnectionError, fn -> create.(build_id) end
+      assert {:error, :not_found} = Builds.get_build(build_id, project_id: project.id)
+
+      expect(Oban, :insert!, fn changeset -> call_original(Oban, :insert!, [changeset]) end)
+
+      assert %{"status" => "processing"} = json_response(create.(build_id), 200)
+      assert [%{meta: %{"build_metadata" => %{"inserted_at" => reported_at}}}] = all_enqueued(worker: ProcessBuildWorker)
+      assert {:ok, build} = Builds.get_build(build_id, project_id: project.id)
+      assert build.inserted_at == NaiveDateTime.from_iso8601!(reported_at)
+    end
+
+    test "enqueues nothing for a build identifier of another project", %{create: create} do
+      {:ok, other_build} = RunsFixtures.build_fixture(project_id: ProjectsFixtures.project_fixture().id)
+
+      assert json_response(create.(other_build.id), 400)
+      refute_enqueued(worker: ProcessBuildWorker, args: %{build_id: other_build.id})
+    end
+  end
+
+  # `tuist test` and a scheme's `tuist inspect build` post-action can both upload
+  # and create the same build. The rows are still buffered when the second
+  # request arrives, so its lookup misses them.
+  describe "POST /api/projects/:account_handle/:project_handle/xcode/builds with a duplicate of a buffered build" do
+    setup %{conn: conn} do
+      user = AccountsFixtures.user_fixture(preload: [:account])
+      project = ProjectsFixtures.project_fixture(account_id: user.account.id)
+      build_id = UUIDv7.generate()
+
+      buffer_build_rows()
+      stub(Tuist.VCS, :enqueue_vcs_pull_request_comment, fn _ -> :ok end)
+      stub(Storage, :download_to_file, fn _, _, _ -> {:ok, :done} end)
+
+      create = fn ->
+        conn
+        |> Authentication.put_current_user(user)
+        |> put_req_header("content-type", "application/json")
+        |> post("/api/projects/#{user.account.name}/#{project.name}/xcode/builds", %{
+          id: build_id,
+          status: "processing",
+          is_ci: false
+        })
+        |> json_response(200)
+      end
+
+      %{build_id: build_id, create: create}
+    end
+
+    test "keeps the result when the duplicate arrives while the job is executing", %{build_id: build_id, create: create} do
+      # The worker streams the steps after it wrote the processed row, so the
+      # duplicate lands between that write and the job's completion.
+      steps = Stream.flat_map([:duplicate], fn _ -> create.() && [] end)
+      stub_processing(steps)
+
+      create.()
+      assert %{success: 1, failure: 0} = Oban.drain_queue(queue: :process_build)
+
+      assert_processed_once(build_id)
+    end
+
+    test "keeps the result and does not process again when the duplicate arrives after the job completed", %{
+      build_id: build_id,
+      create: create
+    } do
+      stub_processing([])
+
+      create.()
+      assert %{success: 1, failure: 0} = Oban.drain_queue(queue: :process_build)
+
+      create.()
+      assert %{success: 0, failure: 0} = Oban.drain_queue(queue: :process_build)
+
+      assert_processed_once(build_id)
+    end
+
+    # Tests write rows straight to ClickHouse by default, which hides this race.
+    # Hold the build rows in the test's mailbox until `flush_build_rows/0`.
+    defp buffer_build_rows do
+      stub(Build.Buffer, :insert, fn row ->
+        send(self(), {:buffered_build, row})
+        {:ok, row}
+      end)
+    end
+
+    defp flush_build_rows do
+      receive do
+        {:buffered_build, row} ->
+          call_original(Build.Buffer, :insert, [row])
+          flush_build_rows()
+      after
+        0 -> :ok
+      end
+    end
+
+    defp stub_processing(build_steps) do
+      stub(BuildProcessor, :process_build, fn _, _, consume ->
+        consume.(%{
+          "duration" => 1200,
+          "status" => "success",
+          "build_steps" => build_steps,
+          "targets" => [
+            %{
+              "name" => "App",
+              "project" => "App",
+              "build_duration" => 800,
+              "compilation_duration" => 700,
+              "status" => "success"
+            }
+          ]
+        })
+      end)
+    end
+
+    defp assert_processed_once(build_id) do
+      flush_build_rows()
+
+      assert [%{status: "success", duration: 1200}] =
+               ClickHouseRepo.all(from(b in Build, hints: ["FINAL"], where: b.id == ^build_id))
+
+      assert [%{name: "App"}] = ClickHouseRepo.all(from(t in BuildTarget, where: t.build_run_id == ^build_id))
+    end
+  end
+
+  describe "a build id that two projects hold, from before foreign ids were refused" do
+    setup %{conn: conn} do
+      owner = AccountsFixtures.user_fixture(preload: [:account])
+      owner_project = ProjectsFixtures.project_fixture(account_id: owner.account.id)
+      other = AccountsFixtures.user_fixture(preload: [:account])
+      other_project = ProjectsFixtures.project_fixture(account_id: other.account.id)
+
+      {:ok, build} = RunsFixtures.build_fixture([project_id: owner_project.id] ++ build_details())
+      # `Builds.create_build` refuses the id by now, so the row is written directly.
+      {:ok, _} = Build.Buffer.insert(Build.to_buffer_map(%{build | project_id: other_project.id}))
+
+      builds_path = fn user, project ->
+        "/api/projects/#{user.account.name}/#{project.name}/xcode/builds/#{build.id}"
+      end
+
+      %{
+        build: build,
+        other_project: other_project,
+        owner_conn: Authentication.put_current_user(conn, owner),
+        owner_path: builds_path.(owner, owner_project),
+        other_conn: Authentication.put_current_user(build_conn(), other),
+        other_path: builds_path.(other, other_project)
+      }
+    end
+
+    for {resource, secret} <- [
+          {"issues", "SecretIssue"},
+          {"files", "SecretFile"},
+          {"targets", "SecretTarget"},
+          {"cache-tasks", "SecretTask"},
+          {"cas-outputs", "SecretOutput"},
+          {"steps", "SecretStep"},
+          {"steps/1", "SecretLog"}
+        ] do
+      test "shows its #{resource} only to the project that reported it first", context do
+        path = "/#{unquote(resource)}"
+
+        owner_response = get(context.owner_conn, context.owner_path <> path)
+        assert owner_response.status == 200
+        assert owner_response.resp_body =~ unquote(secret)
+
+        other_response = get(context.other_conn, context.other_path <> path)
+        refute other_response.resp_body =~ unquote(secret)
+        assert other_response.status == 404
+      end
+    end
+
+    test "shows its cache totals only to the project that reported it first", context do
+      assert %{"cas_output_download_bytes" => 4242} =
+               context.owner_conn |> get(context.owner_path) |> json_response(200)
+
+      assert context.other_conn |> get(context.other_path) |> json_response(404)
+    end
+
+    test "accepts no more rows from the other project", %{build: build, other_project: other_project} do
+      assert {:error, changeset} =
+               RunsFixtures.build_fixture([id: build.id, project_id: other_project.id] ++ build_details())
+
+      assert Keyword.has_key?(changeset.errors, :id)
+      assert [_] = Builds.list_build_issues(build.id)
+    end
+
+    defp build_details do
+      [
+        issues: [
+          %{
+            type: "error",
+            target: "App",
+            project: "App",
+            title: "SecretIssue",
+            signature: "error",
+            step_type: "swift_compilation",
+            starting_line: 1,
+            ending_line: 1,
+            starting_column: 1,
+            ending_column: 1
+          }
+        ],
+        files: [%{type: "swift", target: "App", project: "App", path: "SecretFile.swift", compilation_duration: 10}],
+        targets: [
+          %{name: "SecretTarget", project: "App", build_duration: 10, compilation_duration: 10, status: "success"}
+        ],
+        cacheable_tasks: [%{type: "swift", status: "miss", key: "SecretTask"}],
+        cas_outputs: [
+          %{
+            node_id: "SecretOutput",
+            checksum: "checksum",
+            size: 4242,
+            duration: 10,
+            compressed_size: 100,
+            operation: "download",
+            type: "swift"
+          }
+        ],
+        build_steps: [
+          %{event_id: 1, title: "SecretStep", start_ms: 0.0, duration_ms: 1.0, status: "success", log: "SecretLog"}
+        ]
+      ]
+    end
+  end
+
+  describe "creating a build with the id of another project's build that is still buffered" do
+    # The deprecated runs endpoint creates builds too.
+    for {endpoint, params} <- [
+          {"xcode/builds", %{status: "processing"}},
+          {"runs", %{type: "build", duration: 1000}}
+        ] do
+      test "is refused by POST #{endpoint}, and the owner can still report it", %{conn: conn} do
+        stub(Tuist.VCS, :enqueue_vcs_pull_request_comment, fn _ -> :ok end)
+        # Rows are readable at once in tests, so keep the build out of ClickHouse.
+        stub(Build.Buffer, :insert, fn row -> {:ok, row} end)
+        build_id = UUIDv7.generate()
+
+        [report_as_owner, report_as_other] =
+          for _ <- 1..2 do
+            user = AccountsFixtures.user_fixture(preload: [:account])
+            project = ProjectsFixtures.project_fixture(account_id: user.account.id)
+
+            fn ->
+              conn
+              |> Authentication.put_current_user(user)
+              |> put_req_header("content-type", "application/json")
+              |> post(
+                "/api/projects/#{user.account.name}/#{project.name}/#{unquote(endpoint)}",
+                Map.merge(unquote(Macro.escape(params)), %{id: build_id, is_ci: false})
+              )
+            end
+          end
+
+        assert %{"id" => ^build_id, "project_id" => owner_project_id} = json_response(report_as_owner.(), 200)
+
+        # Jobs are unique per build id, so a second one would be dropped silently.
+        stub(Oban, :insert!, fn _changeset -> flunk("enqueued a job for a refused build") end)
+        assert json_response(report_as_other.(), 400)
+        stub(Oban, :insert!, fn changeset -> call_original(Oban, :insert!, [changeset]) end)
+
+        assert %{"project_id" => ^owner_project_id} = json_response(report_as_owner.(), 200)
+      end
     end
   end
 

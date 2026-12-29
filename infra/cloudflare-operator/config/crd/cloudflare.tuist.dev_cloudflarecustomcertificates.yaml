@@ -1,0 +1,98 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: cloudflarecustomcertificates.cloudflare.tuist.dev
+spec:
+  group: cloudflare.tuist.dev
+  scope: Cluster
+  names:
+    plural: cloudflarecustomcertificates
+    singular: cloudflarecustomcertificate
+    kind: CloudflareCustomCertificate
+    shortNames: [cfcert]
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - {name: Zone, type: string, jsonPath: .spec.zoneId}
+        - {name: Mode, type: string, jsonPath: .spec.mode}
+        - {name: Expires, type: string, jsonPath: .status.expiresOn}
+        - {name: Message, type: string, jsonPath: .status.message}
+        - {name: Age, type: date, jsonPath: .metadata.creationTimestamp}
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            apiVersion: {type: string}
+            kind: {type: string}
+            metadata: {type: object}
+            spec:
+              type: object
+              required: [zoneId, secretRef, hosts]
+              x-kubernetes-validations:
+                - rule: "self.zoneId == oldSelf.zoneId"
+                  message: "spec.zoneId is immutable"
+                - rule: "!has(oldSelf.adopt) || (has(self.adopt) && self.adopt.certificateId == oldSelf.adopt.certificateId)"
+                  message: "spec.adopt is immutable once set"
+              properties:
+                zoneId: {type: string}
+                # The kubernetes.io/tls Secret to upload: tls.crt holds the
+                # leaf, then the chain Cloudflare should serve.
+                secretRef:
+                  type: object
+                  required: [namespace, name]
+                  properties:
+                    namespace: {type: string}
+                    name: {type: string}
+                # Must equal the leaf's DNS names; anything else is refused.
+                hosts:
+                  type: array
+                  minItems: 1
+                  items: {type: string}
+                bundleMethod:
+                  type: string
+                  enum: [ubiquitous, optimal, force]
+                  default: force
+                mode:
+                  type: string
+                  enum: [read_only, active]
+                  default: read_only
+                paused: {type: boolean, default: false}
+                adopt:
+                  type: object
+                  required: [certificateId]
+                  properties:
+                    certificateId: {type: string}
+                # Deleting the CR deletes the Cloudflare certificate unless
+                # this is true, handing the hostnames back to Universal SSL.
+                retainOnDelete: {type: boolean, default: false}
+            status:
+              type: object
+              properties:
+                certificateId: {type: string}
+                managedZoneId: {type: string}
+                signature: {type: string}
+                expiresOn: {type: string}
+                mode: {type: string}
+                proposedChanges: {type: string}
+                observedGeneration: {type: integer, format: int64}
+                message: {type: string}
+                lastReconciledAt: {type: string, format: date-time}
+                conditions:
+                  type: array
+                  items:
+                    type: object
+                    required: [type, status, lastTransitionTime, reason]
+                    properties:
+                      type: {type: string, maxLength: 316}
+                      status:
+                        type: string
+                        enum: ["True", "False", "Unknown"]
+                      observedGeneration: {type: integer, format: int64, minimum: 0}
+                      lastTransitionTime: {type: string, format: date-time}
+                      reason: {type: string, maxLength: 1024}
+                      message: {type: string, maxLength: 32768}

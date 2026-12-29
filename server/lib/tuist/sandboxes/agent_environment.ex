@@ -38,13 +38,18 @@ defmodule Tuist.Sandboxes.AgentEnvironment do
   import Ecto.Changeset
 
   alias Tuist.Accounts.Account
+  alias Tuist.Images.Image
+  alias Tuist.Sandboxes.EgressPolicies
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.Xcode
   alias Tuist.Vault.Binary
 
   @derive {Inspect, except: [:environment_key, :anthropic_api_key]}
   schema "sandbox_agent_environments" do
-    field :kind, Ecto.Enum, values: [:managed_agents, :claude_code, :repository_setup], default: :managed_agents
+    field :kind, Ecto.Enum,
+      values: [:managed_agents, :claude_code, :gemini_managed_agents, :repository_setup],
+      default: :managed_agents
+
     field :anthropic_environment_id, :string
     field :environment_key, Binary, redact: true
     field :anthropic_api_key, Binary, redact: true
@@ -64,6 +69,9 @@ defmodule Tuist.Sandboxes.AgentEnvironment do
     # The Xcode a macOS environment's sandboxes boot; nil is the default
     # Xcode. `template` follows it (`Tuist.Sandboxes.Xcode`).
     field :xcode_version, :string
+    # A `:repository_setup` row only: the macOS release its repository's
+    # `tuist.toml` pins next to `xcode_version` (`Tuist.Sandboxes.RepositorySetups`).
+    field :os_version, :string
     field :vcpus, :integer, default: 2
     field :memory_mb, :integer, default: 4096
     field :workspace_gb, :integer, default: 10
@@ -72,6 +80,14 @@ defmodule Tuist.Sandboxes.AgentEnvironment do
     field :enabled, :boolean, default: true
 
     belongs_to :account, Account
+    # A Linux environment's sessions boot this converted account image, whose
+    # template (`img-<sha256>`) `template` then holds
+    # (`Tuist.Sandboxes.create_agent_environment/2`). While an environment selects
+    # it, the image keeps its sandbox artifact (`Tuist.Images.CleanupBuildWorker`).
+    belongs_to :account_image, Image, type: UUIDv7
+    # The egress policy a Linux environment's new sandboxes get; nil is the
+    # account's default (`Tuist.Sandboxes.EgressPolicies.agent_attrs/2`).
+    field :egress_policy_id, Ecto.UUID
 
     timestamps(type: :utc_datetime)
   end
@@ -114,10 +130,14 @@ defmodule Tuist.Sandboxes.AgentEnvironment do
       :workspace_gb,
       :max_idle_seconds,
       :pause_grace_seconds,
-      :enabled
+      :enabled,
+      :account_image_id,
+      :egress_policy_id
     ])
+    |> foreign_key_constraint(:account_image_id)
     |> validate_required([:account_id, :anthropic_environment_id, :environment_key, :template, :agent_model])
-    |> validate_inclusion(:kind, [:managed_agents, :claude_code])
+    |> validate_inclusion(:kind, [:managed_agents, :claude_code, :gemini_managed_agents])
+    |> validate_egress_policy()
     |> validate_length(:anthropic_environment_id, min: 1, max: 255)
     |> validate_environment_id()
     |> validate_length(:environment_key, min: 1)
@@ -139,9 +159,13 @@ defmodule Tuist.Sandboxes.AgentEnvironment do
       :agent_system_prompt,
       :setup_script,
       :macos_setup_script,
+      :account_image_id,
+      :egress_policy_id,
       :xcode_version | @federation_fields
     ])
+    |> foreign_key_constraint(:account_image_id)
     |> validate_required([:agent_model])
+    |> validate_egress_policy()
     |> validate_agent_fields()
     |> Xcode.validate()
     |> put_xcode_template()
@@ -155,14 +179,24 @@ defmodule Tuist.Sandboxes.AgentEnvironment do
   """
   def repository_setup_changeset(agent_environment, attrs) do
     agent_environment
-    |> cast(attrs, [:account_id, :repository, :macos_setup_script])
+    |> cast(attrs, [:account_id, :repository, :macos_setup_script, :setup_script, :xcode_version, :os_version])
     |> put_change(:kind, :repository_setup)
     |> put_change(:platform, :darwin)
     |> put_change(:template, Xcode.template(nil))
     |> then(&put_change(&1, :name, get_field(&1, :repository)))
-    |> validate_required([:account_id, :repository, :macos_setup_script])
+    |> validate_required([:account_id, :repository])
+    |> validate_setup_command()
     |> validate_length(:macos_setup_script, max: @setup_script_max_bytes, count: :bytes)
+    |> validate_length(:setup_script, max: @setup_script_max_bytes, count: :bytes)
     |> unique_constraint([:account_id, :repository], name: :sandbox_agent_environments_repository_setup_index)
+  end
+
+  # A repository setup runs a committed `prebuild` on macOS
+  # (`macos_setup_script`), on Linux (`setup_script`), or both.
+  defp validate_setup_command(changeset) do
+    if get_field(changeset, :macos_setup_script) in [nil, ""] and get_field(changeset, :setup_script) in [nil, ""],
+      do: add_error(changeset, :macos_setup_script, "or setup_script is required"),
+      else: changeset
   end
 
   # A changed Xcode changes the template the environment's next sandboxes
@@ -192,16 +226,28 @@ defmodule Tuist.Sandboxes.AgentEnvironment do
   end
 
   # Claude Code names its environments `ccpool_...`, so one cannot be
-  # connected as the other kind.
+  # connected as another kind. Gemini environment IDs are bare resource
+  # identifiers without path traversal segments or `environments/` prefix.
+  @valid_gemini_environment_id ~r/\A[a-zA-Z0-9._:-]+\z/
+
   defp validate_environment_id(changeset) do
-    claude_code? = get_field(changeset, :kind) == :claude_code
+    kind = get_field(changeset, :kind)
 
     validate_change(changeset, :anthropic_environment_id, fn :anthropic_environment_id, id ->
-      if String.starts_with?(id, "ccpool_") == claude_code?,
+      if valid_environment_id?(kind, id),
         do: [],
-        else: [anthropic_environment_id: "does not name a #{get_field(changeset, :kind)} environment"]
+        else: [anthropic_environment_id: "does not name a #{kind} environment"]
     end)
   end
+
+  defp valid_environment_id?(:claude_code, id), do: String.starts_with?(id, "ccpool_")
+
+  defp valid_environment_id?(:gemini_managed_agents, id) do
+    not String.starts_with?(id, "ccpool_") and id not in [".", ".."] and not String.contains?(id, "..") and
+      Regex.match?(@valid_gemini_environment_id, id)
+  end
+
+  defp valid_environment_id?(_kind, id), do: not String.starts_with?(id, "ccpool_")
 
   defp validate_agent_fields(changeset) do
     changeset
@@ -230,6 +276,13 @@ defmodule Tuist.Sandboxes.AgentEnvironment do
          (get_field(changeset, :kind) == :claude_code and get_field(changeset, :platform) == :linux),
        do: changeset,
        else: add_error(changeset, :macos_setup_script, "is only supported by Linux Claude Code environments")
+  end
+
+  # macOS sandboxes follow no egress policy yet.
+  defp validate_egress_policy(changeset) do
+    if get_change(changeset, :egress_policy_id) && get_field(changeset, :platform) != :linux,
+      do: add_error(changeset, :egress_policy_id, "is only available for Linux environments"),
+      else: EgressPolicies.validate_choice(changeset)
   end
 
   # The token exchange needs every id, so a partial set is rejected rather

@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Offline deployment-boundary checks. No Kubernetes access or credentials."""
 
+import os
 import subprocess
+import tarfile
+import tempfile
 import tomllib
 import unittest
 from pathlib import Path
@@ -82,7 +85,8 @@ class ChartTests(unittest.TestCase):
             self.assertIn(expected, statefulset)
         self.assertRegex(statefulset, r'ghcr.io/enroute-sh/enroute@sha256:[a-f0-9]{64}')
         self.assertEqual(statefulset.count('name: "luft-git-ci-s3"'), 2)
-        self.assertNotIn("optional:", statefulset)
+        enroute = statefulset.split("        - name: enroute\n")[1].split("        - name: backup\n")[0]
+        self.assertNotIn("optional:", enroute)
         self.assertNotIn("emptyDir:", statefulset.split("  volumeClaimTemplates:\n")[1])
         changed = render("bucket.uri=s3://another-isolated-bucket?region=eu-west-1")
         self.assertEqual(changed.returncode, 0, changed.stderr)
@@ -95,7 +99,7 @@ class ChartTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         secret = document(result.stdout, "externalsecret.yaml")
         for expected in ('name: "isolated-s3"', 'key: "ISOLATED_S3"',
-                         "name: onepassword", "kind: ClusterSecretStore",
+                         "name: onepassword", "kind: SecretStore",
                          "creationPolicy: Owner", "engineVersion: v2",
                          'AWS_ACCESS_KEY_ID: "{{ .access_key_id | trim }}"',
                          'AWS_SECRET_ACCESS_KEY: "{{ .secret_access_key | trim }}"'):
@@ -108,6 +112,52 @@ class ChartTests(unittest.TestCase):
         missing = render("externalSecret.item=")
         self.assertNotEqual(missing.returncode, 0)
         self.assertIn("externalSecret.item is required", missing.stderr)
+
+    def test_backup_goes_to_its_own_bucket_and_cannot_block_enroute(self):
+        self.assertNotIn("backup", render().stdout)
+        result = render("backup.enabled=true")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        backup = document(result.stdout, "statefulset.yaml").split("        - name: backup\n")[1]
+        self.assertIn('value: "luft-git-production-backups"', backup)
+        self.assertEqual(backup.count('name: "luft-git-backup-s3"'), 2)
+        self.assertEqual(backup.count("optional: true"), 2)
+        self.assertNotIn("luft-git-ci", backup.split("      volumes:\n")[0])
+        self.assertIn('key: "LUFT_GIT_BACKUP_S3"', result.stdout)
+        missing = render("backup.enabled=true", "backup.bucket=")
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn("backup.bucket is required", missing.stderr)
+
+    def test_restore_refuses_an_archive_with_unsafe_keys_before_changing_anything(self):
+        key, main = "185f4ab3-5025-45b7-87cb-1c4fe33c0c22", "refs/heads/main"
+        for bad_key, branch in ((None, main), ("--help", main), ("../up", main), ("", main),
+                                ("a b", main), ("other", "--json")):
+            with self.subTest(key=bad_key, branch=branch), tempfile.TemporaryDirectory() as tmp:
+                tmp = Path(tmp)
+                rows = [(key, main)] + ([] if bad_key is None else [(bad_key, branch)])
+                (tmp / "repos.tsv").write_text(
+                    "".join(f"{k}\t{b}\tnever pushed\n" for k, b in rows))
+                with tarfile.open(tmp / "archive", "w:gz") as archive:
+                    archive.add(tmp / "repos.tsv", "repos.tsv")
+                # Stand-ins for the download and for Enroute's CLI, which exits 0 on --help.
+                (tmp / "curl").write_text(f'#!/bin/sh\ncat >/dev/null\ncp "{tmp}/archive" archive.tar.gz\n')
+                (tmp / "enroute").write_text(f'#!/bin/sh\necho "$3" >>"{tmp}/created"\n')
+                for tool in ("curl", "enroute"):
+                    (tmp / tool).chmod(0o755)
+                result = subprocess.run(
+                    ["sh", str(CHART / "files/backup.sh"), "restore", "archive"],
+                    capture_output=True, text=True,
+                    env={"PATH": f"{tmp}:{os.environ['PATH']}", "ENROUTE_BIN": str(tmp / "enroute"),
+                         "BACKUP_WORK": str(tmp / "work"), "BACKUP_ENDPOINT": "http://unused.invalid",
+                         "BACKUP_BUCKET": "b", "BACKUP_REGION": "auto",
+                         "AWS_ACCESS_KEY_ID": "x", "AWS_SECRET_ACCESS_KEY": "x"})
+                created = tmp / "created"
+                if bad_key is None:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(created.read_text(), key + "\n")
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("nothing restored", result.stderr)
+                    self.assertFalse(created.exists())
 
     def test_missing_or_unsafe_storage_and_open_client_selector_fail_closed(self):
         for override, message in (

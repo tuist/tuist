@@ -9,6 +9,7 @@ defmodule Tuist.Sandboxes.AmpIntegrations do
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.AmpIntegration
   alias Tuist.Sandboxes.AmpReconciler
+  alias Tuist.Sandboxes.EgressPolicies
 
   def get(account_id), do: Repo.get_by(AmpIntegration, account_id: account_id)
 
@@ -28,14 +29,36 @@ defmodule Tuist.Sandboxes.AmpIntegrations do
   def connect(_, _, _), do: {:error, :invalid_token}
 
   def disconnect(account_id, user) do
+    mutate(account_id, user, fn account -> revoke(account.id) end)
+  end
+
+  @doc """
+  Forgets the token and disables the integration, inside the transaction of a
+  caller that holds the account's row. `AmpReconciler` then removes its workload.
+  """
+  def revoke(account_id) do
+    case get(account_id) do
+      nil ->
+        {:ok, nil}
+
+      integration ->
+        integration
+        |> Ecto.Changeset.change(enabled: false, status: :disconnecting, provider_token: nil, token_fingerprint: nil)
+        |> Repo.update()
+    end
+  end
+
+  @doc "Sets the egress policy new Linux sandboxes get, nil for the account's default."
+  def choose_egress_policy(account_id, user, policy_id) do
     mutate(account_id, user, fn account ->
       case get(account.id) do
         nil ->
-          {:ok, nil}
+          {:error, :not_found}
 
         integration ->
           integration
-          |> Ecto.Changeset.change(enabled: false, status: :disconnecting, provider_token: nil, token_fingerprint: nil)
+          |> Ecto.Changeset.cast(%{egress_policy_id: policy_id}, [:egress_policy_id])
+          |> EgressPolicies.validate_choice()
           |> Repo.update()
       end
     end)
@@ -55,7 +78,7 @@ defmodule Tuist.Sandboxes.AmpIntegrations do
     Repo.transaction(fn ->
       account = Repo.one!(from a in Account, where: a.id == ^account_id, lock: "FOR UPDATE")
 
-      with :ok <- Authorization.authorize(:account_update, user, account),
+      with :ok <- Authorization.authorize(:account_agent_integrations_update, user, account),
            {:ok, result} <- fun.(account),
            {:ok, _job} <- Oban.insert(AmpReconciler.new(%{"account_id" => account_id})) do
         result
@@ -66,5 +89,7 @@ defmodule Tuist.Sandboxes.AmpIntegrations do
   end
 
   def public_status(nil), do: nil
-  def public_status(integration), do: Map.take(integration, [:id, :enabled, :status, :updated_at, :last_checked_at])
+
+  def public_status(integration),
+    do: Map.take(integration, [:id, :enabled, :status, :egress_policy_id, :updated_at, :last_checked_at])
 end

@@ -1,0 +1,42 @@
+name: MLDSA
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - mldsa/**
+      - .github/workflows/mldsa.yml
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - mldsa/**
+      - .github/workflows/mldsa.yml
+  merge_group: {}
+
+permissions:
+  contents: read
+
+env:
+  MISE_GITHUB_TOKEN: ${{ github.token }}
+
+jobs:
+  test:
+    name: Test
+    runs-on: tuist-linux
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: mldsa
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/mise-install
+        with:
+          install: "erlang elixir"
+          working-directory: mldsa
+      - run: mix local.hex --force
+      - run: mix deps.get --check-locked
+      - run: mix format --check-formatted
+      - run: mix compile --warnings-as-errors
+      - run: mix test --warnings-as-errors

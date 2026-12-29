@@ -51,7 +51,7 @@ func (c *CustomVolumes) checkout(ctx context.Context, pod *corev1.Pod, uid int, 
 	}
 	// A server that ignored the format would grant the other format's lineage.
 	if block != (grant.Format == cachevolumes.FormatASIF) {
-		c.endUse(ctx, grant.ID)
+		c.endUse(ctx, grant.ID, "")
 		return map[string]any{"error": "unavailable", "reason": "denied"}
 	}
 	task := cachevolumes.CheckoutTask{
@@ -69,14 +69,16 @@ func (c *CustomVolumes) checkout(ctx context.Context, pod *corev1.Pod, uid int, 
 		// A lineage this host just refused to start would be refused again: denying
 		// it keeps the job from exporting at all.
 		if task.BaseGeneration == 0 && c.Checkouts.Refusing(grant.Scope) {
-			c.endUse(ctx, grant.ID)
+			c.endUse(ctx, grant.ID, cachevolumes.ColdRefused)
 			return map[string]any{"error": "unavailable", "reason": "denied"}
 		}
+		reason := cachevolumes.ColdNoSavedCopy
 		if task.BaseGeneration > 0 {
+			reason = cachevolumes.ColdNotOnHost
 			c.Checkouts.Enqueue(task)
 		}
 		// No branch can exist, so nothing is admitted or journaled: the use ends now.
-		c.endUse(ctx, grant.ID)
+		c.endUse(ctx, grant.ID, reason)
 		return map[string]any{"error": "unavailable", "reason": "cold"}
 	}
 	warm, err := c.Store.Acquire(ctx, identity, pod.Name, string(pod.UID))
@@ -97,11 +99,16 @@ func (c *CustomVolumes) checkout(ctx context.Context, pod *corev1.Pod, uid int, 
 }
 
 // endUse reports a use that never got a branch as deleted, as reconcile does for
-// a branch it removed.
-func (c *CustomVolumes) endUse(ctx context.Context, id string) {
+// a branch it removed. coldReason, when set, is why the job got no copy: the
+// server records it so a checkout the host could not give counts with a reason.
+func (c *CustomVolumes) endUse(ctx context.Context, id, coldReason string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	_, _ = c.request(ctx, "report", map[string]any{"id": id, "node_name": c.Node, "state": "deleted", "gone": true, "warm": false, "size_bytes": 0, "capacity_bytes": 0, "attach_ms": nil}, &struct{}{})
+	body := map[string]any{"id": id, "node_name": c.Node, "state": "deleted", "gone": true, "warm": false, "size_bytes": 0, "capacity_bytes": 0, "attach_ms": nil}
+	if coldReason != "" {
+		body["cold_reason"] = coldReason
+	}
+	_, _ = c.request(ctx, "report", body, &struct{}{})
 }
 
 func (c *CustomVolumes) rememberCheckout(podUID string, task cachevolumes.CheckoutTask) {

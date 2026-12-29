@@ -116,7 +116,11 @@ func (c *Collector) startFollow(ctx context.Context, images []followPull) {
 				continue
 			}
 			started := time.Now()
-			name, pulled, err := c.Goldens.ensureGolden(ctx, image)
+			pullCtx := ctx
+			if pull.overlay {
+				pullCtx = overlayPull(ctx)
+			}
+			name, pulled, err := c.Goldens.ensureGolden(pullCtx, image)
 			if err != nil {
 				if errors.Is(err, errMirrorSyncing) {
 					logger.Info("runner image follow waits for the image cache", "image", image)

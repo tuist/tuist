@@ -3,8 +3,10 @@ import OpenAPIRuntime
 import Testing
 import TuistHTTP
 
+import TestCoverageAttribution
 @testable import TuistServer
 
+@Suite(.coverageAttribution)
 struct ServerErrorClassifierTests {
     @Test(arguments: [408, 429, 500, 503])
     func discoveryFailuresAreTransient(status: Int) {

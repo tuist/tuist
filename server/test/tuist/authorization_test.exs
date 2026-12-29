@@ -2,10 +2,16 @@ defmodule Tuist.AuthorizationTest do
   use TuistTestSupport.Cases.DataCase, async: true
   use Mimic
 
+  import Ecto.Query
+
   alias Tuist.Accounts
   alias Tuist.Accounts.AuthenticatedAccount
+  alias Tuist.Accounts.OrganizationRole
   alias Tuist.Authorization
+  alias Tuist.Authorization.Permissions
   alias Tuist.Environment
+  alias Tuist.Projects
+  alias Tuist.Repo
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.BillingFixtures
   alias TuistTestSupport.Fixtures.CommandEventsFixtures
@@ -252,21 +258,21 @@ defmodule Tuist.AuthorizationTest do
              {:error, :forbidden}
   end
 
-  test "can.update.project.cache when the subject is the same project being read" do
+  test "can.clean.project.cache when the subject is the same project being read" do
     # Given
     project = ProjectsFixtures.project_fixture()
 
     # When
-    assert Authorization.authorize(:project_cache_update, project, project) == :ok
+    assert Authorization.authorize(:project_cache_clean, project, project) == :ok
   end
 
-  test "can.update.project.cache when the subject is not the same project being read" do
+  test "can.clean.project.cache when the subject is not the same project being read" do
     # Given
     project = ProjectsFixtures.project_fixture()
     another_project = ProjectsFixtures.project_fixture()
 
     # When
-    assert Authorization.authorize(:project_cache_update, another_project, project) ==
+    assert Authorization.authorize(:project_cache_clean, another_project, project) ==
              {:error, :forbidden}
   end
 
@@ -432,7 +438,7 @@ defmodule Tuist.AuthorizationTest do
              {:error, :forbidden}
   end
 
-  test "can.update.project.cache when the subject is a user that belongs to the project organization" do
+  test "can.clean.project.cache when the subject is a user that belongs to the project organization" do
     # Given
     organization = AccountsFixtures.organization_fixture()
     account = Accounts.get_account_from_organization(organization)
@@ -441,10 +447,10 @@ defmodule Tuist.AuthorizationTest do
     Accounts.add_user_to_organization(user, organization, role: :user)
 
     # When
-    assert Authorization.authorize(:project_cache_update, user, project) == :ok
+    assert Authorization.authorize(:project_cache_clean, user, project) == :ok
   end
 
-  test "can.update.project.cache when the subject is a user that doesn't belong to the project organization" do
+  test "can.clean.project.cache when the subject is a user that doesn't belong to the project organization" do
     # Given
     organization = AccountsFixtures.organization_fixture()
     account = Accounts.get_account_from_organization(organization)
@@ -452,7 +458,7 @@ defmodule Tuist.AuthorizationTest do
     user = AccountsFixtures.user_fixture()
 
     # When
-    assert Authorization.authorize(:project_cache_update, user, project) ==
+    assert Authorization.authorize(:project_cache_clean, user, project) ==
              {:error, :forbidden}
   end
 
@@ -541,6 +547,34 @@ defmodule Tuist.AuthorizationTest do
 
     # When/Then
     assert Authorization.authorize(:project_url_access, user, project) == {:error, :forbidden}
+  end
+
+  test "publishing at any point in a membership's lifetime changes reads, never writes" do
+    organization = AccountsFixtures.organization_fixture(preload: [:account])
+    user = AccountsFixtures.user_fixture()
+    roles = [:outside, :viewer, :user, :viewer, :outside]
+
+    for publish_at <- 0..length(roles) do
+      project = ProjectsFixtures.project_fixture(account_id: organization.account.id, visibility: :private)
+      event = CommandEventsFixtures.command_event_fixture(project_id: project.id)
+
+      Enum.reduce(Enum.with_index(roles), :outside, fn {role, step}, previous ->
+        case {previous, role} do
+          {:outside, :outside} -> :ok
+          {:outside, _} -> :ok = Accounts.add_user_to_organization(user, organization, role: role)
+          {_, :outside} -> :ok = Accounts.remove_user_from_organization(user, organization)
+          _ -> {:ok, _} = Accounts.update_user_role_in_organization(user, organization, role)
+        end
+
+        if step == publish_at, do: {:ok, _} = Projects.update_project(project, %{visibility: :public})
+        current = Repo.reload!(project)
+        read = if role != :outside or step >= publish_at, do: :ok, else: {:error, :forbidden}
+        write = if role == :user, do: :ok, else: {:error, :forbidden}
+        assert Authorization.authorize(:command_event_read, user, event) == read
+        assert Authorization.authorize(:project_cache_create, user, current) == write
+        role
+      end)
+    end
   end
 
   test "can.read.command_event when the subject is a user that belongs to the command event's project organization" do
@@ -1742,6 +1776,210 @@ defmodule Tuist.AuthorizationTest do
     assert Authorization.authorize(:ops_read, user, :ops) == :ok
   end
 
+  describe "user-issued tokens" do
+    setup do
+      member = AccountsFixtures.user_fixture(preload: [:account])
+      organization = AccountsFixtures.organization_fixture(preload: [:account])
+      Accounts.add_user_to_organization(member, organization, role: :user)
+
+      %{
+        member: member,
+        organization: organization,
+        account: organization.account,
+        project: ProjectsFixtures.project_fixture(account_id: organization.account.id)
+      }
+    end
+
+    test "do only what both their scopes and the member's role allow", ctx do
+      %{member: member, organization: organization, account: account, project: project} = ctx
+
+      for {permission, scope, actions} <- [
+            {"account:projects:create", "project:admin:write", project_create: account},
+            {"project:admin:write", "project:admin:write", project_update: project},
+            {"project:delete", "project:admin:write", project_delete: project},
+            {"account:remote_builds:write", "account:remote_builds:write", project_remote_build: project,
+             runners_remote_build_write: account},
+            {"account:runners:write", "account:runners:write", runners_update: account},
+            {"project:builds:write", "project:builds:write", build_create: project},
+            {"project:tests:write", "project:tests:write", test_create: project, test_update: project},
+            {"project:runs:write", "project:runs:write", run_create: project, run_update: project},
+            {"project:bundles:write", "project:bundles:write", bundle_create: project},
+            {"project:previews:write", "project:previews:write", preview_create: project, artifact_create: project},
+            {"project:previews:delete", "project:previews:write", preview_delete: project},
+            {"project:cache:write", "project:cache:write", project_cache_create: project, project_cache_clean: project},
+            {"account:cache:write", "account:cache:write", account_cache_create: account},
+            {"account:sandboxes:write", "account:sandboxes:write", sandboxes_write: account},
+            {"account:members:write", "account:members:write", member_update: account, member_delete: account},
+            {"account:invitations:write", "account:members:write", invitation_create: account,
+             invitation_delete: account},
+            {"account:invitations:read", "account:members:read", invitation_read: account}
+          ],
+          {action, object} <- actions do
+        token = %AuthenticatedAccount{account: member.account, issued_by: member, scopes: [scope], all_projects: true}
+        others = Permissions.keys() -- [permission]
+
+        set_user_permissions(organization, others)
+        assert {action, Authorization.authorize(action, token, object)} == {action, {:error, :forbidden}}
+
+        set_user_permissions(organization, [permission])
+        assert {action, Authorization.authorize(action, token, object)} == {action, :ok}
+        assert {action, Authorization.authorize(action, %{token | scopes: []}, object)} == {action, {:error, :forbidden}}
+      end
+    end
+
+    test "keep reading with a write scope after the role loses the write", ctx do
+      set_user_permissions(ctx.organization, Permissions.keys() -- ["project:builds:write", "project:cache:write"])
+
+      token = %AuthenticatedAccount{
+        account: ctx.member.account,
+        issued_by: ctx.member,
+        scopes: ["project:builds:write", "project:cache:write"],
+        all_projects: true
+      }
+
+      assert Authorization.authorize(:build_read, token, ctx.project) == :ok
+      assert Authorization.authorize(:project_cache_read, token, ctx.project) == :ok
+      assert Authorization.authorize(:build_create, token, ctx.project) == {:error, :forbidden}
+    end
+
+    test "follow each account's own settings", ctx do
+      set_user_permissions(ctx.organization, [])
+      other = AccountsFixtures.organization_fixture(preload: [:account])
+      Accounts.add_user_to_organization(ctx.member, other, role: :user)
+
+      token = %AuthenticatedAccount{
+        account: ctx.member.account,
+        issued_by: ctx.member,
+        scopes: ["project:admin:write"],
+        all_projects: true
+      }
+
+      assert Authorization.authorize(:project_create, token, ctx.account) == {:error, :forbidden}
+      assert Authorization.authorize(:project_create, token, other.account) == :ok
+      assert Authorization.authorize(:project_create, token, ctx.member.account) == :ok
+    end
+
+    test "limited to some projects also follow the member's role", ctx do
+      token = %AuthenticatedAccount{
+        account: ctx.account,
+        issued_by: ctx.member,
+        scopes: ["project:builds:write"],
+        all_projects: false,
+        project_ids: [ctx.project.id]
+      }
+
+      assert Authorization.authorize(:build_create, token, ctx.project) == :ok
+      set_user_permissions(ctx.organization, Permissions.keys() -- ["project:builds:write"])
+      assert Authorization.authorize(:build_create, token, ctx.project) == {:error, :forbidden}
+    end
+
+    test "account tokens have no member behind them, so the User role doesn't limit them", ctx do
+      set_user_permissions(ctx.organization, [])
+      token = %AuthenticatedAccount{account: ctx.account, scopes: ["ci", "project:admin:write"], all_projects: true}
+
+      assert Authorization.authorize(:build_create, token, ctx.project) == :ok
+      assert Authorization.authorize(:project_create, token, ctx.account) == :ok
+    end
+
+    defp set_user_permissions(organization, keys) do
+      Repo.update_all(
+        from(r in OrganizationRole, where: r.organization_id == ^organization.id and r.preset == :user),
+        set: [permissions: Enum.sort(keys)]
+      )
+    end
+  end
+
+  test "admins hold every permission, also when their stored role lacks a newer one" do
+    organization = AccountsFixtures.organization_fixture(preload: [:account])
+
+    # As a server from before a permission existed stores a new organization.
+    for {role, expected} <- [admin: :ok, user: {:error, :forbidden}] do
+      member = AccountsFixtures.user_fixture()
+      Accounts.add_user_to_organization(member, organization, role: role)
+
+      Repo.update_all(from(r in OrganizationRole, where: r.organization_id == ^organization.id and r.preset == ^role),
+        set: [permissions: ["account:organization:read"]]
+      )
+
+      for action <- [:account_images_update, :account_luft_update, :runners_update] do
+        assert {role, action, Authorization.authorize(action, member, organization.account)} == {role, action, expected}
+      end
+    end
+  end
+
+  describe "run session archives" do
+    setup do
+      organization = AccountsFixtures.organization_fixture()
+      account = Accounts.get_account_from_organization(organization)
+      project = ProjectsFixtures.project_fixture(account_id: account.id, visibility: :public)
+      %{organization: organization, account: account, project: project}
+    end
+
+    test "are not readable on a public project by anonymous visitors or other accounts' users", %{project: project} do
+      outsider = AccountsFixtures.user_fixture()
+
+      assert Authorization.authorize(:run_read, nil, project) == :ok
+      assert Authorization.authorize(:run_read, outsider, project) == :ok
+      assert Authorization.authorize(:run_read_session, nil, project) == {:error, :forbidden}
+      assert Authorization.authorize(:run_read_session, outsider, project) == {:error, :forbidden}
+    end
+
+    test "are readable by the members who can write, and through their sign-in's tokens", %{
+      organization: organization,
+      account: account,
+      project: project
+    } do
+      # A row stored when viewers could download session archives.
+      Repo.update_all(from(r in OrganizationRole, where: r.organization_id == ^organization.id),
+        push: [permissions: "project:runs:read_session"]
+      )
+
+      for {role, expected} <- [admin: :ok, user: :ok, viewer: {:error, :forbidden}] do
+        member = AccountsFixtures.user_fixture()
+        Accounts.add_user_to_organization(member, organization, role: role)
+
+        token = %AuthenticatedAccount{
+          account: account,
+          scopes: ["project:runs:read", "project:runs:write"],
+          all_projects: true,
+          issued_by: member
+        }
+
+        assert Authorization.authorize(:run_read, member, project) == :ok
+        assert Authorization.authorize(:run_read_session, member, project) == expected
+        assert Authorization.authorize(:run_read_session, token, project) == expected
+      end
+    end
+
+    test "are readable by the project itself and by the account's tokens that write runs", %{
+      account: account,
+      project: project
+    } do
+      other_project = ProjectsFixtures.project_fixture(visibility: :public)
+
+      assert Authorization.authorize(:run_read_session, project, project) == :ok
+      assert Authorization.authorize(:run_read_session, other_project, project) == {:error, :forbidden}
+
+      for {scope, expected} <- [
+            {"project:runs:write", :ok},
+            {"ci", :ok},
+            {"project:runs:read", {:error, :forbidden}},
+            {"mcp", {:error, :forbidden}}
+          ] do
+        token = %AuthenticatedAccount{account: account, scopes: [scope], all_projects: true}
+        assert Authorization.authorize(:run_read_session, token, project) == expected
+      end
+
+      other_token = %AuthenticatedAccount{
+        account: AccountsFixtures.user_fixture().account,
+        scopes: ["project:runs:write"],
+        all_projects: true
+      }
+
+      assert Authorization.authorize(:run_read_session, other_token, project) == {:error, :forbidden}
+    end
+  end
+
   describe "viewer role" do
     setup do
       organization = AccountsFixtures.organization_fixture()
@@ -1798,7 +2036,7 @@ defmodule Tuist.AuthorizationTest do
     } do
       assert Authorization.authorize(:project_cache_read, viewer, project) == :ok
       assert Authorization.authorize(:project_cache_create, viewer, project) == {:error, :forbidden}
-      assert Authorization.authorize(:project_cache_update, viewer, project) == {:error, :forbidden}
+      assert Authorization.authorize(:project_cache_clean, viewer, project) == {:error, :forbidden}
       assert Authorization.authorize(:account_cache_read, viewer, account) == :ok
       assert Authorization.authorize(:account_cache_create, viewer, account) == {:error, :forbidden}
     end

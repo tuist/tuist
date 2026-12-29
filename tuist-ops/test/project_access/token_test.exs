@@ -68,6 +68,17 @@ defmodule TuistOps.ProjectAccess.TokenTest do
     refute verified?
   end
 
+  test "stamps the key's thumbprint as kid only when PROJECT_ACCESS_KEY_ID is on", %{pub: pub} do
+    {:ok, header} = grant() |> Token.mint() |> JOSE.JWS.peek_protected() |> JSON.decode()
+    refute Map.has_key?(header, "kid")
+
+    stub(Environment, :project_access_key_id_enabled?, fn -> true end)
+    token = Token.mint(grant())
+    {:ok, header} = token |> JOSE.JWS.peek_protected() |> JSON.decode()
+    assert header["kid"] == JOSE.JWK.thumbprint(pub)
+    assert {true, _jwt, _jws} = JOSE.JWT.verify_strict(pub, ["EdDSA"], token)
+  end
+
   test "raises when no signing key is configured" do
     stub(Environment, :project_access_signing_key, fn -> nil end)
     assert_raise RuntimeError, fn -> Token.mint(grant()) end

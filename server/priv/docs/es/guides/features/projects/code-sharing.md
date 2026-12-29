@@ -2,31 +2,31 @@
 {
   "title": "Compartir código",
   "titleTemplate": ":title · Proyectos · Funcionalidades · Guías · Tuist",
-  "description": "Aprende a compartir código entre archivos de manifiesto para reducir duplicaciones y garantizar la coherencia"
+  "description": "Aprende a compartir código entre archivos de manifiesto para reducir duplicaciones y garantizar la consistencia"
 }
 ---
 # Compartir código {#code-sharing}
 
-Uno de los inconvenientes de Xcode al usarlo con proyectos grandes es que no permite reutilizar elementos de los proyectos, salvo la configuración de compilación a través de archivos `.xcconfig`. Poder reutilizar las definiciones del proyecto resulta útil por las siguientes razones:
+Una de las incomodidades de Xcode cuando lo usamos con proyectos grandes es que no permite reutilizar elementos de los proyectos aparte de las configuraciones de compilación mediante archivos `.xcconfig`. Poder reutilizar definiciones de proyectos es útil por las siguientes razones:
 
-- Facilita el **mantenimiento** porque los cambios se pueden aplicar en un solo lugar y todos los proyectos reciben los cambios automáticamente.
-- Permite definir **convenciones** a las que pueden ajustarse los nuevos proyectos.
-- Los proyectos son más **consistentes** y, por lo tanto, la probabilidad de que las compilaciones fallen debido a inconsistencias es significativamente menor.
-- Agregar nuevos proyectos se convierte en una tarea sencilla porque podemos reutilizar la lógica existente.
+- Facilita el **mantenimiento** porque los cambios se pueden aplicar en un solo lugar y todos los proyectos los reciben automáticamente.
+- Permite definir **convenciones** a las que se pueden ajustar los nuevos proyectos.
+- Los proyectos son más **consistentes** y, por lo tanto, la probabilidad de compilaciones rotas debido a inconsistencias es significativamente menor.
+- Añadir nuevos proyectos se convierte en una tarea sencilla porque podemos reutilizar la lógica existente.
 
-Reutilizar código entre archivos de manifiesto es posible en Tuist gracias al concepto de **project description helpers**.
+Reutilizar código entre archivos de manifiesto es posible en Tuist gracias al concepto de **helpers de descripción de proyectos**.
 
 > [!TIP]
-> **Una ventaja exclusiva de Tuist**
+> **Un activo único de Tuist**
 >
-> A muchas organizaciones les gusta Tuist porque ven en los project description helpers una plataforma para que los equipos de plataforma codifiquen sus propias convenciones y desarrollen su propio lenguaje para describir sus proyectos. Por ejemplo, los generadores de proyectos basados en YAML tienen que crear su propia solución de plantillas propietaria basada en YAML o forzar a las organizaciones a construir sus herramientas sobre ella.
+> Muchas organizaciones eligen Tuist porque ven en los helpers de descripción de proyectos una plataforma para que los equipos de plataforma codifiquen sus propias convenciones y creen su propio lenguaje para describir sus proyectos. Por ejemplo, los generadores de proyectos basados en YAML tienen que crear su propia solución de plantillas propietaria basada en YAML, o obligar a las organizaciones a basar sus herramientas en ellas.
 
 
-## Project description helpers {#project-description-helpers}
+## Helpers de descripción de proyectos {#project-description-helpers}
 
-Los project description helpers son archivos Swift que se compilan en un módulo, `ProjectDescriptionHelpers`, que los archivos de manifiesto pueden importar. El módulo se compila reuniendo todos los archivos del directorio `Tuist/ProjectDescriptionHelpers`.
+Los helpers de descripción de proyectos son archivos Swift que se compilan en un módulo, `ProjectDescriptionHelpers`, que los archivos de manifiesto pueden importar. El módulo se compila recopilando todos los archivos del directorio `Tuist/ProjectDescriptionHelpers`.
 
-Puedes importarlos en tu archivo de manifiesto añadiendo una sentencia de importación al principio del archivo:
+Puedes importarlos en tu archivo de manifiesto añadiendo una sentencia de importación en la parte superior del archivo:
 
 ```swift
 // Project.swift
@@ -34,14 +34,14 @@ import ProjectDescription
 import ProjectDescriptionHelpers
 ```
 
-`ProjectDescriptionHelpers` están disponibles en los siguientes manifiestos:
+`ProjectDescriptionHelpers` está disponible en los siguientes manifiestos:
 - `Project.swift`
-- `Package.swift` (solo tras la bandera de compilación `#TUIST`)
+- `Package.swift` (solo detrás del flag de compilación `#TUIST`)
 - `Workspace.swift`
 
 ## Ejemplo {#example}
 
-Los fragmentos siguientes muestran un ejemplo de cómo ampliamos el modelo `Project` para añadir constructores estáticos y cómo los usamos desde un archivo `Project.swift`:
+Los siguientes fragmentos contienen un ejemplo de cómo extendemos el modelo `Project` para añadir constructores estáticos y cómo los usamos desde un archivo `Project.swift`:
 
 ::: code-group
 ```swift [Tuist/Project+Templates.swift]
@@ -90,4 +90,5 @@ let project = Project.featureFramework(name: "MyFeature")
 > [!TIP]
 > **Una herramienta para establecer convenciones**
 >
-> Fíjate cómo, a través de la función, estamos definiendo convenciones sobre el nombre de los targets, el identificador de bundle y la estructura de carpetas.
+> Observa cómo a través de la función estamos definiendo convenciones sobre el nombre de los targets, el identificador de bundle y la estructura de carpetas.
+

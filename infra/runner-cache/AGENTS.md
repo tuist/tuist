@@ -16,8 +16,9 @@ and seven-day master eviction. The server owns scope, trust and clear epochs.
   guest's next open (`permission denied`). Find a running branch through
   `APFSBranchFile`/`APFSHasBranch`. Masters stay private.
   Require clean guest detach, API absence AND stopped Tart VM before verifying
-  and publishing. Never mount guest-written APFS on the host; use an unmounted read-only device
-  and userspace fsck. Validate lease-bound guest usage separately from admission.
+  and publishing. Never attach a guest-written image on the host, mounted or not:
+  `Verify` and `Grow` read and write it as a plain file (see "Guest images" in
+  `tart-kubelet/AGENTS.md`). Validate lease-bound guest usage separately from admission.
 - `Identity.Format` `asif` (set by the host, never a guest) is a macOS 27
   guest's volume: an ASIF image that keeps its private name and that
   `APFSImages.Disks` hot-plugs into the VM as a USB disk, because those guests
@@ -153,7 +154,9 @@ and seven-day master eviction. The server owns scope, trust and clear epochs.
   `cold_reason`): `downloading` (a fetch of the lineage was in flight),
   `evicted_<reason>` (the reason `evictMaster` wrote to the lineage's
   `masters/<scope>/evicted` file when it removed its latest master) or
-  `not_on_host`. An empty marker (older agents) reports no reason.
+  `not_on_host`. An empty marker (older agents) reports no reason. A checkout
+  the host cannot give a job ends its use with `not_on_host`, `no_saved_copy`
+  (the lineage has no HEAD) or `refused` (`Refusing`).
 - Linux `verify` trims a branch (`LocalImages.Trim`, `TrimFS`: `FITRIM` through
   the no-follow descriptor) right after the write-back check and before detach.
   Branches mount without discard, so otherwise every block a job ever wrote stays
@@ -214,8 +217,8 @@ and seven-day master eviction. The server owns scope, trust and clear epochs.
   never shrinks; failure leaves it warm at its saved size. Linux truncates the
   clone up before the durable rename and runs `resize2fs` on the loop device
   after mounting when the ext4 superblock is smaller than the image. APFS calls
-  the injected `Grow` on the private copy, which only extends the image
-  (`-imageonly`); the guest grows the container.
+  the injected `Grow` on the private copy, which only extends the image and its
+  partition table; the guest grows the container.
 - Linux attach admission is `MinFreeBytes` plus whatever the expected size
   exceeds `SizeGB` by. APFS prefetch needs `Identity.RestoreBytes`: twice the head's used
   bytes, else twice the capacity.
@@ -267,7 +270,12 @@ and seven-day master eviction. The server owns scope, trust and clear epochs.
   runs its installation callback.
   `maintainMaster` asks for the HEAD before taking it. Never hold a scope lock
   across a network call: APFS jobs clone under that lock. With `Replace` set, maintenance keeps a superseded master
-  used in the last day while its successor is queued, instead of removing it.
+  until its successor is local, as the lineage's older copy a job mounts
+  instead of starting empty, and asks `Replace` for the successor only for a
+  master used in the last day; expiry and pressure eviction still remove it.
+  Evicting it once idle for a day, or when the queue was full, sent 411 of 437
+  superseded macOS cold attaches in the week to 2026-12-15 to a host that had
+  used the lineage within seven days.
   As with Linux refreshes, a speculative or refreshed master is not replaced
   until a job clones it, and a spare prefetch installed beside a used older
   master is marked refreshed and inherits that master's last use. Without
@@ -282,8 +290,12 @@ and seven-day master eviction. The server owns scope, trust and clear epochs.
 - Pressure eviction (`reserveBytes`, `evictionOrder`) removes, in order: generations a
   newer local master of their lineage supersedes; speculative masters (`<master>.spare`,
   written by a spare prefetch of a lineage with no used copy here, removed by the
-  first clone); lineages `Unlisted` reports (reason `unlisted`); the rest least
-  recently used first (mtime). Lineages
+  first clone); lineages `Unlisted` reports (reason `unlisted`), except, with
+  `UnlistedRetention`, those a job used within it; the rest least recently used
+  first (mtime). macOS custom volumes retain for 24 h: jobs land on all hosts,
+  not only listed holders, and unlisted copies evicted within hours of use sent
+  the next job of the lineage cold. `PrefetchSpare` leaves retained copies too.
+  Lineages
   `LocalImages.InUse` (each host passes `Store.InUse`) reports held or attaching go
   last: their clones share the masters' blocks, and an attaching job would lose its
   base and go cold. The order never changes what admission can free, only what goes
@@ -291,7 +303,9 @@ and seven-day master eviction. The server owns scope, trust and clear epochs.
 - `MasterNodeLabels(root)` advertises one `tuist.dev/cache-volume-<first 48 hex of
   scope>` label per lineage with an installed `*.img` master, valued with the
   newest generation installed (`true` only for a master whose name has none);
-  dispatch prefers hosts holding a volume's saved HEAD. The server must read
+  dispatch prefers hosts holding a volume's saved HEAD. `Checkouts.NodeLabels`
+  adds the same label, valued `true`, for each checkout lineage with a master,
+  which both agents merge in, so checkout-only jobs are steered too. The server must read
   numeric values before hosts send them, since older servers only read `true`. tart-kubelet
   publishes it on the node heartbeat and the Linux agent merges it into its Node
   patch, removing labels of evicted lineages.
@@ -334,8 +348,9 @@ and seven-day master eviction. The server owns scope, trust and clear epochs.
   `/sandbox-cache/image`), or the newest older master of its scope as
   `cloneLocal` would, and returns the generation it chose; it clones nothing
   when the caller already holds that generation. A reflink under the scope lock
-  eviction takes, streamed with `WriteImage` in the `CompressImage` format and
-  received with `ReceiveImage`. It never fetches, records no use and writes
+  eviction takes, streamed with `WriteUncompressedImage`, or with `WriteImage`
+  in the `CompressImage` format to a sandboxd that does not ask for the former,
+  and received with `ReceiveImage`. It never fetches, records no use and writes
   nothing back.
 - A restore downloads into `restore-<generation>-<content digest>` beside the
   master, because the transfer resumes a partial it finds at the same path: a
@@ -384,11 +399,20 @@ and seven-day master eviction. The server owns scope, trust and clear epochs.
   pull request's test merge, read with `cat-file commit` because a depth-1 fetch
   leaves its parents out). That master is published like a moved tip. Once a
   master exists, other exports only add objects.
-- A cold build refuses an export that is not the job's checkout or lacks LFS
-  objects its commit references, as `withheld`. Every later job of that lineage
-  exports the same way, so the host remembers the refusal (`Refusing`, in memory,
-  `checkoutRefusedFor`) and both agents answer the lineage's checkout requests
-  without a HEAD `denied` meanwhile, which keeps guests from exporting at all.
+- A tip's tree leaves out the LFS files whose objects the host lacks (jobs that
+  skip LFS, actions/checkout's default, export none). Never serve a pointer in
+  the tree: the index records it as written, so a job that fetches LFS would
+  keep it. A left-out file is restored by actions/checkout's reset or checkout
+  through the job's own LFS settings: a pointer under `GIT_LFS_SKIP_SMUDGE`, the
+  content otherwise, and a failed download makes actions/checkout clone afresh.
+  Both runner images configure the LFS filter system-wide; a container job
+  whose git lacks it and that asks for LFS would get pointers. A tip with every
+  LFS object only moves to a commit with all of its own (`lfsComplete`).
+- A cold build refuses an export that is not the job's checkout, as
+  `withheld`. Every later job of that lineage exports the same way, so the host
+  remembers the refusal (`Refusing`, in memory, `checkoutRefusedFor`) and both
+  agents answer the lineage's checkout requests without a HEAD `denied`
+  meanwhile, which keeps guests from exporting at all.
 - `ReceiveCheckoutExport` unpacks a streamed export (Linux has no writable host
   share): regular files named `head`, `shallow`, `pack` or `lfs/<oid>` only,
   within the export bounds, written through `os.Root`, else the whole stream is
@@ -431,6 +455,31 @@ and seven-day master eviction. The server owns scope, trust and clear epochs.
   `rebase` image operation; a conflict is `ErrSuperseded`) and published as any
   branch. Without a merge a branch whose HEAD moved stays `ErrSuperseded`.
 
+- `Identity.Mount` `guest` (`MountGuest`, `guest.go`, set by the Linux agent
+  only when the client's `/acquire` asks with `mount: guest`, never for a
+  checkout, Docker or `asif` volume) is a custom volume the job's VM
+  loop-mounts itself, like a Docker data root: over virtio-fs, a warm Gradle
+  cache's configuration took ~76 s against ~8 s on local disk (#15878), and a
+  staging benchmark of 100k small files ran 5-30x slower per metadata
+  operation than local ext4 while a guest loop-mount of an image on the same
+  share stayed within 1.5x. `Attach` links the branch into the pod's directory
+  as `volume.img` beside an empty `volume/` and never runs losetup, mount or
+  resize2fs; `detach` is a no-op. `Seal` (`sealGuest`) requires the guest's
+  `volume.json` (`ReadVolumeReport`, bounded, not followed) to say `clean`,
+  the link to still be the branch and `ext4Clean`; it withholds `ErrFull` and
+  `ErrUnchanged` from the report's usage and `changed`, and records paths from
+  the `.tuist-paths` the guest copied beside the image. `Measure` is unknown
+  until the report exists. Empty images use `dockerFormatArgs`. Older clients
+  omit `mount` and keep the host-mounted path. The guest picks the mode, so the
+  agent sends it to the server as `mount` (`guest` or `host`), which keeps a
+  `host` lineage per volume beside the guest-mounted `sparse` one: the host
+  kernel must never mount a master a guest wrote at the block level.
+
+- The guest writes `pods/<uid>`, so it can replace a volume's directory there
+  with a link. Every host write into that directory and every guest report read
+  goes through `openPodDir`, which refuses any link at the name (`os.Root` alone
+  follows links that stay inside its parent), and links through the held
+  descriptor (`linkInto`). Never build such a path with `filepath.Join` for a write.
 - Replacement-image tests must keep the original inode allocated (rename it
   aside before creating the replacement). Unlinking and immediately recreating
   a file can reuse its inode on Linux, so it does not reliably exercise the

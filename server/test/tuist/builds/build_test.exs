@@ -3,6 +3,23 @@ defmodule Tuist.Builds.BuildTest do
 
   alias Tuist.Builds.Build
 
+  test "a parsed outcome beats processing errors and placeholders in every delivery order" do
+    for outcome <- ["success", "failure"] do
+      statuses = ["processing", "failed_processing", outcome]
+
+      for first <- statuses, second <- statuses -- [first] do
+        [last] = statuses -- [first, second]
+
+        winner =
+          [first, second, last]
+          |> Enum.map(fn status -> Build.to_buffer_map(%Build{status: status, inserted_at: ~N[2026-01-01 00:00:00]}) end)
+          |> Enum.max_by(& &1.updated_at, NaiveDateTime)
+
+        assert winner.status == outcome
+      end
+    end
+  end
+
   describe "create_changeset/2" do
     @valid_attrs %{
       id: "B12673DA-1345-4077-BB30-D7576FEACE09",
