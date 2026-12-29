@@ -2,16 +2,33 @@
 title: "Teaching AI to Read Xcode Builds"
 category: "engineering"
 tags: ["ai", "builds", "devtools"]
-excerpt: "From debugging build issues to building agent-friendly build observability. Exploring how structured build data could transform how AI agents understand and optimize Xcode builds."
+excerpt: "Ask an AI agent which Xcode build steps took longest, check whether they overlapped, and see what a finished build log can tell you about the critical path."
 author: pepicrft
 og_image_path: /marketing/images/blog/2025/11/27/teaching-ai-to-read-xcode-builds/og.jpg
 ---
 
-When an Xcode build fails, developers instinctively reach for logs. We scroll through walls of text, searching for that one cryptic linker error or mysterious crash buried in the noise. The build system knows exactly what happened (every compilation, every dependency resolution, every timing metric) but it speaks a language optimized for machines, not humans. And certainly not for AI agents.
+When we built Wikipedia for iOS, four targets had to wait 246 seconds for the `WMF` framework to finish building before they could start.
 
-What if we could change that? What if AI agents could actually understand builds, not just parse their text output?
+We wanted to see whether an AI agent could spot that bottleneck. A list of slow targets gave us the timings. To see which targets were waiting, we needed the dependency graph.
 
-> This is an exploration of what could be possible. Some of the concepts discussed are aspirational and would require Apple's support to fully realize.
+## Try it on a completed Xcode build
+
+**December 2026 update.** When I wrote this in 2025, I was exploring what an agent could do with live access to Xcode's build protocol. You can answer some of those questions today with a completed build. The protocol changes and example CLI further down are proposals.
+
+Pick a recent build that your project reported to [Build Insights](https://tuist.dev/en/docs/guides/features/build-insights/xcode). Connect your agent to [Tuist's MCP server](https://tuist.dev/en/docs/guides/features/agentic-coding/mcp) with access to that project. Paste the build's dashboard URL into the conversation and ask:
+
+> Use `list_xcode_build_steps` with this URL as `build_run_id`, `sort_by` set to `duration_ms` and `page_size` set to 3. Show each step's target, start time, duration and end time. Did the two longest steps overlap? Use the timings only. Don't fetch logs.
+
+On one Tuist build, the two longest Swift compilation steps each took about 7.94 seconds. Did they cost us almost 16 seconds? We added each step's `duration_ms` to its `start_ms` to find out. Here are the times from the start of the build, rounded to the nearest millisecond:
+
+| Step | Start | End |
+| --- | ---: | ---: |
+| Swift compilation A | 2,508 ms | 10,449 ms |
+| Swift compilation B | 2,507 ms | 10,448 ms |
+
+The two steps occupied just 7.94 seconds of wall time between them. If we sped up A alone, B would still be running until almost the same instant. To know whether speeding up both would help, we'd need to know which other tasks were waiting on them.
+
+The list includes titles, projects, targets, categories, outcomes and timings. It omits log text. For a failing step, you can ask the agent to pass its `id` as `step_id` to `get_xcode_build_step` with the same build URL. That sends the captured log to the agent, so check what you're comfortable sharing first. If `log_truncated` is true, the agent only has part of the output. If the timeline is unavailable, try a newer build: Tuist retains recorded steps for 90 days.
 
 ## The Problem: Build Logs Are Not Built for Understanding
 
@@ -63,21 +80,11 @@ xcodebuild build 2>&1 | xcsift --format json
 
 This produces machine-readable output with extracted errors, warnings, and test failures organized into a proper data structure. The tool even offers a custom format called "TOON" that reduces token usage by 30-60% compared to JSON, which matters when you're paying per token for AI API calls.
 
-This is a genuinely clever solution. It works within the constraints of what `xcodebuild` exposes and makes the best of a difficult situation.
-
-But there's a fundamental limitation: `xcodebuild` output is a flattened representation of what's actually happening. The build system internally maintains a rich graph of dependencies (target A depends on target B, file X imports module Y, this compilation must wait for that linking step). When it writes to stdout, all of that structure gets serialized into a linear stream of text. The graph becomes a list. The relationships disappear.
-
-xcsift can parse that list beautifully, but it can't reconstruct the graph. It can tell you that target A failed, but not that targets B, C, and D were waiting on A and never got a chance to run. It can tell you that a file was compiled, but not why it needed recompilation or what downstream tasks were triggered as a result.
-
-The build system has this information. It just doesn't share it.
+The catch is that `xcodebuild` prints a sequence of messages to stdout. If target A fails, xcsift can extract the error. But if Xcode never printed that B, C and D were waiting for A, no parser can recover those relationships from the text alone.
 
 ### The gap between parsing logs and observing builds
 
-There's a meaningful difference between parsing build logs and actually observing what the build system is doing. It's a bit like the difference between reading a transcript of a meeting and actually being in the room. The transcript captures the words that were spoken, but it loses the timing, the context, the reactions, the side conversations.
-
-When you parse `xcodebuild` output, you're working with what the build system chose to print. When you observe the build system's internal messages, you see everything: every task that started and ended, every dependency that was resolved, every timing measurement, every decision the scheduler made.
-
-That's what we wanted to explore. What if instead of parsing the output of `xcodebuild`, we could tap into the structured messages that the build system uses internally to coordinate its work? What would that unlock for AI agents trying to understand and debug builds?
+Xcode's build service exchanges structured messages as it schedules work. We looked at those messages to find out when a task started, what it depended on and why the build system ran it again.
 
 ## Discovering What Builds Actually Know
 
@@ -202,15 +209,7 @@ Perhaps the most immediately useful application is simply being able to ask ques
 - "Has this test target always been this slow, or did something change recently?"
 - "What percentage of my builds are clean builds versus incremental?"
 
-These questions have answers. The build system knows the answers. We just don't have a good way to ask.
-
-### Why this matters now
-
-AI agents are becoming legitimate development tools. People use them to write code, debug issues, refactor systems, and automate workflows. But when it comes to builds, agents are working blind. They can see the code, but they can't see how the code gets built.
-
-As projects get larger and build systems get more complex, this gap becomes more painful. A developer might spend hours debugging a build issue that an agent could diagnose in seconds, if only the agent had access to the right data.
-
-The structured messages are already there. The build system already generates them. The question is whether we can capture them in a way that makes them accessible to the tools developers are increasingly relying on.
+To compare warnings across weeks, we'd need to keep a history of builds. For a list of the slowest files, one build trace would do.
 
 ## Inside the Build Protocol
 
@@ -471,7 +470,7 @@ The next slowest was a batch Swift compilation (83 seconds, 373.7 MB) covering 2
 
 ### What an Agent Could Do With This
 
-Armed with this data, an AI agent could provide actionable recommendations:
+Here's how an agent might suggest changing the Wikipedia project based on those timings:
 
 > "Your Wikipedia iOS build took 457 seconds. The main bottleneck is the `WMF` framework (246s), which blocks 4 other targets. Consider:
 >
@@ -483,23 +482,23 @@ Armed with this data, an AI agent could provide actionable recommendations:
 >
 > 4. **86 warnings to fix**: These don't affect build time, but fixing them will reduce noise and potential future issues."
 
-This isn't guessing based on log output. It's analysis based on actual dependency relationships, task timing, and resource metrics that the build system tracks internally.
+The trace tells us which targets waited for `WMF`. We'd still need to build Wikipedia again after splitting the framework to measure the effect.
 
 ## What This Requires
 
-This exploration demonstrates what's possible, but turning it into a robust tool requires acknowledging some challenges.
+Our prototype depends on the messages Xcode exchanges with its build service. Apple can change those messages between releases.
 
 ### Protocol Stability
 
-The swift-build protocol is now open source, which is a significant step forward. What would make this truly useful is Apple officializing it: giving `xcodebuild` a flag to specify where to store build trace data (a SQLite database path), and providing a CLI interface to query that data. We've built exactly this in our exploration, and Apple could do the same with proper support. They'd need to standardize the data schema and handle migrations when the schema evolves across Xcode versions.
+The swift-build protocol is open source. In our experiment we wrote build traces to SQLite and queried them from the command line. We'd like Apple to support that workflow directly in `xcodebuild`, with a flag for the database path, a query command and a way to migrate the schema between Xcode versions.
 
 ### What's already possible with post-build artifacts
 
-Before diving into what protocol-level access would unlock, it's worth recognizing what's already achievable today. Xcode generates `.xcactivitylog` files (gzip-compressed build logs with structured data) and `.xcresultbundle` directories (containing test results, code coverage, and build metadata). These artifacts contain a wealth of information that tools can parse after builds complete.
+Xcode records build activity in `.xcactivitylog` files. An `.xcresult` bundle can also contain test results, code coverage and build metadata. Tools can parse both after the build finishes.
 
 Tools like [xclogparser](https://github.com/MobileNativeFoundation/xclogparser) have been parsing these files for years, extracting timing data, warnings, and errors into queryable formats. This post-hoc approach works well for many use cases: you can analyze build performance, track warning trends over time, and identify slow compilation units.
 
-At [Tuist](https://tuist.dev/), we've built exactly this. Our [Build Insights](https://tuist.dev/en/docs/guides/features/build-insights) feature parses `.xcactivitylog` and `.xcresultbundle` files to provide teams with dashboards showing build times, cache effectiveness, and historical trends. The data spans across developers, CI pipelines, and time, giving teams visibility into patterns they'd never notice from individual builds. And we're extending this to tests too: [Test Insights](https://tuist.dev/tuist/tuist/tests/) (already available in our public dashboard) will bring the same cross-time, cross-space analysis to your test suite. Adopting it is as simple as adding a post-action to your Xcode schemes.
+At Tuist, we use [Build Insights](https://tuist.dev/en/docs/guides/features/build-insights) to compare build times and cache hits across local and CI builds. [Test Insights](https://tuist.dev/en/docs/guides/features/test-insights) lets us follow a test across runs to see whether it fails consistently or only occasionally.
 
 This matters because much of what we've described in the "Vision" section, like team-wide build intelligence and build archaeology, is achievable with post-build artifacts. You don't need Apple to bless a new extension point to start getting value from structured build data.
 
@@ -515,7 +514,7 @@ The key differences come down to timing and data availability.
 
 **Live dependency graph computation.** The protocol exposes `ComputeDependencyGraphRequest` and `ComputeDependencyGraphResponse` messages showing how dependencies are resolved during planning. You can see the actual adjacency lists of target-to-target dependencies as the build system computes them. This information exists in the protocol as it happens, but the result bundle only contains the final build output, not the planning decisions.
 
-**Real-time progress.** `BuildOperationProgressUpdated` messages stream live status with target names, status messages, and completion percentages. You could build a web dashboard showing your build's progress in real-time, with tasks appearing and completing as they happen. This enables experiences like watching your CI build live from anywhere, something that's not possible with post-hoc parsing.
+**Real-time progress.** A CI dashboard could use `BuildOperationProgressUpdated` messages to show which target is building and its completion percentage while the job runs.
 
 **Per-task resource attribution.** While result bundles contain aggregate timing data, the protocol streams per-task metrics as each task completes: user-mode CPU time, system CPU time, peak memory usage, and wall-clock duration. This granularity makes it possible to identify not just which targets are slow, but which specific compilation units within those targets are consuming resources.
 
@@ -527,9 +526,9 @@ The pieces are already there in swift-build. What's missing is Apple blessing th
 
 ## The Vision: Where This Could Go
 
-The Wikipedia iOS analysis shows what's possible with a single build. But the real potential emerges when you think about builds over time.
+We measured `WMF` at 246 seconds in one build. To find out when it got that slow, we'd need to compare builds across commits.
 
-Much of what follows is achievable today by parsing `.xcactivitylog` and `.xcresultbundle` files after builds complete. That's exactly what we're building at Tuist with [Build Insights](https://tuist.dev/en/docs/guides/features/build-insights). Protocol-level access would add real-time capabilities and richer causality data, but you don't need to wait for Apple to start getting value from structured build observability.
+Completed builds give us a history to query. Access to the live protocol could also tell us what a task is waiting for while the build is still running.
 
 ### Team-Wide Build Intelligence
 
@@ -568,33 +567,15 @@ When something goes wrong weeks later, structured data lets you investigate:
 
 > "This linker error started appearing 3 days ago. Looking at build history, the last successful build was commit `abc123`. Between then and the first failure, there were 7 commits. The failure correlates with the addition of `NewFeature.framework` without updating the library search paths."
 
-This kind of analysis is entirely achievable with post-build artifacts. You need a database of historical builds with their errors, timing, and associated commits. Then it's a matter of querying and correlation, exactly what AI agents excel at.
+An agent can narrow the search to those seven commits if you store errors and timings alongside the commit for each build. You still need to check whether the linker could find the new framework.
 
-The build system already knows everything it needs to answer these questions. The data is available in post-build artifacts. We just need to capture and expose it in a way that's useful.
+## What to give the agent
 
-## Key Learnings
-
-Building this exploration taught us several things:
-
-**The build system is far more sophisticated than it appears.** What looks like "compile a bunch of files" is actually a complex graph scheduler with caching, parallelization, and detailed instrumentation. The data is there, it's just not exposed.
-
-**Structured data fundamentally changes what AI can do.** An agent parsing "CompileSwift normal arm64..." has almost nothing to work with. The same agent given structured events with timing, dependencies, and metrics can provide genuinely useful analysis.
-
-**Context window efficiency matters.** You can't dump 3000 build tasks into a prompt. The tiered approach (summary -> top-N -> details -> raw) makes the difference between "unusable" and "practical."
-
-**Dependency graphs are the key to build optimization.** Knowing that WMF blocks 4 targets is far more actionable than knowing WMF takes 246 seconds. The graph tells you what to fix; timing alone just tells you something is slow.
-
-**Build observability is underinvested.** Developers lose hours to build issues that could be diagnosed in minutes with better tooling. The gap between "what the build system knows" and "what developers can see" is enormous.
-
-## What's Next
-
-There are two parallel paths forward, and we're actively working on both.
+For a build with 3,000 tasks, start with a summary and let the agent request the slowest tasks. If it finds a long compilation, give it the related dependencies and timings. That leaves room in the context window for the diagnostics it needs to investigate a failure.
 
 ### What you can use today
 
-At Tuist, we're building [Build Insights](https://tuist.dev/en/docs/guides/features/build-insights) and [Test Insights](https://tuist.dev/tuist/tuist/tests/) using post-build artifacts. This works today, requires no experimental tooling, and gives teams visibility into build performance across developers, CI pipelines, and time. Adopting it is as simple as adding a post-action to your Xcode schemes that uploads your `.xcactivitylog` and `.xcresultbundle` files.
-
-This is the pragmatic path: you don't need Apple to bless anything, you don't need to swap out your build service, and you can start getting value immediately. Team-wide build intelligence, historical trends, warning tracking, and build archaeology are all achievable with post-build parsing.
+[Report a build from Xcode](https://tuist.dev/en/docs/guides/features/build-insights/xcode) and ask the agent to compare the two longest steps. Make one change and repeat the build. Compare both the step duration and the time the whole build took. As we saw with the two parallel Swift compilations, you can shorten one step without finishing the build any sooner.
 
 ### Exploring real-time protocol access
 
@@ -635,6 +616,6 @@ When running Xcode builds, use Argus to capture and analyze build data:
 4. Run `argus trace --help` to discover all available commands.
 ```
 
-If you have ideas for how to improve things, open PRs or issues on the [Argus repository](https://github.com/tuist/argus). We'd love to see what you build with it, so share your learnings on [Mastodon](https://fosstodon.org/@tuist), [Bluesky](https://bsky.app/profile/tuist.dev), or [LinkedIn](https://www.linkedin.com/company/tuistio) and tag us.
+If you find a build question Argus can't answer, [open an issue or send a PR](https://github.com/tuist/argus). You can also share what you built and tag us on [Mastodon](https://fosstodon.org/@tuist), [Bluesky](https://bsky.app/profile/tuist.dev), or [LinkedIn](https://www.linkedin.com/company/tuistio).
 
 Check out the [swift-build repository](https://github.com/swiftlang/swift-build) to see the protocol definitions, join the [Tuist community](https://community.tuist.dev/) to discuss build optimization, or [book a call](https://cal.tuist.dev/team/tuist/tuist) if you need help scaling your development workflows.

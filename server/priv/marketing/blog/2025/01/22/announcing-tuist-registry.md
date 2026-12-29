@@ -1,8 +1,8 @@
 ---
 title: "Announcing Tuist Registry."
 category: "product"
-tags: ["Announcement", "Previews"]
-excerpt: "We're thrilled to announce the launch of the Tuist Registry – a new feature that optimizes the resolution of Swift packages in your projects."
+tags: ["Announcement", "Registry"]
+excerpt: "How Tuist Registry lets SwiftPM download the package version you need without cloning the repository, and how to set it up without an account."
 og_image_path: /marketing/images/blog/2025/01/22/announcing-tuist-registry/og.jpg
 author: fortmarek
 highlighted: true
@@ -10,7 +10,11 @@ highlighted: true
 
 ![Tuist Registry illustration](/marketing/images/blog/2025/01/22/announcing-tuist-registry/registry-illustration.png)
 
-Tuist Registry is a new feature that optimizes the resolution of Swift packages in your projects. Gone are the days when you had to install the full git history of any package you wanted to use – instead, Tuist Registry, built on top of the [Swift Package Registry](https://github.com/swiftlang/swift-package-manager/blob/main/Documentation/PackageRegistry/PackageRegistryUsage.md) standard, allows you to download only source archives of the package versions you need – saving both time and disk space, locally or on the CI, and making the resolution more deterministic and reliable. The Tuist Registry mirrors the [Swift Package Index](https://swiftpackageindex.com/) and is available for any open source Swift package in the community – served from a global storage for low latency.
+> **December 2026 update:** We [opened the registry](/blog/2025/11/26/opening-registry) in November 2025. You can skip the account and login steps in the launch video. The setup instructions below reflect that change.
+
+On a clean CI runner, SwiftPM can spend minutes cloning repositories just to check out one version of each package. With Tuist Registry, SwiftPM downloads a source archive for each version it needs. That saves disk space and cuts the time you spend waiting for dependencies, both locally and on CI.
+
+We built Tuist Registry on the [Swift Package Registry](https://github.com/swiftlang/swift-package-manager/blob/main/Documentation/PackageRegistry/PackageRegistryUsage.md) standard. We mirror packages listed in the [Swift Package Index](https://swiftpackageindex.com/) and distribute their archives around the world.
 
 If you prefer to watch a video to learn more about the Tuist Registry, you can watch the following Tuist Registry walkthrough video:
 <iframe title="Tuist Registry Walkthrough" width="560" height="315" src="https://www.youtube-nocookie.com/embed/sLQuWEvAdCg" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" allow="fullscreen" allowfullscreen style="display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; border: 0;"></iframe>
@@ -34,51 +38,27 @@ While the registry has been used by some to allow organizations to distribute pr
 
 ## Security
 
-We take security very seriously at Tuist and the Tuist Registry is no exception. For a centralized registry, security is paramount. There are a couple of security measures that we have implemented to ensure the security of the packages in the registry:
+Here's where the source comes from and how SwiftPM checks the download:
+
 - We only sync packages available in the [Swift Package Index](https://swiftpackageindex.com/).
 - Sources are always pulled directly from the original package repository.
 - The `swift` CLI always verifies the downloaded package source archive checksums against the checksums provided by the registry.
 
-Additionally, we're in the process of obtaining the [SOC 2](https://secureframe.com/hub/soc-2/what-is-soc-2) certification to have a formal verification that our security practices are up to the highest standards. If you have questions around the security, shoot us an email at [contact@tuist.dev](mailto:contact@tuist.dev) and we'll be happy to answer them.
+Since launch, Tuist has completed a SOC 2 Type II audit. See our [security page](https://tuist.dev/security) or [contact us](mailto:contact@tuist.dev) with questions about how we handle packages.
 
 ## Get started
 
-The Tuist Registry implements the Swift Package Registry standard and is thus compatible with any SwiftPM setup that you might have – regardless whether you use Tuist Generated Projects or not.
-
-To start using the registry, first [install Tuist](https://tuist.dev/en/docs/guides/install-tuist#install-tuist). Then you need to have a [Tuist Project](https://tuist.dev/en/docs/guides/server/accounts-and-projects). You can create one by running:
+You can keep your existing Xcode project or Swift package. [Install the Tuist CLI](https://tuist.dev/en/docs/guides/install-tuist) and run this from the project directory:
 
 ```bash
-tuist auth login
-# Obtain your account handle by running `tuist auth whoami`
-tuist project create {your-account-handle}/{your-project-handle}
-```
-
-Additionally, you need to create a `Tuist.swift` file in the root of your project with the following content:
-
-```swift
-import ProjectDescription
-
-let tuist = Tuist(
-    fullHandle: "{your-account-handle}/{your-project-handle}"
-)
-```
-
-Afterwards, you need to run the following commands to enable the Tuist Registry:
-
-```bash
-# Generates a registry configuration in your project
 tuist registry setup
-# Creates and stores credentials to access the registry
-tuist registry login
 ```
 
-...and you're done!
-
-`tuist registry setup` automatically configures your project to use the Tuist Registry. When adding a package through the Xcode UI, you will now see the Tuist Registry as an option to resolve the package from (note the `tuist.dev` registry in the top right corner):
+Commit the generated `registries.json`. In Xcode, open **Package Dependencies**, click **+** and search for a package. Look for `tuist.dev` in the top right corner:
 
 ![Adding package with the Tuist Registry](/marketing/images/blog/2025/01/22/announcing-tuist-registry/registry-add-package.png)
 
-To learn more about the Tuist Registry, head over to our [documentation](https://tuist.dev/en/docs/guides/features/registry).
+Already have dependencies declared by URL? Follow the [resolution instructions for your project](https://tuist.dev/en/docs/guides/features/package-registries/swift#resolving-dependencies). On CI, start without credentials. Only use `tuist registry login` if you need the [higher request limit](https://tuist.dev/en/docs/guides/features/package-registries/swift/continuous-integration).
 
 ## Building a low-latency registry for open source packages
 
@@ -91,10 +71,10 @@ When implementing the Tuist Registry, there were a couple of bugs that we found 
 
 All of these PRs have been merged and should be available as part of the next Swift 6.1 release. However, until then, we have fixed these issues in the `Package.swift` manifests when uploading a package to our registry. We plan to remove these workarounds when Swift 6.1 is used by the majority of the community.
 
-Additionally, we also posted a [PR](https://github.com/swiftlang/swift-package-manager/pull/8220) to parallelize retrieving packages – both when using source control and registry resolution. Once this PR is merged and released, the SwiftPM clean resolution should be up to _2x faster_. For _anyone_. We love to give back to the community and make the whole Swift ecosystem better for everyone.
+We also [proposed fetching packages in parallel](https://github.com/swiftlang/swift-package-manager/pull/8220). At the time, we estimated this could make clean resolution up to twice as fast, including for teams that fetch packages from source control.
 
 ## Love letter to the community
 
-The Tuist Registry is our love letter to the Swift community. It wouldn't have been possible without all the amazing work that the community has done. We're excited to see how the community will embrace the registry and how it will help to make Swift projects more efficient and reliable.
+We could build this registry because the Swift Package Index community had already done the work of cataloguing packages and the SwiftPM contributors had defined how to distribute them. Thank you to everyone who worked on both projects.
 
-And always, feedback is welcome – if you have any suggestions or ideas on how to improve the registry, please let us know on our [community forum](https://community.tuist.dev/) or on [our GitHub](https://github.com/tuist/tuist). We're looking forward to hearing from you!
+If a package resolves through Git but fails through the registry, please share the package name and version on our [community forum](https://community.tuist.dev/) or [GitHub](https://github.com/tuist/tuist).
