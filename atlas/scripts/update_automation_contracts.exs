@@ -308,6 +308,9 @@ excluded =
         String.contains?(name, "tuist_postgres") or String.contains?(name, "tuist_clickhouse") ->
           "Remote arbitrary-query execution is outside bounded local domain actions."
 
+        name in ["get_sales_pipeline", "capture_account_context"] ->
+          "Account evidence and derived sales histories are not bounded transactional workflow actions."
+
         name == "get_acquisition_collection_status" ->
           "Acquisition provider configuration and collection evidence require a dedicated workflow read adapter; MCP discovery does not enroll workflow behaviors."
 

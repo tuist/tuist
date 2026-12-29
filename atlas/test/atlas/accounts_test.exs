@@ -900,6 +900,9 @@ defmodule Atlas.AccountsTest do
     assert stale_activity.id in candidate_ids
     assert stale_profile.id in candidate_ids
     refute current.id in candidate_ids
+
+    insert_event!(current, %{occurred_at: ~U[2026-04-01 00:00:00Z]})
+    assert current.id in Accounts.list_overview_summary_candidate_ids()
   end
 
   describe "outcome overview queries" do

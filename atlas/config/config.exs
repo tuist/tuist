@@ -7,6 +7,7 @@
 # General application configuration
 import Config
 
+alias Atlas.Accounts.Workers.ReconcileSales
 alias Atlas.Accounts.Workers.ScheduleOverviewSummaries
 alias Atlas.Accounts.Workers.ScheduleServiceLevelExtractions
 alias Atlas.Accounts.Workers.ScheduleStripeInvoiceReconciliations
@@ -91,13 +92,24 @@ config :atlas, Oban,
   repo: Atlas.Repo,
   notifier: Oban.Notifiers.Postgres,
   peer: Oban.Peers.Database,
-  queues: [default: 10, briefs: 2, mailing: 5, orbit: 4, automation: 2, push: 10, moodboard: 2, environments: 4],
+  queues: [
+    default: 10,
+    sales: 2,
+    briefs: 2,
+    mailing: 5,
+    orbit: 4,
+    automation: 2,
+    push: 10,
+    moodboard: 2,
+    environments: 4
+  ],
   plugins: [
     {Oban.Plugins.Cron,
      crontab: [
        {"@reboot", SyncPublicHolidays},
        {"0 2 * * *", SyncPublicHolidays},
        {"0 3 * * *", ScheduleOverviewSummaries},
+       {"17 * * * *", ReconcileSales},
        {"15 3 * * *", RefreshNudgeAnalyticsSnapshots},
        {"45 3 * * *", RefreshNudgeFeatureFirstSeen},
        {"20 4 * * *", EvaluateNudgeSignals},

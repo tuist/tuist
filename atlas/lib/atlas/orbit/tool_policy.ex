@@ -38,6 +38,7 @@ defmodule Atlas.Orbit.ToolPolicy do
     # Embeds service levels extracted from contract documents.
     "get_account" => ["accounts:read", "documents:read"],
     "list_accounts" => @accounts,
+    "get_sales_pipeline" => @accounts,
     "list_account_contacts" => @accounts,
     "list_account_events" => @accounts,
     "list_account_terms" => @accounts,

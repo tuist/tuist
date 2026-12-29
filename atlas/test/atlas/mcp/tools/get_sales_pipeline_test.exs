@@ -1,0 +1,149 @@
+defmodule Atlas.MCP.Tools.GetSalesPipelineTest do
+  use Atlas.MCP.ToolCase
+  use Mimic
+  use Oban.Testing, repo: Atlas.Repo
+
+  import Atlas.OrbitFixtures, only: [client_opts: 1, completion: 1, tool_call: 2]
+
+  alias Atlas.Accounts.SalesReview
+  alias Atlas.Accounts.Workers.ReconcileSales
+  alias Atlas.Agents.Sessions.Event
+  alias Atlas.Agents.Sessions.Session
+  alias Atlas.LLMs.Runner
+  alias Atlas.MCP.Tools.GetSalesPipeline
+
+  test "structured inference keeps evidence outside instructions and distinguishes purchases in one meeting" do
+    account = insert_account!()
+    event = insert_event!(account, %{body: "Separate renewal and expansion evaluations started."})
+    {:ok, %{"deals" => [renewal]}} = result(account, event)
+    expansion = %{renewal | "kind" => "expansion", "decision_number" => 2}
+    caller = self()
+    session_id = Condukt.SessionID.generate()
+
+    :telemetry.attach_many(
+      session_id,
+      [[:condukt, :agent, :start], [:condukt, :llm_turn, :start]],
+      fn _, _, metadata, _ ->
+        if metadata[:session_id] == session_id, do: Ecto.Adapters.SQL.Sandbox.allow(Repo, caller, self())
+      end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach(session_id) end)
+
+    plug = fn conn ->
+      {:ok, body, conn} = Plug.Conn.read_body(conn)
+      messages = JSON.decode!(body)["messages"]
+      send(caller, {:messages, messages})
+
+      if Enum.any?(messages, &(&1["role"] == "tool")) do
+        Req.Test.json(conn, completion(%{"role" => "assistant", "content" => ""}))
+      else
+        Req.Test.json(conn, tool_call("submit_result", %{"deals" => [renewal, expansion], "question" => ""}))
+      end
+    end
+
+    stub(Runner, :fetch_config, fn -> {:ok, %{}} end)
+    stub(Runner, :client_opts, fn _ -> [id: session_id] ++ client_opts(plug) end)
+    assert :ok = SalesReview.reconcile(account.id)
+    assert_receive {:messages, messages}
+    system = Enum.find(messages, &(&1["role"] == "system"))
+    assert system["content"] =~ "binding commercial order"
+    refute system["content"] =~ event.body
+    assert Enum.any?(messages, &(&1["role"] == "user" and &1["content"] =~ event.body))
+    session = Repo.get_by!(Session, account_id: account.id)
+    refute inspect(session) =~ event.body
+    audit = Repo.all(from e in Event, where: e.agent_session_id == ^session.id)
+    assert audit != []
+    refute inspect(audit) =~ event.body
+    assert {:ok, report} = execute_tool(GetSalesPipeline, nil, %{})
+    assert [%{id: a}, %{id: b}] = report.deals
+    assert a != b
+    assert [%{attention: [first, second]}] = report.accounts
+    assert first != second
+  end
+
+  test "sweeps every real group, keeps linked evidence together and counts a shared renewal once" do
+    parent = insert_account!(%{segment: :customer})
+    child = insert_account!(%{parent_account_id: parent.id, deal_stage: "poc"})
+    empty = insert_account!()
+    event = insert_event!(child, %{body: "Testing started. Legal review started."})
+    assert :ok = perform_job(ReconcileSales, %{})
+    assert length(all_enqueued(worker: ReconcileSales)) == 2
+    assert :ok = perform_job(ReconcileSales, %{account_id: empty.id})
+    assert :ok = SalesReview.reconcile(child.id, fn _ -> result(parent, event) end)
+    assert :ok = SalesReview.reconcile(parent.id, fn _ -> flunk("duplicate extraction") end)
+    assert Repo.reload!(child).deal_stage == "poc"
+    assert {:ok, report} = execute_tool(GetSalesPipeline, nil, %{"from" => "2025-01-01", "to" => "2025-01-04"})
+    assert %{accounts: 3, groups: 2, no_evidence_groups: 1, pending_groups: 0} = report.quality
+    assert report.metrics.overlap_days == 4
+    assert [%{kind: "renewal", stage: "evaluating"}] = report.deals
+    assert {:ok, detail} = execute_tool(GetSalesPipeline, nil, %{"account_id" => child.id})
+    assert [%{"events" => events}] = detail.deals
+    assert Enum.all?(events, &(&1["source_id"] == event.id))
+    refute inspect(detail) =~ event.body
+    assert {:ok, past} = execute_tool(GetSalesPipeline, nil, %{"as_of" => "2025-01-01"})
+    assert past.deals == []
+
+    Repo.update!(Ecto.Changeset.change(child, parent_account_id: empty.id))
+    assert {:ok, regrouped} = execute_tool(GetSalesPipeline, nil, %{})
+    assert regrouped.quality.pending_groups == 2
+    assert regrouped.deals == []
+  end
+
+  test "rejects unrelated evidence and discards an extraction overtaken by a new event" do
+    account = insert_account!()
+    event = insert_event!(account, %{body: "Testing started. Legal review started."})
+    other = insert_event!(insert_account!(), %{body: event.body})
+    assert {:error, :unsupported_sales_evidence} = SalesReview.reconcile(account.id, fn _ -> result(account, other) end)
+
+    assert {:error, :evidence_changed} =
+             SalesReview.reconcile(account.id, fn _ ->
+               insert_event!(account, %{body: "Actually, testing was postponed."})
+               result(account, event)
+             end)
+
+    assert Repo.aggregate(SalesReview, :count) == 0
+  end
+
+  test "an unsupported quotation surfaces a failure and can be reconciled again without new evidence" do
+    account = insert_account!()
+    event = insert_event!(account, %{body: "Testing started. Legal review started."})
+    invented = %{event | body: "The contract was signed."}
+
+    assert {:error, :unsupported_sales_evidence} =
+             SalesReview.reconcile(account.id, fn _ -> result(account, invented) end, true)
+
+    assert {:ok, failed} = execute_tool(GetSalesPipeline, nil, %{})
+    assert failed.quality.failed_groups == 1
+    assert [%{attention: ["reconciliation_failed"]}] = failed.accounts
+    assert failed.deals == []
+    assert :ok = SalesReview.reconcile(account.id, fn _ -> result(account, event) end)
+    assert {:ok, recovered} = execute_tool(GetSalesPipeline, nil, %{})
+    assert recovered.quality.failed_groups == 0
+    assert [%{attention: ["overdue:" <> _]}] = recovered.accounts
+  end
+
+  defp result(account, event) do
+    events =
+      for {type, value} <- [{"stage", "evaluating"}, {"start", "poc"}, {"start", "legal"}] do
+        %{"type" => type, "value" => value, "date" => "2025-01-01", "quote" => event.body, "event_id" => event.id}
+      end
+
+    {:ok,
+     %{
+       "question" => "",
+       "deals" => [
+         %{
+           "account_id" => account.id,
+           "anchor_id" => event.id,
+           "decision_number" => 1,
+           "kind" => "renewal",
+           "product" => "Cache",
+           "events" => events,
+           "due" => "2025-02-01"
+         }
+       ]
+     }}
+  end
+end

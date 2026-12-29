@@ -42,6 +42,8 @@ defmodule Atlas.MCP.ToolScopesTest do
           {"list_invoices", %{"source" => "all"}, "finance:read"},
           {"list_account_invoices", %{"account_id" => account.id}, "finance:read"},
           {"get_account", %{"account_id" => account.id}, "accounts:read"},
+          {"get_sales_pipeline", %{}, "accounts:read"},
+          {"capture_account_context", %{}, "accounts:write"},
           {"update_account", %{"account_id" => account.id, "name" => "After"}, "accounts:write"},
           {"list_email_subscribers", %{}, "gtm:read"},
           {"list_error_issues", %{}, "engineering:read"},
@@ -90,6 +92,16 @@ defmodule Atlas.MCP.ToolScopesTest do
     assert %{"result" => %{"structuredContent" => _}} = call(conn, "get_account", %{"account_id" => account.id})
     assert call(conn, "update_account", %{"account_id" => account.id, "name" => "After"})["error"]
     assert Repo.reload!(account).name == "Before"
+  end
+
+  test "account readers can query coverage but cannot submit evidence" do
+    account = insert_account!()
+    conn = mcp_conn(insert_user!(%{scopes: ["accounts:read"]}))
+    assert "get_sales_pipeline" in listed(conn)
+    refute "capture_account_context" in listed(conn)
+    assert ToolPolicy.policy()["get_sales_pipeline"] == ["accounts:read"]
+    result = call(conn, "get_sales_pipeline", %{"account_id" => account.id})["result"]["structuredContent"]
+    assert result["quality"]["pending_groups"] == 1
   end
 
   test "Members keep account work and lose only the areas their role leaves out" do

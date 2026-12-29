@@ -1,0 +1,255 @@
+defmodule Atlas.Accounts.SalesReview do
+  @moduledoc "Append-only internal sales projections. Never changes licenses, contracts or public POCs."
+  use Ecto.Schema
+
+  import Ecto.Query
+
+  alias Atlas.Accounts.Account
+  alias Atlas.Accounts.Agents.SalesAgent
+  alias Atlas.Accounts.Event
+  alias Atlas.Accounts.Workers.SalesAlert
+  alias Atlas.Repo
+
+  schema "sales_reviews" do
+    field :account_id, :binary_id
+    field :revision, :binary
+    field :result, :map
+    field :attention, {:array, :string}
+    field :recorded_at, :utc_datetime_usec
+  end
+
+  def groups do
+    accounts =
+      Repo.all(
+        from a in Account,
+          where: is_nil(a.not_an_account_at),
+          order_by: a.id,
+          select: map(a, [:id, :parent_account_id, :name, :segment, :deal_stage, :poc_end_date, :next_renewal_date])
+      )
+
+    parents = Map.new(accounts, &{&1.id, &1.parent_account_id})
+    Enum.group_by(accounts, &root(&1.id, parents, []))
+  end
+
+  defp root(id, parents, seen) do
+    cond do
+      id in seen -> Enum.min(Enum.take_while(seen, &(&1 != id)) ++ [id])
+      Map.has_key?(parents, parents[id]) -> root(parents[id], parents, [id | seen])
+      true -> id
+    end
+  end
+
+  def latest(cutoff) do
+    __MODULE__
+    |> where([r], r.recorded_at < ^cutoff)
+    |> distinct([r], r.account_id)
+    |> order_by([r], desc: r.id)
+    |> Repo.all()
+    |> Map.new(&{&1.account_id, &1})
+  end
+
+  def reconcile(account_id, extract \\ &SalesAgent.extract/1, final_attempt \\ false) do
+    case Enum.find(groups(), fn {_, members} -> Enum.any?(members, &(&1.id == account_id)) end) do
+      nil ->
+        :ok
+
+      {id, members} ->
+        previous = current(id)
+        input = evidence(id, members)
+        revision = digest(input)
+
+        case interpret(input, revision, previous, extract) do
+          {:ok, result} ->
+            persist(input, revision, previous, result)
+
+          {:error, _} = error when final_attempt ->
+            persist(input, revision, previous, %{"deals" => [], "question" => "", "failed" => true})
+            error
+
+          {:error, _} = error ->
+            error
+        end
+    end
+  end
+
+  defp current(id), do: Repo.one(from r in __MODULE__, where: r.account_id == ^id, order_by: [desc: r.id], limit: 1)
+
+  defp evidence(id, members) do
+    ids = Enum.map(members, & &1.id)
+
+    events =
+      Repo.all(
+        from e in Event,
+          where: e.account_id in ^ids,
+          order_by: [e.occurred_at, e.id],
+          select: %{
+            id: e.id,
+            account_id: e.account_id,
+            date: e.occurred_at,
+            kind: e.kind,
+            source: e.source,
+            title: e.title,
+            body: fragment("left(?, 2400)", e.body)
+          }
+      )
+
+    %{id: id, accounts: members, events: events}
+  end
+
+  defp digest(input), do: :crypto.hash(:sha256, :erlang.term_to_binary(input, [:deterministic]))
+
+  defp interpret(_, revision, %{revision: revision, result: result}, _) when not is_map_key(result, "failed"),
+    do: {:ok, result}
+
+  defp interpret(%{events: []}, _, _, _), do: {:ok, %{"deals" => [], "question" => "", "no_evidence" => true}}
+
+  defp interpret(input, _, previous, extract) do
+    prior =
+      if previous,
+        do: Enum.map(previous.result["deals"], &Map.take(&1, ~w(anchor_id decision_number kind product account_id))),
+        else: []
+
+    with {:ok, raw} <- extract.(Map.put(input, :previous, prior)) do
+      validate(raw, input)
+    end
+  end
+
+  defp validate(%{"deals" => deals, "question" => question}, input) when is_list(deals) and is_binary(question) do
+    sources = Map.new(input.events, &{&1.id, &1})
+    ids = Enum.map(input.accounts, & &1.id)
+
+    if Enum.all?(deals, &valid_deal?(&1, ids, sources)) and Enum.uniq_by(deals, &deal_id/1) == deals do
+      {:ok, %{"deals" => Enum.map(deals, &normalize/1), "question" => String.slice(question, 0, 400)}}
+    else
+      {:error, :unsupported_sales_evidence}
+    end
+  end
+
+  defp validate(_, _), do: {:error, :invalid_sales_result}
+
+  defp valid_deal?(%{"events" => [_ | _] = events, "product" => product} = d, ids, sources) do
+    d["account_id"] in ids and d["kind"] in ~w(new_business renewal expansion) and is_binary(product) and
+      is_integer(d["decision_number"]) and d["decision_number"] > 0 and
+      Map.has_key?(sources, d["anchor_id"]) and optional_date?(d["due"]) and
+      Enum.all?(events, &valid_fact?(&1, sources)) and consistent_close?(events)
+  end
+
+  defp valid_deal?(_, _, _), do: false
+
+  defp consistent_close?(events) do
+    stages = for %{"type" => "stage", "value" => value} <- Enum.sort_by(events, & &1["date"]), do: value
+    bookings = Enum.count(events, &(&1["type"] == "booking"))
+
+    Enum.all?(Enum.drop(stages, -1), &(&1 not in ~w(won lost))) and
+      (bookings == 0 or (bookings == 1 and List.last(stages) == "won"))
+  end
+
+  defp valid_fact?(%{"event_id" => id, "date" => date, "quote" => quote} = e, sources)
+       when is_binary(quote) and is_binary(date) do
+    with %{title: title, body: body} <- sources[id],
+         {:ok, day} <- Date.from_iso8601(date),
+         true <- valid_dependency?(e) do
+      String.trim(quote) != "" and String.contains?(title <> "\n" <> (body || ""), quote) and
+        not Date.after?(day, Date.utc_today()) and valid_type?(e["type"], e["value"]) and
+        optional_date?(e["expected_close"]) and valid_amount?(e)
+    else
+      _ -> false
+    end
+  end
+
+  defp valid_fact?(_, _), do: false
+
+  defp valid_dependency?(%{"type" => type} = e) when type in ~w(blocked unblocked) do
+    e["party"] in ~w(buyer seller third_party joint unknown) and is_binary(e["milestone"]) and
+      String.trim(e["milestone"]) != ""
+  end
+
+  defp valid_dependency?(_), do: true
+  defp optional_date?(d), do: d in [nil, ""] or (is_binary(d) and match?({:ok, _}, Date.from_iso8601(d)))
+
+  defp valid_amount?(%{"amount" => a} = e) when a not in [nil, ""] do
+    is_binary(a) and a =~ ~r/\A\d{1,15}(\.\d{1,6})?\z/ and is_binary(e["currency"]) and
+      e["currency"] =~ ~r/\A[A-Z]{3}\z/
+  end
+
+  defp valid_amount?(_), do: true
+  defp valid_type?("stage", v), do: v in ~w(discovery qualified evaluating selected ready_to_sign won lost)
+  defp valid_type?("forecast", v), do: v in ~w(pipeline best_case commit)
+  defp valid_type?("booking", v), do: v == "signed"
+
+  defp valid_type?(t, v),
+    do: t in ~w(start finish blocked unblocked) and v in ~w(poc proposal legal security procurement finance)
+
+  defp deal_id(deal), do: "#{deal["anchor_id"]}/#{deal["decision_number"]}"
+
+  defp normalize(deal) do
+    events =
+      deal["events"]
+      |> Enum.sort_by(& &1["date"])
+      |> Enum.map(fn e ->
+        e
+        |> Map.take(~w(date type value party milestone amount currency expected_close))
+        |> Map.reject(fn {_, value} -> value in [nil, ""] end)
+        |> Map.put("source_id", e["event_id"])
+      end)
+      |> Enum.uniq()
+
+    deal
+    |> Map.take(~w(anchor_id decision_number account_id product kind next_action due))
+    |> Map.put("id", deal_id(deal))
+    |> Map.put("events", events)
+  end
+
+  defp persist(input, revision, previous, result) do
+    attention = alerts(result, Date.utc_today())
+
+    Repo.transact(fn ->
+      id = input.id
+      Repo.one!(from a in Account, where: a.id == ^id, lock: "FOR UPDATE")
+      members = groups()[id]
+
+      cond do
+        current(id) != previous or members != input.accounts or digest(evidence(id, members)) != revision ->
+          {:error, :evidence_changed}
+
+        match?(%{revision: ^revision, attention: ^attention}, previous) ->
+          {:ok, :unchanged}
+
+        true ->
+          result = Map.put(result, "members", Enum.map(members, & &1.id))
+          save(%__MODULE__{account_id: id, revision: revision, result: result, attention: attention}, previous)
+      end
+    end)
+    |> case do
+      {:ok, _} -> :ok
+      error -> error
+    end
+  end
+
+  defp save(review, previous) do
+    saved = Repo.insert!(%{review | recorded_at: DateTime.utc_now()})
+    prior = if previous, do: previous.attention, else: []
+    if review.attention -- prior != [], do: SalesAlert.enqueue(review.account_id, Atlas.UUIDv7.generate())
+    {:ok, saved}
+  end
+
+  defp alerts(%{"failed" => true}, _today), do: ["reconciliation_failed"]
+
+  defp alerts(result, today) do
+    questions = if result["question"] == "", do: [], else: ["conflicting_evidence"]
+
+    questions ++ Enum.flat_map(result["deals"], &open_alerts(&1, Date.to_iso8601(today)))
+  end
+
+  defp open_alerts(deal, today) do
+    facts = deal["events"]
+
+    if Enum.any?(facts, &(&1["type"] == "stage" and &1["value"] in ~w(won lost))) do
+      []
+    else
+      forecast = Enum.find(Enum.reverse(facts), &(&1["type"] == "forecast"))
+      dates = [{"overdue", deal["due"]}, {"missed_close", forecast && forecast["expected_close"]}]
+      for {reason, date} <- dates, date not in [nil, ""], date < today, do: "#{reason}:#{deal["id"]}:#{date}"
+    end
+  end
+end

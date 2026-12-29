@@ -2,6 +2,12 @@
 
 Atlas's personal LLM connections are separate from Tuist Server customer data and from Atlas's operator-configured inference providers.
 
+## Sales pipeline
+
+Include `account_events` with source `account_context` in account exports. These contain the contributor ID, caller-scoped submission ID, shared summary, occurrence and insertion times. They follow existing account timeline retention. Capture audits omit the summary. As with other timeline events, account readers and configured account agents can read the summary.
+
+Export `sales_reviews` by root `account_id` and `id`. Check related group reviews for child account IDs and their event IDs, including former group memberships. Each revision holds an input fingerprint, recording time, inferred buying decisions, source IDs, dated facts, forecast and booking amounts, follow-ups, exceptions and attention codes. Source quotations are checked and discarded. Reviews have no separate expiry and cascade on root deletion. Redaction or removal of a child or source event requires removing affected historical group projections as well; recomputation alone does not erase earlier revisions. The optional [alert destination](sales-alerts.md) receives account and alert IDs only. See [sales reporting](sales-pipeline.md).
+
 ## Unverified inbox mail
 
 Inbox mail whose `From` address has no DKIM signature aligned with its domain, or matches neither staff nor an account, stays in `inbox_emails` (raw message, envelope, status `ignored`) with `outcome.sender_check` naming why (`no_single_from`, `no_aligned_signature`, `unknown_sender`). It creates no timeline event, document or contact. Staff with `accounts:read` see the sender, subject and recipients, parsed from the stored message at read time, at `/commercial/sales/unverified-mail`. Staff with `accounts:write` can accept one, which stores `sender_accepted_at` and `sender_accepted_by_id` (nilified when the user is deleted) and reprocesses it as verified mail. The `inbox_email.sender_accepted` audit event keeps the actor, the email ID and the reason, never addresses or content. Include both columns when exporting inbox emails; retention and deletion follow the existing `inbox_emails` rows.

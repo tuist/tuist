@@ -142,10 +142,17 @@ defmodule Atlas.Accounts.Query do
 
     Account
     |> real_account_filter(:root)
+    |> from(as: :profile)
     |> where(
       [account],
       is_nil(account.overview_summary_generated_at) or
         account.updated_at > account.overview_summary_generated_at or
+        exists(
+          from e in Event,
+            where:
+              e.account_id == parent_as(:profile).id and
+                e.inserted_at > parent_as(:profile).overview_summary_generated_at
+        ) or
         (not is_nil(account.latest_activity_at) and account.latest_activity_at > account.overview_summary_generated_at)
     )
     |> order_by([account], desc_nulls_last: account.latest_activity_at, desc: account.updated_at, asc: account.name)

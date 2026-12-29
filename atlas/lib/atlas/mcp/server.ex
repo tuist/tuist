@@ -35,6 +35,7 @@ defmodule Atlas.MCP.Server do
   alias Atlas.MCP.Tools.CancelHoliday
   alias Atlas.MCP.Tools.CancelInsurancePolicy
   alias Atlas.MCP.Tools.CancelSocialPublication
+  alias Atlas.MCP.Tools.CaptureAccountContext
   alias Atlas.MCP.Tools.CategorizeFinanceTransaction
   alias Atlas.MCP.Tools.CheckLetterDelivery
   alias Atlas.MCP.Tools.CheckOutAirGappedLicense
@@ -186,6 +187,7 @@ defmodule Atlas.MCP.Server do
   alias Atlas.MCP.Tools.GetPostmortem
   alias Atlas.MCP.Tools.GetPostmortemActionItem
   alias Atlas.MCP.Tools.GetProjectErrorDsn
+  alias Atlas.MCP.Tools.GetSalesPipeline
   alias Atlas.MCP.Tools.GetSentEmail
   alias Atlas.MCP.Tools.GetSocialChannelIdea
   alias Atlas.MCP.Tools.GetSocialPostRevision
@@ -410,6 +412,11 @@ defmodule Atlas.MCP.Server do
   @description "Tuist's source of truth for customer, commercial, contract, finance, email audience, and operational context."
   @instructions """
   Use Atlas tools whenever a request depends on Tuist's internal customer, commercial, contract, finance, or operational context.
+
+  When a person shares new account facts or commitments they authorize sharing with the account team,
+  use capture_account_context once per account and source. Preserve uncertainty and dates. Exclude
+  private discussion, speculation, secrets and unrelated material. Do not recapture Atlas results or
+  translate observations into account edits. Use get_sales_pipeline for sales metrics and exceptions.
 
   Notes are shared Markdown documents available to every authenticated user. Use
   `create_note` and `update_note` with a level-one heading in the Markdown,
@@ -846,6 +853,8 @@ defmodule Atlas.MCP.Server do
     AddSupportThreadNote,
     UpdateSupportThread,
     ListAccounts,
+    GetSalesPipeline,
+    CaptureAccountContext,
     GetTimeOffCalendar,
     GetTimeOffOverview,
     UpdateHoliday,
@@ -1447,6 +1456,7 @@ defmodule Atlas.MCP.Server do
        when name in ~w(manage_label_session create_signal_source ingest_signal decide_signal update_my_business_profile update_coding_repository_settings save_error_alert_rule update_my_profile connect_claude_provider start_chatgpt_provider_login poll_chatgpt_provider_login cancel_chatgpt_provider_login search_my_gmail get_my_gmail_message save_my_gmail_attachment get_my_gmail_draft search_my_slack read_my_slack_conversation),
        do: %{}
 
+  defp audit_arguments("capture_account_context", _arguments), do: %{}
   defp audit_arguments(_name, arguments), do: arguments
 
   defp mcp_claim_metadata(%{assigns: %{mcp_claims: claims}}), do: Audit.claim_metadata(claims)

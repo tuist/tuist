@@ -55,7 +55,7 @@ defmodule Atlas.MCP.ToolScopes do
   @scoped [
     {["accounts:read"], ~w(
       get_account get_account_feature_usage get_event get_feature_interest get_nudge_analytics_status
-      get_poc list_account_contacts list_account_events list_account_feature_interests
+      get_poc get_sales_pipeline list_account_contacts list_account_events list_account_feature_interests
       list_account_feature_usage list_account_incident_contacts list_account_nudges
       list_account_service_levels list_account_terms list_accounts list_feature_interests list_pocs
       list_upcoming_renewals
@@ -64,7 +64,7 @@ defmodule Atlas.MCP.ToolScopes do
       search_atlas
     )},
     {["accounts:write"], ~w(
-      add_poc_scope_feature add_poc_timeline_entry claim_nudge create_account create_account_note
+      add_poc_scope_feature add_poc_timeline_entry capture_account_context claim_nudge create_account create_account_note
       create_account_term create_contact create_feature_interest create_poc delete_account_term
       delete_poc delete_poc_timeline_entry dismiss_nudge mark_account_not_account publish_poc
       record_feature_interest release_nudge remove_poc_scope_feature send_nudge set_poc_context

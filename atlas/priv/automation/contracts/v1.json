@@ -89,6 +89,8 @@
     }
   ],
   "excluded_tools": {
+    "capture_account_context": "Account evidence and derived sales histories are not bounded transactional workflow actions.",
+    "get_sales_pipeline": "Account evidence and derived sales histories are not bounded transactional workflow actions.",
     "save_automation_workflow": "Control-plane lifecycle operation; recursive workflow authoring/control is not a business behavior.",
     "check_out_air_gapped_license": "Credential or permission lifecycle is deliberately not a generic workflow capability.",
     "get_my_gmail_draft": "Reads or writes drafts in the caller's personal mailbox through their own OAuth grant; workflows must not act on one person's private messages.",
