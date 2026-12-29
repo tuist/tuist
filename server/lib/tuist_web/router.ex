@@ -2109,7 +2109,7 @@ defmodule TuistWeb.Router do
     pipe_through [:browser_app, :require_authenticated_user, :require_member_sso_authentication]
 
     live_session :ssh_connection,
-      session: {TuistWeb.RemoteIp, :live_session, []},
+      session: {TuistWeb.SSHConnectionLive, :session, []},
       on_mount: [
         {TuistWeb.Authentication, :ensure_authenticated},
         {TuistWeb.Authentication, :require_member_sso_authentication},

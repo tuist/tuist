@@ -59,7 +59,7 @@ defmodule Tuist.Sandboxes.SSH do
 
     {allowed, blocked} =
       Enum.split_with(memberships, fn %{organization: org, account: account} ->
-        permitted?(key, account) and verified?(proofs, org)
+        permitted?(key, account) and (not protected?(org) or match?({:ok, _}, verify(proofs, org)))
       end)
 
     accounts = Enum.map(allowed, & &1.account)
@@ -78,11 +78,14 @@ defmodule Tuist.Sandboxes.SSH do
 
   defp protected?(org), do: not UserToken.satisfies_policy?(nil, org)
 
-  defp verified?({:legacy, session}, org), do: UserToken.satisfies_policy?(session, org)
+  defp verify({:legacy, session}, org) do
+    if UserToken.satisfies_policy?(session, org), do: {:ok, nil}, else: {:error, :sign_in_required}
+  end
 
-  defp verified?(proofs, org) do
-    not protected?(org) or
-      Enum.any?(proofs, fn {id, session} -> id == org.id and UserToken.satisfies_policy?(session, org) end)
+  defp verify(proofs, org) do
+    Enum.find_value(proofs, {:error, :sign_in_required}, fn {id, connection_id, session} ->
+      if id == org.id and UserToken.satisfies_policy?(session, org), do: {:ok, connection_id}
+    end)
   end
 
   defp permitted?(key, account) do
@@ -328,13 +331,14 @@ defmodule Tuist.Sandboxes.SSH do
   forward their SSH agent, which lends the guest their keys while connected.
   """
   def connect(%UserSSHKey{} = key, id, session_key \\ nil, audit \\ []) do
-    with {:ok, sandbox} <- authorized(key, id),
+    with {:ok, sandbox, connection_id} <- authorized(key, id),
          {:ok, relay} <- open(sandbox, session_key) do
       UserSSHKey.touch(key)
 
       Sandboxes.log_guest_action(
         sandbox,
         "ssh with key #{key.fingerprint} as #{inspect(audit[:target])} from #{audit[:client_ip] || "unknown"}" <>
+          connection_audit(connection_id) <>
           if(audit[:agent_forwarding], do: " forwarding its SSH agent", else: ""),
         key.user
       )
@@ -354,19 +358,23 @@ defmodule Tuist.Sandboxes.SSH do
   """
   def forward(%UserSSHKey{} = key, target, port, audit \\ []) do
     with {:ok, %Sandbox{id: id}} <- forward_target(key, target),
-         {:ok, sandbox} <- authorized(key, id),
+         {:ok, sandbox, connection_id} <- authorized(key, id),
          {:ok, relay} <- Sandboxes.open_port(sandbox, port) do
       UserSSHKey.touch(key)
 
       Sandboxes.log_guest_action(
         sandbox,
-        "ssh port #{port} forward with key #{key.fingerprint} as #{inspect(target)} from #{audit[:client_ip] || "unknown"}",
+        "ssh port #{port} forward with key #{key.fingerprint} as #{inspect(target)} from #{audit[:client_ip] || "unknown"}" <>
+          connection_audit(connection_id),
         key.user
       )
 
       {:ok, relay |> Map.take([:relay_host, :relay_port, :ticket]) |> Map.put(:sandbox, sandbox)}
     end
   end
+
+  defp connection_audit(nil), do: ""
+  defp connection_audit(id), do: " via ssh connection #{id}"
 
   defp forward_target(key, target) do
     case resolve(key, target) do
@@ -382,7 +390,7 @@ defmodule Tuist.Sandboxes.SSH do
   the session on an error.
   """
   def keepalive(%UserSSHKey{} = key, id) do
-    with {:ok, sandbox} <- authorized(key, id) do
+    with {:ok, sandbox, _connection_id} <- authorized(key, id) do
       Sandboxes.keep_active(sandbox)
       :ok
     end
@@ -398,19 +406,17 @@ defmodule Tuist.Sandboxes.SSH do
          true <- (sandbox.state in @reachable_states and permitted?(key, account)) || {:error, :not_found},
          true <- not sandbox.simulator_host || {:error, :simulator_host},
          :ok <- Ports.authorize(key.user, sandbox),
-         :ok <- check_session(key, account) do
-      {:ok, sandbox}
+         {:ok, connection_id} <- check_session(key, account) do
+      {:ok, sandbox, connection_id}
     end
   end
 
-  defp check_session(_key, %{organization_id: nil}), do: :ok
+  defp check_session(_key, %{organization_id: nil}), do: {:ok, nil}
 
   defp check_session(key, %{organization_id: id}) do
     with {:ok, org} <- Accounts.get_organization_by_id(id, preload: []),
          %{} <- Accounts.get_user_role_in_organization(key.user, org) do
-      if not protected?(org) or verified?(SSHConnection.proofs(key), org),
-        do: :ok,
-        else: {:error, :sign_in_required}
+      if protected?(org), do: verify(SSHConnection.proofs(key), org), else: {:ok, nil}
     else
       _ -> {:error, :not_found}
     end

@@ -18,6 +18,8 @@ defmodule Tuist.Accounts.SSHConnection do
   alias Tuist.Accounts.UserToken
   alias Tuist.Repo
 
+  require Logger
+
   @primary_key {:id, :binary_id, autogenerate: true}
   schema "ssh_connections" do
     belongs_to :key, UserSSHKey, type: :binary_id
@@ -39,6 +41,15 @@ defmodule Tuist.Accounts.SSHConnection do
       |> Ecto.Changeset.foreign_key_constraint(:key_id)
       |> Ecto.Changeset.foreign_key_constraint(:role_id)
       |> Repo.insert()
+      |> tap(fn
+        {:ok, request} ->
+          Logger.info(
+            "ssh connection started: #{request.id}, user #{key.user_id}, key #{key.fingerprint}, account #{account.id}"
+          )
+
+        _ ->
+          :ok
+      end)
     else
       _ -> {:error, :not_found}
     end
@@ -72,9 +83,9 @@ defmodule Tuist.Accounts.SSHConnection do
     end
   end
 
-  def approve(id, handle, session) do
+  def approve(id, handle, session, remote_ip \\ nil) do
     with %UserToken{user: user} = live <- Accounts.get_user_session(session.token),
-         %{account: account} <- pending(id, handle, user),
+         %{account: account, fingerprint: fingerprint} <- pending(id, handle, user),
          {:ok, org} <- Accounts.get_organization_by_id(account.organization_id, preload: []),
          true <- UserToken.satisfies_policy?(live, org) do
       code = Base.encode16(:crypto.strong_rand_bytes(6))
@@ -92,29 +103,47 @@ defmodule Tuist.Accounts.SSHConnection do
       end
       |> Repo.transaction()
       |> case do
-        {:ok, code} -> {:ok, code}
-        _ -> :error
+        {:ok, code} ->
+          Logger.info(
+            "ssh connection approved: #{id}, user #{user.id}, key #{fingerprint}, account #{account.id}, session #{live.id}, from #{remote_ip || "unknown"}"
+          )
+
+          {:ok, code}
+
+        _ ->
+          :error
       end
     else
       _ -> :error
     end
   end
 
-  def confirm(%{connection_token: token} = key, id, code) when is_binary(token) and is_binary(code) do
-    with {:ok, uuid} <- Ecto.UUID.cast(id),
+  def confirm(%UserSSHKey{connection_token: token} = key, id, code) do
+    uuid =
+      case Ecto.UUID.cast(id) do
+        {:ok, uuid} -> uuid
+        :error -> nil
+      end
+
+    with true <- is_binary(uuid) and is_binary(token) and is_binary(code),
          query =
            from(c in __MODULE__,
-             where:
-               c.id == ^uuid and c.key_id == ^key.id and c.transport_hash == ^hash(token) and
-                 c.expires_at > ^now() and is_nil(c.confirmed_at) and c.confirmation_hash == ^hash(String.upcase(code))
+             where: c.id == ^uuid and c.key_id == ^key.id,
+             where: c.transport_hash == ^hash(token),
+             where: c.expires_at > ^now() and is_nil(c.confirmed_at),
+             where: c.confirmation_hash == ^hash(String.upcase(code)),
+             select: c.session_id
            ),
-         {1, _} <-
+         {1, [session_id]} <-
            Repo.update_all(query,
              set: [confirmed_at: now(), confirmation_hash: nil, expires_at: DateTime.add(now(), 8, :hour)]
            ) do
+      Logger.info("ssh connection confirmed: #{uuid}, session #{session_id}, user #{key.user_id}, key #{key.fingerprint}")
       :ok
     else
-      _ -> :error
+      _ ->
+        Logger.warning("ssh connection rejected: #{uuid || "invalid"}, user #{key.user_id}, key #{key.fingerprint}")
+        :error
     end
   end
 
@@ -132,7 +161,7 @@ defmodule Tuist.Accounts.SSHConnection do
           c.key_id == ^key.id and c.transport_hash == ^hash(token) and not is_nil(c.confirmed_at) and
             s.user_id == ^key.user_id,
         select:
-          {a.organization_id,
+          {a.organization_id, c.id,
            struct(s, [:auth_provider, :auth_provider_organization_id, :auth_organization_id, :mfa_verified_at])},
         distinct: true
       )

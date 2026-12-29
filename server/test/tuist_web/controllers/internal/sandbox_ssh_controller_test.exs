@@ -1,10 +1,12 @@
 defmodule TuistWeb.Internal.SandboxSSHControllerTest do
-  use TuistTestSupport.Cases.ConnCase, async: true
+  use TuistTestSupport.Cases.ConnCase, async: false
   use Mimic
 
+  import ExUnit.CaptureLog
   import Phoenix.LiveViewTest
 
   alias Tuist.Accounts
+  alias Tuist.Accounts.SSHConnection
   alias Tuist.Accounts.SSHKeyRequest
   alias Tuist.Accounts.UserSSHKey
   alias Tuist.Environment
@@ -40,6 +42,17 @@ defmodule TuistWeb.Internal.SandboxSSHControllerTest do
   end
 
   test "a protected SSH connection needs the owner's browser and the original terminal", %{conn: conn, user: user} do
+    # Module log levels are shared with other tests, so run synchronously.
+    modules = [SSHConnection, Sandboxes]
+    previous = Logger.get_module_level(modules)
+    Logger.put_module_level(modules, :info)
+
+    on_exit(fn ->
+      Logger.delete_module_level(modules)
+      for {module, level} <- previous, do: Logger.put_module_level(module, level)
+    end)
+
+    [key] = UserSSHKey.list(user)
     org = AccountsFixtures.organization_fixture(preload: [:account])
     :ok = Accounts.add_user_to_organization(user, org, role: :user)
     {:ok, _} = Accounts.update_organization_mfa_requirement(org, Tuist.Time.utc_now())
@@ -49,25 +62,61 @@ defmodule TuistWeb.Internal.SandboxSSHControllerTest do
     legacy = json_response(call(conn, Map.delete(resolve, :connection_token)), 403)
     refute legacy["message"] =~ "login <handle>"
     refute Map.has_key?(json_response(call(conn, resolve), 403), "url")
-    %{"id" => id, "url" => url} = json_response(call(conn, Map.put(resolve, :interactive, "true")), 403)
+
+    {%{"id" => id, "url" => url}, started} =
+      with_log([level: :info], fn -> json_response(call(conn, Map.put(resolve, :interactive, "true")), 403) end)
+
     path = URI.parse(url).path
     assert redirected_to(get(log_in_user(conn, user), path)) =~ "mfa"
     {:ok, _, denied} = conn |> log_in_user(AccountsFixtures.user_fixture()) |> live(path)
     refute denied =~ "Get confirmation code"
     browser = log_in_user(conn, user, %{mfa_verified_at: DateTime.truncate(Tuist.Time.utc_now(), :second)})
-    {:ok, view, _} = live(browser, path)
-    html = view |> element("#confirm-ssh") |> render_click()
+    session = Accounts.get_user_session(get_session(browser, :user_token))
+    {:ok, view, _} = live(%{browser | remote_ip: {203, 0, 113, 42}}, path)
+    {html, approved} = with_log([level: :info], fn -> view |> element("#confirm-ssh") |> render_click() end)
     code = html |> Floki.parse_document!() |> Floki.find("#ssh-code") |> Floki.text() |> String.trim()
     assert byte_size(code) == 12
     assert response(call(conn, resolve), 403)
     confirm = Map.merge(base, %{operation: "confirm", id: id, confirmation_token: code})
     assert response(call(conn, %{confirm | connection_token: Ecto.UUID.generate()}), 403)
-    assert response(call(conn, confirm), 200)
+
+    rejected =
+      capture_log([level: :info], fn ->
+        assert response(call(conn, %{confirm | confirmation_token: "wrong-code"}), 403)
+      end)
+
+    confirmed = capture_log([level: :info], fn -> assert response(call(conn, confirm), 200) end)
     assert response(call(conn, confirm), 403)
     assert json_response(call(conn, resolve), 200)["sandbox"]["id"] == sandbox.id
     assert response(call(conn, Map.put(resolve, :expected_account, to_string(user.account.id))), 404)
     assert response(call(conn, Map.put(resolve, :expected_account, to_string(org.account.id))), 200)
     assert response(call(conn, %{resolve | connection_token: Ecto.UUID.generate()}), 403)
+
+    relay = %{relay_host: "10.0.0.9", relay_port: 7071, ticket: "t"}
+    expect(Sandboxes, :open_pty, fn _ -> {:ok, relay} end)
+    expect(Sandboxes, :open_port, fn _, 8080 -> {:ok, relay} end)
+    connect = Map.merge(base, %{operation: "connect", id: sandbox.id, client_ip: "192.0.2.7"})
+    forward = Map.merge(base, %{operation: "forward", target: org.account.name, port: "8080"})
+    connected = capture_log([level: :info], fn -> assert response(call(conn, connect), 200) end)
+    forwarded = capture_log([level: :info], fn -> assert response(call(conn, forward), 200) end)
+
+    events = [
+      {started, "ssh connection started: #{id}"},
+      {approved,
+       "ssh connection approved: #{id}, user #{user.id}, key #{key.fingerprint}, account #{org.account.id}, session #{session.id}, from 203.0.113.42"},
+      {rejected, "ssh connection rejected: #{id}"},
+      {confirmed, "ssh connection confirmed: #{id}, session #{session.id}"},
+      {connected, "from 192.0.2.7 via ssh connection #{id}"},
+      {forwarded, "via ssh connection #{id}"}
+    ]
+
+    for {log, _} <- events do
+      refute log =~ base.connection_token
+      refute log =~ code
+      refute log =~ "wrong-code"
+    end
+
+    assert Enum.reject(events, fn {log, expected} -> log =~ expected end) == []
   end
 
   test "refuses callers that are not the gateway and keys nobody added", %{conn: conn} do

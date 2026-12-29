@@ -7,15 +7,16 @@ defmodule TuistWeb.SSHConnectionLive do
 
   alias Tuist.Accounts.SSHConnection
 
-  def mount(%{"account_handle" => handle, "id" => id}, _session, socket) do
+  def mount(%{"account_handle" => handle, "id" => id}, session, socket) do
     request = SSHConnection.pending(id, handle, socket.assigns.current_user)
+    socket = assign(socket, :remote_ip, session["remote_ip"])
 
     {:ok,
      assign(socket, request: request, confirmation: nil, head_title: dgettext("dashboard_auth", "Confirm SSH connection"))}
   end
 
   def handle_event("approve", _, %{assigns: %{request: %{id: id, account: account}}} = socket) do
-    case SSHConnection.approve(id, account.name, socket.assigns.current_user_session) do
+    case SSHConnection.approve(id, account.name, socket.assigns.current_user_session, socket.assigns.remote_ip) do
       {:ok, code} -> {:noreply, assign(socket, confirmation: code)}
       :error -> {:noreply, assign(socket, request: nil, confirmation: nil)}
     end
@@ -92,4 +93,6 @@ defmodule TuistWeb.SSHConnectionLive do
     </.device_code_frame>
     """
   end
+
+  def session(conn), do: Map.merge(TuistWeb.RemoteIp.live_session(conn), TuistWeb.RemoteIp.ip_live_session(conn))
 end
