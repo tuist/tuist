@@ -747,8 +747,9 @@ defmodule Tuist.Environment do
   def kura_tuist_tls_url do
     case {System.get_env("TUIST_KURA_TUIST_TLS_URL", ""), System.get_env("TUIST_INTERNAL_TLS_CAP", "")} do
       {"", _cap} -> nil
-      {url, ""} -> url
-      {_url, _cap} -> nil
+      # Only the caps the chart accepts revert Kura; any other value is ignored.
+      {_url, cap} when cap in ["off", "serve"] -> nil
+      {url, _cap} -> url
     end
   end
 
@@ -1164,8 +1165,8 @@ defmodule Tuist.Environment do
   Extra PEM public keys operator grants may be signed with, beside
   `operator_grant_public_key/1`: a successor key during a rollover. Read from
   `TUIST_OPERATOR_GRANT_ADDITIONAL_PUBLIC_KEYS`, which managed environments
-  keep in the operator-owned `tuist-server-overrides` Secret rather than the
-  chart, so adding or dropping a key is a Secret edit plus a rollout restart.
+  set in their reviewed chart values beside the pinned key. Never read it from
+  an object people edit at runtime: whoever can write it trusts any key.
   """
   def operator_grant_additional_public_keys(secrets \\ secrets()) do
     get([:operator_grant, :additional_public_keys], secrets)

@@ -384,6 +384,10 @@ jobs:
         run: python3 infra/helm/tuist/test-clickhouse-tailnet.py
       - name: Test Pulse client TLS fails closed without the Pulse CA
         run: python3 infra/helm/tuist/test-pulse-tls.py
+      - name: tuist-ops and MDM read their overrides by key
+        run: |
+          mise use -g yq@4.52.5
+          python3 infra/helm/tuist/test-runtime-overrides.py
       - name: Test the server reads only named runtime override keys
         run: python3 infra/helm/tuist/test-server-overrides.py
       - name: Test the processors receive only the secrets they read

@@ -281,6 +281,21 @@ clickhouse:
       level: warning
 ```
 
+## Runtime overrides
+
+`server.runtimeOverrides.enabled` (on in the managed overlays) lets operators flip a few switches without a deploy. They live in the `<release>-server-overrides` ConfigMap, which the chart never renders, so a deploy neither creates nor resets it; `kubectl edit` plus a rollout restart turns a switch on or off. The server reads only these keys, each with its own `configMapKeyRef`:
+
+| Key | Values | What it does |
+| --- | --- | --- |
+| `TUIST_INTERNAL_TLS_CAP` | `off`, `serve` | caps the internal API's TLS mode ([Internal API](#internal-api-serverinternaltlsmode)) |
+| `TUIST_SHARD_STORAGE_PRIVATE_TLS` | `off` | keeps shard storage callers on plaintext |
+| `TUIST_PULSE_TLS_OVERRIDE` | `off` | sends the Pulse clients back to http ([Pulse](#pulse-pulsetls)) |
+| `TUIST_OPERATOR_GRANT_ALGORITHMS` | comma-separated names | narrows the operator grant algorithms the release knows; it cannot add one |
+
+The chart itself also reads, with `lookup`, `TUIST_CNPG_IMAGE_TAG` (an image tag) and `TUIST_PG_ACTIVE_CLUSTER` (a DNS-1123 label).
+
+The ConfigMap is never read with `envFrom`. Whoever may write ConfigMaps in the namespace, which includes the JIT write tier, would otherwise set any variable the pod doesn't set explicitly: trust material such as `TUIST_OPERATOR_GRANT_ADDITIONAL_PUBLIC_KEYS`, or `ERL_AFLAGS`, which runs code in the release's VM. Every deploy checks the ConfigMap with `lookup` (`tuist.serverOverridePatterns`) and fails while it holds any other key or a value that key does not accept. The only key read from the `<release>-server-overrides` Secret is `TUIST_OPERATOR_GRANT_ADDITIONAL_PUBLIC_KEYS`, which the write tier cannot set because it cannot write Secrets. A new ConfigMap switch joins the Deployment's key list, `test-server-overrides.py` and the patterns only if every value it takes is safe to set during a short elevation.
+
 ## Scaling the server
 
 ### When to add replicas
@@ -484,7 +499,7 @@ Run them in this order: `tls-off` takes a cap and annotation at `off` to mean
 the listener has stopped. Then run `tls-off`, which moves the callers that are
 left; it still fails while a runner host is down.
 
-`serve` sets `TUIST_INTERNAL_TLS_CAP` in the operator-owned `<release>-server-overrides` ConfigMap (the server's runtime overrides, `server.runtimeOverrides`), points the controller, cache-volumes and the remote-execution gateway at the plaintext URL (`kubectl set env`), rewrites `SERVER_URL` in the sandboxd and remote-execution worker ConfigMaps and restarts those daemons in place, and sets the server Deployment's mode annotation so the step guards see the live state. `off` does the same, then sets its own cap and restarts the server pods, which read it through `envFrom` and skip the TLS listener. The charts read the cap with `lookup` and never render that ConfigMap, so every later deploy renders the capped mode (and remote execution's `serverTLS` off) until `clear`. With `server.internalTLS.kura`, `serve` also restarts the server pods so they read the cap and hand Kura the plaintext URL again. It then waits until no KuraInstance names the TLS URL and every Kura StatefulSet has rolled off the CA. With `server.internalTLS.runnerDispatch`, the controller's new `TUIST_SERVER_INTERNAL_URL` also moves new runner Pods back to plaintext and rolls idle ones; `off` waits until no idle Pod polls the TLS URL before it stops the listener, and Pods running a job lose their metrics and interactive shell until the job ends. Take the step forward again with `clear` and a deploy, from `serve` only. Kura stays on plaintext until that deploy, because running server pods read the cap only at start.
+`serve` sets `TUIST_INTERNAL_TLS_CAP` in the operator-owned `<release>-server-overrides` ConfigMap (the server's runtime overrides, `server.runtimeOverrides`), points the controller, cache-volumes and the remote-execution gateway at the plaintext URL (`kubectl set env`), rewrites `SERVER_URL` in the sandboxd and remote-execution worker ConfigMaps and restarts those daemons in place, and sets the server Deployment's mode annotation so the step guards see the live state. `off` does the same, then sets its own cap and restarts the server pods, which read it by key and skip the TLS listener. The charts read the cap with `lookup` and never render that ConfigMap, so every later deploy renders the capped mode (and remote execution's `serverTLS` off) until `clear`. With `server.internalTLS.kura`, `serve` also restarts the server pods so they read the cap and hand Kura the plaintext URL again. It then waits until no KuraInstance names the TLS URL and every Kura StatefulSet has rolled off the CA. With `server.internalTLS.runnerDispatch`, the controller's new `TUIST_SERVER_INTERNAL_URL` also moves new runner Pods back to plaintext and rolls idle ones; `off` waits until no idle Pod polls the TLS URL before it stops the listener, and Pods running a job lose their metrics and interactive shell until the job ends. Take the step forward again with `clear` and a deploy, from `serve` only. Kura stays on plaintext until that deploy, because running server pods read the cap only at start.
 
 The overlay route still works: step back one mode per deploy, with `serverTLS.enabled: false` before the server goes back to `off`.
 

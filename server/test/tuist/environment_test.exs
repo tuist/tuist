@@ -210,6 +210,18 @@ defmodule Tuist.EnvironmentTest do
         assert Environment.kura_tuist_base_url() == plain
         assert Environment.kura_tuist_tls_url() == nil
       end
+
+      # Only the two cap values the chart and the server's listener accept
+      # take Kura off TLS; anything else written into the overrides is ignored.
+      for cap <- ["yes", "on", " "] do
+        kura_env(%{
+          "TUIST_KURA_TUIST_BASE_URL" => plain,
+          "TUIST_KURA_TUIST_TLS_URL" => tls,
+          "TUIST_INTERNAL_TLS_CAP" => cap
+        })
+
+        assert Environment.kura_tuist_base_url() == tls
+      end
     end
   end
 

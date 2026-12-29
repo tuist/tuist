@@ -8,6 +8,24 @@
 {{- $redisTLSMode := include "tuist.redisTLSMode" . }}
 {{- include "tuist.stagedModeGuard" (dict "root" . "modes" (list "off" "serve" "use" "only") "mode" $redisTLSMode "annotation" "tuist.dev/redis-tls-mode" "value" "redis.embedded.tls.mode" "allowJump" .Values.redis.embedded.tls.allowModeJump) }}
 {{- $internalTLSMode := include "tuist.internalTLSMode" . }}
+{{- if .Values.server.runtimeOverrides.enabled }}
+{{- /*
+The server reads only named keys of its runtime overrides ConfigMap, so any
+other key does nothing. Deploys refuse one anyway, and a named key with a
+value it does not accept (tuist.serverOverridePatterns): the ConfigMap is
+written by hand, by anyone with ConfigMap write here, so an unexpected entry
+is either a mistake or a planted setting someone should look at.
+*/}}
+{{- $overridesName := include "tuist.internalTLSOverrideName" . }}
+{{- $patterns := include "tuist.serverOverridePatterns" . | fromJson }}
+{{- $rejected := list }}
+{{- range $key, $value := ((lookup "v1" "ConfigMap" .Release.Namespace $overridesName) | default dict).data | default dict }}
+{{- if not (and (hasKey $patterns $key) (regexMatch (get $patterns $key) $value)) }}{{- $rejected = append $rejected $key }}{{- end }}
+{{- end }}
+{{- if $rejected }}
+{{- fail (printf "ConfigMap %s holds keys the chart does not read, or values it does not accept: %s. Accepted keys: %s. Remove them (and find out who added them) before deploying." $overridesName (join ", " $rejected) (join ", " (keys $patterns | sortAlpha))) }}
+{{- end }}
+{{- end }}
 {{- include "tuist.stagedModeGuard" (dict "root" . "modes" (list "off" "serve" "use") "mode" $internalTLSMode "annotation" "tuist.dev/internal-tls-mode" "value" "server.internalTLS.mode" "allowJump" .Values.server.internalTLS.allowModeJump) }}
 {{- $clickhouseTLSMode := include "tuist.clickhouseTLSMode" . }}
 {{- include "tuist.stagedModeGuard" (dict "root" . "modes" (list "off" "serve" "use" "only") "mode" $clickhouseTLSMode "annotation" "tuist.dev/clickhouse-tls-mode" "value" "clickhouse.managed.tls.mode" "allowJump" .Values.clickhouse.managed.tls.allowModeJump) }}

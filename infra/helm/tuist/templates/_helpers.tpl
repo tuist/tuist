@@ -927,6 +927,23 @@ the controller mounts the CA for instances the server moves to it.
 {{- include "tuist.componentName" (dict "root" . "component" "server-overrides") -}}
 {{- end -}}
 
+{{/*
+Every key the server overrides ConfigMap may hold, with the values each
+accepts: the switches the server reads by key (server-deployment.yaml and
+tuist.pulseTLSEnv), and those
+the chart reads with `lookup` (TUIST_CNPG_IMAGE_TAG, TUIST_PG_ACTIVE_CLUSTER).
+Deploys refuse any other key or value (server-deployment.yaml).
+*/}}
+{{- define "tuist.serverOverridePatterns" -}}
+{{- toJson (dict
+  "TUIST_INTERNAL_TLS_CAP" "^(off|serve)$"
+  "TUIST_SHARD_STORAGE_PRIVATE_TLS" "^off$"
+  "TUIST_PULSE_TLS_OVERRIDE" "^off$"
+  "TUIST_OPERATOR_GRANT_ALGORITHMS" "^[A-Za-z0-9-]+( *, *[A-Za-z0-9-]+)*$"
+  "TUIST_CNPG_IMAGE_TAG" "^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$"
+  "TUIST_PG_ACTIVE_CLUSTER" "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$") -}}
+{{- end -}}
+
 {{- define "tuist.internalTLSSecretName" -}}
 {{- .Values.server.internalTLS.existingSecret | default (include "tuist.componentName" (dict "root" . "component" "server-internal-tls")) -}}
 {{- end -}}
