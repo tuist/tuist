@@ -19,7 +19,7 @@ msgstr "概要"
 msgid "Beyond expectations"
 msgstr "期待以上"
 
-#: lib/tuist_web/marketing/components/marketing_layout_components/footer.html.heex:109 lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:323 lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:644 lib/tuist_web/marketing/live/marketing_blog_live/blog.html.heex:4 lib/tuist_web/marketing/live/marketing_blog_post_live.ex:88 lib/tuist_web/marketing/live/marketing_blog_post_live/blog_post.html.heex:6
+#: lib/tuist_web/marketing/components/marketing_layout_components/footer.html.heex:109 lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:323 lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:644 lib/tuist_web/marketing/live/marketing_blog_live/blog.html.heex:13 lib/tuist_web/marketing/live/marketing_blog_post_live.ex:88 lib/tuist_web/marketing/live/marketing_blog_post_live/blog_post.html.heex:6
 #, elixir-autogen, elixir-format
 msgid "Blog"
 msgstr "ブログ"
@@ -59,7 +59,7 @@ msgstr "CIプロバイダー"
 msgid "Cache"
 msgstr "キャッシュ"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1070
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1071
 #, elixir-autogen, elixir-format
 msgid "Can I change or cancel my plan at any time?"
 msgstr "プランはいつでも変更やキャンセルができますか？"
@@ -124,22 +124,22 @@ msgstr "ダッシュボード"
 msgid "Developers"
 msgstr "開発者"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1154
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1155
 #, elixir-autogen, elixir-format
 msgid "Discover our flexible pricing plans at Tuist. Enjoy a free tier with no time limits, and pay only for what you use. Plus, it's free forever for open source projects."
 msgstr "Tuistの柔軟な料金プランをご覧ください。時間制限のない無料プランをご利用いただき、使った分だけお支払いいただけます。さらに、オープンソースプロジェクトは永久に無料です。"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1077
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1078
 #, elixir-autogen, elixir-format
 msgid "Do you offer annual billing discounts?"
 msgstr "年額払いの割引はありますか？"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1099
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1100
 #, elixir-autogen, elixir-format
 msgid "Do you offer discounts for non-profits and open-source?"
 msgstr "非営利団体やオープンソースプロジェクト向けの割引はありますか？"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1063
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1064
 #, elixir-autogen, elixir-format
 msgid "Do you support a seat-based pricing model?"
 msgstr "シートベースの価格モデルに対応していますか？"
@@ -159,7 +159,7 @@ msgstr "ダウンロード"
 msgid "Enterprise"
 msgstr "Enterprise"
 
-#: lib/tuist_web/marketing/components/marketing_layout_components/footer.html.heex:3 lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:273 lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:569 lib/tuist_web/marketing/controllers/marketing_html/previews.html.heex:466 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:268 lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:61 lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:66 lib/tuist_web/marketing/controllers/marketing_html/tests.html.heex:55 lib/tuist_web/marketing/live/marketing_cache_live/cache.html.heex:56
+#: lib/tuist_web/marketing/components/marketing_layout_components/footer.html.heex:3 lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:273 lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:569 lib/tuist_web/marketing/controllers/marketing_html/previews.html.heex:465 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:268 lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:61 lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:66 lib/tuist_web/marketing/controllers/marketing_html/tests.html.heex:55 lib/tuist_web/marketing/live/marketing_cache_live/cache.html.heex:56
 #, elixir-autogen, elixir-format
 msgid "Features"
 msgstr "機能"
@@ -184,7 +184,7 @@ msgstr "生成されたプロジェクト"
 msgid "Get help when you need it through various support channels."
 msgstr "さまざまなサポートチャネルを通じて、必要なときにサポートを受けられます。"
 
-#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:210 lib/tuist_web/marketing/controllers/marketing_html/case_study.html.heex:162 lib/tuist_web/marketing/controllers/marketing_html/download.html.heex:1191 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:55 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:1093 lib/tuist_web/marketing/controllers/marketing_html/newsletter.html.heex:144 lib/tuist_web/marketing/controllers/marketing_html/previews.html.heex:638 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:14 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:681 lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:36 lib/tuist_web/marketing/controllers/marketing_html/runners/runners_cta.html.heex:29 lib/tuist_web/marketing/controllers/marketing_html/runners_provider.html.heex:18 lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:33 lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:431 lib/tuist_web/marketing/controllers/marketing_html/tests.html.heex:386 lib/tuist_web/marketing/live/marketing_blog_post_live/blog_post.html.heex:118 lib/tuist_web/marketing/live/marketing_cache_live/cache.html.heex:36 lib/tuist_web/marketing/live/marketing_customers_live/customers.html.heex:109
+#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:212 lib/tuist_web/marketing/controllers/marketing_html/case_study.html.heex:162 lib/tuist_web/marketing/controllers/marketing_html/download.html.heex:1191 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:55 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:1093 lib/tuist_web/marketing/controllers/marketing_html/newsletter.html.heex:144 lib/tuist_web/marketing/controllers/marketing_html/previews.html.heex:637 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:14 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:681 lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:36 lib/tuist_web/marketing/controllers/marketing_html/runners/runners_cta.html.heex:29 lib/tuist_web/marketing/controllers/marketing_html/runners_provider.html.heex:18 lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:33 lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:431 lib/tuist_web/marketing/controllers/marketing_html/tests.html.heex:386 lib/tuist_web/marketing/live/marketing_blog_post_live/blog_post.html.heex:128 lib/tuist_web/marketing/live/marketing_cache_live/cache.html.heex:36 lib/tuist_web/marketing/live/marketing_customers_live/customers.html.heex:109
 #, elixir-autogen, elixir-format
 msgid "Get started"
 msgstr "はじめる"
@@ -204,7 +204,7 @@ msgstr "完了しました！メールアドレス %{email} が確認され、Tu
 msgid "Host Tuist server on your own infrastructure for complete control and data sovereignty."
 msgstr "完全な制御とデータの主権を実現するため、Tuistサーバーを独自のインフラでホストできます。"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1089
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1090
 #, elixir-autogen, elixir-format
 msgid "How can I estimate the cost for my project?"
 msgstr "プロジェクトのコストを見積もるにはどうすればよいですか？"
@@ -219,12 +219,12 @@ msgstr "会社情報"
 msgid "Invalid verification link. Please try signing up again."
 msgstr "無効な確認リンクです。再度サインアップをお試しください。"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1094
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1095
 #, elixir-autogen, elixir-format
 msgid "Is there a free trial for paid plans?"
 msgstr "有料プランには無料トライアルがありますか？"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1082
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1083
 #, elixir-autogen, elixir-format
 msgid "Is there a minimum contract length?"
 msgstr "最低契約期間はありますか？"
@@ -279,12 +279,12 @@ msgstr "Mastodon"
 msgid "Newsletter"
 msgstr "ニュースレター"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1509 lib/tuist_web/marketing/controllers/marketing_html/newsletter_verify.html.heex:12
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1510 lib/tuist_web/marketing/controllers/marketing_html/newsletter_verify.html.heex:12
 #, elixir-autogen, elixir-format
 msgid "Newsletter Verification Failed"
 msgstr "ニュースレターの認証に失敗しました"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1083
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1084
 #, elixir-autogen, elixir-format
 msgid "No, there's no minimum contract length. You're free to cancel at any time."
 msgstr "いいえ、最低契約期間はありません。いつでも自由にキャンセルできます。"
@@ -314,7 +314,7 @@ msgstr "機能ごとに使用した分のみお支払い"
 msgid "Please check your email to confirm your subscription."
 msgstr "登録を確認するために、メールをご確認ください。"
 
-#: lib/tuist_web/marketing/components/marketing_layout_components/footer.html.heex:22 lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:35 lib/tuist_web/marketing/controllers/marketing_controller.ex:1266 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:597 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:105
+#: lib/tuist_web/marketing/components/marketing_layout_components/footer.html.heex:22 lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:35 lib/tuist_web/marketing/controllers/marketing_controller.ex:1267 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:597 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:105
 #, elixir-autogen, elixir-format
 msgid "Previews"
 msgstr "Previews"
@@ -324,7 +324,7 @@ msgstr "Previews"
 msgid "Price per unit above free tier"
 msgstr "無料枠超過時の単価"
 
-#: lib/tuist_web/marketing/components/marketing_layout_components/footer.html.heex:47 lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:316 lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:641 lib/tuist_web/marketing/controllers/marketing_controller.ex:1149
+#: lib/tuist_web/marketing/components/marketing_layout_components/footer.html.heex:47 lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:316 lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:641 lib/tuist_web/marketing/controllers/marketing_controller.ex:1150
 #, elixir-autogen, elixir-format
 msgid "Pricing"
 msgstr "料金"
@@ -439,7 +439,7 @@ msgstr "特定のニーズに合わせた契約"
 msgid "Tailored legal terms"
 msgstr "カスタマイズされた法務条項"
 
-#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:216 lib/tuist_web/marketing/controllers/marketing_html/case_study.html.heex:168 lib/tuist_web/marketing/controllers/marketing_html/download.html.heex:1197 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:62 lib/tuist_web/marketing/controllers/marketing_html/newsletter.html.heex:150 lib/tuist_web/marketing/controllers/marketing_html/previews.html.heex:644 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:687 lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:43 lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:40 lib/tuist_web/marketing/controllers/marketing_html/tests.html.heex:392 lib/tuist_web/marketing/live/marketing_blog_post_live/blog_post.html.heex:124 lib/tuist_web/marketing/live/marketing_cache_live/cache.html.heex:43 lib/tuist_web/marketing/live/marketing_customers_live/customers.html.heex:115
+#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:218 lib/tuist_web/marketing/controllers/marketing_html/case_study.html.heex:168 lib/tuist_web/marketing/controllers/marketing_html/download.html.heex:1197 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:62 lib/tuist_web/marketing/controllers/marketing_html/newsletter.html.heex:150 lib/tuist_web/marketing/controllers/marketing_html/previews.html.heex:643 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:687 lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:43 lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:40 lib/tuist_web/marketing/controllers/marketing_html/tests.html.heex:392 lib/tuist_web/marketing/live/marketing_blog_post_live/blog_post.html.heex:134 lib/tuist_web/marketing/live/marketing_cache_live/cache.html.heex:43 lib/tuist_web/marketing/live/marketing_customers_live/customers.html.heex:115
 #, elixir-autogen, elixir-format
 msgid "Talk to us"
 msgstr "お問い合わせ"
@@ -464,7 +464,7 @@ msgstr "ニュースレター号数%{issue_number}は有効な数値ではあり
 msgid "Track and reduce app size by spotting duplicate assets and bloated resources."
 msgstr "重複するアセットや肥大化したリソースを検出して、アプリサイズを追跡し、削減します。"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:481 lib/tuist_web/marketing/controllers/marketing_controller.ex:554 lib/tuist_web/marketing/controllers/marketing_controller.ex:597 lib/tuist_web/marketing/controllers/marketing_controller.ex:652 lib/tuist_web/marketing/controllers/marketing_controller.ex:1048 lib/tuist_web/marketing/controllers/marketing_controller.ex:1148 lib/tuist_web/marketing/controllers/marketing_controller.ex:1295 lib/tuist_web/marketing/controllers/marketing_controller.ex:1310 lib/tuist_web/marketing/live/marketing_blog_post_live.ex:87 lib/tuist_web/marketing/live/marketing_changelog_entry_live.ex:61
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:481 lib/tuist_web/marketing/controllers/marketing_controller.ex:554 lib/tuist_web/marketing/controllers/marketing_controller.ex:597 lib/tuist_web/marketing/controllers/marketing_controller.ex:652 lib/tuist_web/marketing/controllers/marketing_controller.ex:1049 lib/tuist_web/marketing/controllers/marketing_controller.ex:1149 lib/tuist_web/marketing/controllers/marketing_controller.ex:1296 lib/tuist_web/marketing/controllers/marketing_controller.ex:1311 lib/tuist_web/marketing/live/marketing_blog_post_live.ex:87 lib/tuist_web/marketing/live/marketing_changelog_entry_live.ex:61
 #, elixir-autogen, elixir-format
 msgid "Tuist"
 msgstr "Tuist"
@@ -524,7 +524,7 @@ msgstr "Tuistの更新履歴"
 msgid "Turn projects defined with a Swift-DSL into Xcode workspaces and projects."
 msgstr "Swift-DSLで定義されたプロジェクトをXcodeワークスペースおよびプロジェクトに変換します。"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:162 lib/tuist_web/marketing/controllers/marketing_html.ex:163 lib/tuist_web/marketing/controllers/marketing_html.ex:164 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:99 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:100 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:101 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:113 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:114 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:115 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:127 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:128 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:129 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:141 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:142 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:143 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:155 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:156 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:157
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:163 lib/tuist_web/marketing/controllers/marketing_html.ex:164 lib/tuist_web/marketing/controllers/marketing_html.ex:165 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:99 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:100 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:101 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:113 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:114 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:115 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:127 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:128 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:129 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:141 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:142 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:143 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:155 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:156 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:157
 #, elixir-autogen, elixir-format
 msgid "Unlimited"
 msgstr "無制限"
@@ -564,32 +564,32 @@ msgstr "すべて表示"
 msgid "View in web browser"
 msgstr "Webブラウザで表示"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1069
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1070
 #, elixir-autogen, elixir-format
 msgid "We accept credit card payments and wire transfers."
 msgstr "クレジットカード決済および銀行振込に対応しています。"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1095
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1096
 #, elixir-autogen, elixir-format
 msgid "We have a generous free tier on every paid plan so you can try out the features before paying any money."
 msgstr "有料プランにはすべて充実した無料枠が設けられているため、お支払い前に機能をお試しいただけます。"
 
-#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:101
+#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:103
 #, elixir-autogen, elixir-format
 msgid "We’re a small, passionate team that cares deeply about developer experience and takes pride in crafting tools with care and attention to detail."
 msgstr "開発者体験を深く重視し、細部までこだわりを持ってツールを作り上げることに誇りを持つ、情熱あふれる小さなチームです。"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1072
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1073
 #, elixir-autogen, elixir-format
 msgid "What happens if I exceed my plan limits?"
 msgstr "プランの制限を超えるとどうなりますか？"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1068
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1069
 #, elixir-autogen, elixir-format
 msgid "What payment methods do you accept?"
 msgstr "どの決済方法に対応していますか？"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1084
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1085
 #, elixir-autogen, elixir-format
 msgid "What support is included with each plan?"
 msgstr "各プランにはどのようなサポートが含まれていますか？"
@@ -599,32 +599,32 @@ msgstr "各プランにはどのようなサポートが含まれていますか
 msgid "With macros, external SDKs, and many SPM modules (fully modularized app) Xcode was constantly slow or stuck on my M1 device. SPM kept resolving, code completion didn't work, and swift-syntax compiled forever. It's not just for big teams with big apps. Tuist gave me back my productivity as indie developer for my side projects."
 msgstr "マクロ、外部SDK、そして多くのSPMモジュール（完全にモジュール化されたアプリ）を使用していたため、M1デバイスのXcodeは常に遅いか、フリーズしていました。SPMは依存関係の解決を繰り返し、コード補完は機能せず、swift-syntaxのコンパイルには永遠に時間がかかっていました。これは大規模なチームの大規模なアプリだけのためのものではありません。Tuistのおかげで、サイドプロジェクトに取り組むインディー開発者としての生産性を取り戻すことができました。"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1064
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1065
 #, elixir-autogen, elixir-format
 msgid "Yes, we do. Please contact us at contact@tuist.dev to discuss your team's needs and we'll set up a custom plan that works for you."
 msgstr "はい、対応しております。チームのニーズについてご相談いただくために、contact@tuist.dev までお問い合わせください。お客様に最適なカスタムプランをご提案いたします。"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1100
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1101
 #, elixir-autogen, elixir-format
 msgid "Yes, we do. Please reach out to contact@tuist.dev for more information."
 msgstr "はい、対応しております。詳細については、contact@tuist.dev までお問い合わせください。"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1078
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1079
 #, elixir-autogen, elixir-format
 msgid "Yes, we offer discounts for yearly subscriptions. Please contact us at contact@tuist.dev to learn more."
 msgstr "はい、年間サブスクリプションには割引をご用意しています。詳細については、contact@tuist.dev までお問い合わせください。"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1071
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1072
 #, elixir-autogen, elixir-format
 msgid "Yes, you can manage your plan at any time through our management interface."
 msgstr "はい、管理画面からいつでもプランを管理できます。"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1090
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1091
 #, elixir-autogen, elixir-format
 msgid "You can set up the Air plan and use the features for a few days to get a usage estimate. If you need a higher limit, let us know and we can help you set up a custom plan."
 msgstr "Airプランを設定し、数日間機能を使用して利用量の目安を確認できます。より高い制限が必要な場合は、お知らせいただければカスタムプランの設定をお手伝いします。"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1073
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1074
 #, elixir-autogen, elixir-format
 msgid "You'll be warned before reaching your plan limits. Once reached, the plan will cap interactions to prevent unexpected charges."
 msgstr "プランの制限に達する前に警告が表示されます。制限に達すると、予期しない課金を防ぐためにプラン内の操作が制限されます。"
@@ -639,12 +639,12 @@ msgstr "6週間ごとに、Tuistの最新の重要な取り組みと、大規模
 msgid "You're only charged for the features you use, based on your usage, and only after you exceed a free threshold."
 msgstr "無料のしきい値を超えた後に、実際に使用した機能に基づいて課金されます。"
 
-#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:208 lib/tuist_web/marketing/controllers/marketing_html/download.html.heex:1189 lib/tuist_web/marketing/live/marketing_customers_live/customers.html.heex:107
+#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:210 lib/tuist_web/marketing/controllers/marketing_html/download.html.heex:1189 lib/tuist_web/marketing/live/marketing_customers_live/customers.html.heex:107
 #, elixir-autogen, elixir-format
 msgid "Your platform team, as a service"
 msgstr "プラットフォームチームを、サービスとして"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:75 lib/tuist_web/marketing/controllers/marketing_html.ex:94 lib/tuist_web/marketing/controllers/marketing_html.ex:113 lib/tuist_web/marketing/controllers/marketing_html.ex:131 lib/tuist_web/marketing/controllers/marketing_html.ex:150 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:54 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:80
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:76 lib/tuist_web/marketing/controllers/marketing_html.ex:95 lib/tuist_web/marketing/controllers/marketing_html.ex:114 lib/tuist_web/marketing/controllers/marketing_html.ex:132 lib/tuist_web/marketing/controllers/marketing_html.ex:151 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:54 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:80
 #, elixir-autogen, elixir-format
 msgid "Custom"
 msgstr "カスタム"
@@ -684,7 +684,7 @@ msgstr "設立"
 msgid "Learn how teams use Tuist to scale their iOS development."
 msgstr "チームがTuistを使用してiOS開発をどのようにスケールさせているかをご紹介します。"
 
-#: lib/tuist_web/marketing/controllers/marketing_html/case_study.html.heex:94 lib/tuist_web/marketing/live/marketing_blog_post_live/blog_post.html.heex:45
+#: lib/tuist_web/marketing/controllers/marketing_html/case_study.html.heex:94 lib/tuist_web/marketing/live/marketing_blog_post_live/blog_post.html.heex:55
 #, elixir-autogen, elixir-format
 msgid "Read next"
 msgstr "次に読む"
@@ -699,12 +699,12 @@ msgstr "パブリックダッシュボード"
 msgid "See how leading teams scale with Tuist"
 msgstr "先進的なチームがTuistでスケールする方法をご覧ください"
 
-#: lib/tuist_web/marketing/controllers/marketing_html/case_study.html.heex:160 lib/tuist_web/marketing/live/marketing_blog_post_live/blog_post.html.heex:115
+#: lib/tuist_web/marketing/controllers/marketing_html/case_study.html.heex:160 lib/tuist_web/marketing/live/marketing_blog_post_live/blog_post.html.heex:125
 #, elixir-autogen, elixir-format
 msgid "AI moves fast. So should your builds."
 msgstr "AIの進化は速い。ビルドもそうあるべき。"
 
-#: lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:113 lib/tuist_web/marketing/controllers/marketing_controller.ex:1049 lib/tuist_web/marketing/controllers/marketing_html/case_study.html.heex:6 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:664 lib/tuist_web/marketing/live/marketing_customers_live.ex:91 lib/tuist_web/marketing/live/marketing_customers_live/customers.html.heex:4
+#: lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:113 lib/tuist_web/marketing/controllers/marketing_controller.ex:1050 lib/tuist_web/marketing/controllers/marketing_html/case_study.html.heex:6 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:664 lib/tuist_web/marketing/live/marketing_customers_live.ex:91 lib/tuist_web/marketing/live/marketing_customers_live/customers.html.heex:4
 #, elixir-autogen, elixir-format
 msgid "Customers"
 msgstr "導入企業"
@@ -714,7 +714,7 @@ msgstr "導入企業"
 msgid "Tuist Customers"
 msgstr "Tuist導入企業"
 
-#: lib/tuist_web/marketing/components/marketing_layout_components/footer.html.heex:18 lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:29 lib/tuist_web/marketing/controllers/marketing_controller.ex:1250 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:534
+#: lib/tuist_web/marketing/components/marketing_layout_components/footer.html.heex:18 lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:29 lib/tuist_web/marketing/controllers/marketing_controller.ex:1251 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:534
 #, elixir-autogen, elixir-format
 msgid "Tests"
 msgstr "テスト"
@@ -734,7 +734,7 @@ msgstr "その他の機能"
 msgid "Make code review hands-on"
 msgstr "コードレビューを実際に手を動かして"
 
-#: lib/tuist_web/marketing/controllers/marketing_html/previews.html.heex:362 lib/tuist_web/marketing/controllers/marketing_html/runners_provider.html.heex:20 lib/tuist_web/marketing/controllers/marketing_html/tests.html.heex:43
+#: lib/tuist_web/marketing/controllers/marketing_html/previews.html.heex:361 lib/tuist_web/marketing/controllers/marketing_html/runners_provider.html.heex:20 lib/tuist_web/marketing/controllers/marketing_html/tests.html.heex:43
 #, elixir-autogen, elixir-format
 msgid "Read docs"
 msgstr "ドキュメントを読む"
@@ -744,7 +744,7 @@ msgstr "ドキュメントを読む"
 msgid "Air"
 msgstr "Air"
 
-#: lib/tuist_web/marketing/live/marketing_blog_live.ex:200 lib/tuist_web/marketing/live/marketing_blog_live/blog.html.heex:14 lib/tuist_web/marketing/live/marketing_blog_live/blog.html.heex:37 lib/tuist_web/marketing/live/marketing_changelog_live/changelog.html.heex:14 lib/tuist_web/marketing/live/marketing_changelog_live/changelog.html.heex:33 lib/tuist_web/marketing/live/marketing_changelog_live/changelog.html.heex:37
+#: lib/tuist_web/marketing/live/marketing_blog_live.ex:216 lib/tuist_web/marketing/live/marketing_blog_live/blog.html.heex:25 lib/tuist_web/marketing/live/marketing_blog_live/blog.html.heex:48 lib/tuist_web/marketing/live/marketing_changelog_live/changelog.html.heex:14 lib/tuist_web/marketing/live/marketing_changelog_live/changelog.html.heex:33 lib/tuist_web/marketing/live/marketing_changelog_live/changelog.html.heex:37
 #, elixir-autogen, elixir-format
 msgid "All"
 msgstr "すべて"
@@ -989,7 +989,7 @@ msgstr "コミュニティフォーラムでディスカッションに参加し
 msgid "Join our community"
 msgstr "コミュニティに参加する"
 
-#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:87 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:121 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:445 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:478 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:546
+#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:89 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:121 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:445 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:478 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:546
 #, elixir-autogen, elixir-format
 msgid "Learn more"
 msgstr "詳しく見る"
@@ -1239,7 +1239,7 @@ msgstr "Tuistにより、巨大なコードベースでgit worktreeが実用的�
 msgid "Upload artifacts"
 msgstr "アーティファクトをアップロード"
 
-#: lib/tuist_web/marketing/controllers/marketing_html/case_study.html.heex:159 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:1088 lib/tuist_web/marketing/controllers/marketing_html/newsletter.html.heex:139 lib/tuist_web/marketing/controllers/marketing_html/previews.html.heex:635 lib/tuist_web/marketing/controllers/marketing_html/runners/runners_cta.html.heex:24 lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:424 lib/tuist_web/marketing/controllers/marketing_html/tests.html.heex:383 lib/tuist_web/marketing/live/marketing_blog_post_live/blog_post.html.heex:113
+#: lib/tuist_web/marketing/controllers/marketing_html/case_study.html.heex:159 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:1088 lib/tuist_web/marketing/controllers/marketing_html/newsletter.html.heex:139 lib/tuist_web/marketing/controllers/marketing_html/previews.html.heex:634 lib/tuist_web/marketing/controllers/marketing_html/runners/runners_cta.html.heex:24 lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:424 lib/tuist_web/marketing/controllers/marketing_html/tests.html.heex:383 lib/tuist_web/marketing/live/marketing_blog_post_live/blog_post.html.heex:123
 #, elixir-autogen, elixir-format
 msgid "What are you waiting for?"
 msgstr "今すぐ始めませんか？"
@@ -1304,22 +1304,22 @@ msgstr "ブランドガイドライン"
 msgid "Run only the tests affected by your changes and flag flaky ones automatically, so a successful build truly means success."
 msgstr "変更に影響を受けたテストのみを実行し、不安定なテストを自動的にフラグ付けすることで、ビルド成功を真の成功にします。"
 
-#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:207 lib/tuist_web/marketing/controllers/marketing_html/download.html.heex:1187 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:678 lib/tuist_web/marketing/live/marketing_customers_live/customers.html.heex:105
+#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:209 lib/tuist_web/marketing/controllers/marketing_html/download.html.heex:1187 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:678 lib/tuist_web/marketing/live/marketing_customers_live/customers.html.heex:105
 #, elixir-autogen, elixir-format
 msgid "Hola! Hello! Hallo! Olá! Namaste! Ahoj!"
 msgstr "こんにちは！"
 
-#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:124
+#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:126
 #, elixir-autogen, elixir-format
 msgid "Founder and CEO"
 msgstr "創業者兼CEO"
 
-#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:143
+#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:145
 #, elixir-autogen, elixir-format
 msgid "Founder and CTO"
 msgstr "創業者兼CTO"
 
-#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:99
+#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:101
 #, elixir-autogen, elixir-format
 msgid "Meet the team behind Tuist"
 msgstr "Tuistを支えるチームの紹介"
@@ -1329,17 +1329,17 @@ msgstr "Tuistを支えるチームの紹介"
 msgid "Mission"
 msgstr "ミッション"
 
-#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:162
+#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:164
 #, elixir-autogen, elixir-format
 msgid "Senior Product Designer"
 msgstr "シニアプロダクトデザイナー"
 
-#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:181
+#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:183
 #, elixir-autogen, elixir-format
 msgid "Senior Software Engineer"
 msgstr "シニアソフトウェアエンジニア"
 
-#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:97
+#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:99
 #, elixir-autogen, elixir-format
 msgid "Team"
 msgstr "チーム"
@@ -1359,37 +1359,37 @@ msgstr "開発者には、より良いソフトウェアを"
 msgid "better software, faster."
 msgstr "より速く構築してほしい。"
 
-#: lib/tuist_web/marketing/live/marketing_blog_live/blog.html.heex:97 lib/tuist_web/marketing/live/marketing_changelog_live/changelog.html.heex:67
+#: lib/tuist_web/marketing/live/marketing_blog_live/blog.html.heex:108 lib/tuist_web/marketing/live/marketing_changelog_live/changelog.html.heex:67
 #, elixir-autogen, elixir-format
 msgid "Atom feed"
 msgstr "Atomフィード"
 
-#: lib/tuist_web/marketing/live/marketing_blog_live/blog.html.heex:64
+#: lib/tuist_web/marketing/live/marketing_blog_live/blog.html.heex:75
 #, elixir-autogen, elixir-format
 msgid "Clear search"
 msgstr "検索をクリア"
 
-#: lib/tuist_web/marketing/live/marketing_blog_live/blog.html.heex:116
+#: lib/tuist_web/marketing/live/marketing_blog_live/blog.html.heex:127
 #, elixir-autogen, elixir-format
 msgid "Grid view"
 msgstr "グリッドビュー"
 
-#: lib/tuist_web/marketing/live/marketing_blog_live/blog.html.heex:125
+#: lib/tuist_web/marketing/live/marketing_blog_live/blog.html.heex:136
 #, elixir-autogen, elixir-format
 msgid "List view"
 msgstr "リストビュー"
 
-#: lib/tuist_web/marketing/live/marketing_blog_live/blog.html.heex:88 lib/tuist_web/marketing/live/marketing_changelog_live/changelog.html.heex:56
+#: lib/tuist_web/marketing/live/marketing_blog_live/blog.html.heex:99 lib/tuist_web/marketing/live/marketing_changelog_live/changelog.html.heex:56
 #, elixir-autogen, elixir-format
 msgid "RSS feed"
 msgstr "RSSフィード"
 
-#: lib/tuist_web/marketing/live/marketing_blog_live/blog.html.heex:79
+#: lib/tuist_web/marketing/live/marketing_blog_live/blog.html.heex:90
 #, elixir-autogen, elixir-format
 msgid "Search"
 msgstr "検索"
 
-#: lib/tuist_web/marketing/live/marketing_blog_live/blog.html.heex:54
+#: lib/tuist_web/marketing/live/marketing_blog_live/blog.html.heex:65
 #, elixir-autogen, elixir-format
 msgid "Search..."
 msgstr "検索..."
@@ -1574,7 +1574,7 @@ msgstr "ワンクリックまたはコマンドで、シミュレーターまた
 msgid "Pricing plans"
 msgstr "料金プラン"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:156
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:157
 #, elixir-autogen, elixir-format
 msgid "Speed up test runs by skipping test suites (test targets) whose tests are not impacted by the changes."
 msgstr "変更の影響を受けないテストスイート（テストターゲット）をスキップすることで、テスト実行を高速化します。"
@@ -1779,7 +1779,7 @@ msgstr "すべてのバージョンのプレビュー"
 msgid "Every change, ready to try"
 msgstr "すべての変更を、すぐに試せる状態に"
 
-#: lib/tuist_web/marketing/controllers/marketing_html/previews.html.heex:468
+#: lib/tuist_web/marketing/controllers/marketing_html/previews.html.heex:467
 #, elixir-autogen, elixir-format
 msgid "Everything you need to share what you build"
 msgstr "ビルドしたものを共有するために必要なすべて"
@@ -1804,7 +1804,7 @@ msgstr "セットアップではなく、ビルドを共有"
 msgid "Tuist companion apps"
 msgstr "Tuist コンパニオンアプリ"
 
-#: lib/tuist_web/marketing/controllers/marketing_html/previews.html.heex:471
+#: lib/tuist_web/marketing/controllers/marketing_html/previews.html.heex:470
 #, elixir-autogen, elixir-format
 msgid "Turn app builds into runnable previews for review, testing, and feedback before they ship."
 msgstr "アプリのビルドを、リリース前のレビュー、テスト、フィードバックに使える実行可能なプレビューに変換します。"
@@ -1929,7 +1929,7 @@ msgstr "Tuistを導入している組織"
 msgid "SOC 2 Type II certified"
 msgstr "SOC 2 Type II 認証取得"
 
-#: lib/tuist_web/marketing/live/marketing_blog_live/blog.html.heex:55
+#: lib/tuist_web/marketing/live/marketing_blog_live/blog.html.heex:66
 #, elixir-autogen, elixir-format
 msgid "Search posts"
 msgstr "記事を検索"
@@ -1999,7 +1999,7 @@ msgstr "第%{number}号へようこそ"
 msgid "Worthy Five: %{name}"
 msgstr "注目5選: %{name}"
 
-#: lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:1089 lib/tuist_web/marketing/controllers/marketing_html/newsletter.html.heex:141 lib/tuist_web/marketing/controllers/marketing_html/previews.html.heex:636 lib/tuist_web/marketing/controllers/marketing_html/tests.html.heex:384
+#: lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:1089 lib/tuist_web/marketing/controllers/marketing_html/newsletter.html.heex:141 lib/tuist_web/marketing/controllers/marketing_html/previews.html.heex:635 lib/tuist_web/marketing/controllers/marketing_html/tests.html.heex:384
 #, elixir-autogen, elixir-format
 msgid "Supercharge your development"
 msgstr "開発をさらに加速"
@@ -2024,87 +2024,87 @@ msgstr "プラットフォーム"
 msgid "Tuist is an amazing tool for iOS developers. Since adopting this tool, I haven't had to face conflicts in Xcode projects. Overall, Tuist has reduced build time, so I can use more time on meaningful tasks. Thankfully, Tuist is receiving feedback from Korean users in local social communities. They are always there for you."
 msgstr "TuistはiOS開発者にとって素晴らしいツールです。導入してから、Xcodeプロジェクトでのコンフリクトに悩まされることがなくなりました。ビルド時間も短縮され、より有意義なタスクに時間を割けるようになりました。また、韓国のコミュニティでもTuistに関するフィードバックが活発で、いつでもサポートが得られる安心感があります。"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:145 lib/tuist_web/marketing/controllers/marketing_html.ex:147
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:146 lib/tuist_web/marketing/controllers/marketing_html.ex:148
 #, elixir-autogen, elixir-format
 msgid "5M passing test cases"
 msgstr "500万件のパスしたテストケース"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:60
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:61
 #, elixir-autogen, elixir-format
 msgid "Cache egress"
 msgstr "キャッシュエグレス"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:79
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:80
 #, elixir-autogen, elixir-format
 msgid "Cache requests"
 msgstr "キャッシュリクエスト"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:87
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:88
 #, elixir-autogen, elixir-format
 msgid "Each download from a cache is one request. Every cache shares one allowance each billing period, and requests from Tuist Runners count at half."
 msgstr "キャッシュからのダウンロード1回につき1リクエストとしてカウントされます。各キャッシュは請求期間ごとに1つの共通の割り当てを共有し、Tuist Runnersからのリクエストは半分のカウントとなります。"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:85
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:86
 #, elixir-autogen, elixir-format
 msgid "How are requests counted?"
 msgstr "リクエストのカウント方法"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:66
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:67
 #, elixir-autogen, elixir-format
 msgid "How is egress measured?"
 msgstr "エグレスの計測方法"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1124
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1125
 #, elixir-autogen, elixir-format
 msgid "Is usage on Tuist Runners billed differently?"
 msgstr "Tuist Runnersの利用量は異なる課金体系になりますか？"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:140
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:141
 #, elixir-autogen, elixir-format
 msgid "Only passing test cases are billed. Failed and skipped test cases, and tests run on Tuist Runners, are free."
 msgstr "課金対象となるのはパスしたテストケースのみです。失敗やスキップされたテストケース、およびTuist Runnersで実行されたテストは無料です。"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:154
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:155
 #, elixir-autogen, elixir-format
 msgid "Selective Testing"
 msgstr "選択的テスト"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:135
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:136
 #, elixir-autogen, elixir-format
 msgid "Test Insights"
 msgstr "テストインサイト"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:137
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:138
 #, elixir-autogen, elixir-format
 msgid "Track test results over time and catch flaky tests before they slow your team down."
 msgstr "テスト結果の経時変化を追跡し、不安定なテストがチームのスピードを低下させる前に検出しましょう。"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1101
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1102
 #, elixir-autogen, elixir-format
 msgid "What counts as cache egress and requests?"
 msgstr "キャッシュエグレスとリクエストのカウント対象"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:138
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:139
 #, elixir-autogen, elixir-format
 msgid "Which test cases are billed?"
 msgstr "どのテストケースが課金対象ですか？"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1125
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1126
 #, elixir-autogen, elixir-format
 msgid "Yes. Cache egress and requests from Tuist Runners count at half, and test cases run on Tuist Runners are free."
 msgstr "はい。Tuist Runnersからのキャッシュエグレスとリクエストは半分でカウントされ、Tuist Runnersで実行されるテストケースは無料です。"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:93
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:94
 #, elixir-autogen, elixir-format
 msgid "per additional 1,000"
 msgstr "1,000件追加ごとに"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:74
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:75
 #, elixir-autogen, elixir-format
 msgid "per additional GB"
 msgstr "1GB追加ごとに"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:148
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:149
 #, elixir-autogen, elixir-format
 msgid "per additional million"
 msgstr "100万件追加ごとに"
@@ -2304,17 +2304,17 @@ msgstr "%{vcpus} vCPU · %{memory} GB"
 msgid "/min"
 msgstr "/分"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1112
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1113
 #, elixir-autogen, elixir-format
 msgid "How are Tuist Runners billed?"
 msgstr "Tuist Runnersの課金方法"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:220
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:221
 #, elixir-autogen, elixir-format
 msgid "Yearly and volume discounts"
 msgstr "年間契約および大量利用割引"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:211
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:212
 #, elixir-autogen, elixir-format
 msgid "100 GB of cache volumes free"
 msgstr "100 GBのキャッシュボリューム無料"
@@ -2324,42 +2324,42 @@ msgstr "100 GBのキャッシュボリューム無料"
 msgid "100 macOS minutes"
 msgstr "macOS 100分"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:100
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:101
 #, elixir-autogen, elixir-format
 msgid "Managed macOS and Linux runners next to your cache, billed per minute of job time."
 msgstr "キャッシュの隣で動作するマネージドmacOSおよびLinuxランナー。ジョブ実行時間に応じて分単位で課金。"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:102
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:103
 #, elixir-autogen, elixir-format
 msgid "See every machine and rate"
 msgstr "すべてのマシンと料金を見る"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:98
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:99
 #, elixir-autogen, elixir-format
 msgid "Tuist Runners"
 msgstr "Tuist Runners"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:108
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:109
 #, elixir-autogen, elixir-format
 msgid "+ from %{macos}/min on macOS and %{linux}/min on Linux"
 msgstr "+ macOS %{macos}/分、Linux %{linux}/分〜"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:221
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:222
 #, elixir-autogen, elixir-format
 msgid "Commit for a year or run at higher volume and we'll lower your rate."
 msgstr "年間契約や大量利用で割引が適用されます。"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:213
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:214
 #, elixir-autogen, elixir-format
 msgid "Keep dependencies and build outputs between jobs. Beyond 100 GB per account, storage is %{price} per GB-month."
 msgstr "ジョブ間で依存関係とビルド成果物を保持。アカウントあたり100 GBを超えた場合、ストレージ料金は %{price}/GB月 です。"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:203
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:204
 #, elixir-autogen, elixir-format
 msgid "100 free macOS and 2,500 free Linux minutes every month"
 msgstr "毎月macOS 100分およびLinux 2,500分が無料"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1113
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1114
 #, elixir-autogen, elixir-format
 msgid "Per minute of job time, from when your CI provider starts the job until it finishes, with no rounding up to whole minutes. Machine boot and cleanup are not billed. Every plan includes 100 free macOS minutes and 2,500 free Linux minutes a month, counted on a 2 vCPU / 8 GB Linux machine, and 100 GB of cache volume storage, with storage beyond that at $0.10 per GB-month. Yearly commitments and higher usage get discounts. Contact us at contact@tuist.dev to set up yearly or volume pricing."
 msgstr "CIプロバイダーがジョブを開始してから終了するまでのジョブ実行時間に対して、1分単位で課金されます。端数の切り上げはありません。マシンの起動とクリーンアップは課金対象外です。すべてのプランに、2 vCPU / 8 GBのLinuxマシン換算で毎月macOS 100分およびLinux 2,500分の無料枠と、100 GBのキャッシュボリュームストレージが含まれます。100 GBを超えた分のストレージは0.10ドル/GB月です。年間契約や大量利用で割引が適用されます。年間または大量利用の料金設定については、contact@tuist.dev までお問い合わせください。"
@@ -2419,7 +2419,7 @@ msgstr "ガイド"
 msgid "Handle flaky tests"
 msgstr "不安定なテストへの対処"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1117
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1118
 #, elixir-autogen, elixir-format
 msgid "How does Tuist compare to other build and CI providers?"
 msgstr "Tuistは他のビルド・CIプロバイダーとどう違いますか？"
@@ -2434,12 +2434,12 @@ msgstr "増加するCIコスト"
 msgid "See how Tuist works with your build system"
 msgstr "Tuistがビルドシステムとどう連携するかを確認"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1256
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1257
 #, elixir-autogen, elixir-format
 msgid "Share iOS and Android app builds from a link. Run them on compatible simulators, emulators, or devices, subject to platform and signing requirements."
 msgstr "リンクからiOSおよびAndroidアプリのビルドを共有。プラットフォームと署名の要件に従って、互換性のあるシミュレータ、エミュレータ、またはデバイスで実行できます。"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1262
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1263
 #, elixir-autogen, elixir-format
 msgid "Share iOS and Android app previews from a link · Tuist"
 msgstr "リンクからiOSおよびAndroidアプリのプレビューを共有 · Tuist"
@@ -2454,12 +2454,12 @@ msgstr "遅いビルド"
 msgid "Slow tests"
 msgstr "遅いテスト"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1118
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1119
 #, elixir-autogen, elixir-format
 msgid "Tuist adds build and test capabilities to the CI you already use instead of replacing it. Our <a href=\"%{compare_url}\">comparison guides</a> cover providers such as Develocity, BuildBuddy, Bitrise, and CircleCI, and the <a href=\"%{costs_url}\">CI costs guide</a> shows where spend usually goes before you buy more compute."
 msgstr "Tuistは、既存のCIを置き換えるのではなく、そこにビルドとテストの機能を追加します。<a href=\"%{compare_url}\">比較ガイド</a>ではDevelocity、BuildBuddy、Bitrise、CircleCIなどのプロバイダーを取り上げ、<a href=\"%{costs_url}\">CIコストガイド</a>では、さらにコンピューティングリソースを購入する前に、通常どこにコストがかかるのかを示しています。"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1085
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1086
 #, elixir-autogen, elixir-format
 msgid "Air includes community support through the forum. Pro includes standard support through Slack and email. Enterprise includes priority support through Slack and email."
 msgstr "Airプランにはフォーラムを通じたコミュニティサポートが含まれます。ProプランにはSlackとメールによる標準サポートが含まれます。EnterpriseプランにはSlackとメールによる優先サポートが含まれます。"
@@ -2484,12 +2484,12 @@ msgstr "互換性のあるビルド成果物のキャッシュ · Tuist"
 msgid "Compare your options"
 msgstr "オプションを比較する"
 
-#: lib/tuist_web/marketing/live/marketing_blog_live.ex:137 lib/tuist_web/marketing/structured_markup.ex:397
+#: lib/tuist_web/marketing/live/marketing_blog_live.ex:153 lib/tuist_web/marketing/structured_markup.ex:397
 #, elixir-autogen, elixir-format
 msgid "Engineering articles from Tuist on build infrastructure, developer workflows, and coding agents, with product updates and technical decisions."
 msgstr "ビルドインフラ、開発者ワークフロー、コーディングエージェントに関するTuistのエンジニアリング記事。製品アップデートや技術的な意思決定についても紹介します。"
 
-#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:71
+#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:72
 #, elixir-autogen, elixir-format
 msgid "Every developer, and every agent working alongside them, needs fast, reliable feedback. We connect shared caching, build and test insights, and app previews to help teams move from a change to something they can test and review, with a stubborn commitment to sparking joy in the people who use it."
 msgstr "すべての開発者と、彼らと共に働くすべてのエージェントには、高速で信頼性の高いフィードバックが必要です。私たちは共有キャッシュ、ビルドとテストのインサイト、アプリのプレビューを結びつけ、チームが変更を加えてからテストやレビューできる状態に移行するのを支援します。そして、それを使う人々に喜びをもたらすことに妥協なく取り組んでいます。"
@@ -2519,17 +2519,17 @@ msgstr "開発環境、CI、コーディングエージェント間で互換性�
 msgid "Reuse what you've"
 msgstr "あなたがすでに"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1243
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1244
 #, elixir-autogen, elixir-format
 msgid "Test insights, sharding, and trustworthy feedback · Tuist"
 msgstr "テストのインサイト、シャーディング、信頼できるフィードバック · Tuist"
 
-#: lib/tuist_web/marketing/live/marketing_blog_live.ex:130
+#: lib/tuist_web/marketing/live/marketing_blog_live.ex:146
 #, elixir-autogen, elixir-format
 msgid "Tuist Blog: engineering and build infrastructure"
 msgstr "Tuistブログ: エンジニアリングとビルドインフラ"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1236
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1237
 #, elixir-autogen, elixir-format
 msgid "Understand slow and flaky tests, distribute test work, and use selective testing where supported. Keep your CI and adopt Tuist incrementally."
 msgstr "遅いテストや不安定なテストを理解し、テスト作業を分散し、サポートされている場所で選択的テストを使用します。既存のCIを維持したまま、Tuistを段階的に導入できます。"
@@ -2544,7 +2544,7 @@ msgstr "ビルドしたもの。"
 msgid "Tuist is build infrastructure for engineering teams and coding agents."
 msgstr "Tuistは、エンジニアリングチームとコーディングエージェントのためのビルドインフラです。"
 
-#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:65
+#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:66
 #, elixir-autogen, elixir-format
 msgid "Tuist started as an open-source developer toolkit. We turned it into a business so we could build the shared infrastructure engineering teams need to create software together. Today, that infrastructure supports both people and coding agents."
 msgstr "Tuistはオープンソースの開発者向けツールキットとして始まりました。私たちは、エンジニアリングチームがソフトウェアを共同で作成するために必要な共有インフラを構築するために、これをビジネス化しました。現在、このインフラは人とコーディングエージェントの両方をサポートしています。"
@@ -2584,12 +2584,12 @@ msgstr "Tuist 導入時期"
 msgid "Using Tuist since %{date}"
 msgstr "%{date} から Tuist を利用中"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1106
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1107
 #, elixir-autogen, elixir-format
 msgid "Is there a free Bazel remote cache?"
 msgstr "無料の Bazel リモートキャッシュはありますか？"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1107
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1108
 #, elixir-autogen, elixir-format
 msgid "Yes. The Air plan includes Tuist's Bazel remote cache at no cost within the free cache allowance, with no credit card required. Uploads and storage are free, and downloads count toward the allowance. Our <a href=\"%{guide_url}\">Bazel remote cache guide</a> explains how to set it up."
 msgstr "はい。Air プランでは、無料のキャッシュ許容量の範囲内で Tuist の Bazel リモートキャッシュが追加費用なしで含まれており、クレジットカード登録も不要です。アップロードとストレージは無料であり、ダウンロードは許容量としてカウントされます。設定方法については、<a href=\"%{guide_url}\">Bazel リモートキャッシュガイド</a>をご覧ください。"
@@ -2659,7 +2659,7 @@ msgstr "次の CI ジョブを Tuist へ"
 msgid "No fleet to maintain"
 msgstr "フリート管理は不要"
 
-#: lib/tuist_web/marketing/components/marketing_layout_components/footer.html.heex:6 lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:5 lib/tuist_web/marketing/controllers/marketing_controller.ex:1178 lib/tuist_web/marketing/controllers/marketing_controller.ex:1184 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:109
+#: lib/tuist_web/marketing/components/marketing_layout_components/footer.html.heex:6 lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:5 lib/tuist_web/marketing/controllers/marketing_controller.ex:1179 lib/tuist_web/marketing/controllers/marketing_controller.ex:1185 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:109
 #, elixir-autogen, elixir-format
 msgid "Runners"
 msgstr "ランナー"
@@ -2679,12 +2679,12 @@ msgstr "対応ツールチェーン"
 msgid "Tuist is build infrastructure for engineering teams and coding agents. Keep your CI provider, pipelines, and triggers, point jobs at our managed macOS and Linux machines, and let us handle images, capacity, and upkeep."
 msgstr "Tuist は、エンジニアリングチームとコーディングエージェントのためのビルドインフラです。CI プロバイダー、パイプライン、トリガーはそのままに、ジョブを当社のマネージド macOS および Linux マシンに向け、イメージ、キャパシティ、メンテナンスは当社にお任せください。"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1172
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1173
 #, elixir-autogen, elixir-format
 msgid "macOS and Linux CI runners · Tuist"
 msgstr "macOS および Linux CI ランナー · Tuist"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:117
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:118
 #, elixir-autogen, elixir-format
 msgid "Remote execution"
 msgstr "リモート実行"
@@ -2714,7 +2714,7 @@ msgstr "ランナーとリモート実行"
 msgid "Runners only"
 msgstr "ランナーのみ"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:124
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:125
 #, elixir-autogen, elixir-format
 msgid "See shared compute rates"
 msgstr "共有コンピューティングレートを確認"
@@ -2724,12 +2724,12 @@ msgstr "共有コンピューティングレートを確認"
 msgid "≈ %{price} per hour of compute time"
 msgstr "≈ コンピューティング時間1時間あたり %{price}"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:205
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:206
 #, elixir-autogen, elixir-format
 msgid "Included for runners on every plan, Air too. Linux minutes are counted on a 2 vCPU / 8 GB machine, so a smaller one runs longer."
 msgstr "全プラン（Airプラン含む）のランナーに付属。Linuxの分数は2 vCPU / 8 GBマシンで計算されるため、より小さなマシンでも長く実行できます。"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:130
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:131
 #, elixir-autogen, elixir-format
 msgid "Linux compute rates"
 msgstr "Linuxコンピューティングレート"
@@ -2739,7 +2739,7 @@ msgstr "Linuxコンピューティングレート"
 msgid "Run CI jobs and remote actions next to your cache. Linux runners and remote execution share the same per-minute rates for equivalent CPU and memory. macOS rates apply to runners only."
 msgstr "キャッシュの近くでCIジョブとリモートアクションを実行。同等のCPUとメモリを備えたLinuxランナーとリモート実行は、同じ分単位の料金が適用されます。macOSの料金はランナーのみに適用されます。"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:119
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:120
 #, elixir-autogen, elixir-format
 msgid "Run individual build and test actions in isolated Linux microVMs at the same rates as Linux runners."
 msgstr "個別のビルドおよびテストアクションを、Linuxランナーと同じ料金で隔離されたLinuxマイクロVMで実行。"
@@ -2749,7 +2749,7 @@ msgstr "個別のビルドおよびテストアクションを、Linuxランナ�
 msgid "Tell us about your workloads and we'll help you get set up. Yearly and volume pricing is available for runners."
 msgstr "ワークロードについてお聞かせいただければ、セットアップをお手伝いします。ランナーには年間およびボリューム価格をご用意しています。"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1165
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1166
 #, elixir-autogen, elixir-format
 msgid "Managed macOS and Linux CI runners for GitHub Actions, GitLab CI, Buildkite, and Bitrise, next to a shared build cache. One-line setup."
 msgstr "共有ビルドキャッシュに隣接する、GitHub Actions、GitLab CI、Buildkite、Bitrise用のマネージドmacOSおよびLinux CIランナー。ワンラインでセットアップ完了。"
@@ -2759,12 +2759,12 @@ msgstr "共有ビルドキャッシュに隣接する、GitHub Actions、GitLab 
 msgid "Explore Enterprise cache nodes"
 msgstr "Enterpriseキャッシュノードを探す"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:81
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:82
 #, elixir-autogen, elixir-format
 msgid "Cache downloads, with same-network access on Tuist Runners. Runner requests count at half."
 msgstr "Tuist Runnersでは同一ネットワーク経由でキャッシュをダウンロード。ランナーからのリクエストは半分としてカウントされます。"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:62
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:63
 #, elixir-autogen, elixir-format
 msgid "Cache downloads. Egress from Tuist Runners counts at half. Uploads and storage are free."
 msgstr "キャッシュのダウンロード。Tuist Runnersからのエグレスは半分としてカウント。アップロードとストレージは無料。"
@@ -2774,12 +2774,12 @@ msgstr "キャッシュのダウンロード。Tuist Runnersからのエグレ�
 msgid "Runners that start in seconds, scale with your team, and access your shared cache on the same private network."
 msgstr "数秒で起動し、チームの規模に合わせてスケールし、同一のプライベートネットワーク上で共有キャッシュにアクセスするランナー。"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:68
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:69
 #, elixir-autogen, elixir-format
 msgid "Egress is measured as the bytes we send over the network, so compressed downloads count at their compressed size. Every cache shares one allowance each billing period, and traffic from Tuist Runners counts at half."
 msgstr "エグレスはネットワーク経由で送信されるバイト数として計測されるため、圧縮ダウンロードは圧縮後のサイズでカウントされます。各キャッシュは請求期間ごとに1つの無料枠を共有し、Tuist Runnersからのトラフィックは半分としてカウントされます。"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1102
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1103
 #, elixir-autogen, elixir-format
 msgid "Egress is the data your builds download from Tuist's caches, across the Module, Xcode, Gradle, and Bazel caches, measured as the bytes sent over the network, so compressed downloads count at their compressed size. Every download is one request. Both share one free allowance each billing period. Uploads and storage are free."
 msgstr "エグレスとは、ビルドがTuistのキャッシュ（Module、Xcode、Gradle、Bazelキャッシュ）からダウンロードするデータです。ネットワーク経由で送信されるバイト数として計測されるため、圧縮ダウンロードは圧縮後のサイズでカウントされます。1回のダウンロードが1リクエストとしてカウントされます。これらは請求期間ごとに1つの無料枠を共有します。アップロードとストレージは無料です。"
@@ -2829,7 +2829,7 @@ msgstr "エージェントサンドボックス"
 msgid "Managed CI runners, sandboxes for coding agents, build caching, and test insights. Use Tuist with Xcode, Gradle, Bazel, Cargo, Mix, and Struo, with support varying by feature."
 msgstr "マネージドCIランナー、コーディングエージェント用サンドボックス、ビルドキャッシュ、テストインサイト。Xcode、Gradle、Bazel、Cargo、Mix、StruoでTuistを利用可能。機能ごとのサポート詳細は異なります。"
 
-#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:78
+#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:79
 #, elixir-autogen, elixir-format
 msgid "Run jobs from your existing CI provider on managed %{runners}, or give coding agents their own Linux or macOS environments with %{sandboxes}."
 msgstr "既存のCIプロバイダーのジョブをマネージド%{runners}で実行するか、%{sandboxes}を使ってコーディングエージェント専用のLinuxまたはmacOS環境を構築できます。"
@@ -2979,7 +2979,7 @@ msgstr "エージェントはLinuxのままにし、Xcodeビルドとシミュ�
 msgid "Linux and macOS machines for coding agents that know your build"
 msgstr "ビルドを理解するコーディングエージェント向けLinuxおよびmacOSマシン"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1190
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1191
 #, elixir-autogen, elixir-format
 msgid "Linux and macOS sandboxes for coding agents, next to your team's build cache. Sessions pause when idle and resume with their files intact."
 msgstr "チームのビルドキャッシュに隣接する、コーディングエージェント向けLinuxおよびmacOSサンドボックス。アイドル状態になるとセッションは一時停止し、ファイルをそのまま保持したまま再開します。"
@@ -3074,12 +3074,12 @@ msgstr "月間実行時間"
 msgid "Sandbox usage"
 msgstr "サンドボックスの使用量"
 
-#: lib/tuist_web/marketing/components/marketing_layout_components/footer.html.heex:10 lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:12 lib/tuist_web/marketing/controllers/marketing_controller.ex:1224 lib/tuist_web/marketing/controllers/marketing_controller.ex:1230 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:433
+#: lib/tuist_web/marketing/components/marketing_layout_components/footer.html.heex:10 lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:12 lib/tuist_web/marketing/controllers/marketing_controller.ex:1225 lib/tuist_web/marketing/controllers/marketing_controller.ex:1231 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:433
 #, elixir-autogen, elixir-format
 msgid "Sandboxes"
 msgstr "サンドボックス"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1218
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1219
 #, elixir-autogen, elixir-format
 msgid "Sandboxes for coding agents · Tuist"
 msgstr "コーディングエージェント向けサンドボックス · Tuist"
@@ -3169,17 +3169,17 @@ msgstr "実行中のサンドボックスの使用分のみが課金され、一
 msgid "Linux and macOS machines for coding agents that reuse what your team, CI, and other sandboxes already built, and read your team's build and test history."
 msgstr "チーム、CI、および他のサンドボックスがすでにビルドしたものを再利用し、チームのビルドおよびテスト履歴を読み取る、コーディングエージェント用のLinuxおよびmacOSマシン。"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:104 lib/tuist_web/marketing/controllers/marketing_html.ex:106
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:105 lib/tuist_web/marketing/controllers/marketing_html.ex:107
 #, elixir-autogen, elixir-format
 msgid "100 macOS or 2,500 Linux minutes"
 msgstr "100 macOS分または2,500 Linux分"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:127
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:128
 #, elixir-autogen, elixir-format
 msgid "Included in free runner minutes"
 msgstr "無料ランナー分に含まれる"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:128
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:129
 #, elixir-autogen, elixir-format
 msgid "Pauses when they run out, until next month or an upgrade"
 msgstr "使い切ると一時停止し、翌月またはアップグレードまで停止状態になります"
@@ -3199,32 +3199,67 @@ msgstr "サインアップの試行回数が多すぎます。後でもう一度
 msgid "Please complete the security check below."
 msgstr "以下のセキュリティチェックを完了してください。"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1197
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1198
 #, elixir-autogen, elixir-format
 msgid "All four give an agent an isolated cloud machine that can keep its files between tasks. E2B runs Linux. Daytona and Namespace also document macOS and Windows machines. Tuist Sandboxes run Linux and macOS and share one build cache for Xcode, Gradle, Bazel, Rust, and Elixir with your CI and laptops, so an agent can reuse what they already built and ask why a test failed. See <a href=\"%{namespace_url}\">Tuist and Namespace compared</a> and the <a href=\"%{macos_url}\">macOS sandbox options</a>."
 msgstr "4つのサービスすべて、エージェントにタスク間でファイルを保持できる分離されたクラウドマシンを提供します。E2BはLinuxを実行します。DaytonaとNamespaceはmacOSおよびWindowsマシンについてもドキュメント化しています。Tuist SandboxesはLinuxとmacOSで動作し、Xcode、Gradle、Bazel、Rust、ElixirのビルドキャッシュをCIやラップトップと共有します。これにより、エージェントはビルド済みの成果物を再利用したり、テスト失敗の理由を問い合わせたりできます。<a href=\"%{namespace_url}\">TuistとNamespaceの比較</a>および<a href=\"%{macos_url}\">macOSサンドボックスのオプション</a>もご覧ください。"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1203
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1204
 #, elixir-autogen, elixir-format
 msgid "Can a coding agent build and test iOS apps in a sandbox?"
 msgstr "コーディングエージェントはサンドボックス内でiOSアプリのビルドとテストを行えますか？"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1196
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1197
 #, elixir-autogen, elixir-format
 msgid "How do Tuist Sandboxes compare with E2B, Daytona, and Namespace Devboxes?"
 msgstr "Tuist SandboxesはE2B、Daytona、およびNamespace Devboxesとどう違うのですか？"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1208
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1209
 #, elixir-autogen, elixir-format
 msgid "What happens to an idle sandbox?"
 msgstr "アイドル状態のサンドボックスはどうなりますか？"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1204
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1205
 #, elixir-autogen, elixir-format
 msgid "Yes. A macOS sandbox runs on Apple silicon with the Xcode version you choose and the iOS Simulator. An agent can work entirely on the Mac, or stay on Linux and use a Mac only to build, test, and take screenshots."
 msgstr "はい。macOSサンドボックスは、指定したバージョンのXcodeとiOS Simulatorを備えたAppleシリコン上で動作します。エージェントはMac上で全ての作業を行うことも、Linuxをメインに使い、ビルド、テスト、スクリーンショット撮影の時だけMacを利用することもできます。"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1209
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1210
 #, elixir-autogen, elixir-format
 msgid "It pauses and keeps its checkout, tools, and build products for the next message. A sandbox paused for 30 days is deleted with its disks, unless you created it as a persistent sandbox."
 msgstr "一時停止され、次のメッセージに備えてチェックアウト、ツール、ビルド成果物を保持します。30日間一時停止状態が続いたサンドボックスは、永続サンドボックスとして作成されていない限り、ディスクごと削除されます。"
+
+#: lib/tuist_web/marketing/live/marketing_blog_live/blog.html.heex:228 lib/tuist_web/marketing/live/marketing_blog_post_live/blog_post.html.heex:9
+#, elixir-autogen, elixir-format
+msgid "Archive"
+msgstr "アーカイブ"
+
+#: lib/tuist_web/marketing/live/marketing_blog_live/blog.html.heex:10
+#, elixir-autogen, elixir-format
+msgid "Back to blog"
+msgstr "ブログに戻る"
+
+#: lib/tuist_web/marketing/live/marketing_blog_live/blog.html.heex:6
+#, elixir-autogen, elixir-format
+msgid "Blog archive"
+msgstr "ブログアーカイブ"
+
+#: lib/tuist_web/marketing/live/marketing_blog_live.ex:68
+#, elixir-autogen, elixir-format
+msgid "Past releases, announcements and milestones from the Tuist blog."
+msgstr "Tuistブログの過去のリリース、お知らせ、マイルストーン。"
+
+#: lib/tuist_web/marketing/live/marketing_blog_post_live/blog_post.html.heex:27
+#, elixir-autogen, elixir-format
+msgid "Read the current documentation"
+msgstr "現在のドキュメントを読む"
+
+#: lib/tuist_web/marketing/live/marketing_blog_post_live/blog_post.html.heex:26
+#, elixir-autogen, elixir-format
+msgid "This archived post reflects Tuist at the time of publication."
+msgstr "このアーカイブ記事は、公開当時のTuistの状況を反映しています。"
+
+#: lib/tuist_web/marketing/live/marketing_blog_live.ex:65
+#, elixir-autogen, elixir-format
+msgid "Tuist blog archive"
+msgstr "Tuistブログアーカイブ"

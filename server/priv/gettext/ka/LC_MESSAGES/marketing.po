@@ -19,7 +19,7 @@ msgstr "შესახებ"
 msgid "Beyond expectations"
 msgstr "მოლოდინს გადაცილებული"
 
-#: lib/tuist_web/marketing/components/marketing_layout_components/footer.html.heex:109 lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:323 lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:644 lib/tuist_web/marketing/live/marketing_blog_live/blog.html.heex:4 lib/tuist_web/marketing/live/marketing_blog_post_live.ex:88 lib/tuist_web/marketing/live/marketing_blog_post_live/blog_post.html.heex:6
+#: lib/tuist_web/marketing/components/marketing_layout_components/footer.html.heex:109 lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:323 lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:644 lib/tuist_web/marketing/live/marketing_blog_live/blog.html.heex:13 lib/tuist_web/marketing/live/marketing_blog_post_live.ex:88 lib/tuist_web/marketing/live/marketing_blog_post_live/blog_post.html.heex:6
 #, elixir-autogen, elixir-format
 msgid "Blog"
 msgstr "ბლოგი"
@@ -59,7 +59,7 @@ msgstr "CI პროვაიდერი"
 msgid "Cache"
 msgstr "ქეში"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1070
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1071
 #, elixir-autogen, elixir-format
 msgid "Can I change or cancel my plan at any time?"
 msgstr "შემიძლია გეგმის ნებისმიერ დროს შეცვლა ან გაუქმება?"
@@ -124,22 +124,22 @@ msgstr "დაშბორდი"
 msgid "Developers"
 msgstr "დეველოპერები"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1154
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1155
 #, elixir-autogen, elixir-format
 msgid "Discover our flexible pricing plans at Tuist. Enjoy a free tier with no time limits, and pay only for what you use. Plus, it's free forever for open source projects."
 msgstr "აღმოაჩინეთ Tuist-ის მოქნილი ფასების გეგმები. ისარგებლეთ უფასო პაკეტით დროის შეზღუდვის გარეშე და გადაიხადეთ მხოლოდ იმაზე, რასაც იყენებთ. გარდა ამისა, ღია კოდის პროექტებისთვის ის სამუდამოდ უფასოა."
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1077
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1078
 #, elixir-autogen, elixir-format
 msgid "Do you offer annual billing discounts?"
 msgstr "გთავაზობთ წლიური გადახდის ფასდაკლებებს?"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1099
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1100
 #, elixir-autogen, elixir-format
 msgid "Do you offer discounts for non-profits and open-source?"
 msgstr "გთავაზობთ ფასდაკლებებს არაკომერციული ორგანიზაციებისა და ღია კოდის პროექტებისთვის?"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1063
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1064
 #, elixir-autogen, elixir-format
 msgid "Do you support a seat-based pricing model?"
 msgstr "მხარს უჭერთ ფასების განსაზღვრის მოდელს მომხმარებლების რაოდენობის მიხედვით?"
@@ -159,7 +159,7 @@ msgstr "ჩამოტვირთვა"
 msgid "Enterprise"
 msgstr "Enterprise"
 
-#: lib/tuist_web/marketing/components/marketing_layout_components/footer.html.heex:3 lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:273 lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:569 lib/tuist_web/marketing/controllers/marketing_html/previews.html.heex:466 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:268 lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:61 lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:66 lib/tuist_web/marketing/controllers/marketing_html/tests.html.heex:55 lib/tuist_web/marketing/live/marketing_cache_live/cache.html.heex:56
+#: lib/tuist_web/marketing/components/marketing_layout_components/footer.html.heex:3 lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:273 lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:569 lib/tuist_web/marketing/controllers/marketing_html/previews.html.heex:465 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:268 lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:61 lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:66 lib/tuist_web/marketing/controllers/marketing_html/tests.html.heex:55 lib/tuist_web/marketing/live/marketing_cache_live/cache.html.heex:56
 #, elixir-autogen, elixir-format
 msgid "Features"
 msgstr "ფუნქციები"
@@ -184,7 +184,7 @@ msgstr "გენერირებული პროექტები"
 msgid "Get help when you need it through various support channels."
 msgstr "საჭიროებისამებრ მიიღეთ დახმარება მხარდაჭერის სხვადასხვა არხის საშუალებით."
 
-#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:210 lib/tuist_web/marketing/controllers/marketing_html/case_study.html.heex:162 lib/tuist_web/marketing/controllers/marketing_html/download.html.heex:1191 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:55 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:1093 lib/tuist_web/marketing/controllers/marketing_html/newsletter.html.heex:144 lib/tuist_web/marketing/controllers/marketing_html/previews.html.heex:638 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:14 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:681 lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:36 lib/tuist_web/marketing/controllers/marketing_html/runners/runners_cta.html.heex:29 lib/tuist_web/marketing/controllers/marketing_html/runners_provider.html.heex:18 lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:33 lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:431 lib/tuist_web/marketing/controllers/marketing_html/tests.html.heex:386 lib/tuist_web/marketing/live/marketing_blog_post_live/blog_post.html.heex:118 lib/tuist_web/marketing/live/marketing_cache_live/cache.html.heex:36 lib/tuist_web/marketing/live/marketing_customers_live/customers.html.heex:109
+#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:212 lib/tuist_web/marketing/controllers/marketing_html/case_study.html.heex:162 lib/tuist_web/marketing/controllers/marketing_html/download.html.heex:1191 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:55 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:1093 lib/tuist_web/marketing/controllers/marketing_html/newsletter.html.heex:144 lib/tuist_web/marketing/controllers/marketing_html/previews.html.heex:637 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:14 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:681 lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:36 lib/tuist_web/marketing/controllers/marketing_html/runners/runners_cta.html.heex:29 lib/tuist_web/marketing/controllers/marketing_html/runners_provider.html.heex:18 lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:33 lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:431 lib/tuist_web/marketing/controllers/marketing_html/tests.html.heex:386 lib/tuist_web/marketing/live/marketing_blog_post_live/blog_post.html.heex:128 lib/tuist_web/marketing/live/marketing_cache_live/cache.html.heex:36 lib/tuist_web/marketing/live/marketing_customers_live/customers.html.heex:109
 #, elixir-autogen, elixir-format
 msgid "Get started"
 msgstr "დაიწყეთ"
@@ -204,7 +204,7 @@ msgstr "მშვენიერია! ელფოსტის მისამ
 msgid "Host Tuist server on your own infrastructure for complete control and data sovereignty."
 msgstr "განათავსეთ Tuist სერვერი თქვენს საკუთარ ინფრასტრუქტურაზე სრული კონტროლისა და მონაცემთა სუვერენიტეტისთვის."
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1089
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1090
 #, elixir-autogen, elixir-format
 msgid "How can I estimate the cost for my project?"
 msgstr "როგორ შემიძლია შევაფასო ჩემი პროექტის ღირებულება?"
@@ -219,12 +219,12 @@ msgstr "სამართლებრივი ინფორმაცია"
 msgid "Invalid verification link. Please try signing up again."
 msgstr "ვერიფიკაციის ბმული არასწორია. გთხოვთ, სცადოთ ხელახლა რეგისტრაცია."
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1094
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1095
 #, elixir-autogen, elixir-format
 msgid "Is there a free trial for paid plans?"
 msgstr "არსებობს თუ არა უფასო საცდელი პერიოდი ფასიანი ტარიფებისთვის?"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1082
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1083
 #, elixir-autogen, elixir-format
 msgid "Is there a minimum contract length?"
 msgstr "არსებობს თუ არა კონტრაქტის მინიმალური ვადა?"
@@ -279,12 +279,12 @@ msgstr "Mastodon"
 msgid "Newsletter"
 msgstr "ნიუსლეთერი"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1509 lib/tuist_web/marketing/controllers/marketing_html/newsletter_verify.html.heex:12
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1510 lib/tuist_web/marketing/controllers/marketing_html/newsletter_verify.html.heex:12
 #, elixir-autogen, elixir-format
 msgid "Newsletter Verification Failed"
 msgstr "ნიუსლეთერის დადასტურება ვერ მოხერხდა"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1083
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1084
 #, elixir-autogen, elixir-format
 msgid "No, there's no minimum contract length. You're free to cancel at any time."
 msgstr "არა, კონტრაქტის მინიმალური ვადა არ არსებობს. შეგიძლიათ გააუქმოთ ის ნებისმიერ დროს."
@@ -314,7 +314,7 @@ msgstr "გადაიხადეთ მხოლოდ თითოეულ�
 msgid "Please check your email to confirm your subscription."
 msgstr "გთხოვთ, შეამოწმოთ ელფოსტა გამოწერის დასადასტურებლად."
 
-#: lib/tuist_web/marketing/components/marketing_layout_components/footer.html.heex:22 lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:35 lib/tuist_web/marketing/controllers/marketing_controller.ex:1266 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:597 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:105
+#: lib/tuist_web/marketing/components/marketing_layout_components/footer.html.heex:22 lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:35 lib/tuist_web/marketing/controllers/marketing_controller.ex:1267 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:597 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:105
 #, elixir-autogen, elixir-format
 msgid "Previews"
 msgstr "Previews"
@@ -324,7 +324,7 @@ msgstr "Previews"
 msgid "Price per unit above free tier"
 msgstr "ერთეულის ფასი უფასო ლიმიტის გადაჭარბებისას"
 
-#: lib/tuist_web/marketing/components/marketing_layout_components/footer.html.heex:47 lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:316 lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:641 lib/tuist_web/marketing/controllers/marketing_controller.ex:1149
+#: lib/tuist_web/marketing/components/marketing_layout_components/footer.html.heex:47 lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:316 lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:641 lib/tuist_web/marketing/controllers/marketing_controller.ex:1150
 #, elixir-autogen, elixir-format
 msgid "Pricing"
 msgstr "ტარიფები"
@@ -439,7 +439,7 @@ msgstr "მორგებული ხელშეკრულება სპ�
 msgid "Tailored legal terms"
 msgstr "მორგებული იურიდიული პირობები"
 
-#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:216 lib/tuist_web/marketing/controllers/marketing_html/case_study.html.heex:168 lib/tuist_web/marketing/controllers/marketing_html/download.html.heex:1197 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:62 lib/tuist_web/marketing/controllers/marketing_html/newsletter.html.heex:150 lib/tuist_web/marketing/controllers/marketing_html/previews.html.heex:644 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:687 lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:43 lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:40 lib/tuist_web/marketing/controllers/marketing_html/tests.html.heex:392 lib/tuist_web/marketing/live/marketing_blog_post_live/blog_post.html.heex:124 lib/tuist_web/marketing/live/marketing_cache_live/cache.html.heex:43 lib/tuist_web/marketing/live/marketing_customers_live/customers.html.heex:115
+#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:218 lib/tuist_web/marketing/controllers/marketing_html/case_study.html.heex:168 lib/tuist_web/marketing/controllers/marketing_html/download.html.heex:1197 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:62 lib/tuist_web/marketing/controllers/marketing_html/newsletter.html.heex:150 lib/tuist_web/marketing/controllers/marketing_html/previews.html.heex:643 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:687 lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:43 lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:40 lib/tuist_web/marketing/controllers/marketing_html/tests.html.heex:392 lib/tuist_web/marketing/live/marketing_blog_post_live/blog_post.html.heex:134 lib/tuist_web/marketing/live/marketing_cache_live/cache.html.heex:43 lib/tuist_web/marketing/live/marketing_customers_live/customers.html.heex:115
 #, elixir-autogen, elixir-format
 msgid "Talk to us"
 msgstr "დაგვიკავშირდით"
@@ -464,7 +464,7 @@ msgstr "Newsletter-ის გამოცემის ნომერი %{issue
 msgid "Track and reduce app size by spotting duplicate assets and bloated resources."
 msgstr "თვალყური ადევნეთ და შეამცირეთ აპლიკაციის ზომა დუბლირებული ასეტებისა და გაბერილი რესურსების აღმოჩენით."
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:481 lib/tuist_web/marketing/controllers/marketing_controller.ex:554 lib/tuist_web/marketing/controllers/marketing_controller.ex:597 lib/tuist_web/marketing/controllers/marketing_controller.ex:652 lib/tuist_web/marketing/controllers/marketing_controller.ex:1048 lib/tuist_web/marketing/controllers/marketing_controller.ex:1148 lib/tuist_web/marketing/controllers/marketing_controller.ex:1295 lib/tuist_web/marketing/controllers/marketing_controller.ex:1310 lib/tuist_web/marketing/live/marketing_blog_post_live.ex:87 lib/tuist_web/marketing/live/marketing_changelog_entry_live.ex:61
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:481 lib/tuist_web/marketing/controllers/marketing_controller.ex:554 lib/tuist_web/marketing/controllers/marketing_controller.ex:597 lib/tuist_web/marketing/controllers/marketing_controller.ex:652 lib/tuist_web/marketing/controllers/marketing_controller.ex:1049 lib/tuist_web/marketing/controllers/marketing_controller.ex:1149 lib/tuist_web/marketing/controllers/marketing_controller.ex:1296 lib/tuist_web/marketing/controllers/marketing_controller.ex:1311 lib/tuist_web/marketing/live/marketing_blog_post_live.ex:87 lib/tuist_web/marketing/live/marketing_changelog_entry_live.ex:61
 #, elixir-autogen, elixir-format
 msgid "Tuist"
 msgstr "Tuist"
@@ -524,7 +524,7 @@ msgstr "Tuist-ის ცვლილებების ჟურნალი"
 msgid "Turn projects defined with a Swift-DSL into Xcode workspaces and projects."
 msgstr "Swift-DSL-ით განსაზღვრული პროექტები გადააქციეთ Xcode-ის სამუშაო სივრცეებად და პროექტებად."
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:162 lib/tuist_web/marketing/controllers/marketing_html.ex:163 lib/tuist_web/marketing/controllers/marketing_html.ex:164 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:99 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:100 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:101 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:113 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:114 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:115 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:127 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:128 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:129 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:141 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:142 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:143 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:155 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:156 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:157
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:163 lib/tuist_web/marketing/controllers/marketing_html.ex:164 lib/tuist_web/marketing/controllers/marketing_html.ex:165 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:99 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:100 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:101 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:113 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:114 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:115 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:127 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:128 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:129 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:141 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:142 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:143 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:155 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:156 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:157
 #, elixir-autogen, elixir-format
 msgid "Unlimited"
 msgstr "ულიმიტო"
@@ -564,32 +564,32 @@ msgstr "ყველას ნახვა"
 msgid "View in web browser"
 msgstr "ნახვა ვებ-ბრაუზერში"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1069
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1070
 #, elixir-autogen, elixir-format
 msgid "We accept credit card payments and wire transfers."
 msgstr "ჩვენ ვიღებთ გადახდას საკრედიტო ბარათებით და საბანკო გადარიცხვებით."
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1095
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1096
 #, elixir-autogen, elixir-format
 msgid "We have a generous free tier on every paid plan so you can try out the features before paying any money."
 msgstr "ჩვენ გვაქვს უხვი უფასო პაკეტი ყველა ფასიან გეგმაზე, რათა შეძლოთ ფუნქციების გამოცდა ფულის გადახდამდე."
 
-#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:101
+#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:103
 #, elixir-autogen, elixir-format
 msgid "We’re a small, passionate team that cares deeply about developer experience and takes pride in crafting tools with care and attention to detail."
 msgstr "ჩვენ ვართ პატარა, ენთუზიასტებისგან შემდგარი გუნდი, რომელიც ღრმად ზრუნავს დეველოპერების გამოცდილებაზე და ვამაყობთ, რომ ინსტრუმენტებს ვქმნით ყურადღებითა და დეტალებისადმი სიფრთხილით."
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1072
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1073
 #, elixir-autogen, elixir-format
 msgid "What happens if I exceed my plan limits?"
 msgstr "რა ხდება, თუ ჩემი გეგმის ლიმიტებს გადავაჭარბებ?"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1068
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1069
 #, elixir-autogen, elixir-format
 msgid "What payment methods do you accept?"
 msgstr "რა გადახდის მეთოდებს იღებთ?"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1084
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1085
 #, elixir-autogen, elixir-format
 msgid "What support is included with each plan?"
 msgstr "რა მხარდაჭერაა ჩართული თითოეულ გეგმაში?"
@@ -599,32 +599,32 @@ msgstr "რა მხარდაჭერაა ჩართული თით
 msgid "With macros, external SDKs, and many SPM modules (fully modularized app) Xcode was constantly slow or stuck on my M1 device. SPM kept resolving, code completion didn't work, and swift-syntax compiled forever. It's not just for big teams with big apps. Tuist gave me back my productivity as indie developer for my side projects."
 msgstr "მაკროსებით, გარე SDK-ებით და მრავალი SPM მოდულით (სრულად მოდულარული აპი) Xcode მუდმივად ნელი იყო ან იკეტებოდა ჩემს M1 მოწყობილობაზე. SPM უსასრულოდ რეზოლვდა, კოდის ავტოდასრულება არ მუშაობდა, ხოლო swift-syntax საუკუნეების განმავლობაში კომპილირდებოდა. ეს მხოლოდ დიდი გუნდებისთვის დიდი აპებისთვის არ არის. Tuist-მა ინდი დეველოპერის პროდუქტიულობა ჩემს გვერდით პროექტებში დამიბრუნა."
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1064
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1065
 #, elixir-autogen, elixir-format
 msgid "Yes, we do. Please contact us at contact@tuist.dev to discuss your team's needs and we'll set up a custom plan that works for you."
 msgstr "დიახ. გთხოვთ, დაგვიკავშირდეთ contact@tuist.dev-ზე, რათა განვიხილოთ თქვენი გუნდის საჭიროებები და შევარჩიოთ ინდივიდუალური გეგმა, რომელიც მოგარგებთ."
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1100
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1101
 #, elixir-autogen, elixir-format
 msgid "Yes, we do. Please reach out to contact@tuist.dev for more information."
 msgstr "დიახ. დამატებითი ინფორმაციისთვის გთხოვთ, დაგვიკავშირდეთ contact@tuist.dev-ზე."
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1078
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1079
 #, elixir-autogen, elixir-format
 msgid "Yes, we offer discounts for yearly subscriptions. Please contact us at contact@tuist.dev to learn more."
 msgstr "დიახ, ჩვენ ვთავაზობთ ფასდაკლებებს წლიურ გამოწერებზე. დეტალებისთვის გთხოვთ, დაგვიკავშირდეთ contact@tuist.dev-ზე."
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1071
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1072
 #, elixir-autogen, elixir-format
 msgid "Yes, you can manage your plan at any time through our management interface."
 msgstr "დიახ, თქვენ შეგიძლიათ ნებისმიერ დროს მართოთ თქვენი გეგმა ჩვენი მართვის ინტერფეისის საშუალებით."
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1090
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1091
 #, elixir-autogen, elixir-format
 msgid "You can set up the Air plan and use the features for a few days to get a usage estimate. If you need a higher limit, let us know and we can help you set up a custom plan."
 msgstr "შეგიძლიათ დააყენოთ Air გეგმა და გამოიყენოთ ფუნქციები რამდენიმე დღის განმავლობაში გამოყენების შესაფასებლად. თუ უფრო მაღალი ლიმიტი გჭირდებათ, შეგვატყობინეთ და დაგეხმარებით ინდივიდუალური გეგმის შედგენაში."
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1073
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1074
 #, elixir-autogen, elixir-format
 msgid "You'll be warned before reaching your plan limits. Once reached, the plan will cap interactions to prevent unexpected charges."
 msgstr "თქვენ მიიღებთ გაფრთხილებას თქვენი გეგმის ლიმიტების მიღწევამდე. ლიმიტის მიღწევის შემდეგ, გეგმა შეზღუდავს ურთიერთქმედებებს მოულოდნელი ხარჯების თავიდან ასაცილებლად."
@@ -639,12 +639,12 @@ msgstr "ყოველ 6 კვირაში მიიღებთ ნიუ�
 msgid "You're only charged for the features you use, based on your usage, and only after you exceed a free threshold."
 msgstr "თქვენ იხდით მხოლოდ იმ ფუნქციებისთვის, რომლებსაც იყენებთ, თქვენი მოხმარების საფუძველზე და მხოლოდ უფასო ზღვარის გადალახვის შემდეგ."
 
-#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:208 lib/tuist_web/marketing/controllers/marketing_html/download.html.heex:1189 lib/tuist_web/marketing/live/marketing_customers_live/customers.html.heex:107
+#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:210 lib/tuist_web/marketing/controllers/marketing_html/download.html.heex:1189 lib/tuist_web/marketing/live/marketing_customers_live/customers.html.heex:107
 #, elixir-autogen, elixir-format
 msgid "Your platform team, as a service"
 msgstr "თქვენი პლატფორმის გუნდი, როგორც სერვისი"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:75 lib/tuist_web/marketing/controllers/marketing_html.ex:94 lib/tuist_web/marketing/controllers/marketing_html.ex:113 lib/tuist_web/marketing/controllers/marketing_html.ex:131 lib/tuist_web/marketing/controllers/marketing_html.ex:150 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:54 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:80
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:76 lib/tuist_web/marketing/controllers/marketing_html.ex:95 lib/tuist_web/marketing/controllers/marketing_html.ex:114 lib/tuist_web/marketing/controllers/marketing_html.ex:132 lib/tuist_web/marketing/controllers/marketing_html.ex:151 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:54 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:80
 #, elixir-autogen, elixir-format
 msgid "Custom"
 msgstr "ინდივიდუალური"
@@ -684,7 +684,7 @@ msgstr "დაარსდა"
 msgid "Learn how teams use Tuist to scale their iOS development."
 msgstr "გაიგეთ, როგორ იყენებენ გუნდები Tuist-ს მათი iOS-ის შემუშავების მასშტაბირებისთვის."
 
-#: lib/tuist_web/marketing/controllers/marketing_html/case_study.html.heex:94 lib/tuist_web/marketing/live/marketing_blog_post_live/blog_post.html.heex:45
+#: lib/tuist_web/marketing/controllers/marketing_html/case_study.html.heex:94 lib/tuist_web/marketing/live/marketing_blog_post_live/blog_post.html.heex:55
 #, elixir-autogen, elixir-format
 msgid "Read next"
 msgstr "წაიკითხეთ შემდეგი"
@@ -699,12 +699,12 @@ msgstr "საჯარო დეშბორდი"
 msgid "See how leading teams scale with Tuist"
 msgstr "იხილეთ, როგორ მასშტაბდებიან წამყვანი გუნდები Tuist-თან ერთად"
 
-#: lib/tuist_web/marketing/controllers/marketing_html/case_study.html.heex:160 lib/tuist_web/marketing/live/marketing_blog_post_live/blog_post.html.heex:115
+#: lib/tuist_web/marketing/controllers/marketing_html/case_study.html.heex:160 lib/tuist_web/marketing/live/marketing_blog_post_live/blog_post.html.heex:125
 #, elixir-autogen, elixir-format
 msgid "AI moves fast. So should your builds."
 msgstr "AI სწრაფად ვითარდება. თქვენი ბილდებიც ასევე უნდა იყოს სწრაფი."
 
-#: lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:113 lib/tuist_web/marketing/controllers/marketing_controller.ex:1049 lib/tuist_web/marketing/controllers/marketing_html/case_study.html.heex:6 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:664 lib/tuist_web/marketing/live/marketing_customers_live.ex:91 lib/tuist_web/marketing/live/marketing_customers_live/customers.html.heex:4
+#: lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:113 lib/tuist_web/marketing/controllers/marketing_controller.ex:1050 lib/tuist_web/marketing/controllers/marketing_html/case_study.html.heex:6 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:664 lib/tuist_web/marketing/live/marketing_customers_live.ex:91 lib/tuist_web/marketing/live/marketing_customers_live/customers.html.heex:4
 #, elixir-autogen, elixir-format
 msgid "Customers"
 msgstr "კლიენტები"
@@ -714,7 +714,7 @@ msgstr "კლიენტები"
 msgid "Tuist Customers"
 msgstr "Tuist-ის კლიენტები"
 
-#: lib/tuist_web/marketing/components/marketing_layout_components/footer.html.heex:18 lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:29 lib/tuist_web/marketing/controllers/marketing_controller.ex:1250 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:534
+#: lib/tuist_web/marketing/components/marketing_layout_components/footer.html.heex:18 lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:29 lib/tuist_web/marketing/controllers/marketing_controller.ex:1251 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:534
 #, elixir-autogen, elixir-format
 msgid "Tests"
 msgstr "ტესტები"
@@ -734,7 +734,7 @@ msgstr "სხვა ფუნქციები"
 msgid "Make code review hands-on"
 msgstr "გახადეთ კოდის რევიუ ინტერაქტიული"
 
-#: lib/tuist_web/marketing/controllers/marketing_html/previews.html.heex:362 lib/tuist_web/marketing/controllers/marketing_html/runners_provider.html.heex:20 lib/tuist_web/marketing/controllers/marketing_html/tests.html.heex:43
+#: lib/tuist_web/marketing/controllers/marketing_html/previews.html.heex:361 lib/tuist_web/marketing/controllers/marketing_html/runners_provider.html.heex:20 lib/tuist_web/marketing/controllers/marketing_html/tests.html.heex:43
 #, elixir-autogen, elixir-format
 msgid "Read docs"
 msgstr "დოკუმენტაცია"
@@ -744,7 +744,7 @@ msgstr "დოკუმენტაცია"
 msgid "Air"
 msgstr "Air"
 
-#: lib/tuist_web/marketing/live/marketing_blog_live.ex:200 lib/tuist_web/marketing/live/marketing_blog_live/blog.html.heex:14 lib/tuist_web/marketing/live/marketing_blog_live/blog.html.heex:37 lib/tuist_web/marketing/live/marketing_changelog_live/changelog.html.heex:14 lib/tuist_web/marketing/live/marketing_changelog_live/changelog.html.heex:33 lib/tuist_web/marketing/live/marketing_changelog_live/changelog.html.heex:37
+#: lib/tuist_web/marketing/live/marketing_blog_live.ex:216 lib/tuist_web/marketing/live/marketing_blog_live/blog.html.heex:25 lib/tuist_web/marketing/live/marketing_blog_live/blog.html.heex:48 lib/tuist_web/marketing/live/marketing_changelog_live/changelog.html.heex:14 lib/tuist_web/marketing/live/marketing_changelog_live/changelog.html.heex:33 lib/tuist_web/marketing/live/marketing_changelog_live/changelog.html.heex:37
 #, elixir-autogen, elixir-format
 msgid "All"
 msgstr "ყველა"
@@ -989,7 +989,7 @@ msgstr "შეუერთდით დისკუსიებს და გა
 msgid "Join our community"
 msgstr "შეუერთდით ჩვენს საზოგადოებას"
 
-#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:87 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:121 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:445 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:478 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:546
+#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:89 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:121 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:445 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:478 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:546
 #, elixir-autogen, elixir-format
 msgid "Learn more"
 msgstr "გაიგეთ მეტი"
@@ -1239,7 +1239,7 @@ msgstr "Tuist-მა git worktrees პრაქტიკული გახა�
 msgid "Upload artifacts"
 msgstr "არტეფაქტების ატვირთვა"
 
-#: lib/tuist_web/marketing/controllers/marketing_html/case_study.html.heex:159 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:1088 lib/tuist_web/marketing/controllers/marketing_html/newsletter.html.heex:139 lib/tuist_web/marketing/controllers/marketing_html/previews.html.heex:635 lib/tuist_web/marketing/controllers/marketing_html/runners/runners_cta.html.heex:24 lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:424 lib/tuist_web/marketing/controllers/marketing_html/tests.html.heex:383 lib/tuist_web/marketing/live/marketing_blog_post_live/blog_post.html.heex:113
+#: lib/tuist_web/marketing/controllers/marketing_html/case_study.html.heex:159 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:1088 lib/tuist_web/marketing/controllers/marketing_html/newsletter.html.heex:139 lib/tuist_web/marketing/controllers/marketing_html/previews.html.heex:634 lib/tuist_web/marketing/controllers/marketing_html/runners/runners_cta.html.heex:24 lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:424 lib/tuist_web/marketing/controllers/marketing_html/tests.html.heex:383 lib/tuist_web/marketing/live/marketing_blog_post_live/blog_post.html.heex:123
 #, elixir-autogen, elixir-format
 msgid "What are you waiting for?"
 msgstr "რას ელოდებით?"
@@ -1304,22 +1304,22 @@ msgstr "ბრენდის მითითებები"
 msgid "Run only the tests affected by your changes and flag flaky ones automatically, so a successful build truly means success."
 msgstr "გაუშვით მხოლოდ თქვენი ცვლილებებით დაზარალებული ტესტები და ავტომატურად მონიშნეთ არასტაბილური, რათა წარმატებულმა ბილდმა ნამდვილად წარმატებას ნიშნავდეს."
 
-#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:207 lib/tuist_web/marketing/controllers/marketing_html/download.html.heex:1187 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:678 lib/tuist_web/marketing/live/marketing_customers_live/customers.html.heex:105
+#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:209 lib/tuist_web/marketing/controllers/marketing_html/download.html.heex:1187 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:678 lib/tuist_web/marketing/live/marketing_customers_live/customers.html.heex:105
 #, elixir-autogen, elixir-format
 msgid "Hola! Hello! Hallo! Olá! Namaste! Ahoj!"
 msgstr "გამარჯობა! Hello! Hallo! Olá! Namaste! Ahoj!"
 
-#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:124
+#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:126
 #, elixir-autogen, elixir-format
 msgid "Founder and CEO"
 msgstr "დამფუძნებელი და აღმასრულებელი დირექტორი"
 
-#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:143
+#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:145
 #, elixir-autogen, elixir-format
 msgid "Founder and CTO"
 msgstr "დამფუძნებელი და ტექნიკური დირექტორი"
 
-#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:99
+#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:101
 #, elixir-autogen, elixir-format
 msgid "Meet the team behind Tuist"
 msgstr "გაიცანით Tuist-ის გუნდი"
@@ -1329,17 +1329,17 @@ msgstr "გაიცანით Tuist-ის გუნდი"
 msgid "Mission"
 msgstr "მისია"
 
-#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:162
+#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:164
 #, elixir-autogen, elixir-format
 msgid "Senior Product Designer"
 msgstr "წამყვანი პროდუქტის დიზაინერი"
 
-#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:181
+#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:183
 #, elixir-autogen, elixir-format
 msgid "Senior Software Engineer"
 msgstr "უფროსი პროგრამული ინჟინერი"
 
-#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:97
+#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:99
 #, elixir-autogen, elixir-format
 msgid "Team"
 msgstr "გუნდი"
@@ -1359,37 +1359,37 @@ msgstr "ჩვენ გვსურს, დეველოპერებმა
 msgid "better software, faster."
 msgstr "უკეთესი პროგრამული უზრუნველყოფა, უფრო სწრაფად."
 
-#: lib/tuist_web/marketing/live/marketing_blog_live/blog.html.heex:97 lib/tuist_web/marketing/live/marketing_changelog_live/changelog.html.heex:67
+#: lib/tuist_web/marketing/live/marketing_blog_live/blog.html.heex:108 lib/tuist_web/marketing/live/marketing_changelog_live/changelog.html.heex:67
 #, elixir-autogen, elixir-format
 msgid "Atom feed"
 msgstr "Atom ფიდი"
 
-#: lib/tuist_web/marketing/live/marketing_blog_live/blog.html.heex:64
+#: lib/tuist_web/marketing/live/marketing_blog_live/blog.html.heex:75
 #, elixir-autogen, elixir-format
 msgid "Clear search"
 msgstr "ძიების გასუფთავება"
 
-#: lib/tuist_web/marketing/live/marketing_blog_live/blog.html.heex:116
+#: lib/tuist_web/marketing/live/marketing_blog_live/blog.html.heex:127
 #, elixir-autogen, elixir-format
 msgid "Grid view"
 msgstr "ბადის ხედი"
 
-#: lib/tuist_web/marketing/live/marketing_blog_live/blog.html.heex:125
+#: lib/tuist_web/marketing/live/marketing_blog_live/blog.html.heex:136
 #, elixir-autogen, elixir-format
 msgid "List view"
 msgstr "სიის ხედი"
 
-#: lib/tuist_web/marketing/live/marketing_blog_live/blog.html.heex:88 lib/tuist_web/marketing/live/marketing_changelog_live/changelog.html.heex:56
+#: lib/tuist_web/marketing/live/marketing_blog_live/blog.html.heex:99 lib/tuist_web/marketing/live/marketing_changelog_live/changelog.html.heex:56
 #, elixir-autogen, elixir-format
 msgid "RSS feed"
 msgstr "RSS ფიდი"
 
-#: lib/tuist_web/marketing/live/marketing_blog_live/blog.html.heex:79
+#: lib/tuist_web/marketing/live/marketing_blog_live/blog.html.heex:90
 #, elixir-autogen, elixir-format
 msgid "Search"
 msgstr "ძიება"
 
-#: lib/tuist_web/marketing/live/marketing_blog_live/blog.html.heex:54
+#: lib/tuist_web/marketing/live/marketing_blog_live/blog.html.heex:65
 #, elixir-autogen, elixir-format
 msgid "Search..."
 msgstr "ძიება..."
@@ -1574,7 +1574,7 @@ msgstr "იხილეთ თქვენი პროექტის აპე
 msgid "Pricing plans"
 msgstr "ფასიანი ტარიფები"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:156
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:157
 #, elixir-autogen, elixir-format
 msgid "Speed up test runs by skipping test suites (test targets) whose tests are not impacted by the changes."
 msgstr "დააჩქარეთ ტესტების გაშვება ტესტების ნაკრებების (ტესტის სამიზნეების) გამოტოვებით, რომელთა ტესტებზეც ცვლილებები არ მოქმედებს."
@@ -1779,7 +1779,7 @@ msgstr "პრევიუ ყველა ვერსიისთვის"
 msgid "Every change, ready to try"
 msgstr "ყოველი ცვლილება, მზად შესამოწმებლად"
 
-#: lib/tuist_web/marketing/controllers/marketing_html/previews.html.heex:468
+#: lib/tuist_web/marketing/controllers/marketing_html/previews.html.heex:467
 #, elixir-autogen, elixir-format
 msgid "Everything you need to share what you build"
 msgstr "ყველაფერი, რაც გჭირდებათ თქვენი ბილდების გასაზიარებლად"
@@ -1804,7 +1804,7 @@ msgstr "გააზიარეთ ბილდი, არა კონფი�
 msgid "Tuist companion apps"
 msgstr "Tuist-ის დამხმარე აპები"
 
-#: lib/tuist_web/marketing/controllers/marketing_html/previews.html.heex:471
+#: lib/tuist_web/marketing/controllers/marketing_html/previews.html.heex:470
 #, elixir-autogen, elixir-format
 msgid "Turn app builds into runnable previews for review, testing, and feedback before they ship."
 msgstr "გარდაქმენით აპის ბილდები გაშვებად პრევიუებად გადახედვის, ტესტირებისა და უკუკავშირისთვის, სანამ მათ გამოუშვებთ."
@@ -1929,7 +1929,7 @@ msgstr "ორგანიზაციები, რომლებიც იყ
 msgid "SOC 2 Type II certified"
 msgstr "სერტიფიცირებულია SOC 2 Type II"
 
-#: lib/tuist_web/marketing/live/marketing_blog_live/blog.html.heex:55
+#: lib/tuist_web/marketing/live/marketing_blog_live/blog.html.heex:66
 #, elixir-autogen, elixir-format
 msgid "Search posts"
 msgstr "პოსტების ძიება"
@@ -1999,7 +1999,7 @@ msgstr "მოგესალმებით %{number} გამოცემა�
 msgid "Worthy Five: %{name}"
 msgstr "ღირსეული ხუთეული: %{name}"
 
-#: lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:1089 lib/tuist_web/marketing/controllers/marketing_html/newsletter.html.heex:141 lib/tuist_web/marketing/controllers/marketing_html/previews.html.heex:636 lib/tuist_web/marketing/controllers/marketing_html/tests.html.heex:384
+#: lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:1089 lib/tuist_web/marketing/controllers/marketing_html/newsletter.html.heex:141 lib/tuist_web/marketing/controllers/marketing_html/previews.html.heex:635 lib/tuist_web/marketing/controllers/marketing_html/tests.html.heex:384
 #, elixir-autogen, elixir-format
 msgid "Supercharge your development"
 msgstr "თქვენი დეველოპმენტის მაქსიმალური დაჩქარება"
@@ -2024,87 +2024,87 @@ msgstr "პლატფორმა"
 msgid "Tuist is an amazing tool for iOS developers. Since adopting this tool, I haven't had to face conflicts in Xcode projects. Overall, Tuist has reduced build time, so I can use more time on meaningful tasks. Thankfully, Tuist is receiving feedback from Korean users in local social communities. They are always there for you."
 msgstr "Tuist წარმოუდგენელი ინსტრუმენტია iOS დეველოპერებისთვის. მას შემდეგ, რაც ეს ინსტრუმენტი დავინერგეთ, Xcode-ის პროექტებში კონფლიქტების პრობლემა აღარ შეგვქმნია. საერთო ჯამში, Tuist-მა შეამცირა ბილდის დრო, რაც საშუალებას მაძლევს მეტი დრო დავუთმო მნიშვნელოვან ამოცანებს. სასიამოვნოა, რომ Tuist იღებს უკუკავშირს კორეელი მომხმარებლებისგან ადგილობრივ სოციალურ საზოგადოებებში. ისინი ყოველთვის თქვენ გვერდით არიან."
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:145 lib/tuist_web/marketing/controllers/marketing_html.ex:147
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:146 lib/tuist_web/marketing/controllers/marketing_html.ex:148
 #, elixir-autogen, elixir-format
 msgid "5M passing test cases"
 msgstr "5M წარმატებული სატესტო შემთხვევა"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:60
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:61
 #, elixir-autogen, elixir-format
 msgid "Cache egress"
 msgstr "ქეშის ეგრესი"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:79
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:80
 #, elixir-autogen, elixir-format
 msgid "Cache requests"
 msgstr "ქეშის მოთხოვნები"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:87
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:88
 #, elixir-autogen, elixir-format
 msgid "Each download from a cache is one request. Every cache shares one allowance each billing period, and requests from Tuist Runners count at half."
 msgstr "ქეშიდან ყოველი ჩამოტვირთვა ითვლება ერთ მოთხოვნად. ყოველ ქეშს აქვს ერთიანი ლიმიტი თითოეულ საანგარიშსწორებო პერიოდში, და Tuist Runners-ის მოთხოვნები ნახევრად ითვლება."
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:85
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:86
 #, elixir-autogen, elixir-format
 msgid "How are requests counted?"
 msgstr "როგორ ითვლება მოთხოვნები?"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:66
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:67
 #, elixir-autogen, elixir-format
 msgid "How is egress measured?"
 msgstr "როგორ იზომება ეგრესი?"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1124
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1125
 #, elixir-autogen, elixir-format
 msgid "Is usage on Tuist Runners billed differently?"
 msgstr "იბეგრება თუ არა Tuist Runners-ის გამოყენება განსხვავებულად?"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:140
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:141
 #, elixir-autogen, elixir-format
 msgid "Only passing test cases are billed. Failed and skipped test cases, and tests run on Tuist Runners, are free."
 msgstr "იბეგრება მხოლოდ წარმატებული სატესტო შემთხვევები. წარუმატებელი და გამოტოვებული სატესტო შემთხვევები, ასევე Tuist Runners-ზე გაშვებული ტესტები უფასოა."
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:154
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:155
 #, elixir-autogen, elixir-format
 msgid "Selective Testing"
 msgstr "შერჩევითი ტესტირება"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:135
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:136
 #, elixir-autogen, elixir-format
 msgid "Test Insights"
 msgstr "ტესტების ანალიტიკა"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:137
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:138
 #, elixir-autogen, elixir-format
 msgid "Track test results over time and catch flaky tests before they slow your team down."
 msgstr "თვალყური ადევნეთ ტესტების შედეგებს დროთა განმავლობაში და გამოავლინეთ არასტაბილური ტესტები, სანამ ისინი თქვენს გუნდს შეანელებთ."
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1101
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1102
 #, elixir-autogen, elixir-format
 msgid "What counts as cache egress and requests?"
 msgstr "რა ითვლება ქეშის ეგრესად და მოთხოვნებად?"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:138
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:139
 #, elixir-autogen, elixir-format
 msgid "Which test cases are billed?"
 msgstr "რომელი სატესტო შემთხვევები იბეგრება?"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1125
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1126
 #, elixir-autogen, elixir-format
 msgid "Yes. Cache egress and requests from Tuist Runners count at half, and test cases run on Tuist Runners are free."
 msgstr "დიახ. Tuist Runners-ის ქეშის ეგრესი და მოთხოვნები ნახევრად ითვლება, ხოლო Tuist Runners-ზე გაშვებული სატესტო შემთხვევები უფასოა."
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:93
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:94
 #, elixir-autogen, elixir-format
 msgid "per additional 1,000"
 msgstr "ყოველ დამატებით 1,000-ზე"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:74
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:75
 #, elixir-autogen, elixir-format
 msgid "per additional GB"
 msgstr "ყოველ დამატებით GB-ზე"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:148
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:149
 #, elixir-autogen, elixir-format
 msgid "per additional million"
 msgstr "ყოველ დამატებით მილიონზე"
@@ -2304,17 +2304,17 @@ msgstr "%{vcpus} vCPU · %{memory} გბ"
 msgid "/min"
 msgstr "/წთ"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1112
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1113
 #, elixir-autogen, elixir-format
 msgid "How are Tuist Runners billed?"
 msgstr "როგორ ხდება Tuist Runners-ის ტარიფიცირება?"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:220
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:221
 #, elixir-autogen, elixir-format
 msgid "Yearly and volume discounts"
 msgstr "წლიური და მოცულობითი ფასდაკლებები"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:211
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:212
 #, elixir-autogen, elixir-format
 msgid "100 GB of cache volumes free"
 msgstr "100 გბ ქეშის მოცულობა უფასოდ"
@@ -2324,42 +2324,42 @@ msgstr "100 გბ ქეშის მოცულობა უფასოდ"
 msgid "100 macOS minutes"
 msgstr "100 macOS წუთი"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:100
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:101
 #, elixir-autogen, elixir-format
 msgid "Managed macOS and Linux runners next to your cache, billed per minute of job time."
 msgstr "მართული macOS და Linux runner-ები თქვენი ქეშის გვერდით, ანგარიშგება ხდება სამუშაო დროის თითოეული წუთის მიხედვით."
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:102
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:103
 #, elixir-autogen, elixir-format
 msgid "See every machine and rate"
 msgstr "იხილეთ ყველა მანქანა და ტარიფი"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:98
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:99
 #, elixir-autogen, elixir-format
 msgid "Tuist Runners"
 msgstr "Tuist Runners"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:108
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:109
 #, elixir-autogen, elixir-format
 msgid "+ from %{macos}/min on macOS and %{linux}/min on Linux"
 msgstr "+ %{macos}-დან/წთ macOS-ზე და %{linux}-დან/წთ Linux-ზე"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:221
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:222
 #, elixir-autogen, elixir-format
 msgid "Commit for a year or run at higher volume and we'll lower your rate."
 msgstr "დადეთ ხელშეკრულება ერთი წლით ან გაზარდეთ მოცულობა, და ტარიფი შემცირდება."
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:213
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:214
 #, elixir-autogen, elixir-format
 msgid "Keep dependencies and build outputs between jobs. Beyond 100 GB per account, storage is %{price} per GB-month."
 msgstr "შეინახეთ დამოკიდებულებები და ბილდის შედეგები სამუშაოებს შორის. ანგარიშზე 100 გბ-ის ზემოთ, საცავის ღირებულება შეადგენს %{price}-ს თვეში თითო გბ-ზე."
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:203
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:204
 #, elixir-autogen, elixir-format
 msgid "100 free macOS and 2,500 free Linux minutes every month"
 msgstr "100 უფასო macOS და 2,500 უფასო Linux წუთი ყოველ თვე"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1113
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1114
 #, elixir-autogen, elixir-format
 msgid "Per minute of job time, from when your CI provider starts the job until it finishes, with no rounding up to whole minutes. Machine boot and cleanup are not billed. Every plan includes 100 free macOS minutes and 2,500 free Linux minutes a month, counted on a 2 vCPU / 8 GB Linux machine, and 100 GB of cache volume storage, with storage beyond that at $0.10 per GB-month. Yearly commitments and higher usage get discounts. Contact us at contact@tuist.dev to set up yearly or volume pricing."
 msgstr "სამუშაო დროის თითოეული წუთის მიხედვით, იმ მომენტიდან, როცა თქვენი CI პროვაიდერი იწყებს სამუშაოს, მის დასრულებამდე, მთელ წუთებამდე დამრგვალების გარეშე. მანქანის ჩატვირთვა და გასუფთავება არ ტარიფიცირდება. ყველა გეგმა მოიცავს 100 უფასო macOS წუთს და 2,500 უფასო Linux წუთს თვეში, რომლებიც ითვლება 2 vCPU / 8 გბ Linux მანქანაზე, და 100 გბ ქეშის მოცულობის საცავს, სადაც ზემოთ საცავის ღირებულებაა $0.10 თვეში თითო გბ-ზე. წლიური ვალდებულებები და მაღალი მოხმარება ფასდაკლებებს ითვალისწინებს. დაგვიკავშირდით contact@tuist.dev-ზე წლიური ან მოცულობითი ტარიფების დასაყენებლად."
@@ -2419,7 +2419,7 @@ msgstr "სახელმძღვანელოები"
 msgid "Handle flaky tests"
 msgstr "არასტაბილური ტესტების მართვა"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1117
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1118
 #, elixir-autogen, elixir-format
 msgid "How does Tuist compare to other build and CI providers?"
 msgstr "როგორ შეედრება Tuist სხვა ბილდის და CI პროვაიდერებს?"
@@ -2434,12 +2434,12 @@ msgstr "მზარდი CI ხარჯები"
 msgid "See how Tuist works with your build system"
 msgstr "იხილეთ, როგორ მუშაობს Tuist თქვენს ბილდის სისტემასთან"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1256
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1257
 #, elixir-autogen, elixir-format
 msgid "Share iOS and Android app builds from a link. Run them on compatible simulators, emulators, or devices, subject to platform and signing requirements."
 msgstr "გააზიარეთ iOS და Android აპის ბილდები ბმულიდან. გაუშვით ისინი თავსებად სიმულატორებზე, ემულატორებზე ან მოწყობილობებზე, პლატფორმის და ხელმოწერის მოთხოვნების შესაბამისად."
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1262
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1263
 #, elixir-autogen, elixir-format
 msgid "Share iOS and Android app previews from a link · Tuist"
 msgstr "iOS და Android აპის პრევიუების გაზიარება ბმულით · Tuist"
@@ -2454,12 +2454,12 @@ msgstr "ნელი ბილდები"
 msgid "Slow tests"
 msgstr "ნელი ტესტები"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1118
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1119
 #, elixir-autogen, elixir-format
 msgid "Tuist adds build and test capabilities to the CI you already use instead of replacing it. Our <a href=\"%{compare_url}\">comparison guides</a> cover providers such as Develocity, BuildBuddy, Bitrise, and CircleCI, and the <a href=\"%{costs_url}\">CI costs guide</a> shows where spend usually goes before you buy more compute."
 msgstr "Tuist ამატებს ბილდისა და ტესტირების შესაძლებლობებს თქვენს მიერ უკვე გამოყენებულ CI-ში მისი ჩანაცვლების ნაცვლად. ჩვენი <a href=\"%{compare_url}\">შედარების სახელმძღვანელოები</a> მოიცავს ისეთ პროვაიდერებს, როგორიცაა Develocity, BuildBuddy, Bitrise და CircleCI, ხოლო <a href=\"%{costs_url}\">CI ხარჯების სახელმძღვანელო</a> აჩვენებს, სად მიდის ხარჯები ჩვეულებრივ, სანამ მეტ გამოთვლით სიმძლავრეს შეიძენთ."
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1085
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1086
 #, elixir-autogen, elixir-format
 msgid "Air includes community support through the forum. Pro includes standard support through Slack and email. Enterprise includes priority support through Slack and email."
 msgstr "Air მოიცავს საზოგადოების მხარდაჭერას ფორუმის საშუალებით. Pro მოიცავს სტანდარტულ მხარდაჭერას Slack-ისა და ელფოსტის საშუალებით. Enterprise მოიცავს პრიორიტეტულ მხარდაჭერას Slack-ისა და ელფოსტის საშუალებით."
@@ -2484,12 +2484,12 @@ msgstr "ქეში თავსებადი ბილდის გამო
 msgid "Compare your options"
 msgstr "შეადარეთ თქვენი ვარიანტები"
 
-#: lib/tuist_web/marketing/live/marketing_blog_live.ex:137 lib/tuist_web/marketing/structured_markup.ex:397
+#: lib/tuist_web/marketing/live/marketing_blog_live.ex:153 lib/tuist_web/marketing/structured_markup.ex:397
 #, elixir-autogen, elixir-format
 msgid "Engineering articles from Tuist on build infrastructure, developer workflows, and coding agents, with product updates and technical decisions."
 msgstr "Tuist-ის საინჟინრო სტატიები ბილდის ინფრასტრუქტურაზე, დეველოპერების სამუშაო პროცესებზე და კოდირების აგენტებზე, პროდუქტის განახლებებითა და ტექნიკური გადაწყვეტილებებით."
 
-#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:71
+#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:72
 #, elixir-autogen, elixir-format
 msgid "Every developer, and every agent working alongside them, needs fast, reliable feedback. We connect shared caching, build and test insights, and app previews to help teams move from a change to something they can test and review, with a stubborn commitment to sparking joy in the people who use it."
 msgstr "ყოველ დეველოპერს და მათ გვერდით მომუშავე ყოველ აგენტს სჭირდება სწრაფი და საიმედო უკუკავშირი. ჩვენ ვაერთიანებთ გაზიარებულ ქეშირებას, ბილდისა და ტესტების ანალიტიკას და აპის პრევიუებს, რათა დავეხმაროთ გუნდებს ცვლილებიდან ისეთ შედეგამდე მისვლაში, რომლის ტესტირებაც და გადახედვაც შეუძლიათ, მტკიცე ერთგულებით გამოვიწვიოთ სიხარული მათში, ვინც მას იყენებს."
@@ -2519,17 +2519,17 @@ msgstr "ხელახლა გამოიყენეთ თავსებ�
 msgid "Reuse what you've"
 msgstr "ხელახლა გამოიყენეთ ის, რაც უკვე"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1243
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1244
 #, elixir-autogen, elixir-format
 msgid "Test insights, sharding, and trustworthy feedback · Tuist"
 msgstr "ტესტების ანალიტიკა, შარდირება და სანდო უკუკავშირი · Tuist"
 
-#: lib/tuist_web/marketing/live/marketing_blog_live.ex:130
+#: lib/tuist_web/marketing/live/marketing_blog_live.ex:146
 #, elixir-autogen, elixir-format
 msgid "Tuist Blog: engineering and build infrastructure"
 msgstr "Tuist-ის ბლოგი: ინჟინერია და ბილდის ინფრასტრუქტურა"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1236
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1237
 #, elixir-autogen, elixir-format
 msgid "Understand slow and flaky tests, distribute test work, and use selective testing where supported. Keep your CI and adopt Tuist incrementally."
 msgstr "გაიგეთ ნელი და არასტაბილური ტესტები, გაანაწილეთ სატესტო სამუშაო და გამოიყენეთ შერჩევითი ტესტირება იქ, სადაც ეს მხარდაჭერილია. შეინარჩუნეთ თქვენი CI და დანერგეთ Tuist ეტაპობრივად."
@@ -2544,7 +2544,7 @@ msgstr "გაქვთ აგებული."
 msgid "Tuist is build infrastructure for engineering teams and coding agents."
 msgstr "Tuist არის ბილდის ინფრასტრუქტურა ინჟინრული გუნდებისა და კოდის წერის აგენტებისთვის."
 
-#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:65
+#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:66
 #, elixir-autogen, elixir-format
 msgid "Tuist started as an open-source developer toolkit. We turned it into a business so we could build the shared infrastructure engineering teams need to create software together. Today, that infrastructure supports both people and coding agents."
 msgstr "Tuist დაიწყო როგორც ღია კოდის დეველოპერული ინსტრუმენტი. ჩვენ ის ბიზნესად ვაქციეთ, რათა აგვეშენებინა გაზიარებული ინფრასტრუქტურა, რომელიც სჭირდებათ ინჟინრულ გუნდებს პროგრამული უზრუნველყოფის ერთად შესაქმნელად. დღეს, ეს ინფრასტრუქტურა უჭერს მხარს როგორც ადამიანებს, ასევე კოდის წერის აგენტებს."
@@ -2584,12 +2584,12 @@ msgstr "Tuist-ის გამოყენება დაწყებული�
 msgid "Using Tuist since %{date}"
 msgstr "Tuist-ს ვიყენებთ %{date}-დან"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1106
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1107
 #, elixir-autogen, elixir-format
 msgid "Is there a free Bazel remote cache?"
 msgstr "არსებობს თუ არა უფასო Bazel-ის დისტანციური ქეში?"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1107
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1108
 #, elixir-autogen, elixir-format
 msgid "Yes. The Air plan includes Tuist's Bazel remote cache at no cost within the free cache allowance, with no credit card required. Uploads and storage are free, and downloads count toward the allowance. Our <a href=\"%{guide_url}\">Bazel remote cache guide</a> explains how to set it up."
 msgstr "დიახ. Air გეგმა მოიცავს Tuist-ის Bazel-ის დისტანციურ ქეშს უფასო ქეშის ლიმიტის ფარგლებში, საკრედიტო ბარათის გარეშე. ატვირთვა და შენახვა უფასოა, ხოლო ჩამოტვირთვა ლიმიტს ერიცხება. ჩვენი <a href=\"%{guide_url}\">Bazel-ის დისტანციური ქეშის სახელმძღვანელო</a> განმარტავს, როგორ უნდა დააყენოთ ის."
@@ -2659,7 +2659,7 @@ msgstr "გადაიტანეთ თქვენი მომდევნ�
 msgid "No fleet to maintain"
 msgstr "ფლოტის მოვლის საჭიროება არ არის"
 
-#: lib/tuist_web/marketing/components/marketing_layout_components/footer.html.heex:6 lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:5 lib/tuist_web/marketing/controllers/marketing_controller.ex:1178 lib/tuist_web/marketing/controllers/marketing_controller.ex:1184 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:109
+#: lib/tuist_web/marketing/components/marketing_layout_components/footer.html.heex:6 lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:5 lib/tuist_web/marketing/controllers/marketing_controller.ex:1179 lib/tuist_web/marketing/controllers/marketing_controller.ex:1185 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:109
 #, elixir-autogen, elixir-format
 msgid "Runners"
 msgstr "რანერები"
@@ -2679,12 +2679,12 @@ msgstr "მხარდაჭერილი ტულჩეინები"
 msgid "Tuist is build infrastructure for engineering teams and coding agents. Keep your CI provider, pipelines, and triggers, point jobs at our managed macOS and Linux machines, and let us handle images, capacity, and upkeep."
 msgstr "Tuist არის ბილდის ინფრასტრუქტურა საინჟინრო გუნდებისა და კოდირების აგენტებისთვის. შეინარჩუნეთ თქვენი CI პროვაიდერი, პაიპლაინები და ტრიგერები, მიმართეთ დავალებები ჩვენს მართულ macOS და Linux მანქანებზე, და ჩვენ ვიზრუნებთ იმიჯებზე, ტევადობასა და მოვლაზე."
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1172
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1173
 #, elixir-autogen, elixir-format
 msgid "macOS and Linux CI runners · Tuist"
 msgstr "macOS და Linux CI რანერები · Tuist"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:117
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:118
 #, elixir-autogen, elixir-format
 msgid "Remote execution"
 msgstr "დისტანციური შესრულება"
@@ -2714,7 +2714,7 @@ msgstr "რანერები და დისტანციური შე
 msgid "Runners only"
 msgstr "მხოლოდ რანერები"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:124
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:125
 #, elixir-autogen, elixir-format
 msgid "See shared compute rates"
 msgstr "იხილეთ გამოთვლითი რესურსების გაზიარებული ტარიფები"
@@ -2724,12 +2724,12 @@ msgstr "იხილეთ გამოთვლითი რესურსე�
 msgid "≈ %{price} per hour of compute time"
 msgstr "≈ %{price} გამოთვლითი დროის ერთ საათში"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:205
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:206
 #, elixir-autogen, elixir-format
 msgid "Included for runners on every plan, Air too. Linux minutes are counted on a 2 vCPU / 8 GB machine, so a smaller one runs longer."
 msgstr "შედის რანერებისთვის ყველა ტარიფში, Air-ის ჩათვლით. Linux-ის წუთები გაანგარიშებულია 2 vCPU / 8 GB მანქანაზე, ამიტომ უფრო მცირე ზომის მანქანა უფრო დიდხანს იმუშავებს."
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:130
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:131
 #, elixir-autogen, elixir-format
 msgid "Linux compute rates"
 msgstr "Linux-ის გამოთვლითი რესურსების ტარიფები"
@@ -2739,7 +2739,7 @@ msgstr "Linux-ის გამოთვლითი რესურსები�
 msgid "Run CI jobs and remote actions next to your cache. Linux runners and remote execution share the same per-minute rates for equivalent CPU and memory. macOS rates apply to runners only."
 msgstr "გაუშვით CI დავალებები და remote მოქმედებები თქვენს ქეშთან ახლოს. Linux რანერები და დაშორებული შესრულება იყენებენ ერთსა და იმავე წუთოვან ტარიფებს ეკვივალენტური CPU-სა და მეხსიერებაზე. macOS-ის ტარიფები მხოლოდ რანერებს ეხება."
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:119
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:120
 #, elixir-autogen, elixir-format
 msgid "Run individual build and test actions in isolated Linux microVMs at the same rates as Linux runners."
 msgstr "გაუშვით კომპილაციისა და ტესტირების ცალკეული მოქმედებები იზოლირებულ Linux microVM-ებში იგივე ტარიფებით, როგორც Linux რანერებში."
@@ -2749,7 +2749,7 @@ msgstr "გაუშვით კომპილაციისა და ტე
 msgid "Tell us about your workloads and we'll help you get set up. Yearly and volume pricing is available for runners."
 msgstr "მოგვიყევით თქვენი სამუშაო დატვირთვების შესახებ და ჩვენ დაგეხმარებით მათ განლაგებაში. რანერებისთვის ხელმისაწვდომია წლიური და მოცულობითი ტარიფები."
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1165
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1166
 #, elixir-autogen, elixir-format
 msgid "Managed macOS and Linux CI runners for GitHub Actions, GitLab CI, Buildkite, and Bitrise, next to a shared build cache. One-line setup."
 msgstr "მართული macOS და Linux CI რანერები GitHub Actions, GitLab CI, Buildkite და Bitrise-სთვის, გაზიარებული კომპილაციის ქეშის გვერდით. ერთ სტრიქონიანი კონფიგურაცია."
@@ -2759,12 +2759,12 @@ msgstr "მართული macOS და Linux CI რანერები Git
 msgid "Explore Enterprise cache nodes"
 msgstr "შეისწავლეთ Enterprise ქეშის კვანძები"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:81
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:82
 #, elixir-autogen, elixir-format
 msgid "Cache downloads, with same-network access on Tuist Runners. Runner requests count at half."
 msgstr "ქეშის ჩამოტვირთვები, იგივე ქსელში წვდომით Tuist Runners-ის მეშვეობით. რანერების მოთხოვნები ნახევარი ტარიფით ითვლება."
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:62
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:63
 #, elixir-autogen, elixir-format
 msgid "Cache downloads. Egress from Tuist Runners counts at half. Uploads and storage are free."
 msgstr "ქეშის ჩამოტვირთვები. Tuist Runners-იდან Egress ნახევარი ტარიფით ითვლება. ატვირთვა და შენახვა უფასოა."
@@ -2774,12 +2774,12 @@ msgstr "ქეშის ჩამოტვირთვები. Tuist Runners-�
 msgid "Runners that start in seconds, scale with your team, and access your shared cache on the same private network."
 msgstr "რანერები, რომლებიც წამებში ირთვება, თქვენს გუნდთან ერთად მასშტაბდება და თქვენს გაზიარებულ ქეშს იმავე კერძო ქსელში წვდება."
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:68
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:69
 #, elixir-autogen, elixir-format
 msgid "Egress is measured as the bytes we send over the network, so compressed downloads count at their compressed size. Every cache shares one allowance each billing period, and traffic from Tuist Runners counts at half."
 msgstr "Egress იზომება ქსელში გაგზავნილი ბაიტების რაოდენობით, ამიტომ შეკუმშული ჩამოტვირთვები ითვლება მათი შეკუმშული ზომის მიხედვით. ყველა ქეშს უზიარებს ერთ ლიმიტს ყოველ საანგარიშო პერიოდში, ხოლო Tuist Runners-ის ტრაფიკი ნახევარი ტარიფით ითვლება."
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1102
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1103
 #, elixir-autogen, elixir-format
 msgid "Egress is the data your builds download from Tuist's caches, across the Module, Xcode, Gradle, and Bazel caches, measured as the bytes sent over the network, so compressed downloads count at their compressed size. Every download is one request. Both share one free allowance each billing period. Uploads and storage are free."
 msgstr "Egress არის მონაცემები, რომლებსაც თქვენი კომპილაციები ტვირთავს Tuist-ის ქეშიდან, Module, Xcode, Gradle და Bazel ქეშების მასშტაბით. ის იზომება ქსელში გაგზავნილი ბაიტების რაოდენობით, ამიტომ შეკუმშული ჩამოტვირთვები ითვლება მათი შეკუმშული ზომის მიხედვით. ყველა ჩამოტვირთვა ერთ მოთხოვნად ითვლება. ორივე ქეში იზიარებს ერთ უფასო ლიმიტს ყოველ საანგარიშო პერიოდში. ატვირთვა და შენახვა უფასოა."
@@ -2829,7 +2829,7 @@ msgstr "აგენტების სენდბოქსები"
 msgid "Managed CI runners, sandboxes for coding agents, build caching, and test insights. Use Tuist with Xcode, Gradle, Bazel, Cargo, Mix, and Struo, with support varying by feature."
 msgstr "მართული CI რანერები, კოდის აგენტების სენდბოქსები, კომპილაციის ქეშირება და ტესტების ანალიტიკა. გამოიყენეთ Tuist Xcode, Gradle, Bazel, Cargo, Mix და Struo-სთან ერთად, მხარდაჭერა ფუნქციონალის მიხედვით მერყეობს."
 
-#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:78
+#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:79
 #, elixir-autogen, elixir-format
 msgid "Run jobs from your existing CI provider on managed %{runners}, or give coding agents their own Linux or macOS environments with %{sandboxes}."
 msgstr "გაუშვით დავალებები თქვენი არსებული CI პროვაიდერიდან მართულ %{runners}-ზე, ან მიეცით კოდის აგენტებს საკუთარი Linux ან macOS გარემო %{sandboxes}-ის გამოყენებით."
@@ -2979,7 +2979,7 @@ msgstr "დატოვეთ თქვენი აგენტი Linux-ზე
 msgid "Linux and macOS machines for coding agents that know your build"
 msgstr "Linux და macOS მანქანები კოდის აგენტებისთვის, რომლებიც იცნენ თქვენს ბილდს"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1190
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1191
 #, elixir-autogen, elixir-format
 msgid "Linux and macOS sandboxes for coding agents, next to your team's build cache. Sessions pause when idle and resume with their files intact."
 msgstr "Linux და macOS სენდბოქსები კოდის აგენტებისთვის, თქვენი გუნდის ბილდის ქეშის გვერდით. სესიები პაუზდება უქმეობისას და ფაილების უცვლელობით გრძელდება."
@@ -3074,12 +3074,12 @@ msgstr "გაშვების საათები თვეში"
 msgid "Sandbox usage"
 msgstr "სენდბოქსის გამოყენება"
 
-#: lib/tuist_web/marketing/components/marketing_layout_components/footer.html.heex:10 lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:12 lib/tuist_web/marketing/controllers/marketing_controller.ex:1224 lib/tuist_web/marketing/controllers/marketing_controller.ex:1230 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:433
+#: lib/tuist_web/marketing/components/marketing_layout_components/footer.html.heex:10 lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:12 lib/tuist_web/marketing/controllers/marketing_controller.ex:1225 lib/tuist_web/marketing/controllers/marketing_controller.ex:1231 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:433
 #, elixir-autogen, elixir-format
 msgid "Sandboxes"
 msgstr "სენდბოქსები"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1218
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1219
 #, elixir-autogen, elixir-format
 msgid "Sandboxes for coding agents · Tuist"
 msgstr "სენდბოქსები კოდის აგენტებისთვის · Tuist"
@@ -3169,17 +3169,17 @@ msgstr "იხდით მხოლოდ იმას, რასაც გა�
 msgid "Linux and macOS machines for coding agents that reuse what your team, CI, and other sandboxes already built, and read your team's build and test history."
 msgstr "Linux და macOS მანქანები კოდის აგენტებისთვის, რომლებიც ხელახლა იყენებენ თქვენი გუნდის, CI-ისა და სხვა სენდბოქსების მიერ უკვე შექმნილ ბილდებს და კითხულობენ თქვენი გუნდის ბილდისა და ტესტების ისტორიას."
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:104 lib/tuist_web/marketing/controllers/marketing_html.ex:106
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:105 lib/tuist_web/marketing/controllers/marketing_html.ex:107
 #, elixir-autogen, elixir-format
 msgid "100 macOS or 2,500 Linux minutes"
 msgstr "100 macOS ან 2,500 Linux წუთი"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:127
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:128
 #, elixir-autogen, elixir-format
 msgid "Included in free runner minutes"
 msgstr "შედის უფასო რანერის წუთებში"
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:128
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:129
 #, elixir-autogen, elixir-format
 msgid "Pauses when they run out, until next month or an upgrade"
 msgstr "ჩერდება, როცა ამოიწურება, მომდევნო თვემდე ან განახლებამდე"
@@ -3199,32 +3199,67 @@ msgstr "რეგისტრაციის ზედმეტად ბევ�
 msgid "Please complete the security check below."
 msgstr "გთხოვთ, დაასრულოთ უსაფრთხოების შემოწმება ქვემოთ."
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1197
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1198
 #, elixir-autogen, elixir-format
 msgid "All four give an agent an isolated cloud machine that can keep its files between tasks. E2B runs Linux. Daytona and Namespace also document macOS and Windows machines. Tuist Sandboxes run Linux and macOS and share one build cache for Xcode, Gradle, Bazel, Rust, and Elixir with your CI and laptops, so an agent can reuse what they already built and ask why a test failed. See <a href=\"%{namespace_url}\">Tuist and Namespace compared</a> and the <a href=\"%{macos_url}\">macOS sandbox options</a>."
 msgstr "ოთხივე მათგანი აგენტს იზოლირებულ ღრუბლოვან მანქანას აწვდის, რომელსაც ამოცანებს შორის ფაილების შენახვა შეუძლია. E2B მუშაობს Linux-ზე. Daytona და Namespace ასევე აღწერს macOS და Windows მანქანებს. Tuist Sandboxes მუშაობს Linux-სა და macOS-ზე და იზიარებს ბილდის ერთიან ქეშს Xcode, Gradle, Bazel, Rust და Elixir-ისთვის თქვენს CI-სა და ლეპტოპებთან ერთად, რათა აგენტმა ხელახლა გამოიყენოს უკვე აგებული და გაიგოს, რატომ ჩაიშალა ტესტი. იხილეთ <a href=\"%{namespace_url}\">Tuist-ისა და Namespace-ის შედარება</a> და <a href=\"%{macos_url}\">macOS სენდბოქსის ვარიანტები</a>."
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1203
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1204
 #, elixir-autogen, elixir-format
 msgid "Can a coding agent build and test iOS apps in a sandbox?"
 msgstr "შეუძლია თუ არა კოდის აგენტს iOS აპების აგება და ტესტირება სენდბოქსში?"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1196
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1197
 #, elixir-autogen, elixir-format
 msgid "How do Tuist Sandboxes compare with E2B, Daytona, and Namespace Devboxes?"
 msgstr "როგორ არის Tuist Sandboxes შედარებული E2B, Daytona და Namespace Devboxes-თან?"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1208
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1209
 #, elixir-autogen, elixir-format
 msgid "What happens to an idle sandbox?"
 msgstr "რა ემართება არააქტიურ სენდბოქსს?"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1204
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1205
 #, elixir-autogen, elixir-format
 msgid "Yes. A macOS sandbox runs on Apple silicon with the Xcode version you choose and the iOS Simulator. An agent can work entirely on the Mac, or stay on Linux and use a Mac only to build, test, and take screenshots."
 msgstr "კი. macOS სენდბოქსი მუშაობს Apple silicon-ზე თქვენ მიერ არჩეული Xcode-ის ვერსიითა და iOS Simulator-ით. აგენტს შეუძლია სრულად Mac-ზე იმუშაოს, ან დარჩეს Linux-ზე და Mac მხოლოდ ბილდისთვის, ტესტირებისა და სქრინშოთების გადასაღებად გამოიყენოს."
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1209
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1210
 #, elixir-autogen, elixir-format
 msgid "It pauses and keeps its checkout, tools, and build products for the next message. A sandbox paused for 30 days is deleted with its disks, unless you created it as a persistent sandbox."
 msgstr "ის ჩერდება და ინახავს თავის checkout-ს, ინსტრუმენტებსა და ბილდის პროდუქტებს შემდეგი შეტყობინებისთვის. სენდბოქსი, რომელიც 30 დღის განმავლობაში შეჩერებულია, იშლება თავის დისკებთან ერთად, თუ არ შექმენით ის როგორც მუდმივი სენდბოქსი."
+
+#: lib/tuist_web/marketing/live/marketing_blog_live/blog.html.heex:228 lib/tuist_web/marketing/live/marketing_blog_post_live/blog_post.html.heex:9
+#, elixir-autogen, elixir-format
+msgid "Archive"
+msgstr "არქივი"
+
+#: lib/tuist_web/marketing/live/marketing_blog_live/blog.html.heex:10
+#, elixir-autogen, elixir-format
+msgid "Back to blog"
+msgstr "ბლოგზე დაბრუნება"
+
+#: lib/tuist_web/marketing/live/marketing_blog_live/blog.html.heex:6
+#, elixir-autogen, elixir-format
+msgid "Blog archive"
+msgstr "ბლოგის არქივი"
+
+#: lib/tuist_web/marketing/live/marketing_blog_live.ex:68
+#, elixir-autogen, elixir-format
+msgid "Past releases, announcements and milestones from the Tuist blog."
+msgstr "Tuist-ის ბლოგის წარსული რელიზები, ანონსები და მნიშვნელოვანი ეტაპები."
+
+#: lib/tuist_web/marketing/live/marketing_blog_post_live/blog_post.html.heex:27
+#, elixir-autogen, elixir-format
+msgid "Read the current documentation"
+msgstr "წაიკითხეთ აქტუალური დოკუმენტაცია"
+
+#: lib/tuist_web/marketing/live/marketing_blog_post_live/blog_post.html.heex:26
+#, elixir-autogen, elixir-format
+msgid "This archived post reflects Tuist at the time of publication."
+msgstr "ეს დაარქივებული პოსტი ასახავს Tuist-ის მდგომარეობას გამოქვეყნების დროისთვის."
+
+#: lib/tuist_web/marketing/live/marketing_blog_live.ex:65
+#, elixir-autogen, elixir-format
+msgid "Tuist blog archive"
+msgstr "Tuist-ის ბლოგის არქივი"
