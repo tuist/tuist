@@ -32,6 +32,7 @@ defmodule TuistWeb.ChecksLiveTest do
   @sha String.duplicate("b", 40)
 
   setup %{conn: conn} do
+    stub(Tuist.VCS, :installation_repository, fn _, name -> {:ok, %{id: 1, full_name: name}} end)
     stub(Environment, :runners_available?, fn -> true end)
     stub(Allowance, :exhausted?, fn _ -> false end)
 
@@ -85,6 +86,7 @@ defmodule TuistWeb.ChecksLiveTest do
     })
 
     Checks.job_started(4242)
+    send(view.pid, :refresh)
     html = render(view)
     assert html =~ "test //app:tests"
     assert html =~ "Running"
@@ -97,6 +99,7 @@ defmodule TuistWeb.ChecksLiveTest do
     # The runner reports the job's end after the run is already cancelled.
     Checks.job_completed(4242, "cancelled")
     Checks.advance(run.id)
+    send(view.pid, :refresh)
     refute render(view) =~ "Running"
   end
 
@@ -141,6 +144,7 @@ defmodule TuistWeb.ChecksLiveTest do
     # The runner stopped, so nothing will finish what was running.
     Checks.job_completed(4243, "cancelled")
     {:ok, _run} = Checks.cancel_run(run)
+    send(view.pid, :refresh)
     assert has_element?(view, "[data-target=app][data-status=not_run]")
   end
 
@@ -320,7 +324,7 @@ defmodule TuistWeb.ChecksLiveTest do
 
     view |> element("#check-log-close") |> render_click()
     # A closed log stays closed as the page updates.
-    send(view.pid, :refresh_graph)
+    send(view.pid, :refresh)
     refute has_element?(view, "#check-log")
     assert has_element?(view, ".check-timeline")
 
@@ -358,12 +362,12 @@ defmodule TuistWeb.ChecksLiveTest do
     assert has_element?(view, "#check-log", "No output yet.")
 
     log(reporter, 1, "app", "first\n")
-    send(view.pid, :refresh_graph)
+    send(view.pid, :refresh)
     send(view.pid, :refresh_log)
     assert render_async(view) =~ "first"
 
     log(reporter, 2, "app", "second\n")
-    send(view.pid, :refresh_graph)
+    send(view.pid, :refresh)
     send(view.pid, :refresh_log)
     html = render_async(view)
     assert html =~ "first"
@@ -463,7 +467,7 @@ defmodule TuistWeb.ChecksLiveTest do
       end)
 
     Targets.ingest(reporter, events)
-    send(view.pid, :refresh_graph)
+    send(view.pid, :refresh)
     render(view)
   end
 
@@ -491,6 +495,26 @@ defmodule TuistWeb.ChecksLiveTest do
     refute has_element?(view, "#cancel-check-run")
     render_click(view, "cancel")
     assert {:ok, %{status: "planning"}} = Checks.get_run(account, run.id)
+  end
+
+  test "a member removed while the page is open can no longer rerun or read logs", %{url: _url} do
+    admin = AccountsFixtures.user_fixture(preload: [:account])
+    %{account: account} = organization = AccountsFixtures.organization_fixture(creator: admin, preload: [:account])
+    member = AccountsFixtures.user_fixture(preload: [:account])
+    Tuist.Accounts.add_user_to_organization(member, organization, role: :admin)
+    stub(FunWithFlags, :enabled?, fn _flag, _opts -> true end)
+    ProjectsFixtures.project_fixture(account_id: account.id, vcs_connection: [repository_full_handle: "acme/app"])
+
+    {:ok, run} = Checks.start_requested_run(account, %{repository: "acme/app", revision: @sha})
+    {:ok, _run} = Checks.cancel_run(run)
+    {:ok, view, _html} = build_conn() |> log_in_user(member) |> live("/#{account.name}/checks/run/#{run.id}")
+    assert has_element?(view, "#rerun-check-run")
+
+    :ok = Tuist.Accounts.remove_user_from_organization(member, organization, may_change_admins: true)
+    view |> element("#rerun-check-run") |> render_click()
+    refute has_element?(view, "#rerun-check-run")
+    assert {[%{id: id}], nil} = Checks.list_runs(account)
+    assert id == run.id
   end
 
   test "searches, filters and sorts the runs", %{conn: conn, url: url, account: account} do

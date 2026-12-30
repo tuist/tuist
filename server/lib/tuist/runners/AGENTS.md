@@ -306,6 +306,20 @@ as `runner_job.started` / `runner_job.completed` webhooks.
 - `Checks.advance/1` is the only code that moves a run forward. A new fact
   commits an `AdvanceRunWorker` in its own transaction; don't call `advance/1`
   inline or add an Oban `unique` option.
+- Checks workers use the `checks` Oban queue, which replicas from before checks
+  never claim. Those complete jobs without telling the run, so
+  `SettleRunsWorker` catches runs up every five minutes.
+- Before rolling the server back past checks, turn `:ci` off for every account
+  and cancel its unfinished runs: older replicas run check jobs without their
+  token and secrets. Never roll back migration `20261231277000`, which deletes
+  the vaults' connections to checks.
+- Whoever controls a trusted run's planning job chooses what its jobs do with
+  the secrets, so it is guarded like a job that holds them
+  (`Checks.plans_trusted_run?/1`).
+- A failed test quotes its output, and any user can open a public project's test
+  cases, so `RunEventService` drops the message for check jobs.
+- The GitHub webhook asks `StartRunWorker.wanted?/1` before it enqueues: every
+  push of every installed repository reaches it.
 - The root `struo.star` alone decides what runs; there is no switch. Runs
   belong to the account and a repository, never to a project.
   `StartRunWorker` looks the file up before it uses a runner.
@@ -321,7 +335,7 @@ as `runner_job.started` / `runner_job.completed` webhooks.
   (`Checks.Target`), so replays, reordering and several commands of one job
   need no coordination; a new status needs a place in that order.
 - Dependencies arrive as `GraphPlanned`, which Struo sends only after
-  `GetServerCapabilities` lists `graph_plan.v1`. Older releases report targets
+  `GetServerCapabilities` lists `graph_plan.v1`, for a check job only. Older releases report targets
   without them.
 - A target runs from its first `ActionAttemptStarted`. `TargetStarted` comes
   while it still waits for a CPU, so it must not start the clock.

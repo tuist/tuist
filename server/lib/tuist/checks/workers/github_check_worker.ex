@@ -12,11 +12,12 @@ defmodule Tuist.Checks.Workers.GitHubCheckWorker do
   could drop the last. They take turns and read the run once it is theirs, so
   the last one always reports the final state.
   """
-  use Oban.Worker, max_attempts: 5
+  use Oban.Worker, queue: :checks, max_attempts: 10
 
   import Ecto.Query
 
   alias Ecto.Changeset
+  alias Tuist.Checks
   alias Tuist.Checks.Job
   alias Tuist.Checks.Run
   alias Tuist.Environment
@@ -24,8 +25,13 @@ defmodule Tuist.Checks.Workers.GitHubCheckWorker do
   alias Tuist.Repo
   alias Tuist.VCS
 
-  # Longer than GitHub's client waits, since the turn is a transaction's lock.
-  @turn_timeout_ms 60_000
+  # The turn is a transaction's lock, so it outlasts a token request and a
+  # check request with all their retries. A check whose ID isn't stored would
+  # be created again, and the first never completed.
+  @turn_timeout_ms 180_000
+
+  @impl Oban.Worker
+  def backoff(%Oban.Job{attempt: attempt}), do: Checks.retry_delay(attempt)
 
   @impl Oban.Worker
   def perform(%Oban.Job{args: %{"run_id" => run_id}}) do
@@ -47,16 +53,34 @@ defmodule Tuist.Checks.Workers.GitHubCheckWorker do
   defp report(run_id) do
     with %Run{} = run <- Repo.get(Run, run_id),
          {:ok, installation} <- VCS.get_github_app_installation_for_account(run.account_id),
-         %{} <- VCS.github_app_credentials(installation) do
+         %{} <- VCS.github_app_credentials(installation),
+         false <- replaced?(run) do
       run |> Repo.preload([:jobs, :account]) |> publish(installation)
     else
       _ -> :ok
     end
   end
 
+  # GitHub shows the newest check of a name, so one first created now would hide
+  # that of the run which cancelled this one.
+  defp replaced?(%Run{status: "cancelled", github_check_run_id: nil} = run) do
+    Repo.exists?(
+      from(r in Run,
+        where: r.account_id == ^run.account_id and r.repository == ^run.repository and r.id > ^run.id,
+        where: r.revision == ^run.revision and r.event == ^run.event and r.ref == ^run.ref
+      )
+    )
+  end
+
+  defp replaced?(_run), do: false
+
   def check_name(%Run{event: "vcs.change_proposed", ref: "refs/heads/" <> branch}), do: "tuist/checks/#{branch}"
-  def check_name(%Run{event: "vcs.ref_changed"}), do: "tuist/checks (push)"
-  def check_name(%Run{event: event}), do: "tuist/checks (#{event})"
+  def check_name(%Run{event: "vcs.ref_changed", ref: ref}), do: "tuist/checks (push to #{short(ref)})"
+  def check_name(%Run{event: event, ref: ref}), do: "tuist/checks (#{event} on #{short(ref)})"
+
+  # A branch and a tag can have the same name.
+  defp short("refs/heads/" <> branch), do: branch
+  defp short("refs/" <> rest), do: rest
 
   defp publish(run, installation) do
     params =

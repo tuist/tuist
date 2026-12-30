@@ -2,6 +2,8 @@ defmodule Tuist.SecretsTest do
   use TuistTestSupport.Cases.DataCase, async: true
   use Mimic
 
+  import Ecto.Query
+
   alias Tuist.Accounts
   alias Tuist.Accounts.AuthenticatedAccount
   alias Tuist.Authorization
@@ -168,6 +170,24 @@ defmodule Tuist.SecretsTest do
       assert log(account, type: "refused") == []
       assert Secrets.delivered_values(account, job.workflow_job_id) == {:ok, ["TOKEN-value"]}
       assert Secrets.delivered_values(account, job().workflow_job_id) == {:ok, []}
+    end
+
+    test "a job is known to hold a value that was changed or deleted since", %{actor: actor} = context do
+      vault = check_vault(context, "ci", ["KEPT", "CHANGED", "DELETED"], ["acme/app"])
+      job = job()
+      {:ok, _values, false} = Secrets.deliver(run(context), job)
+      refute Secrets.changed_since_delivery?(job.workflow_job_id)
+
+      # Everything here is one transaction, whose events share its time.
+      later = DateTime.add(DateTime.utc_now(), 1, :minute)
+      {:ok, _} = Secrets.put_secret(vault, "CHANGED", "new", actor)
+      Repo.update_all(from(e in Secrets.Event, where: e.type == "value_changed"), set: [inserted_at: later])
+      assert Secrets.changed_since_delivery?(job.workflow_job_id)
+
+      Repo.delete_all(from(e in Secrets.Event, where: e.type == "value_changed"))
+      refute Secrets.changed_since_delivery?(job.workflow_job_id)
+      {:ok, _} = Secrets.delete_secret(vault, "DELETED", actor)
+      assert Secrets.changed_since_delivery?(job.workflow_job_id)
     end
 
     test "a vault reaches only the feature and the repository it is connected to", %{app: app} = context do
@@ -373,6 +393,12 @@ defmodule Tuist.SecretsTest do
 
     assert Secrets.list_vaults(account) == [vault]
     assert log(account) == before
+  end
+
+  test "a project is disconnected whatever the casing of its name", %{app: app, actor: actor} = context do
+    vault = vault(context, "ci", ["TOKEN"], ["app"])
+    assert {:ok, _vault} = Secrets.disconnect(vault, "remote_builds", String.upcase(app.name), actor)
+    assert received(build(context, app)) == {[], false}
   end
 
   test "disconnecting what isn't connected is an error, not a false success", context do

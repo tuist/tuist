@@ -36,6 +36,13 @@ defmodule Tuist.ChecksTest do
 
   setup do
     test_pid = self()
+
+    stub(VCS, :installation_repository, fn _installation, name ->
+      if String.downcase(name) == "acme/app",
+        do: {:ok, %{id: 1, full_name: "acme/app"}},
+        else: {:error, :repository_not_accessible}
+    end)
+
     stub(Environment, :runners_available?, fn -> true end)
     stub(Environment, :github_app_configured?, fn -> true end)
     stub(Allowance, :exhausted?, fn _ -> false end)
@@ -158,7 +165,7 @@ defmodule Tuist.ChecksTest do
   end
 
   defp complete(workflow_job_id, conclusion), do: {:ok, _job} = Jobs.complete(workflow_job_id, conclusion)
-  defp drain, do: Oban.drain_queue(queue: :default, with_recursion: true)
+  defp drain, do: Oban.drain_queue(queue: :checks, with_recursion: true)
 
   defp reload(run), do: Run |> Repo.get!(run.id) |> Repo.preload(:jobs)
 
@@ -328,6 +335,20 @@ defmodule Tuist.ChecksTest do
     %{jobs: [job]} = post_plan(rerun, plan([{"ci", [entry("build", "//app")]}]))
     {:ok, acquisition} = APIJobs.mint_acquisition(account.id, job.workflow_job_id)
     assert acquisition["secrets"]["NPM_TOKEN"] == "s3cret"
+  end
+
+  test "a repository that took over another one's name gets neither its events nor its reruns", context do
+    {event, params} = push()
+    [run] = deliver({event, put_in(params, ["repository", "id"], 1)}, context)
+
+    stub(Client, :get_repository, fn _, _ ->
+      {:ok, %{"id" => 2, "private" => false, "full_name" => "acme/app", "default_branch" => "main"}}
+    end)
+
+    assert {:error, :unknown_repository} = Checks.rerun(run, nil)
+    {event, params} = push(@newer)
+    assert [%{id: id}] = deliver({event, put_in(params, ["repository", "id"], 1)}, context)
+    assert id == run.id
   end
 
   test "a job's token covers the projects of its own repository only", context do
@@ -511,6 +532,58 @@ defmodule Tuist.ChecksTest do
     assert %{status: "failed", error: "The repository could not be read from GitHub." <> _} = reload(other)
   end
 
+  test "runs that were never told their jobs ended are caught up, and live ones left alone", context do
+    ended = fn workflow_job_id, conclusion ->
+      at = DateTime.add(DateTime.utc_now(), -20, :minute)
+
+      Repo.update_all(from(w in WorkflowJob, where: w.workflow_job_id == ^workflow_job_id),
+        set: [status: "completed", conclusion: conclusion, completed_at: at]
+      )
+    end
+
+    age = fn run ->
+      at = DateTime.utc_now() |> DateTime.add(-20, :minute) |> DateTime.truncate(:second)
+      Repo.update_all(from(r in Run, where: r.id == ^run.id), set: [updated_at: at])
+    end
+
+    settle = fn ->
+      count = Checks.settle_stale_runs()
+      Oban.drain_queue(queue: :checks)
+      count
+    end
+
+    # Still planning, then still running one of its two jobs.
+    [run] = deliver(push(), context)
+    age.(run)
+    assert settle.() == 0
+    assert reload(run).status == "planning"
+
+    %{jobs: [first, second]} = run = post_plan(run, plan([{"ci", [entry("build", "//a"), entry("build", "//b")]}]))
+    age.(run)
+    ended.(first.workflow_job_id, "success")
+    assert settle.() == 1
+    assert %{status: "running", jobs: [%{status: "passed"}, %{status: "queued"}]} = reload(run)
+
+    ended.(second.workflow_job_id, "failure")
+    assert settle.() == 1
+    assert %{status: "failed"} = reload(run)
+
+    # The planning job ended without a plan.
+    [lost | _] = deliver(push(@newer), context)
+    age.(lost)
+    ended.(lost.plan_workflow_job_id, "failure")
+    assert settle.() == 1
+    assert %{status: "failed", error: "The planning job finished without a plan." <> _} = reload(lost)
+    assert settle.() == 0
+  end
+
+  test "a start that fails late leaves a run whose jobs another worker started", context do
+    [run] = deliver(push(), context)
+    run = post_plan(run, plan([{"ci", [entry("build", "//app")]}]))
+    Checks.fail_run(run.id, "GitHub is down")
+    assert %{status: "running", error: nil} = reload(run)
+  end
+
   test "an event that starts no trigger is skipped, and only a pull request reports it", context do
     [run] = deliver(push(), context)
     assert post_plan(run, plan([{"ci", [entry("build", "//app")]}], [])).status == "skipped"
@@ -683,7 +756,8 @@ defmodule Tuist.ChecksTest do
                Checks.start_requested_run(account, Map.merge(attrs, %{ref: "main", revision: @head}))
 
       # A name that would reach another GitHub endpoint is never requested.
-      for repository <- [nil, "acme", "../app", "acme/..", "acme/app/branches"] do
+      # Nor is a public repository that the installation doesn't cover.
+      for repository <- [nil, "acme", "../app", "acme/..", "acme/app/branches", "someone/public"] do
         assert {:error, :unknown_repository} = Checks.start_requested_run(account, %{repository: repository})
       end
     end
@@ -695,6 +769,8 @@ defmodule Tuist.ChecksTest do
     end)
 
     stub(RepositorySetups, :config, fn _, _, _ -> {:ok, nil} end)
+
+    stub(VCS, :installation_repository, fn _, name -> {:ok, %{id: 1, full_name: name}} end)
 
     [third, second, first] =
       for repository <- ["acme/app", "acme/app", "acme/web"] do

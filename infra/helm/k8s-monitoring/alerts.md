@@ -3156,6 +3156,31 @@ wait on a pull of the previous image:
 bin/tuist rpc 'r = Tuist.Runners.ImageRollouts.get_rollout("<id>"); Tuist.Runners.ImageRollouts.revert_line(r, "<line>", "<you>", "<why>", force: true)'
 ```
 
+### Check runs stop moving
+
+```promql
+sum(increase(tuist_checks_runs_settled_total{cluster="tuist-production"}[1h]))
+```
+
+- Threshold: `> 5`
+- Pending period: 15 minutes
+- Severity: warning
+- Production only. Folder `Alerts`, group `Runners`. **No Data: Normal**,
+  **Error: Error**.
+- Summary: `Check runs stop moving and have to be caught up`
+- **Not live yet**: create it by hand in Grafana once the server exporting
+  the metric is deployed.
+
+`Tuist.Checks.Workers.SettleRunsWorker` looks every five minutes for check
+runs whose jobs ended without them being told. A few during a deploy are
+expected: a replica from before checks completed their jobs. A steady count
+means completions are lost or `AdvanceRunWorker` keeps failing, and pull
+requests wait up to 15 minutes longer for their check.
+
+**When it fires.** Look for failing `Tuist.Checks.Workers.AdvanceRunWorker`
+jobs on the `checks` Oban queue, then for errors in `Tuist.Checks.job_completed/2`
+where `Tuist.Runners.Jobs` completes a job.
+
 ### Runner queue not draining
 
 Runner capacity can collapse without a single component reporting a

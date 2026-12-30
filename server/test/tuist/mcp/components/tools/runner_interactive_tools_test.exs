@@ -154,14 +154,16 @@ defmodule Tuist.MCP.Components.Tools.RunnerInteractiveToolsTest do
       result = {:ok, %{exit_status: 0, output: "", output_truncated: false, timed_out: false}}
       stub(ShellCommands, :run, fn _job, _account, _user, "env", _opts -> result end)
 
-      for {status, trusted?, delivered?, allowed?} <- [
-            {"claimed", true, false, false},
-            {"claimed", false, false, true},
-            {"running", true, true, false},
-            {"running", true, false, true}
+      for {status, trusted?, plans?, delivered?, allowed?} <- [
+            {"claimed", true, false, false, false},
+            {"claimed", false, false, false, true},
+            {"running", true, false, true, false},
+            {"running", true, false, false, true},
+            {"running", false, true, false, false}
           ] do
         stub(Jobs, :get_for_account, fn _account_id, 42 -> {:ok, job(account, %{status: status})} end)
         stub(Tuist.Checks, :trusted_job?, fn 42 -> trusted? end)
+        stub(Tuist.Checks, :plans_trusted_run?, fn 42 -> plans? end)
         stub(Tuist.Secrets, :delivered?, fn 42 -> delivered? end)
         response = RunRunnerJobCommand.call(conn, args(account, %{"command" => "env"}))
 

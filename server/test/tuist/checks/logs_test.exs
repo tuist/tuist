@@ -11,6 +11,7 @@ defmodule Tuist.Checks.LogsTest do
   alias Tuist.Checks.Job
   alias Tuist.Checks.Logs
   alias Tuist.Checks.Run
+  alias Tuist.Checks.Target
   alias Tuist.Checks.Targets
   alias Tuist.Repo
   alias Tuist.Secrets
@@ -131,12 +132,26 @@ defmodule Tuist.Checks.LogsTest do
 
   test "stops storing what a target prints past the limit", %{reporter: reporter} do
     max = Logs.max_target_bytes()
-    Repo.update_all(Tuist.Checks.Target, set: [log_bytes: max - 1])
+    Repo.update_all(Target, set: [log_bytes: max - 1])
     Logs.ingest(reporter, "run", [chunk(1, "last\n")])
     Logs.ingest(reporter, "run", [chunk(2, "over\n")])
 
     assert texts(reporter) == ["last"]
     assert target(reporter).log_bytes == max + 9
+  end
+
+  test "stops storing what all of a job's targets print past the job's limit", %{reporter: reporter} do
+    Repo.update_all(from(t in Target, where: t.target_id == "app"), set: [log_bytes: 256 * 1024 * 1024 - 5])
+    Logs.ingest(reporter, "run", [chunk(1, "last\n")])
+    Logs.ingest(reporter, "run", [chunk(2, "over\n")])
+    assert texts(reporter) == ["last"]
+  end
+
+  test "stores nothing once a secret the job received was changed", %{reporter: reporter} do
+    Logs.ingest(reporter, "run", [chunk(1, "before\n")])
+    stub(Secrets, :changed_since_delivery?, fn _job -> true end)
+    Logs.ingest(reporter, "run", [chunk(2, "the old value\n")])
+    assert texts(reporter) == ["before"]
   end
 
   test "shows the end of a long log with the line numbers of the whole", %{reporter: reporter} do

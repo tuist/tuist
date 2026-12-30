@@ -74,6 +74,7 @@ defmodule Tuist do
       Checks,
       Checks.Job,
       Checks.Logs,
+      Checks.PromExPlugin,
       Checks.Run,
       Checks.Target,
       Checks.Targets,

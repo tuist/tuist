@@ -270,7 +270,9 @@ defmodule Tuist.Secrets do
   defp named?(%Connection{feature: "checks", repository: name}, target),
     do: is_binary(target) and String.downcase(name) == String.downcase(target)
 
-  defp named?(connection, target), do: connection_target(connection) == target
+  # Nor do project names.
+  defp named?(connection, target),
+    do: is_binary(target) and String.downcase(connection_target(connection)) == String.downcase(target)
 
   defp event_target(%Connection{feature: "checks"} = connection),
     do: %{feature: "checks", repository: connection.repository}
@@ -545,6 +547,29 @@ defmodule Tuist.Secrets do
 
     secrets = Repo.all(from(s in Secret, where: s.account_id == ^account.id and s.id in subquery(received)))
     with {:ok, values} <- decrypt(account, secrets), do: {:ok, Map.values(values)}
+  end
+
+  @doc """
+  Whether a secret the job received was changed or deleted since, so that
+  `delivered_values/2` no longer has the value the job knows.
+  """
+  def changed_since_delivery?(nil), do: false
+
+  def changed_since_delivery?(workflow_job_id) do
+    Repo.exists?(
+      from(e in Event,
+        as: :delivery,
+        where: e.workflow_job_id == ^workflow_job_id and e.type == "delivered",
+        where:
+          not exists(from(s in Secret, where: s.id == parent_as(:delivery).secret_id)) or
+            exists(
+              from(c in Event,
+                where: c.secret_id == parent_as(:delivery).secret_id and c.type == "value_changed",
+                where: c.inserted_at > parent_as(:delivery).inserted_at
+              )
+            )
+      )
+    )
   end
 
   defp decrypt(account, secrets) do

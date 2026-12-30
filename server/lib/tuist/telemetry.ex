@@ -95,4 +95,12 @@ defmodule Tuist.Telemetry do
   def event_name_once_events_refused do
     [:tuist, :once_events, :refused]
   end
+
+  def event_name_check_run_finished do
+    [:tuist, :checks, :run, :finished]
+  end
+
+  def event_name_check_runs_settled do
+    [:tuist, :checks, :runs, :settled]
+  end
 end

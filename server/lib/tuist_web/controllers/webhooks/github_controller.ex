@@ -363,13 +363,12 @@ defmodule TuistWeb.Webhooks.GitHubController do
     end
   end
 
-  # What can start checks. The worker finds the installation's account and
-  # drops the event when it has no checks.
+  # What can start checks, for an account that has them.
   defp handle_repository_event(conn, event, params) do
     with %{"installation" => %{"id" => installation_id}} when is_integer(installation_id) <- params,
-         %{} = args <- StartRunWorker.args_from_webhook(event, params) do
-      args = Map.merge(Map.put(args, "installation_id", installation_id), bound_account_args(conn))
-
+         %{} = args <- StartRunWorker.args_from_webhook(event, params),
+         args = Map.merge(Map.put(args, "installation_id", installation_id), bound_account_args(conn)),
+         true <- StartRunWorker.wanted?(args) do
       case args |> StartRunWorker.new() |> Oban.insert() do
         {:ok, _job} ->
           conn |> put_status(:ok) |> json(%{status: "ok"})

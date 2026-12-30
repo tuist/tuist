@@ -83,6 +83,7 @@ defmodule Tuist.PromEx do
         Tuist.HTTP.PromExPlugin,
         Tuist.License.PromExPlugin,
         Tuist.OnceEvents.PromExPlugin,
+        Tuist.Checks.PromExPlugin,
         Tuist.Registry.Swift.PromExPlugin,
         TuistCommon.HTTP.TransportPromExPlugin,
         TuistCommon.GitHub.PromExPlugin

@@ -71,11 +71,10 @@ defmodule TuistWeb.CheckRunLive do
        :head_title,
        "#{subject_label(run)} · #{run.repository} · #{dgettext("dashboard_checks", "Checks")} · #{account.name} · Tuist"
      )
-     |> assign(graph_jobs: [], graph_job: nil, targets: [], params: %{}, graph_refreshing: false, graph_ticking: false)
+     |> assign(graph_jobs: [], graph_job: nil, targets: [], params: %{}, refreshing: nil, graph_ticking: false)
      |> assign(log_target: nil, log_route: [], log: :loading, log_search: "", log_refreshing: false, log_reading: nil)
-     |> assign(:logs_readable, Checks.logs_readable?(user, account))
      |> assign(:pull_request_url, Checks.pull_request_url(run))
-     |> assign(:can_run, Authorization.authorize(:runners_update, user, account) == :ok)}
+     |> authorize()}
   end
 
   def handle_params(params, _uri, socket) do
@@ -111,12 +110,20 @@ defmodule TuistWeb.CheckRunLive do
   def handle_event("search_log", %{"search" => search}, %{assigns: %{log_target: %{}}} = socket),
     do: {:noreply, socket |> assign(:log_search, String.slice(search, 0, 200)) |> load_log()}
 
-  def handle_event("cancel", _params, %{assigns: %{can_run: true, run: run}} = socket) do
+  # The role may have changed since the page was opened.
+  def handle_event(event, _params, socket) when event in ["cancel", "rerun"] do
+    socket = authorize(socket)
+    if socket.assigns.can_run, do: run_event(event, socket), else: {:noreply, socket}
+  end
+
+  def handle_event(_event, _params, socket), do: {:noreply, socket}
+
+  defp run_event("cancel", %{assigns: %{run: run}} = socket) do
     {:ok, _run} = Checks.cancel_run(run)
     {:noreply, load_run(socket, run.id)}
   end
 
-  def handle_event("rerun", _params, %{assigns: %{can_run: true, run: run} = assigns} = socket) do
+  defp run_event("rerun", %{assigns: %{run: run} = assigns} = socket) do
     case Checks.rerun(run, Authentication.current_user(socket).id) do
       {:ok, run} ->
         {:noreply,
@@ -129,21 +136,31 @@ defmodule TuistWeb.CheckRunLive do
     end
   end
 
-  def handle_event(_event, _params, socket), do: {:noreply, socket}
+  defp authorize(%{assigns: %{selected_account: account}} = socket) do
+    user = Authentication.current_user(socket)
 
-  def handle_info({:check_run_updated, id}, %{assigns: %{run: %{id: id}, graph_job: job}} = socket),
-    do: {:noreply, socket |> load_run(id) |> load_graph(job && job.id)}
-
-  def handle_info(
-        {:check_targets_updated, %{run_id: id}},
-        %{assigns: %{run: %{id: id}, graph_refreshing: false}} = socket
-      ) do
-    Process.send_after(self(), :refresh_graph, @graph_refresh_ms)
-    {:noreply, assign(socket, :graph_refreshing, true)}
+    assign(socket,
+      logs_readable: Checks.logs_readable?(user, account),
+      can_run: Authorization.authorize(:runners_update, user, account) == :ok
+    )
   end
 
-  def handle_info(:refresh_graph, %{assigns: %{graph_job: job}} = socket),
-    do: {:noreply, socket |> assign(:graph_refreshing, false) |> load_graph(job && job.id)}
+  def handle_info({:check_run_updated, id}, %{assigns: %{run: %{id: id}}} = socket), do: {:noreply, refresh(socket, :run)}
+
+  # Another job's only matter until it has a graph to choose.
+  def handle_info(
+        {:check_targets_updated, %{run_id: id, job_id: job_id}},
+        %{assigns: %{run: %{id: id}, graph_job: shown, graph_jobs: jobs}} = socket
+      ) do
+    if match?(%{id: ^job_id}, shown) or not Enum.any?(jobs, &(&1.id == job_id)),
+      do: {:noreply, refresh(socket, :graph)},
+      else: {:noreply, socket}
+  end
+
+  def handle_info(:refresh, %{assigns: %{refreshing: refreshing, run: run, graph_job: job}} = socket) do
+    socket = if refreshing == :run, do: load_run(socket, run.id), else: socket
+    {:noreply, socket |> assign(:refreshing, nil) |> load_graph(job && job.id)}
+  end
 
   def handle_info(:tick_graph, socket), do: {:noreply, socket |> assign(:graph_ticking, false) |> tick_graph()}
 
@@ -165,6 +182,12 @@ defmodule TuistWeb.CheckRunLive do
     # Another target may have been chosen, or another search, since it started.
     socket = if key == log_key(socket.assigns), do: assign(socket, :log, log), else: socket
     {:noreply, if(reading == :again, do: load_log(socket), else: socket)}
+  end
+
+  # A run of many jobs changes far more often than a page needs to follow.
+  defp refresh(%{assigns: %{refreshing: refreshing}} = socket, what) do
+    if is_nil(refreshing), do: Process.send_after(self(), :refresh, @graph_refresh_ms)
+    assign(socket, :refreshing, if(refreshing == :run, do: :run, else: what))
   end
 
   # The job `id` names, or else the one most worth looking at. Once drawn, a
@@ -240,13 +263,17 @@ defmodule TuistWeb.CheckRunLive do
 
   defp refresh_log(socket), do: assign(socket, :log_refreshing, :again)
 
-  defp load_log(%{assigns: %{logs_readable: false}} = socket), do: assign(socket, :log, :members_only)
+  # Asked each time, as the reader may no longer be a member.
+  defp load_log(socket) do
+    socket = authorize(socket)
+    if socket.assigns.logs_readable, do: read_log(socket), else: assign(socket, :log, :members_only)
+  end
 
   # One read at a time: a target can print faster than its log is read.
-  defp load_log(%{assigns: %{log_target: %{log_bytes: bytes}, log_reading: reading}} = socket)
+  defp read_log(%{assigns: %{log_target: %{log_bytes: bytes}, log_reading: reading}} = socket)
        when bytes > 0 and reading != nil, do: assign(socket, :log_reading, :again)
 
-  defp load_log(%{assigns: %{log_target: %{log_bytes: bytes} = target, log_search: search} = assigns} = socket)
+  defp read_log(%{assigns: %{log_target: %{log_bytes: bytes} = target, log_search: search} = assigns} = socket)
        when bytes > 0 do
     key = log_key(assigns)
 
@@ -255,7 +282,7 @@ defmodule TuistWeb.CheckRunLive do
     |> start_async(:log, fn -> {key, Logs.read(target, search)} end)
   end
 
-  defp load_log(socket), do: socket
+  defp read_log(socket), do: socket
 
   defp log_key(%{log_target: nil}), do: nil
   defp log_key(%{log_target: target, log_search: search}), do: {target.job_id, target.target_id, search}

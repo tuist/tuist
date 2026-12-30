@@ -52,8 +52,10 @@ defmodule Tuist.Checks do
   alias Tuist.Runners.Analytics
   alias Tuist.Runners.APIJobs
   alias Tuist.Runners.Profile
+  alias Tuist.Runners.WorkflowJob
   alias Tuist.Sandboxes.RepositorySetups
   alias Tuist.Secrets
+  alias Tuist.Telemetry
   alias Tuist.VCS
   alias Tuist.VCS.GitHubAppInstallation
 
@@ -65,6 +67,8 @@ defmodule Tuist.Checks do
   @token_grace_minutes 30
   # GitHub's compare lists at most this many files.
   @max_compared_files 300
+  # A run that has only just changed is still being told.
+  @stale_minutes 10
   @page_size 20
   @rerun_key "rerun:"
   @secrets_withheld "This job didn't receive the repository's secrets. Only checks of a push to the default branch do."
@@ -91,6 +95,21 @@ defmodule Tuist.Checks do
   end
 
   @doc """
+  Whether the runner job plans a trusted run. It holds no secret, but whoever
+  controls it chooses what the run's jobs do with theirs, so reaching into it
+  takes the same permission.
+  """
+  def plans_trusted_run?(workflow_job_id) do
+    Repo.exists?(from(r in Run, where: r.plan_workflow_job_id == ^workflow_job_id and r.trusted))
+  end
+
+  @doc """
+  Seconds a checks worker waits after a failed attempt. Its ten attempts take
+  over an hour, which outlasts an exhausted GitHub rate limit.
+  """
+  def retry_delay(attempt), do: min(15 * 2 ** (attempt - 1), 900)
+
+  @doc """
   The PubSub topic with `{:check_run_updated, run_id}` for each change of the
   account's runs, and `{:check_targets_updated, %{run_id: _, job_id: _}}` while
   a job's targets progress or print something.
@@ -106,11 +125,13 @@ defmodule Tuist.Checks do
 
   `attrs` takes `repository` (its `owner/name`), `event` (a Struo event name), `ref`, `revision`,
   `definition_revision`, `idempotency_key`, and optionally `base`,
-  `pull_request_number`, `trusted` and `created_by_user_id`. The same key
+  `pull_request_number`, `trusted`, `created_by_user_id` and
+  `github_repository_id`, GitHub's ID the repository must have. The same key
   returns the first run. A newer run of a pull request cancels its older ones.
 
   Returns `{:ok, run}` or `{:error, reason}`, where reason is
-  `:checks_unavailable`, `:github_not_connected`, `:github_unavailable`, which
+  `:checks_unavailable`, `:github_not_connected`, `:unknown_repository`,
+  `:github_unavailable`, which
   is worth another try, or a changeset. What goes
   wrong later, a missing runner profile included, is the run's `error`: a run
   a webhook started has nobody else to tell.
@@ -126,7 +147,9 @@ defmodule Tuist.Checks do
              repository: run.repository,
              idempotency_key: run.idempotency_key
            ) do
+        # The attempt that created it may have stopped before this.
         %Run{} = run ->
+          supersede(run)
           {:ok, run}
 
         # Both read GitHub, so before the transaction.
@@ -134,10 +157,14 @@ defmodule Tuist.Checks do
           {id, clone} = read_repository(installation, run.repository)
           changeset = Changeset.change(changeset, github_repository_id: id)
           setup = setup(account, run.repository, :linux)
+          expected = attrs[:github_repository_id]
 
-          if {:error, :github_unavailable} in [clone, setup],
-            do: {:error, :github_unavailable},
-            else: insert_run(changeset, account, installation, clone, setup)
+          cond do
+            {:error, :github_unavailable} in [clone, setup] -> {:error, :github_unavailable}
+            # Another repository has taken over the name.
+            expected && id && id != expected -> {:error, :unknown_repository}
+            true -> insert_run(changeset, account, installation, clone, setup)
+          end
       end
     else
       %Changeset{} = changeset -> {:error, changeset}
@@ -195,7 +222,17 @@ defmodule Tuist.Checks do
     start_run(
       run.account,
       run
-      |> Map.take([:repository, :event, :ref, :revision, :base, :definition_revision, :pull_request_number, :trusted])
+      |> Map.take([
+        :repository,
+        :github_repository_id,
+        :event,
+        :ref,
+        :revision,
+        :base,
+        :definition_revision,
+        :pull_request_number,
+        :trusted
+      ])
       |> Map.merge(%{idempotency_key: @rerun_key <> UUIDv7.generate(), created_by_user_id: created_by_user_id})
     )
   end
@@ -225,12 +262,15 @@ defmodule Tuist.Checks do
     end
   end
 
-  # GitHub's own spelling of the name, which webhooks use too.
+  # GitHub's own spelling of the name, which webhooks use too. The installation
+  # has to cover it, since its token can read any public repository.
   defp github_repository(installation, repository) do
     with true <- is_binary(repository) and repository =~ Run.repository_format(),
+         {:ok, %{full_name: _}} <- VCS.installation_repository(installation, repository),
          {:ok, %{"full_name" => name, "default_branch" => branch}} <- Client.get_repository(installation, repository) do
       {:ok, name, branch}
     else
+      {:error, :github_unavailable} -> {:error, :github_unavailable}
       _ -> {:error, :unknown_repository}
     end
   end
@@ -314,6 +354,7 @@ defmodule Tuist.Checks do
     |> Repo.transaction()
     |> case do
       {:ok, {:existing, run}} ->
+        supersede(run)
         {:ok, run}
 
       {:ok, {:created, run}} ->
@@ -531,9 +572,70 @@ defmodule Tuist.Checks do
     end
   end
 
-  @doc "Fails a run that can't advance."
+  @doc """
+  Catches up the runs whose jobs ended without them being told, as when a
+  replica from before checks completed a job during a deploy, and those whose
+  next step was lost. Without it a pull request would wait for its check
+  forever. Returns how many it found.
+  """
+  def settle_stale_runs do
+    before = DateTime.add(DateTime.utc_now(), -@stale_minutes, :minute)
+    completed = from(w in WorkflowJob, where: w.completed_at < ^before)
+
+    untold =
+      Repo.all(
+        from(j in Job,
+          join: r in assoc(j, :run),
+          join: w in subquery(completed),
+          on: w.workflow_job_id == j.workflow_job_id,
+          where: r.status in ^Run.unfinished_statuses() and j.status in ^Job.unfinished_statuses(),
+          select: {j.workflow_job_id, w.conclusion}
+        )
+      )
+
+    stopped =
+      Repo.all(
+        from(r in Run,
+          as: :run,
+          left_join: w in subquery(completed),
+          on: w.workflow_job_id == r.plan_workflow_job_id,
+          where: r.updated_at < ^before,
+          # A step that waits for its next try isn't lost.
+          where:
+            not exists(
+              from(o in Oban.Job,
+                where: o.queue == "checks" and o.state in ["available", "scheduled", "executing", "retryable"],
+                where: o.worker == ^inspect(AdvanceRunWorker),
+                where: fragment("?->>'run_id' = ?::text", o.args, parent_as(:run).id)
+              )
+            ),
+          where:
+            (r.status == "planning" and (not is_nil(r.plan) or not is_nil(w.workflow_job_id))) or
+              (r.status == "running" and
+                 not exists(
+                   from(j in Job, where: j.run_id == parent_as(:run).id and j.status in ^Job.unfinished_statuses())
+                 )),
+          select: r.id
+        )
+      )
+
+    Enum.each(untold, fn {workflow_job_id, conclusion} ->
+      {:ok, :ok} = Repo.transaction(fn -> job_completed(workflow_job_id, conclusion) end)
+    end)
+
+    Enum.each(stopped, &enqueue_advance/1)
+    length(untold) + length(stopped)
+  end
+
+  @doc """
+  Fails a run whose jobs can't be started. Another worker may have started them
+  meanwhile, and then the run goes on.
+  """
   def fail_run(run_id, message) do
-    update_locked(run_id, fn run -> if Run.finished?(run), do: run, else: finish(run, "failed", message) end)
+    update_locked(run_id, fn
+      %Run{status: "planning"} = run -> finish(run, "failed", message)
+      run -> run
+    end)
   end
 
   # Reached when the planning job completed. A plan it posted is stored by
@@ -676,7 +778,7 @@ defmodule Tuist.Checks do
         statuses = Repo.all(from(j in Job, where: j.run_id == ^run.id, select: j.status))
 
         cond do
-          Enum.any?(statuses, &(&1 in Job.unfinished_statuses())) -> run
+          Enum.any?(statuses, &(&1 in Job.unfinished_statuses())) -> report_progress(run, statuses)
           "failed" in statuses -> finish(run, "failed", nil)
           "cancelled" in statuses -> finish(run, "cancelled", nil)
           true -> finish(run, "passed", nil)
@@ -687,6 +789,12 @@ defmodule Tuist.Checks do
     end)
 
     :ok
+  end
+
+  # The check's title counts the finished jobs.
+  defp report_progress(run, statuses) do
+    if Enum.any?(statuses, &(&1 not in Job.unfinished_statuses())), do: enqueue_check(run)
+    run
   end
 
   defp cancel_jobs(run) do
@@ -707,6 +815,7 @@ defmodule Tuist.Checks do
   defp finish(run, status, error) do
     run = run |> Changeset.change(status: status, error: error, finished_at: now()) |> Repo.update!()
     if check?(run), do: enqueue_check(run)
+    :telemetry.execute(Telemetry.event_name_check_run_finished(), %{count: 1}, %{status: status, event: run.event})
     run
   end
 

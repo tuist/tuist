@@ -17,7 +17,7 @@ msgstr ""
 msgid "All filters in use"
 msgstr ""
 
-#: lib/tuist_web/live/check_run_live.ex:395
+#: lib/tuist_web/live/check_run_live.ex:422
 #, elixir-autogen, elixir-format
 msgid "Cancel run"
 msgstr ""
@@ -28,7 +28,7 @@ msgid "Cancelled"
 msgstr ""
 
 #: lib/tuist_web/live/check_run_live.ex:72
-#: lib/tuist_web/live/check_run_live.ex:351
+#: lib/tuist_web/live/check_run_live.ex:378
 #: lib/tuist_web/live/checks_live.ex:48
 #: lib/tuist_web/live/checks_live.ex:535
 #, elixir-autogen, elixir-format
@@ -52,15 +52,15 @@ msgid "Connect GitHub"
 msgstr ""
 
 #: lib/tuist_web/components/check_targets.ex:154
-#: lib/tuist_web/live/check_run_live.ex:437
-#: lib/tuist_web/live/check_run_live.ex:610
+#: lib/tuist_web/live/check_run_live.ex:464
+#: lib/tuist_web/live/check_run_live.ex:637
 #: lib/tuist_web/live/checks_live.ex:218
 #: lib/tuist_web/live/checks_live.ex:613
 #, elixir-autogen, elixir-format
 msgid "Duration"
 msgstr ""
 
-#: lib/tuist_web/live/check_run_live.ex:441
+#: lib/tuist_web/live/check_run_live.ex:468
 #: lib/tuist_web/live/checks_live.ex:177
 #: lib/tuist_web/live/checks_live.ex:602
 #, elixir-autogen, elixir-format
@@ -84,12 +84,12 @@ msgstr ""
 msgid "Install Tuist's GitHub App to run checks for your repositories."
 msgstr ""
 
-#: lib/tuist_web/live/check_run_live.ex:593
+#: lib/tuist_web/live/check_run_live.ex:620
 #, elixir-autogen, elixir-format
 msgid "Job"
 msgstr ""
 
-#: lib/tuist_web/live/check_run_live.ex:584
+#: lib/tuist_web/live/check_run_live.ex:611
 #, elixir-autogen, elixir-format
 msgid "Jobs"
 msgstr ""
@@ -110,7 +110,7 @@ msgstr ""
 msgid "Next"
 msgstr ""
 
-#: lib/tuist_web/live/check_run_live.ex:338
+#: lib/tuist_web/live/check_run_live.ex:365
 #, elixir-autogen, elixir-format
 msgid "No trigger starts on this event."
 msgstr ""
@@ -121,7 +121,7 @@ msgstr ""
 msgid "Passed"
 msgstr ""
 
-#: lib/tuist_web/live/check_run_live.ex:474
+#: lib/tuist_web/live/check_run_live.ex:501
 #: lib/tuist_web/live/checks_live.ex:296
 #, elixir-autogen, elixir-format
 msgid "Planning"
@@ -154,14 +154,14 @@ msgstr ""
 msgid "Queued"
 msgstr ""
 
-#: lib/tuist_web/live/check_run_live.ex:460
+#: lib/tuist_web/live/check_run_live.ex:487
 #: lib/tuist_web/live/checks_live.ex:217
 #: lib/tuist_web/live/checks_live.ex:590
 #, elixir-autogen, elixir-format
 msgid "Repository"
 msgstr ""
 
-#: lib/tuist_web/live/check_run_live.ex:385
+#: lib/tuist_web/live/check_run_live.ex:412
 #, elixir-autogen, elixir-format
 msgid "Rerun"
 msgstr ""
@@ -197,49 +197,49 @@ msgstr ""
 msgid "Sort by:"
 msgstr ""
 
-#: lib/tuist_web/live/check_run_live.ex:445
+#: lib/tuist_web/live/check_run_live.ex:472
 #: lib/tuist_web/live/checks_live.ex:216
 #: lib/tuist_web/live/checks_live.ex:621
 #, elixir-autogen, elixir-format
 msgid "Started"
 msgstr ""
 
-#: lib/tuist_web/live/check_run_live.ex:490
+#: lib/tuist_web/live/check_run_live.ex:517
 #, elixir-autogen, elixir-format
 msgid "Started by"
 msgstr ""
 
 #: lib/tuist_web/components/check_targets.ex:30
 #: lib/tuist_web/components/check_targets.ex:148
-#: lib/tuist_web/live/check_run_live.ex:428
-#: lib/tuist_web/live/check_run_live.ex:604
+#: lib/tuist_web/live/check_run_live.ex:455
+#: lib/tuist_web/live/check_run_live.ex:631
 #: lib/tuist_web/live/checks_live.ex:171
 #: lib/tuist_web/live/checks_live.ex:596
 #, elixir-autogen, elixir-format
 msgid "Status"
 msgstr ""
 
-#: lib/tuist_web/live/check_run_live.ex:336
+#: lib/tuist_web/live/check_run_live.ex:363
 #, elixir-autogen, elixir-format
 msgid "Struo is finding the jobs this event starts."
 msgstr ""
 
-#: lib/tuist_web/live/check_run_live.ex:339
+#: lib/tuist_web/live/check_run_live.ex:366
 #, elixir-autogen, elixir-format
 msgid "The run ended before it had jobs."
 msgstr ""
 
-#: lib/tuist_web/live/check_run_live.ex:601
+#: lib/tuist_web/live/check_run_live.ex:628
 #, elixir-autogen, elixir-format
 msgid "Trigger"
 msgstr ""
 
-#: lib/tuist_web/live/check_run_live.ex:468
+#: lib/tuist_web/live/check_run_live.ex:495
 #, elixir-autogen, elixir-format
 msgid "Triggers read from"
 msgstr ""
 
-#: lib/tuist_web/live/check_run_live.ex:478
+#: lib/tuist_web/live/check_run_live.ex:505
 #, elixir-autogen, elixir-format
 msgid "View log"
 msgstr ""
@@ -367,17 +367,17 @@ msgstr ""
 msgid "since yesterday"
 msgstr ""
 
-#: lib/tuist_web/live/check_run_live.ex:464
+#: lib/tuist_web/live/check_run_live.ex:491
 #, elixir-autogen, elixir-format
 msgid "Commit SHA"
 msgstr ""
 
-#: lib/tuist_web/live/check_run_live.ex:423
+#: lib/tuist_web/live/check_run_live.ex:450
 #, elixir-autogen, elixir-format
 msgid "Details"
 msgstr ""
 
-#: lib/tuist_web/live/check_run_live.ex:319
+#: lib/tuist_web/live/check_run_live.ex:346
 #, elixir-autogen, elixir-format
 msgid "Linux"
 msgstr ""
@@ -392,17 +392,17 @@ msgstr ""
 msgid "No runs yet"
 msgstr ""
 
-#: lib/tuist_web/live/check_run_live.ex:484
+#: lib/tuist_web/live/check_run_live.ex:511
 #, elixir-autogen, elixir-format
 msgid "None"
 msgstr ""
 
-#: lib/tuist_web/live/check_run_live.ex:607
+#: lib/tuist_web/live/check_run_live.ex:634
 #, elixir-autogen, elixir-format
 msgid "Platform"
 msgstr ""
 
-#: lib/tuist_web/live/check_run_live.ex:317
+#: lib/tuist_web/live/check_run_live.ex:344
 #, elixir-autogen, elixir-format
 msgid "macOS"
 msgstr ""
@@ -417,12 +417,12 @@ msgstr ""
 msgid "Didn't finish"
 msgstr ""
 
-#: lib/tuist_web/live/check_run_live.ex:507
+#: lib/tuist_web/live/check_run_live.ex:534
 #, elixir-autogen, elixir-format
 msgid "Graph"
 msgstr ""
 
-#: lib/tuist_web/live/check_run_live.ex:521
+#: lib/tuist_web/live/check_run_live.ex:548
 #, elixir-autogen, elixir-format
 msgid "Job:"
 msgstr ""
@@ -479,7 +479,7 @@ msgstr ""
 msgid "This graph is too large to draw whole. The table lists every target."
 msgstr ""
 
-#: lib/tuist_web/live/check_run_live.ex:378
+#: lib/tuist_web/live/check_run_live.ex:405
 #, elixir-autogen, elixir-format
 msgid "View pull request"
 msgstr ""
@@ -557,7 +557,7 @@ msgstr[1] ""
 msgid "Target timeline"
 msgstr ""
 
-#: lib/tuist_web/live/check_run_live.ex:500
+#: lib/tuist_web/live/check_run_live.ex:527
 #, elixir-autogen, elixir-format
 msgid "Targets"
 msgstr ""
@@ -582,7 +582,7 @@ msgstr ""
 msgid "This target printed too much to keep. The job log has the rest."
 msgstr ""
 
-#: lib/tuist_web/live/check_run_live.ex:512
+#: lib/tuist_web/live/check_run_live.ex:539
 #, elixir-autogen, elixir-format
 msgid "Timeline"
 msgstr ""

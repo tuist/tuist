@@ -87,9 +87,14 @@ defmodule Tuist.MCP.Components.Tools.RunnerInteractiveTools do
   defp without_secrets(account, job) do
     receives? =
       case RemoteBuilds.get(account.id, job.workflow_job_id) do
-        %RemoteBuild{receives_secrets: receives?} -> receives?
-        # Until a check job runs, it may still receive some.
-        nil -> job.status == "claimed" and Checks.trusted_job?(job.workflow_job_id)
+        %RemoteBuild{receives_secrets: receives?} ->
+          receives?
+
+        # Until a check job runs, it may still receive some. The job that plans
+        # a trusted run decides what those that receive them do.
+        nil ->
+          Checks.plans_trusted_run?(job.workflow_job_id) or
+            (job.status == "claimed" and Checks.trusted_job?(job.workflow_job_id))
       end
 
     if receives? or Secrets.delivered?(job.workflow_job_id), do: {:error, :holds_secrets}, else: :ok

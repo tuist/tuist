@@ -5,11 +5,11 @@ defmodule Tuist.Checks.Workers.StartRunWorker do
   are read from has a root `struo.star`. The file is looked up first, so other
   repositories' events never use a runner.
 
-  Most events belong to repositories without checks, so it has no Oban
+  Most events change no pull request or branch with checks, so it has no Oban
   `unique` option, whose check costs a query per insert. A redelivery finds
   the first delivery's run by its idempotency key.
   """
-  use Oban.Worker, queue: :webhooks, max_attempts: 5
+  use Oban.Worker, queue: :checks, max_attempts: 10
 
   import Ecto.Query
 
@@ -30,11 +30,12 @@ defmodule Tuist.Checks.Workers.StartRunWorker do
         "ref" => "refs/" <> _ = ref,
         "before" => before,
         "after" => revision,
-        "repository" => %{"full_name" => repository, "default_branch" => default_branch}
+        "repository" => %{"full_name" => repository, "default_branch" => default_branch} = found
       })
       when revision != @no_commit do
     %{
       "repository" => repository,
+      "github_repository_id" => found["id"],
       "event" => "vcs.ref_changed",
       "ref" => ref,
       "revision" => revision,
@@ -62,6 +63,7 @@ defmodule Tuist.Checks.Workers.StartRunWorker do
       when action in ["opened", "synchronize", "reopened"] do
     %{
       "repository" => repository,
+      "github_repository_id" => repository_id,
       "event" => "vcs.change_proposed",
       "ref" => "refs/heads/#{branch}",
       "revision" => revision,
@@ -76,13 +78,29 @@ defmodule Tuist.Checks.Workers.StartRunWorker do
 
   def args_from_webhook(_event, _params), do: nil
 
+  @doc """
+  Whether a delivery with these `args` reaches an account with checks. The
+  webhook asks before it enqueues one, since GitHub reports every push of every
+  repository Tuist's App is installed on.
+  """
+  def wanted?(args), do: accounts(args) != []
+
   @impl Oban.Worker
-  def perform(%Oban.Job{args: %{"installation_id" => installation_id} = args}) do
+  def backoff(%Oban.Job{attempt: attempt}), do: Checks.retry_delay(attempt)
+
+  @impl Oban.Worker
+  def perform(%Oban.Job{args: args}) do
+    args
+    |> accounts()
+    |> Enum.map(&start_declared(&1, args))
+    |> Enum.find(:ok, &match?({:error, _reason}, &1))
+  end
+
+  defp accounts(%{"installation_id" => installation_id} = args) do
     installation_id
     |> installations(args["account_id"])
-    |> Enum.filter(&Checks.available?(&1.account))
-    |> Enum.map(&start_declared(&1.account, args))
-    |> Enum.find(:ok, &match?({:error, _reason}, &1))
+    |> Enum.map(& &1.account)
+    |> Enum.filter(&Checks.available?/1)
   end
 
   # `account_id` is there when an installation's own secret signed the
@@ -119,6 +137,7 @@ defmodule Tuist.Checks.Workers.StartRunWorker do
       Checks.start_run(account, %{
         id: id,
         repository: args["repository"],
+        github_repository_id: args["github_repository_id"],
         event: args["event"],
         ref: args["ref"],
         revision: args["revision"],
@@ -130,10 +149,16 @@ defmodule Tuist.Checks.Workers.StartRunWorker do
       })
 
     case result do
-      {:ok, _run} -> :ok
-      # The account lost access, or git allows a ref a run doesn't.
-      {:error, reason} when reason == :checks_unavailable or is_struct(reason, Ecto.Changeset) -> :ok
-      {:error, _reason} = error -> error
+      {:ok, _run} ->
+        :ok
+
+      # The account lost access, another repository took over the name, or git
+      # allows a ref a run doesn't.
+      {:error, reason} when reason in [:checks_unavailable, :unknown_repository] or is_struct(reason, Ecto.Changeset) ->
+        :ok
+
+      {:error, _reason} = error ->
+        error
     end
   end
 

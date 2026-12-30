@@ -551,6 +551,29 @@ defmodule Tuist.Runners.InteractiveSessionsTest do
       assert {:error, _} = InteractiveSessions.validate_shell_pod(session.id, job.pod_name)
     end
 
+    test "so does the job that plans a trusted check run", %{account: account, admin: admin, member: member} do
+      sha = String.duplicate("b", 40)
+
+      for {trusted?, allowed?} <- [{true, false}, {false, true}] do
+        job = job(account)
+
+        Repo.insert!(%Tuist.Checks.Run{
+          account_id: account.id,
+          repository: "acme/app",
+          idempotency_key: "trusted-#{trusted?}",
+          event: "vcs.ref_changed",
+          ref: "refs/heads/main",
+          revision: sha,
+          definition_revision: sha,
+          trusted: trusted?,
+          plan_workflow_job_id: job.workflow_job_id
+        })
+
+        assert match?({:ok, _}, InteractiveSessions.request_shell(job, account, member)) == allowed?
+        assert {:ok, _} = InteractiveSessions.request_shell(job, account, admin)
+      end
+    end
+
     test "counts as holding them until Tuist decided", %{account: account, member: member} do
       job = job(account, %{status: "claimed"})
       row = %WorkflowJob{workflow_job_id: job.workflow_job_id, account_id: account.id, provider: "api", status: "claimed"}

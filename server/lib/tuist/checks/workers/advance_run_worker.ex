@@ -4,15 +4,18 @@ defmodule Tuist.Checks.Workers.AdvanceRunWorker do
   Oban `unique` option: a duplicate only finds nothing to do, while dropping
   one that another transaction still holds could lose the last step.
   """
-  use Oban.Worker, max_attempts: 5
+  use Oban.Worker, queue: :checks, max_attempts: 10
 
   alias Tuist.Checks
+
+  @impl Oban.Worker
+  def backoff(%Oban.Job{attempt: attempt}), do: Checks.retry_delay(attempt)
 
   @impl Oban.Worker
   def perform(%Oban.Job{args: %{"run_id" => run_id}, attempt: attempt, max_attempts: max_attempts}) do
     last? = attempt >= max_attempts
 
-    # Nothing else would ever finish the run.
+    # Nothing else would ever finish a run that can't start.
     with {:error, reason} = error <- Checks.advance(run_id) do
       if last?, do: Checks.fail_run(run_id, Checks.error_message(reason))
       error

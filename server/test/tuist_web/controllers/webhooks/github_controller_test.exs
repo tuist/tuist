@@ -35,8 +35,12 @@ defmodule TuistWeb.Webhooks.GitHubControllerTest do
       assert result.status == 200
     end
 
-    test "a push starts the checks of its repository", %{conn: conn} do
-      result =
+    test "a push starts the checks of its repository, for an account that has them", %{conn: conn} do
+      stub(Tuist.Environment, :runners_available?, fn -> true end)
+      %{account: account} = AccountsFixtures.user_fixture()
+      VCSFixtures.github_app_installation_fixture(account_id: account.id, installation_id: "12345")
+
+      push = fn ->
         conn
         |> put_req_header("x-github-event", "push")
         |> GitHubController.handle(%{
@@ -46,8 +50,17 @@ defmodule TuistWeb.Webhooks.GitHubControllerTest do
           "repository" => %{"full_name" => "acme/app", "default_branch" => "main"},
           "installation" => %{"id" => 12_345}
         })
+      end
 
-      assert result.status == 200
+      assert push.().status == 200
+      refute_enqueued(worker: StartRunWorker)
+
+      stub(FunWithFlags, :enabled?, fn
+        :ci, [for: actor] -> actor.id == account.id
+        flag, opts -> call_original(FunWithFlags, :enabled?, [flag, opts])
+      end)
+
+      assert push.().status == 200
 
       assert_enqueued(
         worker: StartRunWorker,

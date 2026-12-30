@@ -42,7 +42,8 @@ defmodule Tuist.OnceEvents.GRPCEndpointTest do
 
       assert "dependency_inventory.v1" in features
       assert "dependency_inventory.declared_license.v1" in features
-      assert "graph_plan.v1" in features
+      # Only a check job is asked for its graph.
+      refute "graph_plan.v1" in features
     after
       GRPC.Stub.disconnect(channel)
     end

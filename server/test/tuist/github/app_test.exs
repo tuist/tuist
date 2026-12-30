@@ -77,6 +77,14 @@ defmodule Tuist.GitHub.AppTest do
       assert {:error, "Failed to get installation token"} = result
     end
 
+    test "tells an exhausted rate limit from a refusal" do
+      stub(Req, :post, fn _opts ->
+        {:ok, %Req.Response{status: 403, headers: %{"x-ratelimit-remaining" => ["0"]}, body: %{}}}
+      end)
+
+      assert {:error, "GitHub API unavailable: HTTP 403"} = App.get_installation_token("12345")
+    end
+
     test "returns error when HTTP connection fails after retries" do
       # Given
       installation_id = "12345"

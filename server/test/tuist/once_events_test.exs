@@ -661,6 +661,27 @@ defmodule Tuist.OnceEventsTest do
     assert attempts == [1, 2]
   end
 
+  test "what a failed test of a check printed isn't kept, as any user can read a public project's tests", %{
+    run: run,
+    project: project
+  } do
+    failed = %TestCaseCompleted{
+      test_case_execution_id: "app#fails#1",
+      result: :TEST_CASE_RESULT_FAILED,
+      failure: %Once.Events.V1.TestFailure{message: "expected s3cret"}
+    }
+
+    for {reporter, seq, message} <- [{nil, 1, "expected s3cret"}, {%{job_id: UUIDv7.generate()}, 2, nil}] do
+      stub(Tuist.Checks.Targets, :reporter, fn _subject -> reporter end)
+      failed = %{failed | test_case_execution_id: "app#fails-#{seq}#1"}
+      event = %RunEvent{seq: seq, epoch_ms: 1_789_405_000_000, payload: {:test_case_completed, failed}}
+      batch = %RunEventBatch{run_id: run.run_id, batch_id: "failure-#{seq}", seq_from: seq, events: [event]}
+      RunEventService.publish_run_events([batch], reply_stream(project))
+
+      assert Repo.get_by!(TestCaseRun, once_run_id: run.id, case_id: "fails-#{seq}").failure_message == message
+    end
+  end
+
   describe "authentication with a signed-in user" do
     setup %{project: project} do
       member = AccountsFixtures.user_fixture(preload: [:account])

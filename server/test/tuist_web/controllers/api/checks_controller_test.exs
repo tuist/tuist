@@ -17,6 +17,7 @@ defmodule TuistWeb.API.ChecksControllerTest do
   @sha String.duplicate("b", 40)
 
   setup %{conn: conn} do
+    stub(Tuist.VCS, :installation_repository, fn _, name -> {:ok, %{id: 1, full_name: name}} end)
     stub(Environment, :runners_available?, fn -> true end)
     stub(Allowance, :exhausted?, fn _ -> false end)
 

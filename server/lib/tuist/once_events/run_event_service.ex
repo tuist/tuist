@@ -57,7 +57,13 @@ defmodule Tuist.OnceEvents.RunEventService do
 
   # ---- GetServerCapabilities -----------------------------------------
 
+  @supported_features ["dependency_inventory.v1", "dependency_inventory.declared_license.v1"]
+
   def get_server_capabilities(_req, stream) do
+    # Only a check job's page draws the graph of its targets and shows what they
+    # print, so no other client is asked to send either.
+    check_job? = check_job?(stream)
+
     %ServerCapabilities{
       supported_protocol_versions: [@protocol_version],
       max_batch_bytes: @max_batch_bytes,
@@ -65,8 +71,8 @@ defmodule Tuist.OnceEvents.RunEventService do
       max_unacked_events: @max_unacked_events,
       max_log_chunk_bytes: @max_log_chunk_bytes,
       required_features: [],
-      supported_features: ["dependency_inventory.v1", "dependency_inventory.declared_license.v1", "graph_plan.v1"],
-      log_ingestion_available: check_job?(stream),
+      supported_features: if(check_job?, do: @supported_features ++ ["graph_plan.v1"], else: @supported_features),
+      log_ingestion_available: check_job?,
       raw_event_retention_available: false,
       finalization_grace_ms: @finalization_grace_ms,
       dedup_retention_seconds: @dedup_retention_seconds,
@@ -74,13 +80,17 @@ defmodule Tuist.OnceEvents.RunEventService do
     }
   end
 
-  # Only a check job's page shows what its targets print, so only its output is
-  # stored.
   defp check_job?(stream) do
     case resolve_identity(stream, nil) do
       {:ok, _project, _account_id, snapshot} -> Targets.reporter(snapshot.subject) != nil
       _ -> false
     end
+  rescue
+    # Every client asks for the capabilities, and none needs the database for
+    # the rest of them.
+    error ->
+      Logger.warning("checks: couldn't tell whether a stream is a check job's: #{Exception.message(error)}")
+      false
   end
 
   # ---- GetArgvHashKey ------------------------------------------------
@@ -241,7 +251,7 @@ defmodule Tuist.OnceEvents.RunEventService do
   # Events projected before the crash replay idempotently.
   defp project_batch(batch, project_id, account_id, check_job, loss?) do
     if loss?, do: DependencyInventory.mark_lost(project_id, batch.run_id)
-    Projector.project_all(batch.events, project_id, batch.run_id, account_id)
+    Projector.project_all(without_output(batch.events, check_job), project_id, batch.run_id, account_id)
     Targets.ingest(check_job, batch.events)
     Logs.ingest(check_job, batch.run_id, batch.events)
     # The run may have been created in this batch. Persist loss before acknowledging it.
@@ -249,6 +259,20 @@ defmodule Tuist.OnceEvents.RunEventService do
     :ok
   rescue
     error -> {:error, error}
+  end
+
+  # Any user can open a public project's test cases, but only members read what
+  # checks print (`Tuist.Checks.logs_readable?/2`), and a failure quotes it.
+  defp without_output(events, nil), do: events
+
+  defp without_output(events, _check_job) do
+    Enum.map(events, fn
+      %{payload: {:test_case_completed, completed}} = event ->
+        %{event | payload: {:test_case_completed, %{completed | failure: nil}}}
+
+      event ->
+        event
+    end)
   end
 
   # ---- GetRunAck -----------------------------------------------------

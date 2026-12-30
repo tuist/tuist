@@ -167,7 +167,7 @@ Two vaults connected to the same repository can't hold secrets with the same nam
 - Only a push to the default branch receives <.localized_link href="/guides/features/checks#secrets">secrets</.localized_link>.
 - A newer commit of a pull request cancels the runs of its older commits.
 
-To block merging until your checks pass, require the `tuist/checks/<branch>` check in that branch's protection rules, such as `tuist/checks/main` for `main`. Each base branch has a check of its own, so a pull request into another branch with the same commit can't pass for it. A pull request that starts no trigger reports it as skipped, which GitHub accepts.
+To block merging until your checks pass, require the `tuist/checks/<branch>` check in that branch's protection rules, such as `tuist/checks/main` for `main`. Each base branch has a check of its own, so a pull request into another branch with the same commit can't pass for it. A push has its own check too, such as `tuist/checks (push to main)`. A pull request that starts no trigger reports it as skipped, which GitHub accepts.
 
 ## Use the cache {#cache}
 
@@ -177,8 +177,6 @@ Connect the repository to a Tuist project, then name the project in `struo.star`
 infrastructure(name = "tuist", kind = "tuist", account = "acme", project = "app")
 use_infrastructure(cache = {"provider": "tuist"})
 ```
-
-Struo uses `https://tuist.dev` unless you name another server. If you host Tuist yourself, add its address, such as `url = "https://tuist.your-company.com"`, to `infrastructure(...)`. Otherwise the server gets no progress from your jobs, and the run page has no graph or step logs.
 
 A job is signed in to the projects connected to its repository only, and to none when there isn't one.
 

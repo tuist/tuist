@@ -12,6 +12,7 @@ defmodule Tuist.Runners.InteractiveSessions do
   alias Tuist.Accounts.Account
   alias Tuist.Accounts.User
   alias Tuist.Authorization
+  alias Tuist.Checks
   alias Tuist.Environment
   alias Tuist.FeatureFlags
   alias Tuist.Kubernetes.Client, as: K8sClient
@@ -78,7 +79,9 @@ defmodule Tuist.Runners.InteractiveSessions do
   `:ok` or `{:error, :secrets_access_required}`. A job that received any takes
   `:secrets_update`, on top of the interactive access callers check. So does an
   API job that is only claimed: Tuist hasn't decided yet what it receives, and
-  what someone starts in the VM before that could read it afterwards.
+  what someone starts in the VM before that could read it afterwards. And so
+  does the job that plans a trusted check run, which decides what the jobs that
+  receive secrets do.
 
   Asked again whenever either side of a session connects, because a job can be
   claimed again and receive secrets after its session was opened.
@@ -103,7 +106,7 @@ defmodule Tuist.Runners.InteractiveSessions do
         )
       )
 
-    undecided? or Secrets.delivered?(workflow_job_id)
+    undecided? or Secrets.delivered?(workflow_job_id) or Checks.plans_trusted_run?(workflow_job_id)
   end
 
   defp secrets_allow?(%InteractiveSession{} = session) do

@@ -38,6 +38,7 @@ defmodule Tuist.Oban.RuntimeConfig do
     {"@hourly", Tuist.Tests.Workers.ExpireStaleTestRunsWorker},
     {"17 4 * * *", Tuist.OrganizationContext.Workers.RefreshSignalsWorker},
     {"@hourly", Tuist.OnceEvents.Workers.ExpireStaleRunsWorker},
+    {"*/5 * * * *", Tuist.Checks.Workers.SettleRunsWorker},
     {"* * * * *", Tuist.OnceEvents.Workers.ScanDependenciesWorker},
     {"* * * * *", Tuist.OnceEvents.Workers.DependencyFreshnessWorker},
     {"*/15 * * * *", Tuist.ReleaseIndex.SyncWorker, args: %{provider: "hex"}},

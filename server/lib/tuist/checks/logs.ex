@@ -6,7 +6,7 @@ defmodule Tuist.Checks.Logs do
   Struo redacts the secrets a target declares before it sends its output. A
   target can still print the job's own Tuist token, or a secret of the account
   that it didn't declare, so this masks both. A job whose secrets can't be read
-  to mask them stores no logs.
+  to mask them, or changed since it received them, stores no logs.
   """
 
   import Ecto.Query
@@ -25,7 +25,10 @@ defmodule Tuist.Checks.Logs do
   # The start of a target's output is kept, as the job's log on its runner has
   # all of it.
   @max_target_bytes 16 * 1024 * 1024
-  # The end of it is shown.
+  # What all of a job's targets can store. A pull request says which targets it
+  # has, so without this it could fill the table.
+  @max_job_bytes 256 * 1024 * 1024
+  # The end of a target's output is shown.
   @max_read_bytes 1024 * 1024
   @max_lines 1_000
   @max_line_length 10_000
@@ -129,10 +132,18 @@ defmodule Tuist.Checks.Logs do
   defp mask_received([], _job_id), do: []
 
   defp mask_received(chunks, job_id) do
-    case received(job_id) do
+    case current(job_id) do
       {:ok, secrets} -> Enum.map(chunks, &%{&1 | bytes: mask_values(&1.bytes, secrets)})
       {:error, _reason} -> []
     end
+  end
+
+  # The job still prints the value it received, which only the log of a runner
+  # job knows once somebody has changed it.
+  defp current(job_id) do
+    if Secrets.changed_since_delivery?(Repo.get!(Job, job_id).workflow_job_id),
+      do: {:error, :secrets_changed},
+      else: received(job_id)
   end
 
   defp mask_values(bytes, []), do: bytes
@@ -178,7 +189,11 @@ defmodule Tuist.Checks.Logs do
           []
         )
 
-      for {id, before} <- targets, before < @max_target_bytes, into: MapSet.new(), do: id
+      stored = Repo.one(from(t in Target, where: t.job_id == ^job_id, select: type(sum(t.log_bytes), :integer)))
+
+      if stored > @max_job_bytes,
+        do: MapSet.new(),
+        else: for({id, before} <- targets, before < @max_target_bytes, into: MapSet.new(), do: id)
     end
   end
 
