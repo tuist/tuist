@@ -2,7 +2,7 @@
 {
   "title": "Paseo",
   "titleTemplate": ":title · 沙盒 · 功能 · 指南 · Tuist",
-  "description": "在 Paseo 中打开 Linux 和 macOS 工作区，运行 Codex 并在 Tuist 沙盒中与 iOS 模拟器交互。"
+  "description": "在 Paseo 中打开 Linux 和 macOS 工作区，运行编码代理并在实时模拟器中试用你的应用。"
 }
 ---
 # Paseo {#paseo}
@@ -11,39 +11,33 @@ Tuist 插件将远程工作区添加到 [Paseo](https://paseo.sh). 选择 Linux 
 
 ## 连接 Tuist 账户 {#connect}
 
-在运行 Paseo 守护进程的机器上使用 Paseo 0.23 或更高版本、Node.js 24 和 npm。使用 Tuist CLI 登录，并将 `TUIST_ACCOUNT_HANDLE` 设置为负责支付计算费用的账户。例如，启动独立守护进程：
-
-```bash
-tuist auth login
-TUIST_ACCOUNT_HANDLE=your-account paseo daemon run
-```
-
-如果守护进程已作为服务运行，请在其环境中设置 `TUIST_ACCOUNT_HANDLE` 并重启。除了使用 CLI 会话，你还可以为守护进程提供一个具有 `account:sandboxes:write` 权限的 `TUIST_TOKEN`。请仅使用受信任的守护进程。能够管理该守护进程的人也可以操作你的沙盒。
+使用 Paseo 0.23 或更高版本、Node.js 24 和 npm。在运行 Paseo 守护进程的机器上，使用 `tuist auth login` 登录。请仅使用受信任的守护进程。能够管理该守护进程的人也可以操作你的沙盒。
 
 ## 安装插件 {#install}
 
-在以下位置启用插件 **设置 → 插件**. 在守护进程机器的第二个终端中，运行：
+在以下位置启用插件 **设置 → 插件**. 在守护进程机器上，运行：
 
 ```bash
 paseo plugin add npm:@tuist/paseo-sandbox
 ```
 
-在 Paseo 中允许该插件。打开 **Tuist 沙盒** 在侧边栏中，然后选择 **创建** 在 Linux 或 macOS 旁。该插件会在沙盒中通过 npm 安装 Paseo 和 Codex，并通过 Paseo 的加密中继进行连接。两台机器都需要能够出站访问该中继。
+在 Paseo 中允许该插件并打开 **Tuist 沙盒** 在侧边栏中。在 **计费组织**, 中选择你的个人账户或组织。如果只有一个选项，Paseo 会自动选择。Paseo 会记住你在此设备上的选择。
+
+选择 **创建** 在 Linux 或 macOS 旁。该插件会在沙盒中通过 npm 安装 Paseo 和 Codex，并通过 Paseo 的加密中继进行连接。两台机器都需要能够出站访问该中继。
+
+![Paseo 显示 Linux 和 macOS 在线，侧边栏中为每个主机显示一个工作区](/marketing/images/changelog/2026.12.29-paseo.webp)
 
 ## 启动会话 {#session}
 
-当沙盒显示 **在线**, 时，选择 **打开工作区**. 工作区初始为空。在其终端中，克隆你的仓库并登录 Codex：
+当沙盒显示 **在线**, 选择文件夹图标 (**打开工作区**). 终端和代理在沙盒中运行。每个新工作区初始为空，不包含你的本地代码检出或凭据。你的文件和代理历史记录会在各会话间保留。
 
-```bash
-git clone https://github.com/your-org/your-repo.git .
-codex login --device-auth
-```
+## 模拟器 {#simulator}
 
-在 Paseo 中开始对话，并让 Codex 运行你的测试。文件、代理历史记录和提供商凭据都保存在沙盒中。该插件不会复制你的本地检出内容，也不会转发你的本地模型凭据。
+选择手机图标 (**模拟器**) 在 macOS 旁边。Paseo 会打开正在运行的模拟器的实时预览，或为你启动一个。让你的代理在该设备上构建并运行你的应用。
 
-## 使用 iOS 模拟器 {#simulator}
+![实时 iPhone 预览，设备列表中选中了串流设备](/marketing/images/changelog/2026.12.29-paseo-simulator.webp)
 
-选择 **模拟器** 在 macOS 行。该插件会复用正在运行的 iPhone 或启动一个新的，然后从 npm 启动 `serve-sim`。从工作区在该设备上运行你的应用。你可以在 Paseo 的桌面浏览器面板或外部浏览器的预览中进行点击和输入。请保持预览 URL 私密，因为它包含访问凭据。
+你可以在 Paseo 的桌面浏览器面板或外部浏览器中点击预览并进行输入。请保持预览 URL 私密，因为它包含访问凭据。
 
 ## 停止计算资源计费 {#pause}
 

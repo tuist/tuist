@@ -1,8 +1,8 @@
 {
-  "hash": "8b83519ea57e29738485565df77f4e7553a301612de94a1affb956ce46f7a2f5",
+  "hash": "4c786aa7135cfd2d5367425003229d4729a6f8ad2204ca5d4c6f1b12df923e43",
   "source_path": "server/priv/docs/en/guides/features/sandboxes/paseo.md",
   "output_path": "server/priv/docs/es/guides/features/sandboxes/paseo.md",
-  "output_hash": "6437e2953b8d18917760d6cc3c4be14849b934ca12da68a7d8c231f5fc4a42da",
+  "output_hash": "82ca3247f53a81a634415f3e80f0089f7ed145a023c8de14340b8d2bdbd2e9ff",
   "hash_tree": {
     "root": {
       "kind": "translation_input",
@@ -13,10 +13,10 @@
           "kind": "source",
           "label": "server/priv/docs/en/guides/features/sandboxes/paseo.md",
           "metadata": {
-            "content_hash": "465c8b1a6d37a7d376ee1277e49aa8fd2cee26cb2f827e2b5ca61bf9088908ea"
+            "content_hash": "8f172e52f1ffae8e85bd523264155e12c320b00fca7adbdd5990d0925cd30e58"
           },
           "children": [],
-          "hash": "624252d39486b304b98ad554821fe58c5aaa9c7585908acbe9e101dc881d281e"
+          "hash": "6fcf5f79a6fc5fb8b2a332e0a974ec2fa0b1645606f5817e8466b6e593dcd0e7"
         },
         {
           "kind": "translation_config",
@@ -48,7 +48,7 @@
           "hash": "750c41c3bc49c8f1fc3018b6ac2ae4e9c506accba7058f4df8cce32f6b7471ca"
         }
       ],
-      "hash": "8b83519ea57e29738485565df77f4e7553a301612de94a1affb956ce46f7a2f5"
+      "hash": "4c786aa7135cfd2d5367425003229d4729a6f8ad2204ca5d4c6f1b12df923e43"
     }
   },
   "baseline_schema_version": 1,
@@ -56,7 +56,7 @@
   "protection_state": "recorded",
   "provider": "openai-compatible",
   "server_context": null,
-  "source_commit_sha": "35f28c7a4706a815688eb11c1dc74044b1b4242a",
-  "translated_at": "2026-12-29T16:03:18Z",
+  "source_commit_sha": "263770c7bb1a433f3ca329bc0e8a491632686362",
+  "translated_at": "2026-12-30T18:13:43Z",
   "translation_session_id": null
 }

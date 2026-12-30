@@ -2,7 +2,7 @@
 {
   "title": "Paseo",
   "titleTemplate": ":title · 沙盒 · 功能 · 指南 · Tuist",
-  "description": "喺 Paseo 開啟 Linux 同 macOS 工作區，喺 Tuist 沙盒入面執行 Codex 同操作 iOS Simulator。"
+  "description": "喺 Paseo 開啟 Linux 同 macOS 工作區，執行編碼代理，並喺即時模擬器入面測試你嘅 App。"
 }
 ---
 # Paseo {#paseo}
@@ -11,39 +11,33 @@ Tuist 插件將遠端工作區加入到 [Paseo](https://paseo.sh)。選擇 Linux
 
 ## 連接你嘅 Tuist 帳戶 {#connect}
 
-喺運行 Paseo daemon 嘅機器上使用 Paseo 0.23 或更新版本、Node.js 24 同 npm。使用 Tuist CLI 登入，並將 `TUIST_ACCOUNT_HANDLE` 設定為負責支付運算費用嘅帳戶。例如，要啟動獨立 daemon：
-
-```bash
-tuist auth login
-TUIST_ACCOUNT_HANDLE=your-account paseo daemon run
-```
-
-如果你嘅 daemon 已經作為服務運行，請喺其環境中設定 `TUIST_ACCOUNT_HANDLE` 並重新啟動。除咗 CLI session，你可以畀 daemon 一個帶有 `account:sandboxes:write` 權限嘅 `TUIST_TOKEN`。請只使用受信任嘅 daemon。能夠管理佢嘅人亦都可以操作你嘅沙盒。
+請使用 Paseo 0.23 或以上版本、Node.js 24 同 npm。喺運行 Paseo 守護程式嘅機器上，使用 `tuist auth login` 登入。請只使用受信任嘅守護程式。能夠管理佢嘅人亦都可以操作你嘅沙盒。
 
 ## 安裝插件 {#install}
 
-喺以下位置啟用插件： **設定 → 插件**. 喺 daemon 機器嘅第二個終端機中，執行：
+喺以下位置啟用插件： **設定 → 插件**. 喺守護程式機器上，執行：
 
 ```bash
 paseo plugin add npm:@tuist/paseo-sandbox
 ```
 
-喺 Paseo 中允許該插件。開啟 **Tuist 沙盒** 喺側邊欄，然後選擇 **建立** 喺 Linux 或 macOS 旁邊。插件會喺沙盒中從 npm 安裝 Paseo 同 Codex，並透過 Paseo 嘅加密中繼連接。兩部機器都需要對外存取該中繼。
+喺 Paseo 允許外掛程式並開啟 **Tuist 沙盒** 喺側邊欄。喺 **計費組織**, 選擇你嘅個人帳戶或組織。如果你只有一個選項，Paseo 會自動選取。Paseo 會喺呢部裝置記住你嘅選擇。
+
+選取 **建立** 喺 Linux 或 macOS 旁邊。插件會喺沙盒中從 npm 安裝 Paseo 同 Codex，並透過 Paseo 嘅加密中繼連接。兩部機器都需要對外存取該中繼。
+
+![Paseo 顯示 Linux 同 macOS 已上線，側邊欄有每個主機嘅工作區](/marketing/images/changelog/2026.12.29-paseo.webp)
 
 ## 開始工作階段 {#session}
 
-當沙盒顯示 **在線**, 選擇 **開啟工作區**. 工作區初始為空白。喺其終端機中，clone 你嘅 repository 並登入 Codex：
+當沙盒顯示 **在線**, 選取資料夾圖示 (**開啟工作區**). 終端機同代理喺沙盒入面運行。每個新工作區都係空白開始，唔會有你本機嘅簽出或憑證。你嘅檔案同代理記錄會喺工作階段之間保留喺嗰度。
 
-```bash
-git clone https://github.com/your-org/your-repo.git .
-codex login --device-auth
-```
+## Simulator {#simulator}
 
-喺 Paseo 開始對話並要求 Codex 執行你嘅測試。檔案、agent 歷史同 provider 憑證都儲存喺沙盒中。插件唔會複製你本地嘅 checkout 或轉發你本地嘅 model 憑證。
+選取手機圖示 (**Simulator**) 喺 macOS 旁邊。Paseo 會開啟運行中模擬器嘅即時預覽，或者為你啟動一個。要求你嘅代理喺該裝置上建置並運行你嘅 App。
 
-## 使用 iOS Simulator {#simulator}
+![即時 iPhone 預覽，裝置清單中已選取串流裝置](/marketing/images/changelog/2026.12.29-paseo-simulator.webp)
 
-選擇 **Simulator** 喺 macOS 列。插件會重用運行中嘅 iPhone 或啟動一個，然後從 npm 啟動 `serve-sim`。從工作區喺該裝置上運行你嘅應用程式。你可以喺 Paseo 嘅桌面瀏覽器面板或外部瀏覽器嘅預覽中點擊同輸入。請保持預覽 URL 私密，因為佢包含存取憑證。
+你可以喺 Paseo 嘅桌面瀏覽器面板或外部瀏覽器入面，喺預覽畫面點擊同輸入。請保持預覽 URL 私密，因為入面包含存取憑證。
 
 ## 停止運算計費 {#pause}
 
