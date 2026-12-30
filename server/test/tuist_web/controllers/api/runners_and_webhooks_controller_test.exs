@@ -4,7 +4,10 @@ defmodule TuistWeb.API.RunnersAndWebhooksControllerTest do
 
   alias Tuist.Accounts
   alias Tuist.Accounts.AuthenticatedAccount
+  alias Tuist.Checks.Job
+  alias Tuist.Checks.Run
   alias Tuist.GitHub.Client
+  alias Tuist.Repo
   alias Tuist.Runners.Allowance
   alias Tuist.Runners.APIJobs
   alias Tuist.Runners.Dispatch
@@ -41,7 +44,7 @@ defmodule TuistWeb.API.RunnersAndWebhooksControllerTest do
         {:ok, %{pool_name: "pool-macos", requested_dispatch_label: label, platform: :macos, vcpus: 6, memory_gb: 14}}
       end)
 
-      Tuist.Repo.insert!(%Profile{
+      Repo.insert!(%Profile{
         account_id: account.id,
         name: "remote-macos",
         platform: :macos,
@@ -61,7 +64,7 @@ defmodule TuistWeb.API.RunnersAndWebhooksControllerTest do
 
       assert response["job_name"] == "build App"
       # Only builds a person starts receive secrets.
-      assert Tuist.Repo.get_by!(RemoteBuild, workflow_job_id: response["workflow_job_id"]).receives_secrets
+      assert Repo.get_by!(RemoteBuild, workflow_job_id: response["workflow_job_id"]).receives_secrets
       assert response["repository"] == "acme/app"
       assert response["platform"] == "macos"
       # The CLI's generated client rejects fractional seconds.
@@ -130,15 +133,15 @@ defmodule TuistWeb.API.RunnersAndWebhooksControllerTest do
       token_conn = put_req_header(conn, "authorization", "Bearer #{value}")
 
       assert token_conn |> queue.(other) |> json_response(:forbidden)
-      refute Tuist.Repo.get_by(RemoteBuild, project_id: other.id)
+      refute Repo.get_by(RemoteBuild, project_id: other.id)
 
       queued = token_conn |> queue.(allowed) |> json_response(:created)
-      by_token = Tuist.Repo.get!(RemoteBuild, queued["workflow_job_id"])
+      by_token = Repo.get!(RemoteBuild, queued["workflow_job_id"])
       assert by_token.created_by_token_id == token.id
       assert by_token.created_by_user_id == nil
 
       queued = conn |> Authentication.put_current_user(user) |> queue.(other) |> json_response(:created)
-      by_user = Tuist.Repo.get!(RemoteBuild, queued["workflow_job_id"])
+      by_user = Repo.get!(RemoteBuild, queued["workflow_job_id"])
       assert by_user.created_by_user_id == user.id
       assert by_user.created_by_token_id == nil
     end
@@ -206,7 +209,7 @@ defmodule TuistWeb.API.RunnersAndWebhooksControllerTest do
         })
         |> json_response(:created)
 
-      build = Tuist.Repo.get!(RemoteBuild, job_id)
+      build = Repo.get!(RemoteBuild, job_id)
       assert build.created_by_connection == %{"type" => "agent_environment", "id" => 19}
       refute build.receives_secrets
 
@@ -315,6 +318,56 @@ defmodule TuistWeb.API.RunnersAndWebhooksControllerTest do
         |> json_response(:unprocessable_entity)
 
       assert response["message"] =~ "can't install the java version"
+    end
+
+    test "a public account's check jobs are readable by its members only", %{conn: conn, user: user, account: account} do
+      stub_remote_build_queue(account)
+      {:ok, account} = Accounts.update_account_visibility(account, :public)
+      outsider = AccountsFixtures.user_fixture(preload: [:account])
+
+      [planning, checking, other] =
+        for _ <- 1..3 do
+          {:ok, job, :created} =
+            APIJobs.create_job(account, %{
+              profile: "remote-macos",
+              repository_url: "https://github.com/acme/app.git",
+              commit_sha: String.duplicate("a", 40),
+              script: "true"
+            })
+
+          job.workflow_job_id
+        end
+
+      run =
+        Repo.insert!(%Run{
+          account_id: account.id,
+          repository: "acme/app",
+          idempotency_key: "key",
+          event: "manual",
+          ref: "refs/heads/main",
+          revision: String.duplicate("a", 40),
+          definition_revision: String.duplicate("a", 40),
+          plan_workflow_job_id: planning
+        })
+
+      Repo.insert!(%Job{
+        run_id: run.id,
+        trigger: "ci",
+        position: 0,
+        verb: "build",
+        target: "app",
+        configuration: %{},
+        workflow_job_id: checking
+      })
+
+      for job_id <- [planning, checking], suffix <- ["", "/steps", "/metrics", "/logs"] do
+        path = "/api/accounts/#{account.name}/runners/jobs/#{job_id}#{suffix}"
+        assert conn |> Authentication.put_current_user(outsider) |> get(path) |> json_response(:not_found)
+        assert conn |> Authentication.put_current_user(user) |> get(path) |> json_response(:ok)
+      end
+
+      path = "/api/accounts/#{account.name}/runners/jobs/#{other}/logs"
+      assert conn |> Authentication.put_current_user(outsider) |> get(path) |> json_response(:ok)
     end
 
     test "answers 422 for a project without a connected repository", %{conn: conn, user: user, account: account} do
@@ -620,7 +673,7 @@ defmodule TuistWeb.API.RunnersAndWebhooksControllerTest do
 
   describe "runner profiles" do
     setup %{user: user, account: account} do
-      Tuist.Repo.insert!(%Profile{account_id: account.id, name: "ci", platform: :linux, vcpus: 7, memory_gb: 13})
+      Repo.insert!(%Profile{account_id: account.id, name: "ci", platform: :linux, vcpus: 7, memory_gb: 13})
       %{user: user}
     end
 
@@ -732,7 +785,7 @@ defmodule TuistWeb.API.RunnersAndWebhooksControllerTest do
       stub(Tuist.Environment, :runner_linux_image_pools?, fn -> true end)
       source = "ghcr.io/acme/ci@sha256:#{String.duplicate("c3", 32)}"
       {:ok, image} = Tuist.Images.register(account, %{name: "custom", source: source})
-      image |> Ecto.Changeset.change(state: "converted") |> Tuist.Repo.update!()
+      image |> Ecto.Changeset.change(state: "converted") |> Repo.update!()
 
       {:ok, _profile} =
         Profiles.create(account, %{"name" => "custom", "vcpus" => 4, "memory_gb" => 16, "account_image_id" => image.id})
@@ -761,7 +814,7 @@ defmodule TuistWeb.API.RunnersAndWebhooksControllerTest do
       |> post(~p"/api/accounts/#{account.name}/runners/profiles", %{name: "odd", vcpus: 2, memory_gb: 8})
       |> json_response(:bad_request)
 
-      Tuist.Repo.insert!(%Profile{
+      Repo.insert!(%Profile{
         account_id: account.id,
         name: "base",
         platform: :linux,
@@ -1056,7 +1109,7 @@ defmodule TuistWeb.API.RunnersAndWebhooksControllerTest do
       {:ok, %{pool_name: "pool-macos", requested_dispatch_label: label, platform: :macos, vcpus: 6, memory_gb: 14}}
     end)
 
-    Tuist.Repo.insert!(%Profile{
+    Repo.insert!(%Profile{
       account_id: account.id,
       name: "remote-macos",
       platform: :macos,

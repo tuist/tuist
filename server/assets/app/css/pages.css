@@ -70,6 +70,7 @@
 @import "./pages/shards.css";
 @import "./pages/vaults.css";
 @import "./pages/audit_log.css";
+@import "./pages/checks.css";
 @import "./pages/snapshots.css";
 @import "./pages/authentication_settings.css";
 @import "./pages/sandbox_settings.css";

@@ -53,7 +53,8 @@ defmodule Tuist.Runners.RemoteBuilds do
   alias Tuist.AppBuilds.AppBuild
   alias Tuist.AppBuilds.Preview
   alias Tuist.Authorization
-  alias Tuist.Authorization.Checks
+  alias Tuist.Authorization.Checks, as: AuthorizationChecks
+  alias Tuist.Checks
   alias Tuist.Environment
   alias Tuist.GitHub.Client, as: GitHubClient
   alias Tuist.Projects.Project
@@ -395,19 +396,25 @@ defmodule Tuist.Runners.RemoteBuilds do
 
   @doc """
   Whether `subject` may read the account's job and its logs, as far as remote
-  builds go: a job that is not a remote build is left to the runners read
-  policy. A remote build runs a working tree's uncommitted changes, so even a
-  public account's remote builds are its members' only, as their Previews are,
-  and an account token limited to some projects follows only their builds.
+  builds and checks go: any other job is left to the runners read policy. A
+  remote build runs a working tree's uncommitted changes, so even a public
+  account's remote builds are its members' only, as their Previews are, and an
+  account token limited to some projects follows only their builds. Its checks'
+  logs are its members' only too (`Tuist.Checks.logs_readable?/2`).
   """
   def job_readable?(subject, %{id: _} = account, workflow_job_id) do
-    case get(account.id, workflow_job_id) do
-      nil ->
-        true
+    remote_build = get(account.id, workflow_job_id)
 
-      remote_build ->
+    cond do
+      remote_build != nil ->
         Authorization.authorize(:runners_remote_build_read, subject, account) == :ok and
           project_permitted?(subject, remote_build)
+
+      Checks.runner_job?(workflow_job_id) ->
+        Checks.logs_readable?(subject, account)
+
+      true ->
+        true
     end
   end
 
@@ -431,7 +438,7 @@ defmodule Tuist.Runners.RemoteBuilds do
   end
 
   defp project_permitted?(%AuthenticatedAccount{} = subject, remote_build),
-    do: Checks.project_access_permitted(subject, Repo.preload(remote_build, :project).project)
+    do: AuthorizationChecks.project_access_permitted(subject, Repo.preload(remote_build, :project).project)
 
   defp project_permitted?(_subject, _remote_build), do: true
 

@@ -535,6 +535,9 @@
                 }
               }
             },
+            "checks": {
+              "text": "Checks"
+            },
             "snapshots": {
               "text": "Snapshots",
               "items": {

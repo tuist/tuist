@@ -41,6 +41,7 @@ defmodule Tuist.Runners.Jobs do
   import Ecto.Query
 
   alias Tuist.Builds.Build, as: BuildRun
+  alias Tuist.Checks
   alias Tuist.ClickHouseRepo
   alias Tuist.CommandEvents.Event
   alias Tuist.MCP.Events.Publisher
@@ -1509,7 +1510,11 @@ defmodule Tuist.Runners.Jobs do
     # Only the first completion notifies; the terminal guard makes the rest no-ops.
     if row.status not in ["completed", "cancelled"] do
       APIJobs.dispatch_event(completed, "runner_job.completed")
-      if row.provider == "api", do: RemoteBuilds.job_completed(row.workflow_job_id)
+
+      if row.provider == "api" do
+        RemoteBuilds.job_completed(row.workflow_job_id)
+        Checks.job_completed(row.workflow_job_id, conclusion)
+      end
     end
 
     {:ok, completed}

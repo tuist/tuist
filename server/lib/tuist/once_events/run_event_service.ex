@@ -26,6 +26,8 @@ defmodule Tuist.OnceEvents.RunEventService do
   alias Tuist.Authentication
   alias Tuist.Authentication.SubjectCache
   alias Tuist.Authorization
+  alias Tuist.Checks.Logs
+  alias Tuist.Checks.Targets
   alias Tuist.Environment
   alias Tuist.OnceEvents
   alias Tuist.OnceEvents.DependencyInventory
@@ -55,7 +57,7 @@ defmodule Tuist.OnceEvents.RunEventService do
 
   # ---- GetServerCapabilities -----------------------------------------
 
-  def get_server_capabilities(_req, _stream) do
+  def get_server_capabilities(_req, stream) do
     %ServerCapabilities{
       supported_protocol_versions: [@protocol_version],
       max_batch_bytes: @max_batch_bytes,
@@ -63,13 +65,22 @@ defmodule Tuist.OnceEvents.RunEventService do
       max_unacked_events: @max_unacked_events,
       max_log_chunk_bytes: @max_log_chunk_bytes,
       required_features: [],
-      supported_features: ["dependency_inventory.v1", "dependency_inventory.declared_license.v1"],
-      log_ingestion_available: false,
+      supported_features: ["dependency_inventory.v1", "dependency_inventory.declared_license.v1", "graph_plan.v1"],
+      log_ingestion_available: check_job?(stream),
       raw_event_retention_available: false,
       finalization_grace_ms: @finalization_grace_ms,
       dedup_retention_seconds: @dedup_retention_seconds,
       safe_literal_allowlist_version: @safe_literal_allowlist_version
     }
+  end
+
+  # Only a check job's page shows what its targets print, so only its output is
+  # stored.
+  defp check_job?(stream) do
+    case resolve_identity(stream, nil) do
+      {:ok, _project, _account_id, snapshot} -> Targets.reporter(snapshot.subject) != nil
+      _ -> false
+    end
   end
 
   # ---- GetArgvHashKey ------------------------------------------------
@@ -102,10 +113,12 @@ defmodule Tuist.OnceEvents.RunEventService do
         {:error, reason} -> refuse!(:publish_run_events, :admission, reason)
       end
 
+    check_job = Targets.reporter(freshness.subject)
+
     _last_check =
       Enum.reduce(request_stream, freshness, fn batch, checked_at ->
         checked_at = reauthenticate!(stream, project, checked_at)
-        ack = handle_batch(batch, project, account_id)
+        ack = handle_batch(batch, project, account_id, check_job)
         GRPC.Server.send_reply(stream, ack)
         checked_at
       end)
@@ -128,7 +141,7 @@ defmodule Tuist.OnceEvents.RunEventService do
 
   defp now_ms, do: System.monotonic_time(:millisecond)
 
-  defp handle_batch(batch, project, account_id) do
+  defp handle_batch(batch, project, account_id, check_job) do
     # An empty batch carries `gap_advances` instead of events, and its
     # `seq_from` is one past the last dropped sequence, so the arithmetic
     # below lands on that sequence and lets the client retire the lost
@@ -143,16 +156,16 @@ defmodule Tuist.OnceEvents.RunEventService do
       disposition = if batch_last_seq > stored_seq, do: :ACK_DISPOSITION_REJECTED_STALE, else: :ACK_DISPOSITION_ACCEPTED
       ack(batch, project, disposition, stored_seq)
     else
-      project_live_batch(batch, project, account_id, stored_seq, batch_last_seq)
+      project_live_batch(batch, project, account_id, check_job, stored_seq, batch_last_seq)
     end
   end
 
-  defp project_live_batch(batch, project, account_id, stored_seq, batch_last_seq) do
+  defp project_live_batch(batch, project, account_id, check_job, stored_seq, batch_last_seq) do
     loss? =
       batch.gap_advances != [] or batch.producer_dropped_events > 0 or batch.seq_from > stored_seq + 1 or
         Enum.any?(Enum.with_index(batch.events, batch.seq_from), &event_loss?/1)
 
-    case project_events(batch, project, account_id, loss?) do
+    case project_events(batch, project, account_id, check_job, loss?) do
       :ok ->
         {:ok, committed_seq} =
           OnceEvents.observe_acked_seq(project.id, batch.run_id, max(stored_seq, batch_last_seq))
@@ -206,8 +219,8 @@ defmodule Tuist.OnceEvents.RunEventService do
     }
   end
 
-  defp project_events(batch, project, account_id, loss?) do
-    case project_batch(batch, project.id, account_id, loss?) do
+  defp project_events(batch, project, account_id, check_job, loss?) do
+    case project_batch(batch, project.id, account_id, check_job, loss?) do
       :ok ->
         :ok
 
@@ -226,9 +239,11 @@ defmodule Tuist.OnceEvents.RunEventService do
   # tuple. This is the transport boundary, so an unexpected crash is turned
   # into a retryable ack instead of taking the stream (and the run) down.
   # Events projected before the crash replay idempotently.
-  defp project_batch(batch, project_id, account_id, loss?) do
+  defp project_batch(batch, project_id, account_id, check_job, loss?) do
     if loss?, do: DependencyInventory.mark_lost(project_id, batch.run_id)
     Projector.project_all(batch.events, project_id, batch.run_id, account_id)
+    Targets.ingest(check_job, batch.events)
+    Logs.ingest(check_job, batch.run_id, batch.events)
     # The run may have been created in this batch. Persist loss before acknowledging it.
     if loss?, do: DependencyInventory.mark_lost(project_id, batch.run_id)
     :ok

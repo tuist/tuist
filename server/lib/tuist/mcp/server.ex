@@ -263,7 +263,12 @@ defmodule Tuist.MCP.Server do
     Tools.DeleteVault,
     Tools.DisconnectVault,
     Tools.SetSecret,
-    Tools.DeleteSecret
+    Tools.DeleteSecret,
+    Tools.ListCheckRuns,
+    Tools.GetCheckRun,
+    Tools.StartCheckRun,
+    Tools.CancelCheckRun,
+    Tools.RerunCheckRun
   ]
 
   @prompts [
@@ -299,7 +304,7 @@ defmodule Tuist.MCP.Server do
   def server do
     EMCP.Server.new(
       name: "tuist",
-      version: "1.162.0",
+      version: "1.163.0",
       title: "Tuist",
       description: "Tuist project setup, build, cache, and test insights.",
       instructions: instructions(),
