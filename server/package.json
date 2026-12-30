@@ -45,7 +45,8 @@
       "source-map-js": "1.2.2",
       "zod": "4.6.6",
       "parse5": "8.1.1",
-      "hast-util-raw": "9.2.2"
+      "hast-util-raw": "9.2.2",
+      "ua-parser-js": "1.0.42"
     },
     "allowBuilds": {
       "core-js": true,

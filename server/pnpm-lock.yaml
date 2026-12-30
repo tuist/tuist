@@ -27,6 +27,7 @@ overrides:
   shell-quote: 1.11.0
   source-map-js: 1.2.2
   ts-deepmerge: 8.0.0
+  ua-parser-js: 1.0.42
   vue: 3.5.42
   yaml: 2.8.3
   zod: 4.6.6
@@ -95,7 +96,7 @@ time:
   shell-quote@1.11.0: 2026-09-29T02:34:24.391Z
   source-map-js@1.2.2: 2026-09-30T14:08:09.382Z
   ts-deepmerge@8.0.0: 2026-05-22T00:15:00.073Z
-  ua-parser-js@1.0.41: 2025-08-19T12:45:30.307Z
+  ua-parser-js@1.0.42: 2026-12-03T05:50:09.735Z
   vue@3.5.42: 2026-08-27T05:52:49.138Z
   web-vitals@6.2.1: 2026-08-26T19:08:46.698Z
   zod@4.6.6: 2026-10-11T16:18:23.878Z
@@ -1587,8 +1588,8 @@ packages:
     peerDependencies:
       '@babel/runtime': ^7.23.2
 
-  ua-parser-js@1.0.41:
-    resolution: {integrity: sha512-LbBDqdIC5s8iROCUjMbW1f5dJQTEFB1+KO9ogbvlb3nm9n4YHa5p4KTvFPWvh2Hs8gZMBuiB1/8+pdfe/tDPug==}
+  ua-parser-js@1.0.42:
+    resolution: {integrity: sha512-aJEnHmvqbgJ9BB5LNNApWxdALWqKVLqCJI5hYeDTO63gGhcHbS9dPcn77WoaFE6vkXTX/5P21yuM/G39p3r4Pg==}
     engines: {node: '*'}
     hasBin: true
 
@@ -1890,7 +1891,7 @@ snapshots:
   '@grafana/faro-web-sdk@2.11.0':
     dependencies:
       '@grafana/faro-core': 2.11.0
-      ua-parser-js: 1.0.41
+      ua-parser-js: 1.0.42
       web-vitals: 6.2.1
 
   '@headlessui/tailwindcss@0.2.2(tailwindcss@4.0.9)':
@@ -3707,7 +3708,7 @@ snapshots:
     transitivePeerDependencies:
     - debug
 
-  ua-parser-js@1.0.41: {}
+  ua-parser-js@1.0.42: {}
 
   undici-types@7.16.0: {}
 
