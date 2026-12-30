@@ -1,8 +1,8 @@
 {
-  "hash": "20ab52f5fe0ab3f3ce6f82e534ffe60b682772f77c26b2959c7b605f19c01d53",
+  "hash": "316d2ecc8bac4462dbba188807190158f78430c6f135ff4cc575ab21357e791f",
   "source_path": "server/priv/docs/en/guides/features/sandboxes.md",
   "output_path": "server/priv/docs/ko/guides/features/sandboxes.md",
-  "output_hash": "9366bf56c0d73cded099923bf1b8392049cc39a26ddccb2b5403cf677957ae41",
+  "output_hash": "199798a6bc7c18c5d15a2843ea0997e8b087ed26055e409eb0ec0021c969d69d",
   "hash_tree": {
     "root": {
       "kind": "translation_input",
@@ -13,10 +13,10 @@
           "kind": "source",
           "label": "server/priv/docs/en/guides/features/sandboxes.md",
           "metadata": {
-            "content_hash": "fb8ff7283ce4ed1028b34da9ac6e039fbda731be825f7e07b48ed5cb7277de6c"
+            "content_hash": "5c178931fb9e9ee985886614fb444d143c98788f3cc08816eea7d9f5df874347"
           },
           "children": [],
-          "hash": "b4e2438ff6d45a3ba011f9241913b37e320a740a6cf43159c7b0b4514afc1944"
+          "hash": "8999fc3f9f8a28a1913c43ba86f3a76b5c494e0229a86e0c21e260d685c8a256"
         },
         {
           "kind": "translation_config",
@@ -48,7 +48,7 @@
           "hash": "239be4d529ac9fea3963388c3e92f19e6012fb06b3b7196187d6315d1622584a"
         }
       ],
-      "hash": "20ab52f5fe0ab3f3ce6f82e534ffe60b682772f77c26b2959c7b605f19c01d53"
+      "hash": "316d2ecc8bac4462dbba188807190158f78430c6f135ff4cc575ab21357e791f"
     }
   },
   "baseline_schema_version": 1,
@@ -56,7 +56,7 @@
   "protection_state": "recorded",
   "provider": "openai-compatible",
   "server_context": null,
-  "source_commit_sha": "30522fd95fecc7bfddde76d0e30a7797aad79750",
-  "translated_at": "2026-12-29T09:16:18Z",
+  "source_commit_sha": "9fc94c2ae1d001a4c5b962ebe0f72ec049498b20",
+  "translated_at": "2026-12-30T18:53:28Z",
   "translation_session_id": null
 }

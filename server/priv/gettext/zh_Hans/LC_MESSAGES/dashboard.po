@@ -42,11 +42,6 @@ msgstr "429"
 msgid "500"
 msgstr "500"
 
-#: lib/tuist_web/components/account_dropdown.ex:73
-#, elixir-autogen, elixir-format
-msgid "Account settings"
-msgstr "账户设置"
-
 #: lib/tuist_web/components/cargo_cache_inspection.ex:330 lib/tuist_web/components/percentile_dropdown_widget.ex:125 lib/tuist_web/components/percentile_dropdown_widget.ex:129 lib/tuist_web/live/gradle_tasks_live.ex:436
 #, elixir-autogen, elixir-format
 msgid "Avg."
@@ -87,7 +82,7 @@ msgstr "CI"
 msgid "Cache Runs"
 msgstr "缓存运行"
 
-#: lib/tuist_web/live/layout_live.ex:132 lib/tuist_web/live/layout_live.ex:229
+#: lib/tuist_web/live/layout_live.ex:243
 #, elixir-autogen, elixir-format
 msgid "Create organization"
 msgstr "创建组织"
@@ -97,7 +92,7 @@ msgstr "创建组织"
 msgid "Download macOS app"
 msgstr "下载 macOS 应用"
 
-#: lib/tuist_web/components/app_layout_components.ex:734
+#: lib/tuist_web/components/app_layout_components.ex:730
 #, elixir-autogen, elixir-format
 msgid "Emails"
 msgstr "邮件"
@@ -107,12 +102,12 @@ msgstr "邮件"
 msgid "Error"
 msgstr "错误"
 
-#: lib/tuist_web/components/app_layout_components.ex:749 lib/tuist_web/components/dashboard_navigation.ex:91
+#: lib/tuist_web/components/app_layout_components.ex:745 lib/tuist_web/components/dashboard_navigation.ex:91
 #, elixir-autogen, elixir-format
 msgid "Errors"
 msgstr "错误"
 
-#: lib/tuist_web/components/app_layout_components.ex:727
+#: lib/tuist_web/components/app_layout_components.ex:723
 #, elixir-autogen, elixir-format
 msgid "Flags"
 msgstr "标记"
@@ -127,7 +122,7 @@ msgstr "开始使用"
 msgid "Go to dashboard"
 msgstr "前往控制台"
 
-#: lib/tuist_web/components/app_layout_components.ex:757 lib/tuist_web/live/ops_account_kura_deployment_live.html.heex:52
+#: lib/tuist_web/components/app_layout_components.ex:753 lib/tuist_web/live/ops_account_kura_deployment_live.html.heex:52
 #, elixir-autogen, elixir-format
 msgid "Grafana"
 msgstr "Grafana"
@@ -147,7 +142,7 @@ msgstr "GitHub 应用安装无效。请重试。"
 msgid "Invalid installation request. Please try again."
 msgstr "安装请求无效。请重试。"
 
-#: lib/tuist_web/components/app_layout_components.ex:721 lib/tuist_web/components/dashboard_navigation.ex:40
+#: lib/tuist_web/components/app_layout_components.ex:717 lib/tuist_web/components/dashboard_navigation.ex:40
 #, elixir-autogen, elixir-format
 msgid "Jobs"
 msgstr "任务"
@@ -157,7 +152,7 @@ msgstr "任务"
 msgid "Learn more"
 msgstr "了解更多"
 
-#: lib/tuist_web/components/app_layout_components.ex:715
+#: lib/tuist_web/components/app_layout_components.ex:711
 #, elixir-autogen, elixir-format
 msgid "LiveDashboard"
 msgstr "LiveDashboard"
@@ -277,7 +272,7 @@ msgstr "抱歉，您要查找的页面不存在或已被移动。"
 msgid "Sorry, you made too many requests. Please try again later."
 msgstr "抱歉，您的请求过多。请稍后再试。"
 
-#: lib/tuist_web/components/app_layout_components.ex:741
+#: lib/tuist_web/components/app_layout_components.ex:737
 #, elixir-autogen, elixir-format
 msgid "Storage"
 msgstr "存储"
@@ -307,7 +302,7 @@ msgstr "测试"
 msgid "The account %{account_handle} was not found."
 msgstr "未找到账户 %{account_handle}。"
 
-#: lib/tuist_web/authentication.ex:1070 lib/tuist_web/live/layout_live.ex:204
+#: lib/tuist_web/authentication.ex:1075 lib/tuist_web/live/layout_live.ex:157
 #, elixir-autogen, elixir-format
 msgid "The account you are looking for doesn't exist or has been moved."
 msgstr "你查找的账户不存在或已被移动。"
@@ -342,7 +337,7 @@ msgstr "项目完整句柄 %{project_slug} 无效。应遵循 'account_handle/pr
 msgid "The run with ID %{run_id} was not found."
 msgstr "未找到 ID 为 %{run_id} 的运行。"
 
-#: lib/tuist_web/live/layout_live.ex:326
+#: lib/tuist_web/live/layout_live.ex:348
 #, elixir-autogen, elixir-format
 msgid "The run you are looking for doesn't exist or has been moved."
 msgstr "你查找的运行不存在或已被移动。"
@@ -357,7 +352,7 @@ msgstr "请求过多"
 msgid "Too many requests."
 msgstr "请求过多。"
 
-#: lib/tuist_web/components/app_layout_components.ex:802 lib/tuist_web/components/app_layout_components.ex:840
+#: lib/tuist_web/components/app_layout_components.ex:798 lib/tuist_web/components/app_layout_components.ex:836
 #, elixir-autogen, elixir-format
 msgid "Tuist Icon"
 msgstr "Tuist 图标"
@@ -447,12 +442,12 @@ msgstr "生成"
 msgid "Gradle Cache"
 msgstr "Gradle 缓存"
 
-#: lib/tuist_web/live/layout_live.ex:155
+#: lib/tuist_web/live/layout_live.ex:269
 #, elixir-autogen, elixir-format
 msgid "Create project"
 msgstr "创建项目"
 
-#: lib/tuist_web/components/app_layout_components.ex:684 lib/tuist_web/components/dashboard_navigation.ex:106 lib/tuist_web/live/bazel_cache_live.ex:24 lib/tuist_web/live/ops_cache_live.html.heex:3
+#: lib/tuist_web/components/app_layout_components.ex:680 lib/tuist_web/components/dashboard_navigation.ex:106 lib/tuist_web/live/bazel_cache_live.ex:24 lib/tuist_web/live/ops_cache_live.html.heex:3
 #, elixir-autogen, elixir-format
 msgid "Cache"
 msgstr "缓存"
@@ -582,12 +577,12 @@ msgstr "您的身份提供商返回了身份验证错误。请重试或联系您
 msgid "Dashboard"
 msgstr "控制台"
 
-#: lib/tuist_web/components/app_layout_components.ex:697 lib/tuist_web/live/ops_accounts_live.ex:19 lib/tuist_web/live/ops_accounts_live.html.heex:3 lib/tuist_web/live/ops_accounts_live.html.heex:5
+#: lib/tuist_web/components/app_layout_components.ex:693 lib/tuist_web/live/ops_accounts_live.ex:19 lib/tuist_web/live/ops_accounts_live.html.heex:3 lib/tuist_web/live/ops_accounts_live.html.heex:5
 #, elixir-autogen, elixir-format
 msgid "Accounts"
 msgstr "账户"
 
-#: lib/tuist_web/components/app_layout_components.ex:648
+#: lib/tuist_web/components/app_layout_components.ex:644
 #, elixir-autogen, elixir-format
 msgid "Authentication"
 msgstr "身份验证"
@@ -852,7 +847,7 @@ msgstr "意大利"
 msgid "Japan"
 msgstr "日本"
 
-#: lib/tuist_web/components/app_layout_components.ex:690 lib/tuist_web/live/ops_account_live.html.heex:25
+#: lib/tuist_web/components/app_layout_components.ex:686 lib/tuist_web/live/ops_account_live.html.heex:25
 #, elixir-autogen, elixir-format
 msgid "Kura"
 msgstr "Kura"
@@ -1327,7 +1322,7 @@ msgstr "复制为 Markdown"
 msgid "Could not read the cluster's Backup resources from the Kubernetes API — check the server ServiceAccount's RBAC on postgresql.cnpg.io."
 msgstr "无法从 Kubernetes API 读取集群的 Backup 资源 - 请检查服务器 ServiceAccount 在 postgresql.cnpg.io 上的 RBAC 权限。"
 
-#: lib/tuist_web/components/app_layout_components.ex:709 lib/tuist_web/live/ops_database_live.html.heex:3 lib/tuist_web/live/ops_database_live.html.heex:58
+#: lib/tuist_web/components/app_layout_components.ex:705 lib/tuist_web/live/ops_database_live.html.heex:3 lib/tuist_web/live/ops_database_live.html.heex:58
 #, elixir-autogen, elixir-format
 msgid "Database"
 msgstr "数据库"
@@ -1702,7 +1697,7 @@ msgstr "写入延迟（字节）"
 msgid "Usage"
 msgstr "用量"
 
-#: lib/tuist_web/components/app_layout_components.ex:823 lib/tuist_web/components/dashboard_search.ex:93
+#: lib/tuist_web/components/app_layout_components.ex:819 lib/tuist_web/components/dashboard_search.ex:93
 #, elixir-autogen, elixir-format
 msgid "Documentation"
 msgstr "文档"
@@ -2517,7 +2512,7 @@ msgstr "此账户已超出免费套餐限额，在升级或重置免费套餐之
 msgid "Reset this account's free tier? It gets the full allowance again for the rest of the month, and the runs it has already made stop counting."
 msgstr "重置此账户的免费套餐？本月剩余时间内它将重新获得完整配额，且已产生的运行次数将不再计入。"
 
-#: lib/tuist_web/authentication.ex:1056
+#: lib/tuist_web/authentication.ex:1061
 #, elixir-autogen, elixir-format
 msgid "The project you are looking for doesn't exist or has been moved."
 msgstr "你要查找的项目不存在或已被移动。"
@@ -2924,7 +2919,7 @@ msgstr "资源池是指在最长一年的合同期内预先支付的运行器额
 msgid "Credit granted per dollar paid: the on-demand price per minute divided by the deal's prepaid price per minute."
 msgstr "每支付一美元获得的额度：按分钟计费的按需价格除以协议的预付每分钟价格。"
 
-#: lib/tuist_web/components/app_layout_components.ex:664 lib/tuist_web/live/organization_ai_settings_live.ex:15
+#: lib/tuist_web/components/app_layout_components.ex:660 lib/tuist_web/live/organization_ai_settings_live.ex:15
 #, elixir-autogen, elixir-format
 msgid "AI"
 msgstr "AI"
@@ -3199,7 +3194,7 @@ msgstr "运行结果"
 msgid "Search"
 msgstr "搜索"
 
-#: lib/tuist_web/components/app_layout_components.ex:850 lib/tuist_web/components/dashboard_search.ex:12 lib/tuist_web/components/dashboard_search.ex:134 lib/tuist_web/components/dashboard_search.ex:150
+#: lib/tuist_web/components/app_layout_components.ex:846 lib/tuist_web/components/dashboard_search.ex:12 lib/tuist_web/components/dashboard_search.ex:134 lib/tuist_web/components/dashboard_search.ex:150
 #, elixir-autogen, elixir-format
 msgid "Search Tuist"
 msgstr "搜索 Tuist"
@@ -3314,7 +3309,7 @@ msgstr "Linux vCPU 限制"
 msgid "macOS vCPU limit"
 msgstr "macOS vCPU 限制"
 
-#: lib/tuist_web/components/app_layout_components.ex:654
+#: lib/tuist_web/components/app_layout_components.ex:650
 #, elixir-autogen, elixir-format
 msgid "Sandboxes"
 msgstr "沙盒"
@@ -3389,7 +3384,7 @@ msgstr "密钥库"
 msgid "Account Audit Log"
 msgstr "账户审计日志"
 
-#: lib/tuist_web/components/app_layout_components.ex:670
+#: lib/tuist_web/components/app_layout_components.ex:666
 #, elixir-autogen, elixir-format
 msgid "Audit log"
 msgstr "审计日志"
@@ -3399,7 +3394,7 @@ msgstr "审计日志"
 msgid "See who changed the account's settings"
 msgstr "查看谁更改了账户设置"
 
-#: lib/tuist_web/components/account_dropdown.ex:26
+#: lib/tuist_web/components/account_dropdown.ex:26 lib/tuist_web/components/account_dropdown.ex:73
 #, elixir-autogen, elixir-format
 msgid "Personal settings"
 msgstr "个人设置"

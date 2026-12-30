@@ -467,7 +467,7 @@ msgstr "რეგისტრაციის ზედმეტად ბევ�
 msgid "Your session has expired. Please reload the page and try again."
 msgstr "თქვენს სესიას ვადა გაუვიდა. გთხოვთ, გადატვირთოთ გვერდი და სცადოთ ხელახლა."
 
-#: lib/tuist_web/components/user_security.ex:274 lib/tuist_web/components/user_security.ex:321 lib/tuist_web/live/authentication_settings_live.html.heex:181 lib/tuist_web/live/choose_username_live.ex:293 lib/tuist_web/live/choose_username_live.ex:321 lib/tuist_web/live/choose_username_live.ex:332 lib/tuist_web/live/user_settings_live.html.heex:169
+#: lib/tuist_web/components/user_security.ex:274 lib/tuist_web/components/user_security.ex:321 lib/tuist_web/live/choose_username_live.ex:293 lib/tuist_web/live/choose_username_live.ex:321 lib/tuist_web/live/choose_username_live.ex:332 lib/tuist_web/live/user_settings_live.html.heex:169
 #, elixir-autogen, elixir-format
 msgid "Something went wrong. Please try again."
 msgstr "რაღაც მოხდა. გთხოვთ, სცადოთ ხელახლა."
@@ -517,7 +517,7 @@ msgstr "Google-ით შესვლა ვერ დასრულდა. გ
 msgid "Already linked"
 msgstr "უკვე დაკავშირებულია"
 
-#: lib/tuist_web/components/user_security.ex:86 lib/tuist_web/components/user_security.ex:144 lib/tuist_web/components/user_security.ex:212 lib/tuist_web/components/user_security.ex:293 lib/tuist_web/components/user_security.ex:346 lib/tuist_web/controllers/device_code_html/confirm.html.heex:51 lib/tuist_web/controllers/github_connect_html/show.html.heex:46 lib/tuist_web/controllers/integration_installation_html/show.html.heex:39 lib/tuist_web/controllers/oauth/authorize_html/consent.html.heex:57 lib/tuist_web/controllers/sso_link_html/show.html.heex:46 lib/tuist_web/controllers/user_mfa_html/settings.html.heex:189 lib/tuist_web/controllers/user_passkey_html/confirm_delete.html.heex:58 lib/tuist_web/controllers/user_passkey_html/settings.html.heex:61 lib/tuist_web/live/authentication_settings_live.html.heex:204 lib/tuist_web/live/authentication_settings_live.html.heex:304 lib/tuist_web/live/ssh_connection_live.ex:69 lib/tuist_web/live/ssh_key_link_live.ex:162 lib/tuist_web/live/user_settings_live.html.heex:197 lib/tuist_web/live/user_settings_live.html.heex:300
+#: lib/tuist_web/components/user_security.ex:86 lib/tuist_web/components/user_security.ex:144 lib/tuist_web/components/user_security.ex:212 lib/tuist_web/components/user_security.ex:293 lib/tuist_web/components/user_security.ex:346 lib/tuist_web/controllers/device_code_html/confirm.html.heex:51 lib/tuist_web/controllers/github_connect_html/show.html.heex:46 lib/tuist_web/controllers/integration_installation_html/show.html.heex:39 lib/tuist_web/controllers/oauth/authorize_html/consent.html.heex:57 lib/tuist_web/controllers/sso_link_html/show.html.heex:46 lib/tuist_web/controllers/user_mfa_html/settings.html.heex:189 lib/tuist_web/controllers/user_passkey_html/confirm_delete.html.heex:58 lib/tuist_web/controllers/user_passkey_html/settings.html.heex:61 lib/tuist_web/live/ssh_connection_live.ex:69 lib/tuist_web/live/ssh_key_link_live.ex:162 lib/tuist_web/live/user_settings_live.html.heex:197 lib/tuist_web/live/user_settings_live.html.heex:307
 #, elixir-autogen, elixir-format
 msgid "Cancel"
 msgstr "გაუქმება"
@@ -692,7 +692,7 @@ msgstr "არასტაბილური ტესტები"
 msgid "Speed up CI by testing only what changed."
 msgstr "დააჩქარეთ CI მხოლოდ შეცვლილი ნაწილების ტესტირებით."
 
-#: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:121 lib/tuist_web/live/authentication_settings_live.html.heex:188 lib/tuist_web/live/user_settings_live.html.heex:181
+#: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:121 lib/tuist_web/live/user_settings_live.html.heex:181
 #, elixir-autogen, elixir-format
 msgid "Authentication code"
 msgstr "ავთენტიფიკაციის კოდი"
@@ -727,7 +727,7 @@ msgstr "ორფაქტორიანი ავტორიზაციი�
 msgid "Enter a code from your authenticator app or an unused recovery code."
 msgstr "შეიყვანეთ კოდი თქვენი ავტორიზატორი აპიდან ან გამოუყენებელი აღდგენის კოდი."
 
-#: lib/tuist_web/controllers/user_mfa_html/recovery.html.heex:43
+#: lib/tuist_web/controllers/user_mfa_html/recovery.html.heex:39
 #, elixir-autogen, elixir-format
 msgid "I saved my recovery codes"
 msgstr "ჩემი აღდგენის კოდები შევინახე"
@@ -737,7 +737,7 @@ msgstr "ჩემი აღდგენის კოდები შევინ
 msgid "Protect your account with an authenticator app and recovery codes."
 msgstr "დაიცავით თქვენი ანგარიში ავტორიზატორი აპისა და აღდგენის კოდების საშუალებით."
 
-#: lib/tuist_web/controllers/user_mfa_html/recovery.html.heex:2 lib/tuist_web/live/authentication_settings_live.html.heex:219 lib/tuist_web/live/user_settings_live.html.heex:217
+#: lib/tuist_web/controllers/user_mfa_html/recovery.html.heex:2 lib/tuist_web/live/user_settings_live.html.heex:217
 #, elixir-autogen, elixir-format
 msgid "Save your recovery codes"
 msgstr "შეინახეთ თქვენი აღდგენის კოდები"
@@ -747,7 +747,7 @@ msgstr "შეინახეთ თქვენი აღდგენის კ
 msgid "Set up authenticator app"
 msgstr "ავტორიზატორი აპის მოწყობა"
 
-#: lib/tuist_web/controllers/user_mfa_controller.ex:290 lib/tuist_web/controllers/user_reauthentication_controller.ex:140
+#: lib/tuist_web/controllers/user_mfa_controller.ex:286 lib/tuist_web/controllers/user_reauthentication_controller.ex:140
 #, elixir-autogen, elixir-format
 msgid "The code is invalid, already used, or too many attempts were made. Try a new code later."
 msgstr "კოდი არასწორია, უკვე გამოყენებულია ან განხორციელდა ზედმეტად ბევრი მცდელობა. მოგვიანებით სცადეთ ახალი კოდი."
@@ -757,7 +757,7 @@ msgstr "კოდი არასწორია, უკვე გამოყ�
 msgid "Two-factor authentication"
 msgstr "ორფაქტორიანი ავთენტიფიკაცია"
 
-#: lib/tuist_web/controllers/user_mfa_controller.ex:280
+#: lib/tuist_web/controllers/user_mfa_controller.ex:276
 #, elixir-autogen, elixir-format
 msgid "Two-factor authentication · Tuist"
 msgstr "ორფაქტორიანი ავთენტიფიკაცია · Tuist"
@@ -767,32 +767,32 @@ msgstr "ორფაქტორიანი ავთენტიფიკა�
 msgid "Verify"
 msgstr "დადასტურება"
 
-#: lib/tuist_web/controllers/user_passkey_controller.ex:72
+#: lib/tuist_web/controllers/user_passkey_controller.ex:69
 #, elixir-autogen, elixir-format
 msgid "Passkey added."
 msgstr "Passkey დამატებულია."
 
-#: lib/tuist_web/controllers/user_passkey_controller.ex:120
+#: lib/tuist_web/controllers/user_passkey_controller.ex:117
 #, elixir-autogen, elixir-format
 msgid "Passkey removed."
 msgstr "Passkey წაშლილია."
 
-#: lib/tuist_web/controllers/user_passkey_controller.ex:182
+#: lib/tuist_web/controllers/user_passkey_controller.ex:179
 #, elixir-autogen, elixir-format
 msgid "Remove a passkey before adding another one."
 msgstr "წაშალეთ Passkey სხვის დამატებამდე."
 
-#: lib/tuist_web/controllers/user_mfa_controller.ex:286 lib/tuist_web/controllers/user_passkey_controller.ex:149 lib/tuist_web/controllers/user_passkey_controller.ex:186 lib/tuist_web/controllers/user_reauthentication_controller.ex:136
+#: lib/tuist_web/controllers/user_mfa_controller.ex:282 lib/tuist_web/controllers/user_passkey_controller.ex:146 lib/tuist_web/controllers/user_passkey_controller.ex:183 lib/tuist_web/controllers/user_reauthentication_controller.ex:136
 #, elixir-autogen, elixir-format
 msgid "The passkey could not be verified. Try again."
 msgstr "Passkey-ის გადამოწმება ვერ მოხერხდა. სცადეთ ხელახლა."
 
-#: lib/tuist_web/controllers/user_passkey_controller.ex:184 lib/tuist_web/controllers/user_passkey_html/settings.html.heex:37 lib/tuist_web/live/authentication_settings_live.html.heex:96 lib/tuist_web/live/user_settings_live.html.heex:78
+#: lib/tuist_web/controllers/user_passkey_controller.ex:181 lib/tuist_web/controllers/user_passkey_html/settings.html.heex:37 lib/tuist_web/live/user_settings_live.html.heex:78
 #, elixir-autogen, elixir-format
 msgid "This passkey is already registered."
 msgstr "ეს Passkey უკვე დარეგისტრირებულია."
 
-#: lib/tuist_web/authentication.ex:958
+#: lib/tuist_web/authentication.ex:963
 #, elixir-autogen, elixir-format
 msgid "Your organizations each require their own single sign-on, so this session can't sign in to the Tuist CLI, app, or MCP clients. Ask an organization admin for help."
 msgstr "თითოეულ თქვენს ორგანიზაციას აქვს საკუთარი ერთიანი შესვლა, ამიტომ ეს სესია ვერ ავტორიზდება Tuist CLI-ში, აპში ან MCP კლიენტებში. დახმარებისთვის მიმართეთ ორგანიზაციის ადმინისტრატორს."
@@ -802,7 +802,7 @@ msgstr "თითოეულ თქვენს ორგანიზაცი�
 msgid "Add a passkey"
 msgstr "Passkey-ის დამატება"
 
-#: lib/tuist_web/controllers/user_passkey_html/settings.html.heex:34 lib/tuist_web/live/authentication_settings_live.html.heex:93 lib/tuist_web/live/user_settings_live.html.heex:73
+#: lib/tuist_web/controllers/user_passkey_html/settings.html.heex:34 lib/tuist_web/live/user_settings_live.html.heex:73
 #, elixir-autogen, elixir-format
 msgid "Adding the passkey was cancelled."
 msgstr "Passkey-ის დამატება გაუქმდა."
@@ -837,7 +837,7 @@ msgstr "პასკები"
 msgid "Remove"
 msgstr "წაშლა"
 
-#: lib/tuist_web/controllers/user_passkey_html/settings.html.heex:35 lib/tuist_web/live/authentication_settings_live.html.heex:94 lib/tuist_web/live/user_settings_live.html.heex:75
+#: lib/tuist_web/controllers/user_passkey_html/settings.html.heex:35 lib/tuist_web/live/user_settings_live.html.heex:75
 #, elixir-autogen, elixir-format
 msgid "The passkey could not be added. Try again."
 msgstr "პასკის დამატება ვერ მოხერხდა. სცადეთ ხელახლა."
@@ -847,7 +847,7 @@ msgstr "პასკის დამატება ვერ მოხერხ
 msgid "The passkey could not be used. Try again."
 msgstr "პასკის გამოყენება ვერ მოხერხდა. სცადეთ ხელახლა."
 
-#: lib/tuist_web/controllers/user_mfa_html/challenge.html.heex:39 lib/tuist_web/controllers/user_mfa_html/reauthenticate.html.heex:44 lib/tuist_web/controllers/user_passkey_html/settings.html.heex:39 lib/tuist_web/live/authentication_settings_live.html.heex:98 lib/tuist_web/live/user_settings_live.html.heex:81
+#: lib/tuist_web/controllers/user_mfa_html/challenge.html.heex:39 lib/tuist_web/controllers/user_mfa_html/reauthenticate.html.heex:44 lib/tuist_web/controllers/user_passkey_html/settings.html.heex:39 lib/tuist_web/live/user_settings_live.html.heex:81
 #, elixir-autogen, elixir-format
 msgid "This browser does not support passkeys."
 msgstr "ეს ბრაუზერი პასკებს არ უჭერს მხარს."
@@ -927,12 +927,12 @@ msgstr "შესვლის ბმულს ვადა გაუვიდა
 msgid "Too many attempts. Wait a few minutes and try again."
 msgstr "ზედმეტად ბევრი მცდელობა. დაელოდეთ რამდენიმე წუთი და სცადეთ ხელახლა."
 
-#: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:56 lib/tuist_web/live/authentication_settings_live.html.heex:159 lib/tuist_web/live/user_settings_live.html.heex:146
+#: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:56 lib/tuist_web/live/user_settings_live.html.heex:146
 #, elixir-autogen, elixir-format
 msgid "Authenticator setup QR code"
 msgstr "ავთენტიფიკატორის დაყენების QR კოდი"
 
-#: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:59 lib/tuist_web/live/authentication_settings_live.html.heex:162 lib/tuist_web/live/user_settings_live.html.heex:149
+#: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:59 lib/tuist_web/live/user_settings_live.html.heex:149
 #, elixir-autogen, elixir-format
 msgid "Can't scan the QR code?"
 msgstr "QR კოდის სკანირება ვერ ხერხდება?"
@@ -972,7 +972,7 @@ msgstr "შეიყვანეთ ეს დაყენების გას
 msgid "Generate new recovery codes"
 msgstr "ახალი აღდგენის კოდების გენერაცია"
 
-#: lib/tuist_web/controllers/user_passkey_html/settings.html.heex:41 lib/tuist_web/live/authentication_settings_live.html.heex:100 lib/tuist_web/live/user_settings_live.html.heex:84
+#: lib/tuist_web/controllers/user_passkey_html/settings.html.heex:41 lib/tuist_web/live/user_settings_live.html.heex:84
 #, elixir-autogen, elixir-format
 msgid "JavaScript is required to use passkeys."
 msgstr "passkey-ების გამოსაყენებლად საჭიროა JavaScript."
@@ -982,7 +982,7 @@ msgstr "passkey-ების გამოსაყენებლად სა�
 msgid "Never used"
 msgstr "არასდროს გამოყენებულა"
 
-#: lib/tuist_web/controllers/user_passkey_controller.ex:86
+#: lib/tuist_web/controllers/user_passkey_controller.ex:83
 #, elixir-autogen, elixir-format
 msgid "Passkey renamed."
 msgstr "passkey-ის სახელი შეიცვალა."
@@ -1007,7 +1007,7 @@ msgstr "%{name}-ის წაშლა თქვენი Tuist ანგარ�
 msgid "Remove passkey"
 msgstr "passkey-ის წაშლა"
 
-#: lib/tuist_web/controllers/user_passkey_controller.ex:108
+#: lib/tuist_web/controllers/user_passkey_controller.ex:105
 #, elixir-autogen, elixir-format
 msgid "Remove passkey · Tuist"
 msgstr "passkey-ის წაშლა · Tuist"
@@ -1027,7 +1027,7 @@ msgstr "სახელის შეცვლა"
 msgid "Reset password link is invalid or it has expired."
 msgstr "პაროლის აღდგენის ბმული არასწორია ან ვადაგასულია."
 
-#: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:65 lib/tuist_web/live/authentication_settings_live.html.heex:167 lib/tuist_web/live/user_settings_live.html.heex:154
+#: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:65 lib/tuist_web/live/user_settings_live.html.heex:154
 #, elixir-autogen, elixir-format
 msgid "Setup key"
 msgstr "დასაყენებელი გასაღები"
@@ -1047,7 +1047,7 @@ msgstr "პასკები ჯერ არ დაგმიმატები
 msgid "Your other sessions will be signed out"
 msgstr "თქვენი სხვა სესიებიდან გახვალთ"
 
-#: lib/tuist_web/controllers/user_passkey_controller.ex:42
+#: lib/tuist_web/controllers/user_passkey_controller.ex:39
 #, elixir-autogen, elixir-format
 msgid "Add a passkey · Tuist"
 msgstr "პასკის დამატება · Tuist"
@@ -1092,12 +1092,12 @@ msgstr "თითოეული კოდის გამოყენება 
 msgid "Open the browser extension, select your Tuist login, then choose Scan 2FA QR code from the three-dot menu. Save it, then enter the generated code."
 msgstr "გაახსენით ბრაუზერის გაფართოება, აირჩიეთ თქვენი Tuist-ის ანგარიში, შემდეგ სამი წერტილის მენიუდან აირჩიეთ 2FA QR კოდის სკანირება. შეინახეთ ის, შემდეგ კი შეიყვანეთ გენერირებული კოდი."
 
-#: lib/tuist_web/controllers/user_mfa_html/recovery.html.heex:4 lib/tuist_web/live/authentication_settings_live.html.heex:221 lib/tuist_web/live/user_settings_live.html.heex:220
+#: lib/tuist_web/controllers/user_mfa_html/recovery.html.heex:4 lib/tuist_web/live/user_settings_live.html.heex:220
 #, elixir-autogen, elixir-format
 msgid "Save these codes somewhere safe. You won't see them again."
 msgstr "შეინახეთ ეს კოდები საიმედო ადგილას. მათ ხელახლა ვეღარ ნახავთ."
 
-#: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:46 lib/tuist_web/live/authentication_settings_live.html.heex:140 lib/tuist_web/live/user_settings_live.html.heex:127
+#: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:46 lib/tuist_web/live/user_settings_live.html.heex:127
 #, elixir-autogen, elixir-format
 msgid "Scan the QR code, then enter the six-digit code."
 msgstr "დაასკანერეთ QR კოდი, შემდეგ კი შეიყვანეთ ექვსნიშნა კოდი."
@@ -1142,12 +1142,12 @@ msgstr "იყენებთ 1Password-ს?"
 msgid "Your old codes will stop working and other sessions will be signed out."
 msgstr "თქვენი ძველი კოდები შეწყვეტს მოქმედებას და სხვა სესიები გაითიშება."
 
-#: lib/tuist_web/controllers/user_passkey_controller.ex:180
+#: lib/tuist_web/controllers/user_passkey_controller.ex:177
 #, elixir-autogen, elixir-format
 msgid "Sign in again to continue changing passkeys."
 msgstr "შედით სისტემაში ხელახლა passkey-ების შეცვლის გასაგრძელებლად."
 
-#: lib/tuist_web/controllers/user_mfa_controller.ex:284
+#: lib/tuist_web/controllers/user_mfa_controller.ex:280
 #, elixir-autogen, elixir-format
 msgid "Sign in again to continue changing two-factor authentication."
 msgstr "ორფაქტორიანი ავთენტიფიკაციის ცვლილების გასაგრძელებლად ხელახლა შედით სისტემაში."
@@ -1172,27 +1172,27 @@ msgstr "მოქმედებები"
 msgid "Created"
 msgstr "შექმნილია"
 
-#: lib/tuist_web/components/user_security.ex:12 lib/tuist_web/components/user_security.ex:171 lib/tuist_web/live/authentication_settings_live.html.heex:292 lib/tuist_web/live/ssh_key_link_live.ex:145 lib/tuist_web/live/user_settings_live.html.heex:288
+#: lib/tuist_web/components/user_security.ex:12 lib/tuist_web/components/user_security.ex:171 lib/tuist_web/live/ssh_key_link_live.ex:145 lib/tuist_web/live/user_settings_live.html.heex:295
 #, elixir-autogen, elixir-format
 msgid "Name"
 msgstr "სახელი"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:75 lib/tuist_web/live/authentication_settings_live.html.heex:83 lib/tuist_web/live/user_settings_live.html.heex:55 lib/tuist_web/live/user_settings_live.html.heex:63
+#: lib/tuist_web/live/user_settings_live.html.heex:55 lib/tuist_web/live/user_settings_live.html.heex:63
 #, elixir-autogen, elixir-format
 msgid "Add passkey"
 msgstr "პასკის დამატება"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:192 lib/tuist_web/live/user_settings_live.html.heex:185
+#: lib/tuist_web/live/user_settings_live.html.heex:185
 #, elixir-autogen, elixir-format
 msgid "XXXXXX"
 msgstr "XXXXXX"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:212 lib/tuist_web/live/user_settings_live.html.heex:205
+#: lib/tuist_web/live/user_settings_live.html.heex:205
 #, elixir-autogen, elixir-format
 msgid "Enable"
 msgstr "ჩართვა"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:130 lib/tuist_web/live/authentication_settings_live.html.heex:138 lib/tuist_web/live/authentication_settings_live.html.heex:147 lib/tuist_web/live/user_settings_live.html.heex:117 lib/tuist_web/live/user_settings_live.html.heex:125 lib/tuist_web/live/user_settings_live.html.heex:134
+#: lib/tuist_web/live/user_settings_live.html.heex:117 lib/tuist_web/live/user_settings_live.html.heex:125 lib/tuist_web/live/user_settings_live.html.heex:134
 #, elixir-autogen, elixir-format
 msgid "Enable 2FA"
 msgstr "2FA-ის ჩართვა"
@@ -1212,7 +1212,7 @@ msgstr "გენერაცია"
 msgid "Regenerate"
 msgstr "ხელახლა გენერაცია"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:129 lib/tuist_web/live/user_settings_live.html.heex:116
+#: lib/tuist_web/live/user_settings_live.html.heex:116
 #, elixir-autogen, elixir-format
 msgid "Manage 2FA"
 msgstr "2FA-ის მართვა"
@@ -1327,27 +1327,27 @@ msgstr "გამართვა აკონფიგურირებს თ�
 msgid "%{name} will no longer connect to your sandboxes. Open sessions stay connected until they end."
 msgstr "%{name} აღარ დაუკავშირდება თქვენს სენდბოქსებს. ღია სესიები დაკავშირებული დარჩება მათი დასრულებამდე."
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:312 lib/tuist_web/live/user_settings_live.html.heex:308
+#: lib/tuist_web/live/user_settings_live.html.heex:315
 #, elixir-autogen, elixir-format
 msgid "Add"
 msgstr "დამატება"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:251 lib/tuist_web/live/authentication_settings_live.html.heex:256 lib/tuist_web/live/authentication_settings_live.html.heex:269 lib/tuist_web/live/ssh_key_link_live.ex:32 lib/tuist_web/live/user_settings_live.html.heex:247 lib/tuist_web/live/user_settings_live.html.heex:252 lib/tuist_web/live/user_settings_live.html.heex:265
+#: lib/tuist_web/live/ssh_key_link_live.ex:32 lib/tuist_web/live/user_settings_live.html.heex:247 lib/tuist_web/live/user_settings_live.html.heex:252 lib/tuist_web/live/user_settings_live.html.heex:265
 #, elixir-autogen, elixir-format
 msgid "Add SSH key"
 msgstr "SSH გასაღების დამატება"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:293 lib/tuist_web/live/user_settings_live.html.heex:289
+#: lib/tuist_web/live/user_settings_live.html.heex:296
 #, elixir-autogen, elixir-format
 msgid "Defaults to the key's comment"
 msgstr "ნაგულისხმევად გამოიყენება გასაღების კომენტარი"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:258 lib/tuist_web/live/user_settings_live.html.heex:254
+#: lib/tuist_web/live/user_settings_live.html.heex:254
 #, elixir-autogen, elixir-format
 msgid "Paste a public key, such as the contents of ~/.ssh/id_ed25519.pub."
 msgstr "ჩასვით საჯარო გასაღები, მაგალითად, ~/.ssh/id_ed25519.pub-ის შემცველობა."
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:281 lib/tuist_web/live/authentication_settings_live.html.heex:282 lib/tuist_web/live/user_settings_live.html.heex:277 lib/tuist_web/live/user_settings_live.html.heex:278
+#: lib/tuist_web/live/user_settings_live.html.heex:284 lib/tuist_web/live/user_settings_live.html.heex:285
 #, elixir-autogen, elixir-format
 msgid "Public key"
 msgstr "საჯარო გასაღები"
@@ -1367,17 +1367,17 @@ msgstr "SSH გასაღების წაშლა"
 msgid "Remove SSH key?"
 msgstr "წავშალოთ SSH გასაღები?"
 
-#: lib/tuist_web/live/authentication_settings_live.ex:156 lib/tuist_web/live/user_settings_live.ex:159
+#: lib/tuist_web/live/user_settings_live.ex:161
 #, elixir-autogen, elixir-format
 msgid "SSH key added."
 msgstr "SSH გასაღები დამატებულია."
 
-#: lib/tuist_web/live/authentication_settings_live.ex:187 lib/tuist_web/live/user_settings_live.ex:189
+#: lib/tuist_web/live/user_settings_live.ex:189
 #, elixir-autogen, elixir-format
 msgid "SSH key removed."
 msgstr "SSH გასაღები წაშლილია."
 
-#: lib/tuist_web/live/authentication_settings_live.ex:168 lib/tuist_web/live/user_settings_live.ex:171
+#: lib/tuist_web/live/user_settings_live.ex:170
 #, elixir-autogen, elixir-format
 msgid "You can add up to %{count} SSH keys."
 msgstr "შეგიძლიათ დაამატოთ %{count}-მდე SSH გასაღები."
@@ -1472,12 +1472,12 @@ msgstr "შესული ხართ სხვა ანგარიშით
 msgid "This GitHub connection was started for the Tuist account %{handle}. Sign out, then sign in as %{handle} with email, Google or a passkey to connect GitHub."
 msgstr "ეს GitHub-ის კავშირი დაიწყო Tuist ანგარიშისთვის %{handle}. გამოდით სისტემიდან, შემდეგ შედით %{handle}-ის სახელით ელფოსტით, Google-ით ან passkey-ით GitHub-ის დასაკავშირებლად."
 
-#: lib/tuist_web/authentication.ex:1011
+#: lib/tuist_web/authentication.ex:1016
 #, elixir-autogen, elixir-format
 msgid "%{organization} requires two-factor authentication. Set up an authenticator app to continue."
 msgstr "%{organization} მოითხოვს ორფაქტორიან ავთენტიფიკაციას. გასაგრძელებლად დააყენეთ ავთენტიფიკატორი აპი."
 
-#: lib/tuist_web/authentication.ex:980
+#: lib/tuist_web/authentication.ex:985
 #, elixir-autogen, elixir-format
 msgid "%{organization} requires two-factor authentication. Use your passkey to continue."
 msgstr "%{organization} მოითხოვს ორფაქტორიან ავთენტიფიკაციას. გასაგრძელებლად გამოიყენეთ თქვენი passkey."

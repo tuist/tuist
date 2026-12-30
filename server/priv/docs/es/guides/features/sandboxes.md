@@ -135,7 +135,7 @@ Accede a tus sandboxes con `ssh` estándar y las claves SSH de tu perfil de Tuis
 ssh tuist.run
 ```
 
-La primera vez, comprueba que ssh muestra la huella digital de la clave del host `SHA256:6VIg9iEeqjM+pdowZfik8EWTGog+OE4N5V8KL7m6DBQ` antes de aceptarla. Si tu clave aún no está en tu perfil, la terminal imprime un enlace y un código. Abre el enlace, inicia sesión en Tuist, comprueba que la página muestra el mismo código y apruébalo. La página mostrará entonces un código de confirmación: escríbelo en la terminal y la misma sesión SSH continuará. Abre solo los enlaces que haya impreso tu propia terminal y no compartas nunca el código de confirmación. También puedes añadir claves en **Ajustes > Autenticación > Claves SSH**, y eliminarlas allí o con `ssh-key rm`. Las claves de seguridad (claves `sk-`) no son compatibles.
+La primera vez, comprueba que ssh muestra la huella digital de la clave del host `SHA256:6VIg9iEeqjM+pdowZfik8EWTGog+OE4N5V8KL7m6DBQ` antes de aceptarla. Si tu clave aún no está en tu perfil, la terminal imprime un enlace y un código. Abre el enlace, inicia sesión en Tuist, comprueba que la página muestra el mismo código y apruébalo. La página mostrará entonces un código de confirmación: escríbelo en la terminal y la misma sesión SSH continuará. Abre solo los enlaces que haya impreso tu propia terminal y no compartas nunca el código de confirmación. También puedes añadir claves en **Ajustes personales > Claves SSH**, y eliminarlas allí o con `ssh-key rm`. Las claves de seguridad (claves `sk-`) no son compatibles.
 
 `ssh tuist.run` abre un prompt para gestionar tus sandboxes. No es una shell:
 

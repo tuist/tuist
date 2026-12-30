@@ -42,11 +42,6 @@ msgstr "429"
 msgid "500"
 msgstr "500"
 
-#: lib/tuist_web/components/account_dropdown.ex:73
-#, elixir-autogen, elixir-format
-msgid "Account settings"
-msgstr "Ustawienia konta"
-
 #: lib/tuist_web/components/cargo_cache_inspection.ex:330 lib/tuist_web/components/percentile_dropdown_widget.ex:125 lib/tuist_web/components/percentile_dropdown_widget.ex:129 lib/tuist_web/live/gradle_tasks_live.ex:436
 #, elixir-autogen, elixir-format
 msgid "Avg."
@@ -87,7 +82,7 @@ msgstr "CI"
 msgid "Cache Runs"
 msgstr "Uruchomienia cache"
 
-#: lib/tuist_web/live/layout_live.ex:132 lib/tuist_web/live/layout_live.ex:229
+#: lib/tuist_web/live/layout_live.ex:243
 #, elixir-autogen, elixir-format
 msgid "Create organization"
 msgstr "Utwórz organizację"
@@ -97,7 +92,7 @@ msgstr "Utwórz organizację"
 msgid "Download macOS app"
 msgstr "Pobierz aplikację na macOS"
 
-#: lib/tuist_web/components/app_layout_components.ex:734
+#: lib/tuist_web/components/app_layout_components.ex:730
 #, elixir-autogen, elixir-format
 msgid "Emails"
 msgstr "E-maile"
@@ -107,12 +102,12 @@ msgstr "E-maile"
 msgid "Error"
 msgstr "Błąd"
 
-#: lib/tuist_web/components/app_layout_components.ex:749 lib/tuist_web/components/dashboard_navigation.ex:91
+#: lib/tuist_web/components/app_layout_components.ex:745 lib/tuist_web/components/dashboard_navigation.ex:91
 #, elixir-autogen, elixir-format
 msgid "Errors"
 msgstr "Błędy"
 
-#: lib/tuist_web/components/app_layout_components.ex:727
+#: lib/tuist_web/components/app_layout_components.ex:723
 #, elixir-autogen, elixir-format
 msgid "Flags"
 msgstr "Flagi"
@@ -127,7 +122,7 @@ msgstr "Rozpocznij"
 msgid "Go to dashboard"
 msgstr "Przejdź do panelu"
 
-#: lib/tuist_web/components/app_layout_components.ex:757 lib/tuist_web/live/ops_account_kura_deployment_live.html.heex:52
+#: lib/tuist_web/components/app_layout_components.ex:753 lib/tuist_web/live/ops_account_kura_deployment_live.html.heex:52
 #, elixir-autogen, elixir-format
 msgid "Grafana"
 msgstr "Grafana"
@@ -147,7 +142,7 @@ msgstr "Nieprawidłowa instalacja aplikacji GitHub. Spróbuj ponownie."
 msgid "Invalid installation request. Please try again."
 msgstr "Nieprawidłowe żądanie instalacji. Spróbuj ponownie."
 
-#: lib/tuist_web/components/app_layout_components.ex:721 lib/tuist_web/components/dashboard_navigation.ex:40
+#: lib/tuist_web/components/app_layout_components.ex:717 lib/tuist_web/components/dashboard_navigation.ex:40
 #, elixir-autogen, elixir-format
 msgid "Jobs"
 msgstr "Zadania"
@@ -157,7 +152,7 @@ msgstr "Zadania"
 msgid "Learn more"
 msgstr "Dowiedz się więcej"
 
-#: lib/tuist_web/components/app_layout_components.ex:715
+#: lib/tuist_web/components/app_layout_components.ex:711
 #, elixir-autogen, elixir-format
 msgid "LiveDashboard"
 msgstr "LiveDashboard"
@@ -277,7 +272,7 @@ msgstr "Przepraszamy, strona, której szukasz, nie istnieje lub została przenie
 msgid "Sorry, you made too many requests. Please try again later."
 msgstr "Przepraszamy, wysłano zbyt wiele żądań. Spróbuj ponownie później."
 
-#: lib/tuist_web/components/app_layout_components.ex:741
+#: lib/tuist_web/components/app_layout_components.ex:737
 #, elixir-autogen, elixir-format
 msgid "Storage"
 msgstr "Magazyn"
@@ -307,7 +302,7 @@ msgstr "Testy"
 msgid "The account %{account_handle} was not found."
 msgstr "Nie znaleziono konta %{account_handle}."
 
-#: lib/tuist_web/authentication.ex:1070 lib/tuist_web/live/layout_live.ex:204
+#: lib/tuist_web/authentication.ex:1075 lib/tuist_web/live/layout_live.ex:157
 #, elixir-autogen, elixir-format
 msgid "The account you are looking for doesn't exist or has been moved."
 msgstr "Konto, którego szukasz, nie istnieje lub zostało przeniesione."
@@ -342,7 +337,7 @@ msgstr "Pełny uchwyt projektu %{project_slug} jest nieprawidłowy. Powinien by�
 msgid "The run with ID %{run_id} was not found."
 msgstr "Nie znaleziono uruchomienia o identyfikatorze %{run_id}."
 
-#: lib/tuist_web/live/layout_live.ex:326
+#: lib/tuist_web/live/layout_live.ex:348
 #, elixir-autogen, elixir-format
 msgid "The run you are looking for doesn't exist or has been moved."
 msgstr "Uruchomienie, którego szukasz, nie istnieje lub zostało przeniesione."
@@ -357,7 +352,7 @@ msgstr "Zbyt wiele żądań"
 msgid "Too many requests."
 msgstr "Zbyt wiele żądań."
 
-#: lib/tuist_web/components/app_layout_components.ex:802 lib/tuist_web/components/app_layout_components.ex:840
+#: lib/tuist_web/components/app_layout_components.ex:798 lib/tuist_web/components/app_layout_components.ex:836
 #, elixir-autogen, elixir-format
 msgid "Tuist Icon"
 msgstr "Ikona Tuist"
@@ -447,12 +442,12 @@ msgstr "Generacje"
 msgid "Gradle Cache"
 msgstr "Pamięć podręczna Gradle"
 
-#: lib/tuist_web/live/layout_live.ex:155
+#: lib/tuist_web/live/layout_live.ex:269
 #, elixir-autogen, elixir-format
 msgid "Create project"
 msgstr "Utwórz projekt"
 
-#: lib/tuist_web/components/app_layout_components.ex:684 lib/tuist_web/components/dashboard_navigation.ex:106 lib/tuist_web/live/bazel_cache_live.ex:24 lib/tuist_web/live/ops_cache_live.html.heex:3
+#: lib/tuist_web/components/app_layout_components.ex:680 lib/tuist_web/components/dashboard_navigation.ex:106 lib/tuist_web/live/bazel_cache_live.ex:24 lib/tuist_web/live/ops_cache_live.html.heex:3
 #, elixir-autogen, elixir-format
 msgid "Cache"
 msgstr "Pamięć podręczna"
@@ -582,12 +577,12 @@ msgstr "Twój dostawca tożsamości zwrócił błąd uwierzytelniania. Spróbuj 
 msgid "Dashboard"
 msgstr "Panel"
 
-#: lib/tuist_web/components/app_layout_components.ex:697 lib/tuist_web/live/ops_accounts_live.ex:19 lib/tuist_web/live/ops_accounts_live.html.heex:3 lib/tuist_web/live/ops_accounts_live.html.heex:5
+#: lib/tuist_web/components/app_layout_components.ex:693 lib/tuist_web/live/ops_accounts_live.ex:19 lib/tuist_web/live/ops_accounts_live.html.heex:3 lib/tuist_web/live/ops_accounts_live.html.heex:5
 #, elixir-autogen, elixir-format
 msgid "Accounts"
 msgstr "Konta"
 
-#: lib/tuist_web/components/app_layout_components.ex:648
+#: lib/tuist_web/components/app_layout_components.ex:644
 #, elixir-autogen, elixir-format
 msgid "Authentication"
 msgstr "Uwierzytelnianie"
@@ -852,7 +847,7 @@ msgstr "Włochy"
 msgid "Japan"
 msgstr "Japonia"
 
-#: lib/tuist_web/components/app_layout_components.ex:690 lib/tuist_web/live/ops_account_live.html.heex:25
+#: lib/tuist_web/components/app_layout_components.ex:686 lib/tuist_web/live/ops_account_live.html.heex:25
 #, elixir-autogen, elixir-format
 msgid "Kura"
 msgstr "Kura"
@@ -1327,7 +1322,7 @@ msgstr "Kopiuj jako Markdown"
 msgid "Could not read the cluster's Backup resources from the Kubernetes API — check the server ServiceAccount's RBAC on postgresql.cnpg.io."
 msgstr "Nie można odczytać zasobów Backup klastra z API Kubernetes - sprawdź RBAC ServiceAccount serwera dla postgresql.cnpg.io."
 
-#: lib/tuist_web/components/app_layout_components.ex:709 lib/tuist_web/live/ops_database_live.html.heex:3 lib/tuist_web/live/ops_database_live.html.heex:58
+#: lib/tuist_web/components/app_layout_components.ex:705 lib/tuist_web/live/ops_database_live.html.heex:3 lib/tuist_web/live/ops_database_live.html.heex:58
 #, elixir-autogen, elixir-format
 msgid "Database"
 msgstr "Baza danych"
@@ -1702,7 +1697,7 @@ msgstr "Opóźnienie zapisu (bajty)"
 msgid "Usage"
 msgstr "Wykorzystanie"
 
-#: lib/tuist_web/components/app_layout_components.ex:823 lib/tuist_web/components/dashboard_search.ex:93
+#: lib/tuist_web/components/app_layout_components.ex:819 lib/tuist_web/components/dashboard_search.ex:93
 #, elixir-autogen, elixir-format
 msgid "Documentation"
 msgstr "Dokumentacja"
@@ -2537,7 +2532,7 @@ msgstr "To konto przekroczyło limit darmowego planu i nie ma dostępu do pamię
 msgid "Reset this account's free tier? It gets the full allowance again for the rest of the month, and the runs it has already made stop counting."
 msgstr "Zresetować darmowy plan tego konta? Do końca miesiąca ponownie otrzyma pełny limit, a już wykonane uruchomienia przestaną być wliczane."
 
-#: lib/tuist_web/authentication.ex:1056
+#: lib/tuist_web/authentication.ex:1061
 #, elixir-autogen, elixir-format
 msgid "The project you are looking for doesn't exist or has been moved."
 msgstr "Projekt, którego szukasz, nie istnieje lub został przeniesiony."
@@ -2948,7 +2943,7 @@ msgstr "Pula to kredyt na runnery opłacony z góry na okres umowy do roku, zazw
 msgid "Credit granted per dollar paid: the on-demand price per minute divided by the deal's prepaid price per minute."
 msgstr "Kredyt przyznawany za każdego wydanego dolara: cena on-demand za minutę podzielona przez cenę za minutę opłaconą z góry w ramach umowy."
 
-#: lib/tuist_web/components/app_layout_components.ex:664 lib/tuist_web/live/organization_ai_settings_live.ex:15
+#: lib/tuist_web/components/app_layout_components.ex:660 lib/tuist_web/live/organization_ai_settings_live.ex:15
 #, elixir-autogen, elixir-format
 msgid "AI"
 msgstr "AI"
@@ -3223,7 +3218,7 @@ msgstr "Wynik uruchomienia"
 msgid "Search"
 msgstr "Szukaj"
 
-#: lib/tuist_web/components/app_layout_components.ex:850 lib/tuist_web/components/dashboard_search.ex:12 lib/tuist_web/components/dashboard_search.ex:134 lib/tuist_web/components/dashboard_search.ex:150
+#: lib/tuist_web/components/app_layout_components.ex:846 lib/tuist_web/components/dashboard_search.ex:12 lib/tuist_web/components/dashboard_search.ex:134 lib/tuist_web/components/dashboard_search.ex:150
 #, elixir-autogen, elixir-format
 msgid "Search Tuist"
 msgstr "Szukaj w Tuist"
@@ -3338,7 +3333,7 @@ msgstr "Limit vCPU Linux"
 msgid "macOS vCPU limit"
 msgstr "Limit vCPU macOS"
 
-#: lib/tuist_web/components/app_layout_components.ex:654
+#: lib/tuist_web/components/app_layout_components.ex:650
 #, elixir-autogen, elixir-format
 msgid "Sandboxes"
 msgstr "Piaskownice"
@@ -3413,7 +3408,7 @@ msgstr "Sejfy"
 msgid "Account Audit Log"
 msgstr "Dziennik audytu konta"
 
-#: lib/tuist_web/components/app_layout_components.ex:670
+#: lib/tuist_web/components/app_layout_components.ex:666
 #, elixir-autogen, elixir-format
 msgid "Audit log"
 msgstr "Dziennik audytu"
@@ -3423,7 +3418,7 @@ msgstr "Dziennik audytu"
 msgid "See who changed the account's settings"
 msgstr "Zobacz, kto zmienił ustawienia konta"
 
-#: lib/tuist_web/components/account_dropdown.ex:26
+#: lib/tuist_web/components/account_dropdown.ex:26 lib/tuist_web/components/account_dropdown.ex:73
 #, elixir-autogen, elixir-format
 msgid "Personal settings"
 msgstr "Ustawienia osobiste"

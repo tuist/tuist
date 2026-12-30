@@ -135,7 +135,7 @@ macOS sandbox 內置 Tuist CLI。當你嘅專案透過 mise 固定 Tuist 版本�
 ssh tuist.run
 ```
 
-第一次連接時，請先檢查 ssh 顯示嘅 host key fingerprint 係咪 `SHA256:6VIg9iEeqjM+pdowZfik8EWTGog+OE4N5V8KL7m6DBQ` 先好接受。如果你嘅 key 仲未加入 profile，terminal 會印出一條 link 同一個 code。打開條 link，登入 Tuist，確認頁面顯示相同嘅 code 然後批准。頁面其後會顯示一個 confirmation code：喺 terminal 輸入佢，同一個 SSH session 就會繼續。請只打開你自己 terminal 印出嘅 link，絕對唔好分享 confirmation code。你亦可以喺以下位置加入 keys： **Settings > Authentication > SSH keys**, 並喺嗰度或者用 `ssh-key rm` 移除佢哋。唔支援 Security keys（`sk-` keys）。
+第一次連接時，請先檢查 ssh 顯示嘅 host key fingerprint 係咪 `SHA256:6VIg9iEeqjM+pdowZfik8EWTGog+OE4N5V8KL7m6DBQ` 先好接受。如果你嘅 key 仲未加入 profile，terminal 會印出一條 link 同一個 code。打開條 link，登入 Tuist，確認頁面顯示相同嘅 code 然後批准。頁面其後會顯示一個 confirmation code：喺 terminal 輸入佢，同一個 SSH session 就會繼續。請只打開你自己 terminal 印出嘅 link，絕對唔好分享 confirmation code。你亦可以喺以下位置加入 keys： **個人設定 > SSH 金鑰**, 並喺嗰度或者用 `ssh-key rm` 移除佢哋。唔支援 Security keys（`sk-` keys）。
 
 `ssh tuist.run` 會打開一個管理沙盒嘅提示介面。佢唔係一個 shell：
 

@@ -1,8 +1,8 @@
 {
-  "hash": "e42796643cca96f6f65bb30831995631df26650296a41bd425c6abfc81c0e03b",
+  "hash": "62bc47448d5f6e99998251190208bdf6d2721bcd9f2f5a0fc0fcd82b122fed76",
   "source_path": "server/priv/docs/en/guides/server/self-host/server.md",
   "output_path": "server/priv/docs/zh_Hans/guides/server/self-host/server.md",
-  "output_hash": "3382f02a97fe3d4e3b0418fd9a84f2708e3957b42fefc010d736ddc5ba716824",
+  "output_hash": "0aae299f9e42d014168b2f6f9997078e954e6b5daa001e12bd42089b280ca9df",
   "hash_tree": {
     "root": {
       "kind": "translation_input",
@@ -13,10 +13,10 @@
           "kind": "source",
           "label": "server/priv/docs/en/guides/server/self-host/server.md",
           "metadata": {
-            "content_hash": "e543a5bf5c2e80a0b3cbb7dd7496d2e384ec07a7d9f008077ad9f16e2e5e21cc"
+            "content_hash": "b2a9bae08634dfdcf6fd8e066080cf501742e664e62a85087b1d2d2a860826ff"
           },
           "children": [],
-          "hash": "79d6ef1d920a0eca7a499c4a5206ef2e757d0970f27758ffc2e81a9289157cfc"
+          "hash": "ca26ddb7cb094e9df80bd9db8e6842ba7e9e64574f7e38783b9a8d69e51679c8"
         },
         {
           "kind": "translation_config",
@@ -48,7 +48,7 @@
           "hash": "b4954774398a5a5f5798388f80f1f5e527deb6373554099facd7680fde58f7e0"
         }
       ],
-      "hash": "e42796643cca96f6f65bb30831995631df26650296a41bd425c6abfc81c0e03b"
+      "hash": "62bc47448d5f6e99998251190208bdf6d2721bcd9f2f5a0fc0fcd82b122fed76"
     }
   },
   "baseline_schema_version": 1,
@@ -56,7 +56,7 @@
   "protection_state": "recorded",
   "provider": "openai-compatible",
   "server_context": null,
-  "source_commit_sha": "6ed6a4b19504c545c9a78c1004c8ba4940de9c21",
-  "translated_at": "2026-12-26T18:47:28Z",
+  "source_commit_sha": "9fc94c2ae1d001a4c5b962ebe0f72ec049498b20",
+  "translated_at": "2026-12-30T18:55:38Z",
   "translation_session_id": null
 }

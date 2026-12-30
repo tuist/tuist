@@ -57,12 +57,12 @@ msgstr "所有功能，无需信用卡"
 msgid "All members"
 msgstr "所有成员"
 
-#: lib/tuist_web/live/account_settings_live.ex:440
+#: lib/tuist_web/live/account_settings_live.ex:341
 #, elixir-autogen, elixir-format
 msgid "All regions"
 msgstr "所有地区"
 
-#: lib/tuist_web/live/account_settings_live.html.heex:140 lib/tuist_web/live/account_settings_live.html.heex:217
+#: lib/tuist_web/live/account_settings_live.html.heex:144
 #, elixir-autogen, elixir-format
 msgid "Are you sure you want to delete this?"
 msgstr "确定要删除吗？"
@@ -82,7 +82,7 @@ msgstr "账单"
 msgid "Billing email"
 msgstr "账单邮箱"
 
-#: lib/tuist_web/live/account_settings_live.ex:352 lib/tuist_web/live/account_settings_live.ex:512 lib/tuist_web/live/account_settings_live.ex:599 lib/tuist_web/live/account_settings_live.html.heex:91 lib/tuist_web/live/account_settings_live.html.heex:178 lib/tuist_web/live/account_settings_live.html.heex:253 lib/tuist_web/live/account_token_live.html.heex:49 lib/tuist_web/live/account_tokens_live.html.heex:250 lib/tuist_web/live/authentication_settings_live.html.heex:1313 lib/tuist_web/live/cache_live.ex:381 lib/tuist_web/live/cache_live.ex:446 lib/tuist_web/live/create_organization_live.ex:84 lib/tuist_web/live/create_organization_live.ex:90 lib/tuist_web/live/images_live.html.heex:249 lib/tuist_web/live/images_live.html.heex:312 lib/tuist_web/live/images_live.html.heex:828 lib/tuist_web/live/members_live.ex:211 lib/tuist_web/live/members_live.ex:259 lib/tuist_web/live/members_live.ex:522 lib/tuist_web/live/organization_ai_settings_live.html.heex:465 lib/tuist_web/live/organization_ai_settings_live.html.heex:563 lib/tuist_web/live/organization_ai_settings_live.html.heex:677 lib/tuist_web/live/organization_ai_settings_live.html.heex:782 lib/tuist_web/live/user_settings_live.html.heex:386 lib/tuist_web/live/vault_live.ex:191 lib/tuist_web/live/vault_live.ex:274 lib/tuist_web/live/vault_live.ex:403 lib/tuist_web/live/vault_live.ex:535 lib/tuist_web/live/vaults_live.ex:157 lib/tuist_web/live/webhook_live.html.heex:339 lib/tuist_web/live/webhooks_live.html.heex:111
+#: lib/tuist_web/live/account_settings_live.ex:293 lib/tuist_web/live/account_settings_live.ex:413 lib/tuist_web/live/account_settings_live.ex:500 lib/tuist_web/live/account_settings_live.html.heex:92 lib/tuist_web/live/account_settings_live.html.heex:182 lib/tuist_web/live/account_token_live.html.heex:49 lib/tuist_web/live/account_tokens_live.html.heex:250 lib/tuist_web/live/authentication_settings_live.html.heex:1044 lib/tuist_web/live/cache_live.ex:381 lib/tuist_web/live/cache_live.ex:446 lib/tuist_web/live/create_organization_live.ex:84 lib/tuist_web/live/create_organization_live.ex:90 lib/tuist_web/live/images_live.html.heex:249 lib/tuist_web/live/images_live.html.heex:312 lib/tuist_web/live/images_live.html.heex:828 lib/tuist_web/live/members_live.ex:211 lib/tuist_web/live/members_live.ex:259 lib/tuist_web/live/members_live.ex:522 lib/tuist_web/live/organization_ai_settings_live.html.heex:465 lib/tuist_web/live/organization_ai_settings_live.html.heex:563 lib/tuist_web/live/organization_ai_settings_live.html.heex:677 lib/tuist_web/live/organization_ai_settings_live.html.heex:782 lib/tuist_web/live/user_settings_live.html.heex:390 lib/tuist_web/live/vault_live.ex:191 lib/tuist_web/live/vault_live.ex:274 lib/tuist_web/live/vault_live.ex:403 lib/tuist_web/live/vault_live.ex:535 lib/tuist_web/live/vaults_live.ex:157 lib/tuist_web/live/webhook_live.html.heex:339 lib/tuist_web/live/webhooks_live.html.heex:111
 #, elixir-autogen, elixir-format
 msgid "Cancel"
 msgstr "取消"
@@ -97,7 +97,7 @@ msgstr "更改订阅方案"
 msgid "Change your subscription to fit your needs."
 msgstr "更改订阅方案以满足您的需求。"
 
-#: lib/tuist_web/live/account_settings_live.ex:424
+#: lib/tuist_web/live/account_settings_live.ex:325
 #, elixir-autogen, elixir-format
 msgid "Choose where your artifacts, like module cache binaries, are stored for legal compliance."
 msgstr "选择构建产物（如模块缓存二进制文件）的存储位置，以满足合规要求。"
@@ -177,100 +177,95 @@ msgstr "自定义条款：满足您特定需求的定制协议"
 msgid "Decline"
 msgstr "拒绝"
 
-#: lib/tuist_web/live/account_settings_live.ex:573 lib/tuist_web/live/account_settings_live.ex:607 lib/tuist_web/live/account_settings_live.ex:619 lib/tuist_web/live/account_settings_live.html.heex:186 lib/tuist_web/live/account_settings_live.html.heex:261 lib/tuist_web/live/user_settings_live.html.heex:394 lib/tuist_web/live/vault_live.ex:171 lib/tuist_web/live/vault_live.ex:199 lib/tuist_web/live/vault_live.ex:317
+#: lib/tuist_web/live/account_settings_live.ex:474 lib/tuist_web/live/account_settings_live.ex:508 lib/tuist_web/live/account_settings_live.ex:520 lib/tuist_web/live/account_settings_live.html.heex:190 lib/tuist_web/live/user_settings_live.html.heex:398 lib/tuist_web/live/vault_live.ex:171 lib/tuist_web/live/vault_live.ex:199 lib/tuist_web/live/vault_live.ex:317
 #, elixir-autogen, elixir-format
 msgid "Delete"
 msgstr "删除"
 
-#: lib/tuist_web/live/account_settings_live.html.heex:202 lib/tuist_web/live/account_settings_live.html.heex:223 lib/tuist_web/live/user_settings_live.html.heex:336 lib/tuist_web/live/user_settings_live.html.heex:357
+#: lib/tuist_web/live/user_settings_live.html.heex:343 lib/tuist_web/live/user_settings_live.html.heex:365
 #, elixir-autogen, elixir-format
 msgid "Delete account"
 msgstr "删除账户"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:907
+#: lib/tuist_web/live/authentication_settings_live.html.heex:638
 #, elixir-autogen, elixir-format
 msgid "OAuth2 application client ID"
 msgstr "OAuth2 应用客户端 ID"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:542
+#: lib/tuist_web/live/authentication_settings_live.html.heex:273
 #, elixir-autogen, elixir-format
 msgid "Configure your OAuth2 provider to redirect users back to Tuist after authentication."
 msgstr "配置你的 OAuth2 提供商，在认证后将用户重定向回 Tuist。"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:552
+#: lib/tuist_web/live/authentication_settings_live.html.heex:283
 #, elixir-autogen, elixir-format
 msgid "Create an OAuth2 application in your identity provider."
 msgstr "在你的身份提供商中创建一个 OAuth2 应用。"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:566
+#: lib/tuist_web/live/authentication_settings_live.html.heex:297
 #, elixir-autogen, elixir-format
 msgid "Copy the provider URL, authorize URL, token URL, user info URL, client ID, and client secret into the fields below."
 msgstr "将提供商 URL、授权 URL、令牌 URL、用户信息 URL、客户端 ID 和客户端密钥复制到以下字段中。"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:809
+#: lib/tuist_web/live/authentication_settings_live.html.heex:540
 #, elixir-autogen, elixir-format
 msgid "Provider URL"
 msgstr "提供商 URL"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:812
+#: lib/tuist_web/live/authentication_settings_live.html.heex:543
 #, elixir-autogen, elixir-format
 msgid "The base URL of your identity provider, for example https://auth.example.com."
 msgstr "你的身份提供商的基础 URL，例如 https://auth.example.com。"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:831
+#: lib/tuist_web/live/authentication_settings_live.html.heex:562
 #, elixir-autogen, elixir-format
 msgid "Authorize URL"
 msgstr "授权 URL"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:834
+#: lib/tuist_web/live/authentication_settings_live.html.heex:565
 #, elixir-autogen, elixir-format
 msgid "The full authorization endpoint URL used to start the OAuth2 flow."
 msgstr "用于启动 OAuth2 流程的完整授权端点 URL。"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:853
+#: lib/tuist_web/live/authentication_settings_live.html.heex:584
 #, elixir-autogen, elixir-format
 msgid "Token URL"
 msgstr "令牌 URL"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:856
+#: lib/tuist_web/live/authentication_settings_live.html.heex:587
 #, elixir-autogen, elixir-format
 msgid "The full token endpoint URL used to exchange the authorization code."
 msgstr "用于交换授权码的完整令牌端点 URL。"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:875
+#: lib/tuist_web/live/authentication_settings_live.html.heex:606
 #, elixir-autogen, elixir-format
 msgid "User info URL"
 msgstr "用户信息 URL"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:878
+#: lib/tuist_web/live/authentication_settings_live.html.heex:609
 #, elixir-autogen, elixir-format
 msgid "The full user info endpoint URL that returns the authenticated user profile."
 msgstr "返回已认证用户配置文件的完整用户信息端点 URL。"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:900
+#: lib/tuist_web/live/authentication_settings_live.html.heex:631
 #, elixir-autogen, elixir-format
 msgid "The client ID from your OAuth2 application."
 msgstr "来自你的 OAuth2 应用的客户端 ID。"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:1031
+#: lib/tuist_web/live/authentication_settings_live.html.heex:762
 #, elixir-autogen, elixir-format
 msgid "The client secret from your OAuth2 application."
 msgstr "来自你的 OAuth2 应用的客户端密钥。"
 
-#: lib/tuist_web/live/account_settings_live.html.heex:119 lib/tuist_web/live/account_settings_live.html.heex:146 lib/tuist_web/live/user_permissions_live.ex:166
+#: lib/tuist_web/live/account_settings_live.html.heex:123 lib/tuist_web/live/account_settings_live.html.heex:150 lib/tuist_web/live/user_permissions_live.ex:166
 #, elixir-autogen, elixir-format
 msgid "Delete organization"
 msgstr "删除组织"
 
-#: lib/tuist_web/live/account_settings_live.html.heex:159
+#: lib/tuist_web/live/account_settings_live.html.heex:163
 #, elixir-autogen, elixir-format
 msgid "Deleting the organization will delete all of its projects"
 msgstr "删除组织将同时删除其所有项目"
-
-#: lib/tuist_web/live/account_settings_live.html.heex:235
-#, elixir-autogen, elixir-format
-msgid "Deleting your account will also delete all the projects that belong to it"
-msgstr "删除你的账户也将同时删除其所属的所有项目"
 
 #: lib/tuist/accounts/user_notifier.ex:312
 #, elixir-autogen, elixir-format
@@ -297,22 +292,17 @@ msgstr "邮箱"
 msgid "Email address"
 msgstr "邮箱地址"
 
-#: lib/tuist_web/live/account_settings_live.html.heex:166
+#: lib/tuist_web/live/account_settings_live.html.heex:170
 #, elixir-autogen, elixir-format
 msgid "Enter this organization's name to confirm"
 msgstr "输入此组织的名称以确认"
-
-#: lib/tuist_web/live/account_settings_live.html.heex:242
-#, elixir-autogen, elixir-format
-msgid "Enter your username to confirm"
-msgstr "输入你的用户名以确认"
 
 #: lib/tuist/billing.ex:94 lib/tuist_web/live/billing_live.ex:481 lib/tuist_web/live/billing_live.html.heex:172
 #, elixir-autogen, elixir-format
 msgid "Enterprise"
 msgstr "Enterprise"
 
-#: lib/tuist_web/live/account_settings_live.ex:441
+#: lib/tuist_web/live/account_settings_live.ex:342
 #, elixir-autogen, elixir-format
 msgid "Europe"
 msgstr "欧洲"
@@ -442,7 +432,7 @@ msgstr "成员"
 msgid "Most Popular"
 msgstr "最受欢迎"
 
-#: lib/tuist_web/components/workload_identities.html.heex:86 lib/tuist_web/live/account_token_live.html.heex:74 lib/tuist_web/live/account_tokens_live.html.heex:277 lib/tuist_web/live/authentication_settings_live.html.heex:1333 lib/tuist_web/live/cache_live.ex:359 lib/tuist_web/live/cache_live.ex:400 lib/tuist_web/live/create_organization_live.ex:66 lib/tuist_web/live/images_live.ex:604 lib/tuist_web/live/images_live.html.heex:757 lib/tuist_web/live/images_live.html.heex:895 lib/tuist_web/live/organization_ai_settings_live.html.heex:72 lib/tuist_web/live/organization_ai_settings_live.html.heex:158 lib/tuist_web/live/organization_ai_settings_live.html.heex:425 lib/tuist_web/live/organization_ai_settings_live.html.heex:518 lib/tuist_web/live/vault_live.ex:248 lib/tuist_web/live/vault_live.ex:294 lib/tuist_web/live/vaults_live.ex:140 lib/tuist_web/live/vaults_live.ex:183 lib/tuist_web/live/webhook_endpoint_form.ex:67 lib/tuist_web/live/webhooks_live.html.heex:134
+#: lib/tuist_web/components/workload_identities.html.heex:86 lib/tuist_web/live/account_token_live.html.heex:74 lib/tuist_web/live/account_tokens_live.html.heex:277 lib/tuist_web/live/authentication_settings_live.html.heex:1064 lib/tuist_web/live/cache_live.ex:359 lib/tuist_web/live/cache_live.ex:400 lib/tuist_web/live/create_organization_live.ex:66 lib/tuist_web/live/images_live.ex:604 lib/tuist_web/live/images_live.html.heex:757 lib/tuist_web/live/images_live.html.heex:895 lib/tuist_web/live/organization_ai_settings_live.html.heex:72 lib/tuist_web/live/organization_ai_settings_live.html.heex:158 lib/tuist_web/live/organization_ai_settings_live.html.heex:425 lib/tuist_web/live/organization_ai_settings_live.html.heex:518 lib/tuist_web/live/vault_live.ex:248 lib/tuist_web/live/vault_live.ex:294 lib/tuist_web/live/vaults_live.ex:140 lib/tuist_web/live/vaults_live.ex:183 lib/tuist_web/live/webhook_endpoint_form.ex:67 lib/tuist_web/live/webhooks_live.html.heex:134
 #, elixir-autogen, elixir-format
 msgid "Name"
 msgstr "名称"
@@ -477,7 +467,7 @@ msgstr "本地部署：自行托管 Tuist 实例"
 msgid "Open source"
 msgstr "开源"
 
-#: lib/tuist_web/live/account_settings_live.html.heex:82 lib/tuist_web/live/account_settings_live.html.heex:169
+#: lib/tuist_web/live/account_settings_live.html.heex:83 lib/tuist_web/live/account_settings_live.html.heex:173
 #, elixir-autogen, elixir-format
 msgid "Organization name"
 msgstr "组织名称"
@@ -542,7 +532,7 @@ msgstr "优先支持：通过共享 Slack 频道"
 msgid "Pro"
 msgstr "Pro"
 
-#: lib/tuist_web/live/account_settings_live.ex:437 lib/tuist_web/live/cache_live.ex:497
+#: lib/tuist_web/live/account_settings_live.ex:338 lib/tuist_web/live/cache_live.ex:497
 #, elixir-autogen, elixir-format
 msgid "Region"
 msgstr "区域"
@@ -557,22 +547,22 @@ msgstr "移除"
 msgid "Remove member"
 msgstr "移除成员"
 
-#: lib/tuist_web/live/account_settings_live.ex:360 lib/tuist_web/live/account_settings_live.html.heex:99
+#: lib/tuist_web/live/account_settings_live.ex:301 lib/tuist_web/live/account_settings_live.html.heex:100
 #, elixir-autogen, elixir-format
 msgid "Rename"
 msgstr "重命名"
 
-#: lib/tuist_web/live/account_settings_live.html.heex:41 lib/tuist_web/live/account_settings_live.html.heex:65
+#: lib/tuist_web/live/account_settings_live.html.heex:38 lib/tuist_web/live/account_settings_live.html.heex:66
 #, elixir-autogen, elixir-format
 msgid "Rename organization"
 msgstr "重命名组织"
 
-#: lib/tuist_web/live/account_settings_live.html.heex:59
+#: lib/tuist_web/live/account_settings_live.html.heex:60
 #, elixir-autogen, elixir-format
 msgid "Rename your organization?"
 msgstr "重命名组织？"
 
-#: lib/tuist_web/live/account_settings_live.ex:339 lib/tuist_web/live/account_settings_live.html.heex:77
+#: lib/tuist_web/live/account_settings_live.ex:279 lib/tuist_web/live/account_settings_live.html.heex:78
 #, elixir-autogen, elixir-format
 msgid "Renaming can have unexpected consequences"
 msgstr "重命名可能会产生意外后果"
@@ -597,7 +587,7 @@ msgstr "重置密码"
 msgid "Revoke invite"
 msgstr "撤销邀请"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:1122 lib/tuist_web/live/members_live.ex:150 lib/tuist_web/live/members_live.ex:174 lib/tuist_web/live/members_live.ex:339 lib/tuist_web/live/members_live.ex:493
+#: lib/tuist_web/live/authentication_settings_live.html.heex:853 lib/tuist_web/live/members_live.ex:150 lib/tuist_web/live/members_live.ex:174 lib/tuist_web/live/members_live.ex:339 lib/tuist_web/live/members_live.ex:493
 #, elixir-autogen, elixir-format
 msgid "Role"
 msgstr "角色"
@@ -612,7 +602,7 @@ msgstr "保存"
 msgid "Search members..."
 msgstr "搜索成员..."
 
-#: lib/tuist_web/live/account_settings_live.ex:432
+#: lib/tuist_web/live/account_settings_live.ex:333
 #, elixir-autogen, elixir-format
 msgid "Select region"
 msgstr "选择区域"
@@ -622,7 +612,7 @@ msgstr "选择区域"
 msgid "Self-host your instance of Tuist"
 msgstr "自托管您的 Tuist 实例"
 
-#: lib/tuist_web/live/account_settings_live.ex:47 lib/tuist_web/live/account_settings_live.html.heex:3 lib/tuist_web/live/account_tokens_live.html.heex:3 lib/tuist_web/live/audit_log_live.ex:139 lib/tuist_web/live/authentication_settings_live.html.heex:3 lib/tuist_web/live/integrations_live.html.heex:2 lib/tuist_web/live/organization_ai_settings_live.html.heex:2 lib/tuist_web/live/sandbox_settings_live.html.heex:3 lib/tuist_web/live/vaults_live.ex:95
+#: lib/tuist_web/live/account_settings_live.ex:48 lib/tuist_web/live/account_settings_live.html.heex:3 lib/tuist_web/live/account_tokens_live.html.heex:3 lib/tuist_web/live/audit_log_live.ex:139 lib/tuist_web/live/authentication_settings_live.html.heex:3 lib/tuist_web/live/integrations_live.html.heex:2 lib/tuist_web/live/organization_ai_settings_live.html.heex:2 lib/tuist_web/live/sandbox_settings_live.html.heex:3 lib/tuist_web/live/vaults_live.ex:95
 #, elixir-autogen, elixir-format
 msgid "Settings"
 msgstr "设置"
@@ -647,7 +637,7 @@ msgstr "标准支持：通过 Slack 和邮件"
 msgid "Status"
 msgstr "状态"
 
-#: lib/tuist_web/live/account_settings_live.ex:421
+#: lib/tuist_web/live/account_settings_live.ex:322
 #, elixir-autogen, elixir-format
 msgid "Storage region"
 msgstr "存储区域"
@@ -662,7 +652,7 @@ msgstr "社区论坛支持"
 msgid "Tailored agreements to meet your specific needs"
 msgstr "定制协议，满足您的特定需求"
 
-#: lib/tuist_web/live/account_settings_live.html.heex:128 lib/tuist_web/live/account_settings_live.html.heex:205
+#: lib/tuist_web/live/account_settings_live.html.heex:132 lib/tuist_web/live/user_settings_live.html.heex:346
 #, elixir-autogen, elixir-format
 msgid "This action cannot be undone."
 msgstr "此操作无法撤销。"
@@ -687,7 +677,7 @@ msgstr "尝试更改搜索词"
 msgid "Tuist Logo"
 msgstr "Tuist 标志"
 
-#: lib/tuist_web/live/account_settings_live.ex:442
+#: lib/tuist_web/live/account_settings_live.ex:343
 #, elixir-autogen, elixir-format
 msgid "United States"
 msgstr "美国"
@@ -707,17 +697,17 @@ msgstr "无限项目"
 msgid "Update payment method"
 msgstr "更新支付方式"
 
-#: lib/tuist_web/live/account_settings_live.ex:304 lib/tuist_web/live/account_settings_live.ex:328
+#: lib/tuist_web/live/account_settings_live.ex:243 lib/tuist_web/live/account_settings_live.ex:267
 #, elixir-autogen, elixir-format
 msgid "Update username"
 msgstr "更新用户名"
 
-#: lib/tuist_web/live/account_settings_live.ex:322
+#: lib/tuist_web/live/account_settings_live.ex:261
 #, elixir-autogen, elixir-format
 msgid "Update your username?"
 msgstr "更新用户名？"
 
-#: lib/tuist_web/live/account_settings_live.ex:307
+#: lib/tuist_web/live/account_settings_live.ex:246
 #, elixir-autogen, elixir-format
 msgid "Updating your username can have unintended consequences."
 msgstr "更新用户名可能会产生意外后果。"
@@ -777,12 +767,12 @@ msgstr "按用量计费：仅按各功能的实际使用量付费"
 msgid "Use all Tuist features as long as you stay open source."
 msgstr "只要保持开源，即可使用所有 Tuist 功能。"
 
-#: lib/tuist_web/live/audit_log_live.ex:126 lib/tuist_web/live/authentication_settings_live.html.heex:1125 lib/tuist_web/live/members_live.ex:181 lib/tuist_web/live/members_live.ex:899
+#: lib/tuist_web/live/audit_log_live.ex:126 lib/tuist_web/live/authentication_settings_live.html.heex:856 lib/tuist_web/live/members_live.ex:181 lib/tuist_web/live/members_live.ex:899
 #, elixir-autogen, elixir-format
 msgid "User"
 msgstr "用户"
 
-#: lib/tuist_web/live/account_settings_live.ex:344 lib/tuist_web/live/account_settings_live.html.heex:245 lib/tuist_web/live/user_settings_live.html.heex:378
+#: lib/tuist_web/live/account_settings_live.ex:284 lib/tuist_web/live/user_settings_live.html.heex:381
 #, elixir-autogen, elixir-format
 msgid "Username"
 msgstr "用户名"
@@ -797,7 +787,7 @@ msgstr "通过 Slack 和电子邮件"
 msgid "Via shared Slack channel"
 msgstr "通过共享 Slack 频道"
 
-#: lib/tuist_web/components/workload_identities.ex:319 lib/tuist_web/live/account_settings_live.ex:21 lib/tuist_web/live/account_settings_live.ex:73 lib/tuist_web/live/account_settings_live.ex:267 lib/tuist_web/live/account_token_live.ex:19 lib/tuist_web/live/account_tokens_live.ex:28 lib/tuist_web/live/audit_log_live.ex:26 lib/tuist_web/live/authentication_settings_live.ex:112 lib/tuist_web/live/billing_live.ex:20 lib/tuist_web/live/cache_live.ex:19 lib/tuist_web/live/images_live.ex:408 lib/tuist_web/live/members_live.ex:20 lib/tuist_web/live/sandbox_settings_live.ex:61 lib/tuist_web/live/user_permissions_live.ex:40 lib/tuist_web/live/vault_live.ex:120 lib/tuist_web/live/vaults_live.ex:20 lib/tuist_web/live/vaults_live.ex:70 lib/tuist_web/live/webhook_event_live.ex:22 lib/tuist_web/live/webhook_live.ex:26 lib/tuist_web/live/webhooks_live.ex:15
+#: lib/tuist_web/components/workload_identities.ex:319 lib/tuist_web/live/account_settings_live.ex:28 lib/tuist_web/live/account_settings_live.ex:59 lib/tuist_web/live/account_settings_live.ex:213 lib/tuist_web/live/account_token_live.ex:19 lib/tuist_web/live/account_tokens_live.ex:28 lib/tuist_web/live/audit_log_live.ex:26 lib/tuist_web/live/authentication_settings_live.ex:94 lib/tuist_web/live/billing_live.ex:20 lib/tuist_web/live/cache_live.ex:19 lib/tuist_web/live/images_live.ex:408 lib/tuist_web/live/members_live.ex:20 lib/tuist_web/live/sandbox_settings_live.ex:61 lib/tuist_web/live/user_permissions_live.ex:40 lib/tuist_web/live/vault_live.ex:120 lib/tuist_web/live/vaults_live.ex:20 lib/tuist_web/live/vaults_live.ex:70 lib/tuist_web/live/webhook_event_live.ex:22 lib/tuist_web/live/webhook_live.ex:26 lib/tuist_web/live/webhooks_live.ex:15
 #, elixir-autogen, elixir-format
 msgid "You are not authorized to perform this action."
 msgstr "你无权执行此操作。"
@@ -852,167 +842,167 @@ msgstr "将于 %{next_charge_date} 扣款"
 msgid "xxxx xxxx xxxx %{card_number}"
 msgstr "xxxx xxxx xxxx %{card_number}"
 
-#: lib/tuist_web/live/account_settings_live.ex:520
+#: lib/tuist_web/live/account_settings_live.ex:421
 #, elixir-autogen, elixir-format
 msgid "Add"
 msgstr "添加"
 
-#: lib/tuist_web/live/account_settings_live.ex:482
+#: lib/tuist_web/live/account_settings_live.ex:383
 #, elixir-autogen, elixir-format
 msgid "Add cache endpoint"
 msgstr "添加缓存端点"
 
-#: lib/tuist_web/live/account_settings_live.ex:489 lib/tuist_web/live/webhooks_live.html.heex:35
+#: lib/tuist_web/live/account_settings_live.ex:390 lib/tuist_web/live/webhooks_live.html.heex:35
 #, elixir-autogen, elixir-format
 msgid "Add endpoint"
 msgstr "添加端点"
 
-#: lib/tuist_web/live/account_settings_live.ex:502 lib/tuist_web/live/webhook_endpoint_form.ex:78 lib/tuist_web/live/webhook_live.html.heex:71
+#: lib/tuist_web/live/account_settings_live.ex:403 lib/tuist_web/live/webhook_endpoint_form.ex:78 lib/tuist_web/live/webhook_live.html.heex:71
 #, elixir-autogen, elixir-format
 msgid "Endpoint URL"
 msgstr "端点 URL"
 
-#: lib/tuist_web/live/account_settings_live.ex:559 lib/tuist_web/live/webhooks_live.html.heex:137
+#: lib/tuist_web/live/account_settings_live.ex:460 lib/tuist_web/live/webhooks_live.html.heex:137
 #, elixir-autogen, elixir-format
 msgid "URL"
 msgstr "URL"
 
-#: lib/tuist_web/live/account_settings_live.ex:566
+#: lib/tuist_web/live/account_settings_live.ex:467
 #, elixir-autogen, elixir-format
 msgid "Delete last cache endpoint?"
 msgstr "删除最后一个缓存端点？"
 
-#: lib/tuist_web/live/account_settings_live.ex:586
+#: lib/tuist_web/live/account_settings_live.ex:487
 #, elixir-autogen, elixir-format
 msgid "Removing the last custom cache endpoint will switch your organization back to Tuist-hosted caching. This affects all builds across your organization."
 msgstr "移除最后一个自定义缓存端点会将您的组织切换回 Tuist 托管缓存。这会影响您组织内的所有构建。"
 
-#: lib/tuist_web/live/account_settings_live.ex:464
+#: lib/tuist_web/live/account_settings_live.ex:365
 #, elixir-autogen, elixir-format
 msgid "Cache endpoints"
 msgstr "缓存端点"
 
-#: lib/tuist_web/live/account_settings_live.ex:468
+#: lib/tuist_web/live/account_settings_live.ex:369
 #, elixir-autogen, elixir-format
 msgid "Configure custom cache endpoints for self-hosted cache setups. When enabled, Tuist will read from and write to these endpoints instead of the default Tuist-hosted cache."
 msgstr "为自托管缓存配置自定义缓存端点。启用后，Tuist 将从这些端点读写，而不是使用默认的 Tuist 托管缓存。"
 
-#: lib/tuist_web/live/account_settings_live.ex:536
+#: lib/tuist_web/live/account_settings_live.ex:437
 #, elixir-autogen, elixir-format
 msgid "Custom cache endpoints are disabled. Tuist will use the default Tuist-hosted cache."
 msgstr "自定义缓存端点已禁用。Tuist 将使用默认的 Tuist 托管缓存。"
 
-#: lib/tuist_web/live/account_settings_live.ex:548
+#: lib/tuist_web/live/account_settings_live.ex:449
 #, elixir-autogen, elixir-format
 msgid "No custom cache endpoints configured. Tuist will use the default Tuist-hosted cache until endpoints are added."
 msgstr "未配置自定义缓存端点。在添加端点之前，Tuist 将使用默认的 Tuist 托管缓存。"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:897 lib/tuist_web/live/cache_live.ex:313 lib/tuist_web/live/cache_live.ex:403
+#: lib/tuist_web/live/authentication_settings_live.html.heex:628 lib/tuist_web/live/cache_live.ex:313 lib/tuist_web/live/cache_live.ex:403
 #, elixir-autogen, elixir-format
 msgid "Client ID"
 msgstr "客户端 ID"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:943 lib/tuist_web/live/authentication_settings_live.html.heex:1028 lib/tuist_web/live/cache_live.ex:333
+#: lib/tuist_web/live/authentication_settings_live.html.heex:674 lib/tuist_web/live/authentication_settings_live.html.heex:759 lib/tuist_web/live/cache_live.ex:333
 #, elixir-autogen, elixir-format
 msgid "Client secret"
 msgstr "客户端密钥"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:445
+#: lib/tuist_web/live/authentication_settings_live.html.heex:176
 #, elixir-autogen, elixir-format
 msgid "Copy the Client ID and Client Secret from the application settings"
 msgstr "从应用设置中复制客户端 ID 和客户端密钥"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:425
+#: lib/tuist_web/live/authentication_settings_live.html.heex:156
 #, elixir-autogen, elixir-format
 msgid "Go to Applications > Applications > Create App Integration"
 msgstr "前往 Applications > Applications > Create App Integration"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:394
+#: lib/tuist_web/live/authentication_settings_live.html.heex:125
 #, elixir-autogen, elixir-format
 msgid "Google Workspace domain"
 msgstr "Google Workspace 域名"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:763
+#: lib/tuist_web/live/authentication_settings_live.html.heex:494
 #, elixir-autogen, elixir-format
 msgid "Okta domain"
 msgstr "Okta 域名"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:380 lib/tuist_web/live/organization_ai_settings_live.html.heex:161 lib/tuist_web/live/organization_ai_settings_live.html.heex:394 lib/tuist_web/live/organization_ai_settings_live.html.heex:400 lib/tuist_web/live/organization_ai_settings_live.html.heex:524 lib/tuist_web/live/organization_ai_settings_live.html.heex:531
+#: lib/tuist_web/live/authentication_settings_live.html.heex:111 lib/tuist_web/live/organization_ai_settings_live.html.heex:161 lib/tuist_web/live/organization_ai_settings_live.html.heex:394 lib/tuist_web/live/organization_ai_settings_live.html.heex:400 lib/tuist_web/live/organization_ai_settings_live.html.heex:524 lib/tuist_web/live/organization_ai_settings_live.html.heex:531
 #, elixir-autogen, elixir-format
 msgid "Provider"
 msgstr "提供商"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:431
+#: lib/tuist_web/live/authentication_settings_live.html.heex:162
 #, elixir-autogen, elixir-format
 msgid "Select \"OIDC - OpenID Connect\" and \"Web Application\""
 msgstr "选择 \"OIDC - OpenID Connect\" 和 \"Web Application\""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:337
+#: lib/tuist_web/live/authentication_settings_live.html.heex:68
 #, elixir-autogen, elixir-format
 msgid "Single Sign-On"
 msgstr "单点登录"
 
-#: lib/tuist_web/live/authentication_settings_live.ex:806
+#: lib/tuist_web/live/authentication_settings_live.ex:707
 #, elixir-autogen, elixir-format
 msgid "You must be authenticated with Google using an email tied to this domain. Please sign in with Google first."
 msgstr "你必须使用绑定到此域名的邮箱通过 Google 身份验证。请先使用 Google 登录。"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:415
+#: lib/tuist_web/live/authentication_settings_live.html.heex:146
 #, elixir-autogen, elixir-format
 msgid "Create an OIDC Web Application in your Okta admin dashboard before configuring the fields below."
 msgstr "在配置以下字段之前，请先在 Okta 管理控制台中创建一个 OIDC Web 应用程序。"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:367
+#: lib/tuist_web/live/authentication_settings_live.html.heex:98
 #, elixir-autogen, elixir-format
 msgid "SSO provider"
 msgstr "SSO 提供商"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:1175 lib/tuist_web/live/webhook_live.html.heex:346
+#: lib/tuist_web/live/authentication_settings_live.html.heex:906 lib/tuist_web/live/webhook_live.html.heex:346
 #, elixir-autogen, elixir-format
 msgid "Save changes"
 msgstr "保存更改"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:412 lib/tuist_web/live/authentication_settings_live.html.heex:471 lib/tuist_web/live/authentication_settings_live.html.heex:539
+#: lib/tuist_web/live/authentication_settings_live.html.heex:143 lib/tuist_web/live/authentication_settings_live.html.heex:202 lib/tuist_web/live/authentication_settings_live.html.heex:270
 #, elixir-autogen, elixir-format
 msgid "Setup instructions"
 msgstr "设置说明"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:766
+#: lib/tuist_web/live/authentication_settings_live.html.heex:497
 #, elixir-autogen, elixir-format
 msgid "Your Okta organization URL without the https:// prefix."
 msgstr "你的 Okta 组织 URL，不包含 https:// 前缀。"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:355
+#: lib/tuist_web/live/authentication_settings_live.html.heex:86
 #, elixir-autogen, elixir-format
 msgid "Enable Single Sign-On"
 msgstr "启用单点登录"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:358
+#: lib/tuist_web/live/authentication_settings_live.html.heex:89
 #, elixir-autogen, elixir-format
 msgid "Enable and configure SSO for your organization."
 msgstr "为你的组织启用并配置 SSO。"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:451 lib/tuist_web/live/authentication_settings_live.html.heex:572
+#: lib/tuist_web/live/authentication_settings_live.html.heex:182 lib/tuist_web/live/authentication_settings_live.html.heex:303
 #, elixir-autogen, elixir-format
 msgid "Set the initiate login URI to:"
 msgstr "将发起登录 URI 设置为："
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:437 lib/tuist_web/live/authentication_settings_live.html.heex:558
+#: lib/tuist_web/live/authentication_settings_live.html.heex:168 lib/tuist_web/live/authentication_settings_live.html.heex:289
 #, elixir-autogen, elixir-format
 msgid "Set the sign-in redirect URI to:"
 msgstr "将登录重定向 URI 设置为："
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:1151
+#: lib/tuist_web/live/authentication_settings_live.html.heex:882
 #, elixir-autogen, elixir-format
 msgid "Enforce SSO"
 msgstr "强制使用 SSO"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:1162
+#: lib/tuist_web/live/authentication_settings_live.html.heex:893
 #, elixir-autogen, elixir-format
 msgid "When enabled, organization members will not be able to log in with email and password. They must use SSO instead."
 msgstr "启用后，组织成员将无法使用邮箱和密码登录，必须改用 SSO。"
 
-#: lib/tuist_web/live/authentication_settings_live.ex:787
+#: lib/tuist_web/live/authentication_settings_live.ex:688
 #, elixir-autogen, elixir-format
 msgid "You must authenticate with the SSO provider before enforcing SSO. Please sign in with your SSO provider first."
 msgstr "在强制使用 SSO 之前，你必须先通过 SSO 提供商进行身份验证。请先使用你的 SSO 提供商登录。"
@@ -1032,27 +1022,27 @@ msgstr "创建组织以继续。组织可让你将相关项目分组"
 msgid "What's the name of your company or team? You can change this later in the settings"
 msgstr "你的公司或团队名称是什么？你可以稍后在设置中修改"
 
-#: lib/tuist_web/live/account_settings_live.ex:376
+#: lib/tuist_web/live/user_settings_live.ex:236
 #, elixir-autogen, elixir-format
 msgid "Browser default"
 msgstr "浏览器默认"
 
-#: lib/tuist_web/live/account_settings_live.ex:386
+#: lib/tuist_web/live/user_settings_live.ex:246
 #, elixir-autogen, elixir-format
 msgid "Choose your preferred dashboard language."
 msgstr "选择你偏好的仪表盘语言。"
 
-#: lib/tuist_web/live/account_settings_live.ex:383
+#: lib/tuist_web/live/user_settings_live.ex:243
 #, elixir-autogen, elixir-format
 msgid "Dashboard language"
 msgstr "控制台语言"
 
-#: lib/tuist_web/live/account_settings_live.ex:391 lib/tuist_web/live/account_settings_live.ex:396
+#: lib/tuist_web/live/user_settings_live.ex:251 lib/tuist_web/live/user_settings_live.ex:256
 #, elixir-autogen, elixir-format
 msgid "Language"
 msgstr "语言"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:386
+#: lib/tuist_web/live/authentication_settings_live.html.heex:117
 #, elixir-autogen, elixir-format
 msgid "OAuth2"
 msgstr "OAuth2"
@@ -1072,32 +1062,32 @@ msgstr "找不到你要接受的邀请。请让邀请人重新发送邀请。"
 msgid "Wrong account"
 msgstr "账号错误"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:340
+#: lib/tuist_web/live/authentication_settings_live.html.heex:71
 #, elixir-autogen, elixir-format
 msgid "Allow members to sign in to Tuist through your identity provider."
 msgstr "允许成员通过你的身份提供商登录 Tuist。"
 
-#: lib/tuist_web/live/authentication_settings_live.ex:44
+#: lib/tuist_web/live/authentication_settings_live.ex:49
 #, elixir-autogen, elixir-format
 msgid "Authentication"
 msgstr "身份验证"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:1203
+#: lib/tuist_web/live/authentication_settings_live.html.heex:934
 #, elixir-autogen, elixir-format
 msgid "SCIM endpoint URL"
 msgstr "SCIM 端点 URL"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:1253 lib/tuist_web/live/webhook_live.html.heex:371
+#: lib/tuist_web/live/authentication_settings_live.html.heex:984 lib/tuist_web/live/webhook_live.html.heex:371
 #, elixir-autogen, elixir-format
 msgid "Copy it now — it will not be shown again after you close this dialog."
 msgstr "请立即复制，关闭此对话框后将不再显示。"
 
-#: lib/tuist_web/live/account_tokens_live.html.heex:79 lib/tuist_web/live/authentication_settings_live.html.heex:1269
+#: lib/tuist_web/live/account_tokens_live.html.heex:79 lib/tuist_web/live/authentication_settings_live.html.heex:1000
 #, elixir-autogen, elixir-format
 msgid "Copy token"
 msgstr "复制令牌"
 
-#: lib/tuist_web/live/account_token_live.html.heex:92 lib/tuist_web/live/account_tokens_live.html.heex:286 lib/tuist_web/live/audit_log_live.ex:78 lib/tuist_web/live/authentication_settings_live.html.heex:1336 lib/tuist_web/live/webhook_live.html.heex:89
+#: lib/tuist_web/live/account_token_live.html.heex:92 lib/tuist_web/live/account_tokens_live.html.heex:286 lib/tuist_web/live/audit_log_live.ex:78 lib/tuist_web/live/authentication_settings_live.html.heex:1067 lib/tuist_web/live/webhook_live.html.heex:89
 #, elixir-autogen, elixir-format
 msgid "Created"
 msgstr "创建时间"
@@ -1107,27 +1097,27 @@ msgstr "创建时间"
 msgid "Dashboard"
 msgstr "控制台"
 
-#: lib/tuist_web/live/account_tokens_live.html.heex:244 lib/tuist_web/live/authentication_settings_live.html.heex:1307 lib/tuist_web/live/cache_live.ex:373 lib/tuist_web/live/members_live.ex:514 lib/tuist_web/live/webhook_live.html.heex:400 lib/tuist_web/live/webhooks_live.html.heex:104
+#: lib/tuist_web/live/account_tokens_live.html.heex:244 lib/tuist_web/live/authentication_settings_live.html.heex:1038 lib/tuist_web/live/cache_live.ex:373 lib/tuist_web/live/members_live.ex:514 lib/tuist_web/live/webhook_live.html.heex:400 lib/tuist_web/live/webhooks_live.html.heex:104
 #, elixir-autogen, elixir-format
 msgid "Done"
 msgstr "完成"
 
-#: lib/tuist_web/live/account_tokens_live.html.heex:255 lib/tuist_web/live/authentication_settings_live.html.heex:1318 lib/tuist_web/live/cache_live.ex:389
+#: lib/tuist_web/live/account_tokens_live.html.heex:255 lib/tuist_web/live/authentication_settings_live.html.heex:1049 lib/tuist_web/live/cache_live.ex:389
 #, elixir-autogen, elixir-format
 msgid "Generate"
 msgstr "生成"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:1230
+#: lib/tuist_web/live/authentication_settings_live.html.heex:961
 #, elixir-autogen, elixir-format
 msgid "Generate SCIM token"
 msgstr "生成 SCIM 令牌"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:1372
+#: lib/tuist_web/live/authentication_settings_live.html.heex:1103
 #, elixir-autogen, elixir-format
 msgid "Generate one above to start provisioning from your IdP."
 msgstr "在上方生成一个令牌，即可开始通过 IdP 配置用户。"
 
-#: lib/tuist_web/live/account_tokens_live.html.heex:47 lib/tuist_web/live/authentication_settings_live.html.heex:1236
+#: lib/tuist_web/live/account_tokens_live.html.heex:47 lib/tuist_web/live/authentication_settings_live.html.heex:967
 #, elixir-autogen, elixir-format
 msgid "Generate token"
 msgstr "生成令牌"
@@ -1142,72 +1132,72 @@ msgstr "已接受邀请！"
 msgid "Invitation rejected"
 msgstr "已拒绝邀请"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:1221
+#: lib/tuist_web/live/authentication_settings_live.html.heex:952
 #, elixir-autogen, elixir-format
 msgid "Issue one bearer token per IdP. Revoke a token if it leaks or is no longer needed."
 msgstr "为每个 IdP 颁发一个 Bearer 令牌。如果令牌泄露或不再需要，请将其撤销。"
 
-#: lib/tuist_web/live/account_token_live.html.heex:88 lib/tuist_web/live/account_tokens_live.html.heex:283 lib/tuist_web/live/authentication_settings_live.html.heex:1339 lib/tuist_web/live/images_live.html.heex:407 lib/tuist_web/live/vault_live.ex:297 lib/tuist_web/live/vaults_live.ex:192
+#: lib/tuist_web/live/account_token_live.html.heex:88 lib/tuist_web/live/account_tokens_live.html.heex:283 lib/tuist_web/live/authentication_settings_live.html.heex:1070 lib/tuist_web/live/images_live.html.heex:407 lib/tuist_web/live/vault_live.ex:297 lib/tuist_web/live/vaults_live.ex:192
 #, elixir-autogen, elixir-format
 msgid "Last used"
 msgstr "上次使用"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:1193
+#: lib/tuist_web/live/authentication_settings_live.html.heex:924
 #, elixir-autogen, elixir-format
 msgid "Let your IdP (Okta, Azure AD/Entra, JumpCloud, etc.) provision users into this organization at the SCIM endpoint URL below using a bearer token."
 msgstr "允许您的 IdP（Okta、Azure AD/Entra、JumpCloud 等）使用 Bearer 令牌，通过下方的 SCIM 端点 URL 为此组织配置用户。"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:1287
+#: lib/tuist_web/live/authentication_settings_live.html.heex:1018
 #, elixir-autogen, elixir-format
 msgid "Name this token so you can identify it later (for example: \"Okta\")."
 msgstr "为此令牌命名，以便稍后识别（例如：\"Okta\"）。"
 
-#: lib/tuist_web/components/vault_components.ex:174 lib/tuist_web/live/account_token_helpers.ex:82 lib/tuist_web/live/account_token_helpers.ex:86 lib/tuist_web/live/authentication_settings_live.html.heex:1343 lib/tuist_web/live/images_live.html.heex:411
+#: lib/tuist_web/components/vault_components.ex:174 lib/tuist_web/live/account_token_helpers.ex:82 lib/tuist_web/live/account_token_helpers.ex:86 lib/tuist_web/live/authentication_settings_live.html.heex:1074 lib/tuist_web/live/images_live.html.heex:411
 #, elixir-autogen, elixir-format
 msgid "Never"
 msgstr "从未"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:1370
+#: lib/tuist_web/live/authentication_settings_live.html.heex:1101
 #, elixir-autogen, elixir-format
 msgid "No SCIM tokens yet"
 msgstr "暂无 SCIM 令牌"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:1357
+#: lib/tuist_web/live/authentication_settings_live.html.heex:1088
 #, elixir-autogen, elixir-format
 msgid "Revoke this token? This action cannot be undone."
 msgstr "撤销此令牌？此操作无法撤销。"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:1190
+#: lib/tuist_web/live/authentication_settings_live.html.heex:921
 #, elixir-autogen, elixir-format
 msgid "SCIM provisioning"
 msgstr "SCIM 配置"
 
-#: lib/tuist_web/live/account_tokens_live.html.heex:60 lib/tuist_web/live/authentication_settings_live.html.heex:1250
+#: lib/tuist_web/live/account_tokens_live.html.heex:60 lib/tuist_web/live/authentication_settings_live.html.heex:981
 #, elixir-autogen, elixir-format
 msgid "Token created"
 msgstr "令牌已创建"
 
-#: lib/tuist_web/live/account_tokens_live.html.heex:95 lib/tuist_web/live/authentication_settings_live.html.heex:1285
+#: lib/tuist_web/live/account_tokens_live.html.heex:95 lib/tuist_web/live/authentication_settings_live.html.heex:1016
 #, elixir-autogen, elixir-format
 msgid "Token name"
 msgstr "令牌名称"
 
-#: lib/tuist_web/live/account_tokens_live.ex:160 lib/tuist_web/live/authentication_settings_live.ex:488
+#: lib/tuist_web/live/account_tokens_live.ex:160 lib/tuist_web/live/authentication_settings_live.ex:389
 #, elixir-autogen, elixir-format
 msgid "Token name is required."
 msgstr "令牌名称为必填项。"
 
-#: lib/tuist_web/live/authentication_settings_live.ex:537
+#: lib/tuist_web/live/authentication_settings_live.ex:438
 #, elixir-autogen, elixir-format
 msgid "Token not found."
 msgstr "未找到令牌。"
 
-#: lib/tuist_web/live/account_token_live.ex:33 lib/tuist_web/live/account_tokens_live.ex:49 lib/tuist_web/live/authentication_settings_live.html.heex:1218
+#: lib/tuist_web/live/account_token_live.ex:33 lib/tuist_web/live/account_tokens_live.ex:49 lib/tuist_web/live/authentication_settings_live.html.heex:949
 #, elixir-autogen, elixir-format
 msgid "Tokens"
 msgstr "令牌"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:1334
+#: lib/tuist_web/live/authentication_settings_live.html.heex:1065
 #, elixir-autogen, elixir-format
 msgid "Unnamed"
 msgstr "未命名"
@@ -1232,12 +1222,12 @@ msgstr "你已拒绝加入该组织的邀请"
 msgid "You won’t be able to access this organization unless invited again."
 msgstr "除非再次收到邀请，否则你将无法访问此组织。"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:1292
+#: lib/tuist_web/live/authentication_settings_live.html.heex:1023
 #, elixir-autogen, elixir-format
 msgid "e.g. Okta"
 msgstr "例如 Okta"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:1355
+#: lib/tuist_web/live/authentication_settings_live.html.heex:1086
 #, elixir-autogen, elixir-format
 msgid "Revoke token"
 msgstr "撤销令牌"
@@ -2183,67 +2173,67 @@ msgstr "更新账单详情"
 msgid "Update the company name, billing address, tax number, and email shown on your invoices."
 msgstr "更新发票上显示的公司名称、账单地址、税号和邮箱。"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:1070
+#: lib/tuist_web/live/authentication_settings_live.html.heex:801
 #, elixir-autogen, elixir-format
 msgid "Automatic enrollment"
 msgstr "自动加入"
 
-#: lib/tuist_web/live/authentication_settings_live.ex:454
+#: lib/tuist_web/live/authentication_settings_live.ex:355
 #, elixir-autogen, elixir-format
 msgid "Configure and save a login domain first."
 msgstr "请先配置并保存登录域名。"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:596
+#: lib/tuist_web/live/authentication_settings_live.html.heex:327
 #, elixir-autogen, elixir-format
 msgid "Login email domain"
 msgstr "登录邮箱域名"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:635
+#: lib/tuist_web/live/authentication_settings_live.html.heex:366
 #, elixir-autogen, elixir-format
 msgid "Pending verification"
 msgstr "待验证"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:723
+#: lib/tuist_web/live/authentication_settings_live.html.heex:454
 #, elixir-autogen, elixir-format
 msgid "Record name"
 msgstr "记录名称"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:733
+#: lib/tuist_web/live/authentication_settings_live.html.heex:464
 #, elixir-autogen, elixir-format
 msgid "Record value"
 msgstr "记录值"
 
-#: lib/tuist_web/live/authentication_settings_live.ex:471
+#: lib/tuist_web/live/authentication_settings_live.ex:372
 #, elixir-autogen, elixir-format
 msgid "Save the login domain before verifying it."
 msgstr "验证前请先保存登录域名。"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:370
+#: lib/tuist_web/live/authentication_settings_live.html.heex:101
 #, elixir-autogen, elixir-format
 msgid "Select the identity provider that authenticates your organization members."
 msgstr "选择用于验证组织成员身份的身份提供商。"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:627
+#: lib/tuist_web/live/authentication_settings_live.html.heex:358
 #, elixir-autogen, elixir-format
 msgid "Verified"
 msgstr "已验证"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:680
+#: lib/tuist_web/live/authentication_settings_live.html.heex:411
 #, elixir-autogen, elixir-format
 msgid "Verify domain"
 msgstr "验证域名"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:1085
+#: lib/tuist_web/live/authentication_settings_live.html.heex:816
 #, elixir-autogen, elixir-format
 msgid "When enabled, users from the verified login email domain can join this organization automatically. Other users need an invitation."
 msgstr "启用后，来自已验证登录邮箱域名的用户可以自动加入此组织。其他用户需要邀请。"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:1075
+#: lib/tuist_web/live/authentication_settings_live.html.heex:806
 #, elixir-autogen, elixir-format
 msgid "When enabled, users whose Google Workspace domain matches can join this organization automatically. Other users need an invitation."
 msgstr "启用后，Google Workspace 域匹配的用户可以自动加入此组织。其他用户需要邀请。"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:1157
+#: lib/tuist_web/live/authentication_settings_live.html.heex:888
 #, elixir-autogen, elixir-format
 msgid "Verify a login email domain before enforcing single sign-on for this provider."
 msgstr "在为该提供商强制实施单点登录之前，请验证登录邮箱域名。"
@@ -2273,47 +2263,47 @@ msgstr "上传访问权限"
 msgid "Self-hosted servers"
 msgstr "自托管服务器"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:501
+#: lib/tuist_web/live/authentication_settings_live.html.heex:232
 #, elixir-autogen, elixir-format
 msgid "Copy the Directory (tenant) ID and Application (client) ID from the application overview"
 msgstr "从应用程序概述中复制目录（租户）ID 和应用程序（客户端）ID"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:507
+#: lib/tuist_web/live/authentication_settings_live.html.heex:238
 #, elixir-autogen, elixir-format
 msgid "Create a client secret under Certificates & secrets and copy its value"
 msgstr "在“证书和密码”下创建客户端密码并复制其值"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:786
+#: lib/tuist_web/live/authentication_settings_live.html.heex:517
 #, elixir-autogen, elixir-format
 msgid "Directory (tenant) ID"
 msgstr "目录（租户）ID"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:484
+#: lib/tuist_web/live/authentication_settings_live.html.heex:215
 #, elixir-autogen, elixir-format
 msgid "Go to Identity > Applications > App registrations > New registration"
 msgstr "前往“身份”>“应用程序”>“应用注册”>“新注册”"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:474
+#: lib/tuist_web/live/authentication_settings_live.html.heex:205
 #, elixir-autogen, elixir-format
 msgid "Register an application in your Microsoft Entra admin center before configuring the fields below."
 msgstr "在配置以下字段之前，请在 Microsoft Entra 管理中心注册一个应用程序。"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:490
+#: lib/tuist_web/live/authentication_settings_live.html.heex:221
 #, elixir-autogen, elixir-format
 msgid "Select the \"Web\" platform and set the redirect URI to:"
 msgstr "选择“Web”平台，并将重定向 URI 设置为："
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:519
+#: lib/tuist_web/live/authentication_settings_live.html.heex:250
 #, elixir-autogen, elixir-format
 msgid "Set the home page URL to:"
 msgstr "将主页 URL 设置为："
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:789
+#: lib/tuist_web/live/authentication_settings_live.html.heex:520
 #, elixir-autogen, elixir-format
 msgid "The directory (tenant) ID of your Entra application. Tuist derives the authorize, token, and user info endpoints from it."
 msgstr "你的 Entra 应用的目录（租户）ID。Tuist 会根据它派生出授权、令牌和用户信息端点。"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:513
+#: lib/tuist_web/live/authentication_settings_live.html.heex:244
 #, elixir-autogen, elixir-format
 msgid "Under API permissions, grant the delegated openid, profile, and email permissions"
 msgstr "在 API 权限下，授予委托的 openid、profile 和 email 权限"
@@ -2355,17 +2345,17 @@ msgstr "运行器分钟数："
 msgid "See the breakdown"
 msgstr "查看明细"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:1126 lib/tuist_web/live/members_live.ex:198 lib/tuist_web/live/members_live.ex:898
+#: lib/tuist_web/live/authentication_settings_live.html.heex:857 lib/tuist_web/live/members_live.ex:198 lib/tuist_web/live/members_live.ex:898
 #, elixir-autogen, elixir-format
 msgid "Viewer"
 msgstr "查看者"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:1108
+#: lib/tuist_web/live/authentication_settings_live.html.heex:839
 #, elixir-autogen, elixir-format
 msgid "Role for enrolled members"
 msgstr "已注册成员的角色"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:1111
+#: lib/tuist_web/live/authentication_settings_live.html.heex:842
 #, elixir-autogen, elixir-format
 msgid "The role members get when they join through automatic enrollment."
 msgstr "成员通过自动注册加入时获得的角色。"
@@ -2525,78 +2515,78 @@ msgstr "已使用 %{usage} 次缓存请求，共 %{limit} 次"
 msgid "%{usage} of %{limit} of cache egress used"
 msgstr "已使用 %{usage} 缓存出站流量，共 %{limit}"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:1095
+#: lib/tuist_web/live/authentication_settings_live.html.heex:826
 #, elixir-autogen, elixir-format
 msgid "Add and verify a login email domain before enabling automatic enrollment. Until then, the provider cannot create accounts, and members link their existing account after logging in. Existing linked users can continue signing in."
 msgstr "在启用自动注册前，请先添加并验证登录邮箱域名。在此之前，该提供商无法创建账户，成员需在登录后关联其现有账户。已关联的现有用户可以继续登录。"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:1090
+#: lib/tuist_web/live/authentication_settings_live.html.heex:821
 #, elixir-autogen, elixir-format
 msgid "Automatic enrollment is paused until the login email domain is verified. Existing linked users can continue signing in."
 msgstr "在登录邮箱域名验证完成前，自动加入功能将暂停。已关联的用户仍可继续登录。"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:1210
+#: lib/tuist_web/live/authentication_settings_live.html.heex:941
 #, elixir-autogen, elixir-format
 msgid "Copy SCIM endpoint URL"
 msgstr "复制 SCIM 端点 URL"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:527
+#: lib/tuist_web/live/authentication_settings_live.html.heex:258
 #, elixir-autogen, elixir-format
 msgid "Copy home page URL"
 msgstr "复制主页 URL"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:459 lib/tuist_web/live/authentication_settings_live.html.heex:580
+#: lib/tuist_web/live/authentication_settings_live.html.heex:190 lib/tuist_web/live/authentication_settings_live.html.heex:311
 #, elixir-autogen, elixir-format
 msgid "Copy initiate login URI"
 msgstr "复制发起登录 URI"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:728
+#: lib/tuist_web/live/authentication_settings_live.html.heex:459
 #, elixir-autogen, elixir-format
 msgid "Copy record name"
 msgstr "复制记录名称"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:738
+#: lib/tuist_web/live/authentication_settings_live.html.heex:469
 #, elixir-autogen, elixir-format
 msgid "Copy record value"
 msgstr "复制记录值"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:441 lib/tuist_web/live/authentication_settings_live.html.heex:497 lib/tuist_web/live/authentication_settings_live.html.heex:562
+#: lib/tuist_web/live/authentication_settings_live.html.heex:172 lib/tuist_web/live/authentication_settings_live.html.heex:228 lib/tuist_web/live/authentication_settings_live.html.heex:293
 #, elixir-autogen, elixir-format
 msgid "Copy redirect URI"
 msgstr "复制重定向 URI"
 
-#: lib/tuist_web/live/authentication_settings_live.ex:442
+#: lib/tuist_web/live/authentication_settings_live.ex:343
 #, elixir-autogen, elixir-format
 msgid "No TXT record with the verification value was found at %{record_name}. DNS changes can take a while to propagate, so try again in a few minutes."
 msgstr "在 %{record_name} 处未找到包含验证值的 TXT 记录。DNS 更改可能需要一些时间才能生效，请几分钟后再试。"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:715
+#: lib/tuist_web/live/authentication_settings_live.html.heex:446
 #, elixir-autogen, elixir-format
 msgid "Record type"
 msgstr "记录类型"
 
-#: lib/tuist_web/live/authentication_settings_live.ex:1101
+#: lib/tuist_web/live/authentication_settings_live.ex:1002
 #, elixir-autogen, elixir-format
 msgid "Add the TXT record below at your DNS provider, then click Verify domain."
 msgstr "在 DNS 提供商处添加以下 TXT 记录，然后点击验证域名。"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:613
+#: lib/tuist_web/live/authentication_settings_live.html.heex:344
 #, elixir-autogen, elixir-format
 msgid "Expires in %{count} day"
 msgid_plural "Expires in %{count} days"
 msgstr[0] "%{count} 天后过期"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:655
+#: lib/tuist_web/live/authentication_settings_live.html.heex:386
 #, elixir-autogen, elixir-format
 msgid "Once verified, used to find your provider and to decide which email addresses to trust."
 msgstr "验证通过后，将用于查找你的提供商并决定信任哪些电子邮件地址。"
 
-#: lib/tuist_web/live/authentication_settings_live.ex:1095
+#: lib/tuist_web/live/authentication_settings_live.ex:996
 #, elixir-autogen, elixir-format
 msgid "The TXT record below no longer resolves. Publish it again at your DNS provider, then click Verify domain."
 msgstr "下方的 TXT 记录已无法解析。请在你的 DNS 提供商处重新发布，然后点击验证域名。"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:650
+#: lib/tuist_web/live/authentication_settings_live.html.heex:381
 #, elixir-autogen, elixir-format
 msgid "Used to find your provider and to decide which email addresses to trust."
 msgstr "用于查找你的提供商并决定信任哪些电子邮件地址。"
@@ -2831,17 +2821,17 @@ msgstr "设置工作负载身份验证"
 msgid "Created %{time}"
 msgstr "创建于 %{time}"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:752
+#: lib/tuist_web/live/authentication_settings_live.html.heex:483
 #, elixir-autogen, elixir-format
 msgid "Another organization uses this login domain. Email lookup prefers a DNS-verified organization; otherwise, use your organization's SSO sign-in link."
 msgstr "已有其他组织使用此登录域名。邮箱查找会优先选择经过 DNS 验证的组织；否则，请使用贵组织的 SSO 登录链接。"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:604
+#: lib/tuist_web/live/authentication_settings_live.html.heex:335
 #, elixir-autogen, elixir-format
 msgid "Trusted by instance configuration"
 msgstr "受实例配置信任"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:1080
+#: lib/tuist_web/live/authentication_settings_live.html.heex:811
 #, elixir-autogen, elixir-format
 msgid "When enabled, users from the login email domain trusted by this instance can join this organization automatically. Other users need an invitation."
 msgstr "启用后，来自本实例信任的登录邮箱域名的用户可以自动加入此组织。其他用户需要邀请。"
@@ -2921,7 +2911,7 @@ msgstr "在您的 %{macos} 个免费 macOS 分钟和 %{linux} 个免费 Linux �
 msgid "The page you are looking for doesn't exist or has been moved."
 msgstr "您要查找的页面不存在或已被移动。"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:112 lib/tuist_web/live/user_settings_live.html.heex:99
+#: lib/tuist_web/live/user_settings_live.html.heex:99
 #, elixir-autogen, elixir-format
 msgid "Two-factor authentication"
 msgstr "双重身份验证"
@@ -2931,7 +2921,7 @@ msgstr "双重身份验证"
 msgid "A recovery code was used to access or change security settings on your Tuist account."
 msgstr "已使用恢复代码访问或更改 Tuist 账户的安全设置。"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:113 lib/tuist_web/live/user_settings_live.html.heex:100
+#: lib/tuist_web/live/user_settings_live.html.heex:100
 #, elixir-autogen, elixir-format
 msgid "Add an authenticator code to your password or SSO sign-in. Keep recovery codes as a backup."
 msgstr "为密码或 SSO 登录添加验证器代码。请保留恢复代码作为备用。"
@@ -2951,7 +2941,7 @@ msgstr "已为你的 Tuist 账户创建新的恢复代码。所有旧代码现�
 msgid "Not enabled"
 msgstr "未启用"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:64 lib/tuist_web/live/user_settings_live.html.heex:44
+#: lib/tuist_web/live/user_settings_live.html.heex:44
 #, elixir-autogen, elixir-format
 msgid "Passkeys"
 msgstr "通行密钥"
@@ -2966,7 +2956,7 @@ msgstr "已使用恢复代码"
 msgid "Recovery codes regenerated"
 msgstr "已重新生成恢复代码"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:65 lib/tuist_web/live/user_settings_live.html.heex:45
+#: lib/tuist_web/live/user_settings_live.html.heex:45
 #, elixir-autogen, elixir-format
 msgid "Sign in without a password using a passkey saved in your password manager or on a security key."
 msgstr "使用保存在密码管理器或安全密钥中的通行密钥，无需密码即可登录。"
@@ -3396,42 +3386,42 @@ msgstr "Claude 组织"
 msgid "Use your organization's key for any provider"
 msgstr "对任何提供商使用你组织的密钥"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:924
+#: lib/tuist_web/live/authentication_settings_live.html.heex:655
 #, elixir-autogen, elixir-format
 msgid "Client authentication"
 msgstr "客户端身份验证"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:1002
+#: lib/tuist_web/live/authentication_settings_live.html.heex:733
 #, elixir-autogen, elixir-format
 msgid "Copy JWKS URL"
 msgstr "复制 JWKS URL"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:1008
+#: lib/tuist_web/live/authentication_settings_live.html.heex:739
 #, elixir-autogen, elixir-format
 msgid "Download certificate %{key_id}"
 msgstr "下载证书 %{key_id}"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:927
+#: lib/tuist_web/live/authentication_settings_live.html.heex:658
 #, elixir-autogen, elixir-format
 msgid "How Tuist proves its identity to your provider. With a public key, you register Tuist's key with your provider and Tuist stores no secret."
 msgstr "Tuist 如何向你的提供商证明其身份。使用公钥时，你需要将 Tuist 的密钥注册到提供商处，Tuist 不会存储任何机密信息。"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:967
+#: lib/tuist_web/live/authentication_settings_live.html.heex:698
 #, elixir-autogen, elixir-format
 msgid "In your app registration, open Certificates & secrets and upload each certificate below. Tuist signs with the first one; any other is the next key during a rotation."
 msgstr "在你的应用注册中，打开“证书和密码”并上传下方的每个证书。Tuist 使用第一个证书进行签名；其他证书作为轮换时的下一个密钥。"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:938
+#: lib/tuist_web/live/authentication_settings_live.html.heex:669
 #, elixir-autogen, elixir-format
 msgid "Method"
 msgstr "方法"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:987
+#: lib/tuist_web/live/authentication_settings_live.html.heex:718
 #, elixir-autogen, elixir-format
 msgid "Register these keys with your provider before you save"
 msgstr "保存前，请先向你的提供商注册这些密钥"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:972
+#: lib/tuist_web/live/authentication_settings_live.html.heex:703
 #, elixir-autogen, elixir-format
 msgid "Set your application's client authentication to private key JWT and add Tuist's public keys, preferably through the JWKS URL below so key rotations need no action from you."
 msgstr "将你的应用程序客户端身份验证设置为私钥 JWT，并添加 Tuist 的公钥，最好通过下方的 JWKS URL 添加，这样密钥轮换时无需你进行任何操作。"
@@ -3446,12 +3436,12 @@ msgstr "停止与 Tuist 共享你的 SSO 客户端密钥"
 msgid "Switch to Tuist's public key"
 msgstr "切换到 Tuist 的公钥"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:963
+#: lib/tuist_web/live/authentication_settings_live.html.heex:694
 #, elixir-autogen, elixir-format
 msgid "Tuist public key"
 msgstr "Tuist 公钥"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:947
+#: lib/tuist_web/live/authentication_settings_live.html.heex:678
 #, elixir-autogen, elixir-format
 msgid "Tuist public key (private_key_jwt)"
 msgstr "Tuist 公钥 (private_key_jwt)"
@@ -3461,7 +3451,7 @@ msgstr "Tuist 公钥 (private_key_jwt)"
 msgid "Tuist stores your identity provider's client secret to sign your members in. Register Tuist's public key with your provider instead. After the first sign-in with the key succeeds, Tuist deletes the secret and keeps nothing that could be used to sign in to your provider."
 msgstr "Tuist 会存储你的身份提供商的客户端密钥，以便为你的成员登录。请在你的提供商处注册 Tuist 的公钥。在使用该密钥首次登录成功后，Tuist 会删除该密钥，且不会保留任何可用于登录你的提供商的信息。"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:993
+#: lib/tuist_web/live/authentication_settings_live.html.heex:724
 #, elixir-autogen, elixir-format
 msgid "Until a sign-in with the key succeeds, Tuist keeps your client secret and uses it if your provider rejects the key. After that sign-in, Tuist deletes the secret."
 msgstr "在使用该密钥登录成功之前，Tuist 会保留你的客户端密钥，并在你的提供商拒绝该密钥时使用它。在该次登录成功后，Tuist 会删除该密钥。"
@@ -3506,7 +3496,7 @@ msgstr "已添加 SSH 密钥"
 msgid "SSH key removed"
 msgstr "已移除 SSH 密钥"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:239 lib/tuist_web/live/user_settings_live.ex:22 lib/tuist_web/live/user_settings_live.html.heex:235
+#: lib/tuist_web/live/user_settings_live.ex:23 lib/tuist_web/live/user_settings_live.html.heex:235
 #, elixir-autogen, elixir-format
 msgid "SSH keys"
 msgstr "SSH 密钥"
@@ -3516,7 +3506,7 @@ msgstr "SSH 密钥"
 msgid "The SSH keys that can connect to your accounts' sandboxes were changed."
 msgstr "可连接到您账户沙盒的 SSH 密钥已更改。"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:240 lib/tuist_web/live/user_settings_live.html.heex:236
+#: lib/tuist_web/live/user_settings_live.html.heex:236
 #, elixir-autogen, elixir-format
 msgid "Connect to your sandboxes with ssh %{host}, without the Tuist CLI."
 msgstr "使用 ssh %{host} 连接到您的沙盒，无需使用 Tuist CLI。"
@@ -4013,7 +4003,7 @@ msgstr "尝试其他筛选条件。"
 msgid "Search images"
 msgstr "搜索图片"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:645
+#: lib/tuist_web/live/authentication_settings_live.html.heex:376
 #, elixir-autogen, elixir-format
 msgid "Optional. Once verified, SCIM can change email addresses within this domain, and add existing users from it."
 msgstr "可选。验证后，SCIM 可以更改此域内的电子邮件地址，并从中添加现有用户。"
@@ -4253,17 +4243,17 @@ msgstr "查看账户令牌"
 msgid "Write to the cache"
 msgstr "写入缓存"
 
-#: lib/tuist_web/live/authentication_settings_live.ex:413
+#: lib/tuist_web/live/authentication_settings_live.ex:314
 #, elixir-autogen, elixir-format
 msgid "Only %{name} can change single sign-on for their own organization."
 msgstr "只有 %{name} 可以更改其所属组织的单点登录设置。"
 
-#: lib/tuist_web/live/account_settings_live.ex:138 lib/tuist_web/live/user_settings_live.ex:83
+#: lib/tuist_web/live/user_settings_live.ex:85
 #, elixir-autogen, elixir-format
 msgid "Remove the other members before deleting your account."
 msgstr "在删除账户前，请先移除其他成员。"
 
-#: lib/tuist_web/live/account_settings_live.html.heex:124
+#: lib/tuist_web/live/account_settings_live.html.heex:128
 #, elixir-autogen, elixir-format
 msgid "This action cannot be undone. You keep your sign-in and username."
 msgstr "此操作无法撤销。你将保留登录方式和用户名。"
@@ -4283,7 +4273,7 @@ msgstr "查看套餐和发票，并更改套餐和支付方式。"
 msgid "A public docker.io or ghcr.io image by tag or digest, such as ghcr.io/acme/ci:2026-12. A tag is pinned to its current digest. It needs git, sudo and e2fsprogs installed and a user with ID 1000."
 msgstr "一个公开的 docker.io 或 ghcr.io 镜像，可通过标签或摘要指定，例如 ghcr.io/acme/ci:2026-12。标签会固定到其当前的摘要。该镜像需要安装 git、sudo 和 e2fsprogs，并包含一个 ID 为 1000 的用户。"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:397
+#: lib/tuist_web/live/authentication_settings_live.html.heex:128
 #, elixir-autogen, elixir-format
 msgid "Members sign in with Google accounts from this domain. New users need an invitation unless automatic enrollment is on."
 msgstr "成员使用此域下的 Google 账号登录。除非开启自动注册，否则新用户需要邀请。"
@@ -4793,47 +4783,52 @@ msgstr "将用户角色重置为默认权限？这将应用于所有具有用户
 msgid "Audit log read"
 msgstr "审计日志读取"
 
-#: lib/tuist_web/live/user_settings_live.html.heex:351
+#: lib/tuist_web/live/user_settings_live.html.heex:358
 #, elixir-autogen, elixir-format
 msgid "Delete your account?"
 msgstr "删除你的账户？"
 
-#: lib/tuist_web/live/user_settings_live.ex:219
+#: lib/tuist_web/live/user_settings_live.ex:220
 #, elixir-autogen, elixir-format
 msgid "Deleting your account permanently deletes any previews you published in other workspaces."
 msgstr "删除账户将永久删除你在其他工作区发布的所有预览。"
 
-#: lib/tuist_web/live/user_settings_live.ex:212
+#: lib/tuist_web/live/user_settings_live.ex:213
 #, elixir-autogen, elixir-format
 msgid "Deleting your account permanently deletes your organization %{name}, all its projects and any previews you published in other workspaces."
 msgstr "删除账户将永久删除你的组织 %{name}、其所有项目以及你在其他工作区发布的所有预览。"
 
-#: lib/tuist_web/live/user_settings_live.ex:225
+#: lib/tuist_web/live/user_settings_live.ex:226
 #, elixir-autogen, elixir-format
 msgid "Deleting your account permanently deletes your personal projects and any previews you published in other workspaces."
 msgstr "删除账户将永久删除你的个人项目以及你在其他工作区发布的所有预览。"
 
-#: lib/tuist_web/live/user_settings_live.html.heex:372
+#: lib/tuist_web/live/user_settings_live.html.heex:375
 #, elixir-autogen, elixir-format
 msgid "Enter %{name} to confirm"
 msgstr "输入 %{name} 以确认"
 
-#: lib/tuist_web/live/user_settings_live.ex:92
+#: lib/tuist_web/live/user_settings_live.ex:94
 #, elixir-autogen, elixir-format
 msgid "Enter your current username."
 msgstr "输入你当前的用户名。"
 
-#: lib/tuist_web/live/user_settings_live.ex:20
+#: lib/tuist_web/live/user_settings_live.ex:21
 #, elixir-autogen, elixir-format
 msgid "General"
 msgstr "常规"
 
-#: lib/tuist_web/live/user_settings_live.ex:36 lib/tuist_web/live/user_settings_live.html.heex:4
+#: lib/tuist_web/live/user_settings_live.ex:38
 #, elixir-autogen, elixir-format
 msgid "Personal settings"
 msgstr "个人设置"
 
-#: lib/tuist_web/live/user_settings_live.ex:21
+#: lib/tuist_web/live/user_settings_live.ex:22
 #, elixir-autogen, elixir-format
 msgid "Security"
 msgstr "安全"
+
+#: lib/tuist_web/live/account_settings_live.html.heex:42
+#, elixir-autogen, elixir-format
+msgid "Renaming this organization also changes your username."
+msgstr "重命名此组织也会更改你的用户名。"

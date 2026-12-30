@@ -135,7 +135,7 @@ Düz `ssh` ve Tuist profilinizdeki SSH anahtarlarıyla sandbox'larınıza erişi
 ssh tuist.run
 ```
 
-İlk seferinde, kabul etmeden önce ssh'nin ana bilgisayar anahtarı parmak izini `SHA256:6VIg9iEeqjM+pdowZfik8EWTGog+OE4N5V8KL7m6DBQ` olarak gösterdiğini kontrol edin. Anahtarınız henüz profilinizde değilse, terminal bir bağlantı ve bir kod yazdırır. Bağlantıyı açın, Tuist'te oturum açın, sayfanın aynı kodu gösterdiğini kontrol edin ve onaylayın. Sayfa daha sonra bir onay kodu gösterir: bunu terminale yazın ve aynı SSH oturumu devam eder. Yalnızca kendi terminalinizin yazdırdığı bir bağlantıyı açın ve onay kodunu asla paylaşmayın. Anahtarları şuraya da ekleyebilirsiniz: **Ayarlar > Kimlik Doğrulama > SSH anahtarları**, ve bunları oradan veya `ssh-key rm` ile kaldırın. Güvenlik anahtarları (`sk-` anahtarları) desteklenmez.
+İlk seferinde, kabul etmeden önce ssh'nin ana bilgisayar anahtarı parmak izini `SHA256:6VIg9iEeqjM+pdowZfik8EWTGog+OE4N5V8KL7m6DBQ` olarak gösterdiğini kontrol edin. Anahtarınız henüz profilinizde değilse, terminal bir bağlantı ve bir kod yazdırır. Bağlantıyı açın, Tuist'te oturum açın, sayfanın aynı kodu gösterdiğini kontrol edin ve onaylayın. Sayfa daha sonra bir onay kodu gösterir: bunu terminale yazın ve aynı SSH oturumu devam eder. Yalnızca kendi terminalinizin yazdırdığı bir bağlantıyı açın ve onay kodunu asla paylaşmayın. Anahtarları şuraya da ekleyebilirsiniz: **Kişisel ayarlar > SSH anahtarları**, ve bunları oradan veya `ssh-key rm` ile kaldırın. Güvenlik anahtarları (`sk-` anahtarları) desteklenmez.
 
 `ssh tuist.run` sandbox'larınızı yönetmek için bir komut istemi açar. Bu bir kabuk değildir:
 
