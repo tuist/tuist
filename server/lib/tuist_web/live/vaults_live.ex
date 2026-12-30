@@ -77,8 +77,7 @@ defmodule TuistWeb.VaultsLive do
   defp connections_label([]), do: dgettext("dashboard_account", "Nothing")
 
   defp connections_label([connection | more]) do
-    project = project_label(Secrets.connection_project(connection))
-    target = "#{feature_label(connection.feature)}: #{project}"
+    target = "#{feature_label(connection.feature)}: #{target_label(Secrets.connection_target(connection))}"
 
     if more == [],
       do: target,
@@ -106,7 +105,7 @@ defmodule TuistWeb.VaultsLive do
             <span data-part="subtitle">
               {dgettext(
                 "dashboard_account",
-                "Groups of secrets that your remote builds receive as environment variables. Nothing receives a vault's secrets until you connect it."
+                "Groups of secrets that your jobs on Tuist receive as environment variables. Nothing receives a vault's secrets until you connect it."
               )}
             </span>
           </div>

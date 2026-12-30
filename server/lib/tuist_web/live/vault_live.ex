@@ -5,7 +5,9 @@ defmodule TuistWeb.VaultLive do
 
   import TuistWeb.VaultComponents
 
+  alias Phoenix.LiveView.AsyncResult
   alias Tuist.Authorization
+  alias Tuist.Checks
   alias Tuist.Secrets
   alias Tuist.Utilities.DateFormatter
   alias TuistWeb.VaultsLive
@@ -21,6 +23,8 @@ defmodule TuistWeb.VaultLive do
          |> assign(:head_title, "#{vault.name} · #{dgettext("dashboard_account", "Vaults")} · #{account.name} · Tuist")
          |> assign(:can_update, Authorization.authorize(:secrets_update, user, account) == :ok)
          |> assign(:projects, Secrets.projects(account))
+         |> assign(:checks_available, Checks.available?(account))
+         |> assign_repositories()
          |> assign(:vault, vault)
          |> assign(:error, nil)
          |> assign(:form_number, 0)
@@ -30,6 +34,12 @@ defmodule TuistWeb.VaultLive do
         raise TuistWeb.Errors.NotFoundError, dgettext("dashboard_account", "Vault not found.")
     end
   end
+
+  # GitHub answers this, and slowly for an organization with many repositories.
+  defp assign_repositories(%{assigns: %{checks_available: true, can_update: true, selected_account: account}} = socket),
+    do: assign_async(socket, :repositories, fn -> {:ok, %{repositories: Checks.installed_repositories(account)}} end)
+
+  defp assign_repositories(socket), do: assign(socket, :repositories, AsyncResult.ok([]))
 
   @impl true
   def handle_params(_params, uri, %{assigns: %{selected_account: account, current_user: user}} = socket) do
@@ -67,18 +77,22 @@ defmodule TuistWeb.VaultLive do
   def handle_event("delete_secret", %{"name" => name}, %{assigns: %{vault: vault}} = socket),
     do: socket |> change(&Secrets.delete_secret(vault, name, &1)) |> finish(socket)
 
-  def handle_event("connect", params, %{assigns: %{vault: vault}} = socket) do
+  def handle_event("select_feature", %{"value" => [feature]}, socket),
+    do: {:noreply, assign(socket, connecting: feature, form_error: nil)}
+
+  def handle_event("connect", params, %{assigns: %{vault: vault, connecting: feature}} = socket) do
     result =
-      case params["project"] do
-        project when project in [nil, ""] -> {:error, dgettext("dashboard_account", "Select a project")}
-        project -> change(socket, &Secrets.connect(vault, "remote_builds", project, &1))
+      case {feature, params["target"]} do
+        {"checks", target} when target in [nil, ""] -> {:error, dgettext("dashboard_account", "Select a repository")}
+        {_feature, target} when target in [nil, ""] -> {:error, dgettext("dashboard_account", "Select a project")}
+        {feature, target} -> change(socket, &Secrets.connect(vault, feature, target, &1))
       end
 
     finish(result, socket, "connect-vault-modal")
   end
 
-  def handle_event("disconnect", %{"feature" => feature, "project" => project}, %{assigns: %{vault: vault}} = socket),
-    do: socket |> change(&Secrets.disconnect(vault, feature, project, &1)) |> finish(socket)
+  def handle_event("disconnect", %{"feature" => feature, "target" => target}, %{assigns: %{vault: vault}} = socket),
+    do: socket |> change(&Secrets.disconnect(vault, feature, target, &1)) |> finish(socket)
 
   def handle_event("delete_vault", _params, %{assigns: %{selected_account: account, vault: vault}} = socket) do
     case change(socket, &Secrets.delete_vault(vault, &1)) do
@@ -130,13 +144,43 @@ defmodule TuistWeb.VaultLive do
     |> update(:form_number, &(&1 + 1))
     |> assign(:form_error, nil)
     |> assign(:changing, nil)
+    |> assign(:connecting, "remote_builds")
   end
 
   defp receivers([]), do: dgettext("dashboard_account", "Nothing receives it until you connect the vault.")
 
   defp receivers(connections) do
-    projects = Enum.map_join(connections, ", ", &project_label(Secrets.connection_project(&1)))
-    dgettext("dashboard_account", "Remote builds of these projects will receive it: %{projects}.", projects: projects)
+    connections
+    |> Enum.group_by(& &1.feature, &target_label(Secrets.connection_target(&1)))
+    |> Enum.sort(:desc)
+    |> Enum.map_join(" ", fn {feature, targets} -> receivers(feature, Enum.join(targets, ", ")) end)
+  end
+
+  defp receivers("remote_builds", projects),
+    do: dgettext("dashboard_account", "Remote builds of these projects will receive it: %{projects}.", projects: projects)
+
+  defp receivers("checks", repositories),
+    do:
+      dgettext("dashboard_account", "Checks of these repositories will receive it: %{repositories}.",
+        repositories: repositories
+      )
+
+  # The runs `Tuist.Secrets` trusts.
+  defp trusted_runs("remote_builds"), do: dgettext("dashboard_account", "Started by someone who can manage secrets")
+  defp trusted_runs("checks"), do: dgettext("dashboard_account", "Started by a push to the default branch")
+
+  defp connect_note("remote_builds") do
+    dgettext(
+      "dashboard_account",
+      "Its remote builds receive every secret in this vault, but only when someone signed in who can manage secrets starts them."
+    )
+  end
+
+  defp connect_note("checks") do
+    dgettext(
+      "dashboard_account",
+      "Its checks receive every secret in this vault, but only when a push to the default branch starts them. Anyone who can push to that branch can read them, so protect it. Checks of pull requests never receive any."
+    )
   end
 
   @impl true
@@ -353,7 +397,7 @@ defmodule TuistWeb.VaultLive do
         <:actions :if={@can_update}>
           <.modal
             id="connect-vault-modal"
-            title={dgettext("dashboard_account", "Connect to remote builds")}
+            title={dgettext("dashboard_account", "Connect vault")}
             on_dismiss="close_connect"
             on_open_change="modal_open_change"
           >
@@ -375,11 +419,52 @@ defmodule TuistWeb.VaultLive do
                   size="small"
                   title={@form_error}
                 />
-                <div data-part="field">
+                <div :if={@checks_available} data-part="field">
+                  <.label label={dgettext("dashboard_account", "Received by")} />
+                  <.select
+                    id={"connect-vault-feature-#{@form_number}"}
+                    name="feature"
+                    label={feature_label(@connecting)}
+                    value={@connecting}
+                    on_value_change="select_feature"
+                  >
+                    <:item value="remote_builds" label={feature_label("remote_builds")} />
+                    <:item value="checks" label={feature_label("checks")} />
+                  </.select>
+                </div>
+                <div :if={@connecting == "checks"} data-part="field">
+                  <.label label={dgettext("dashboard_account", "Repository")} />
+                  <.select
+                    id={"connect-vault-repository-#{@form_number}"}
+                    name="target"
+                    label={
+                      if @repositories.loading,
+                        do: dgettext("dashboard_account", "Loading repositories"),
+                        else: dgettext("dashboard_account", "Select a repository")
+                    }
+                    value=""
+                    disabled={!@repositories.ok? or @repositories.result == []}
+                    hint={
+                      if @repositories.failed || @repositories.result == [],
+                        do:
+                          dgettext(
+                            "dashboard_account",
+                            "No repositories found. Install Tuist's GitHub App under Settings > Integrations."
+                          )
+                    }
+                  >
+                    <:item
+                      :for={repository <- @repositories.result || []}
+                      value={repository}
+                      label={repository}
+                    />
+                  </.select>
+                </div>
+                <div :if={@connecting == "remote_builds"} data-part="field">
                   <.label label={dgettext("dashboard_account", "Project")} />
                   <.select
                     id={"connect-vault-project-#{@form_number}"}
-                    name="project"
+                    name="target"
                     label={dgettext("dashboard_account", "Select a project")}
                     value=""
                   >
@@ -387,12 +472,7 @@ defmodule TuistWeb.VaultLive do
                     <:item value="*" label={dgettext("dashboard_account", "All projects")} />
                   </.select>
                 </div>
-                <p data-part="receivers">
-                  {dgettext(
-                    "dashboard_account",
-                    "Its remote builds receive every secret in this vault, but only when someone signed in who can manage secrets starts them."
-                  )}
-                </p>
+                <p data-part="receivers">{connect_note(@connecting)}</p>
               </div>
             </.form>
             <.content_divider />
@@ -420,15 +500,13 @@ defmodule TuistWeb.VaultLive do
         </:actions>
         <.card_section data-part="connections-card-section">
           <.table id="vault-connections-table" rows={@vault.connections}>
-            <:col :let={connection} label={dgettext("dashboard_account", "Project")}>
-              <.text_cell label={project_label(Secrets.connection_project(connection))} />
+            <:col :let={connection} label={dgettext("dashboard_account", "Connection")}>
+              <.text_cell label={target_label(Secrets.connection_target(connection))} />
             </:col>
             <:col :let={connection} label={dgettext("dashboard_account", "Received by")}>
               <.text_and_description_cell
                 label={feature_label(connection.feature)}
-                description={
-                  dgettext("dashboard_account", "Started by someone who can manage secrets")
-                }
+                description={trusted_runs(connection.feature)}
               />
             </:col>
             <:col :let={connection} :if={@can_update} label="">
@@ -441,7 +519,7 @@ defmodule TuistWeb.VaultLive do
                       value="disconnect"
                       on_click="disconnect"
                       phx-value-feature={connection.feature}
-                      phx-value-project={Secrets.connection_project(connection)}
+                      phx-value-target={Secrets.connection_target(connection)}
                       data-confirm={
                         dgettext(
                           "dashboard_account",
@@ -461,7 +539,7 @@ defmodule TuistWeb.VaultLive do
                 subtitle={
                   dgettext(
                     "dashboard_account",
-                    "Connect the vault to the projects whose remote builds need its secrets."
+                    "Connect the vault to the jobs that need its secrets."
                   )
                 }
               />

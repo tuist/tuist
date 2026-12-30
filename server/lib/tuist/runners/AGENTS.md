@@ -327,8 +327,11 @@ as `runner_job.started` / `runner_job.completed` webhooks.
   while it still waits for a CPU, so it must not start the clock.
 - `Checks.Logs` stores what targets print, from the same streams, for check
   jobs only. Struo redacts the secrets a target declares; anything else the
-  runner gets (today `TUIST_TOKEN`) must be masked there, as the runner's own
-  masking doesn't cover this path.
+  runner gets (`TUIST_TOKEN` and what `Secrets.deliver/2` returned) must be
+  masked there, as the runner's own masking doesn't cover this path.
+- Only a `trusted` run's jobs receive vault secrets. Never give one to a
+  planning job, or make a run trusted because of who asked for it: its code is
+  whatever the commit has.
 - Only an account's members read what checks print, also when the account is
   public. Gate a new way to read a runner job's log with
   `RemoteBuilds.job_readable?/3`, and one to read a target's with

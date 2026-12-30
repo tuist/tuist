@@ -1,14 +1,19 @@
 defmodule Tuist.SecretsTest do
   use TuistTestSupport.Cases.DataCase, async: true
+  use Mimic
 
   alias Tuist.Accounts
   alias Tuist.Accounts.AuthenticatedAccount
   alias Tuist.Authorization
   alias Tuist.Authorization.TokenGrants
+  alias Tuist.Checks.Run
+  alias Tuist.Environment
   alias Tuist.Repo
   alias Tuist.Runners.RemoteBuilds.RemoteBuild
   alias Tuist.Secrets
   alias Tuist.Secrets.Secret
+  alias Tuist.VCS
+  alias Tuist.VCS.GitHubAppInstallation
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
 
@@ -107,6 +112,114 @@ defmodule Tuist.SecretsTest do
     # There is nothing to explain to a build of a project without secrets.
     assert received(build(context, context.site, %{receives_secrets: false})) == {[], false}
     assert length(log(account, type: "refused")) == 4
+  end
+
+  describe "checks" do
+    setup %{account: account} do
+      account_id = account.id
+      stub(Environment, :runners_available?, fn -> true end)
+      # The flag cache is VM-wide, so enabling :ci for real would race other async tests.
+      stub(FunWithFlags, :enabled?, fn
+        :ci, [for: actor] -> actor.id == account_id
+        flag, opts -> call_original(FunWithFlags, :enabled?, [flag, opts])
+      end)
+
+      stub(VCS, :get_github_app_installation_for_account, fn _ -> {:ok, %GitHubAppInstallation{installation_id: "1"}} end)
+      github(%{"acme/app" => 1, "acme/site" => 2})
+      :ok
+    end
+
+    # The repositories Tuist's GitHub App is installed for, with their IDs.
+    defp github(repositories) do
+      stub(VCS, :installation_repository, fn _installation, name ->
+        case Enum.find(repositories, fn {full_name, _id} -> full_name == String.downcase(name) end) do
+          {full_name, id} -> {:ok, %{id: id, full_name: full_name}}
+          nil -> {:error, :repository_not_accessible}
+        end
+      end)
+    end
+
+    defp check_vault(context, name, secrets, repositories) do
+      vault = vault(context, name, secrets, [])
+      for repository <- repositories, do: {:ok, _} = Secrets.connect(vault, "checks", repository, context.actor)
+      {:ok, vault} = Secrets.get_vault(context.account, vault.id)
+      vault
+    end
+
+    defp run(context, attrs \\ %{}) do
+      struct!(Run, Map.merge(%{account_id: context.account.id, github_repository_id: 1, trusted: true}, attrs))
+    end
+
+    test "only a push to the default branch receives the repository's secrets",
+         %{account: account, admin: admin} = context do
+      check_vault(context, "ci", ["TOKEN"], ["Acme/App"])
+      job = job()
+      assert Secrets.deliver(run(context), job) == {:ok, %{"TOKEN" => "TOKEN-value"}, false}
+
+      # A pull request, another branch or a run someone asked for, whoever that was.
+      assert received(run(context, %{trusted: false})) == {[], true}
+      assert received(run(context, %{trusted: false, created_by_user_id: admin.id})) == {[], true}
+
+      assert {[%{type: "delivered", feature: "checks", repository: "acme/app", project: nil} = event | _], _} =
+               Secrets.list_events(account)
+
+      assert event.workflow_job_id == job.workflow_job_id
+      # What pull requests go without would bury the rest of the log.
+      assert log(account, type: "refused") == []
+      assert Secrets.delivered_values(account, job.workflow_job_id) == {:ok, ["TOKEN-value"]}
+      assert Secrets.delivered_values(account, job().workflow_job_id) == {:ok, []}
+    end
+
+    test "a vault reaches only the feature and the repository it is connected to", %{app: app} = context do
+      vault(context, "builds", ["BUILD"], ["*"])
+      check_vault(context, "ci", ["CHECK"], ["acme/app"])
+
+      assert received(run(context)) == {["CHECK"], false}
+      assert received(build(context, app)) == {["BUILD"], false}
+      assert received(run(context, %{github_repository_id: 2})) == {[], false}
+      # A repository that took the name over, and a run from before Tuist kept the ID.
+      assert received(run(context, %{github_repository_id: 3, repository: "acme/app"})) == {[], false}
+      assert received(run(context, %{github_repository_id: nil, repository: "acme/app"})) == {[], false}
+
+      other = AccountsFixtures.organization_fixture(preload: [:account]).account
+      assert received(run(%{context | account: other})) == {[], false}
+    end
+
+    test "a vault connects to one repository at a time, which GitHub has to know", %{actor: actor} = context do
+      vault = check_vault(context, "ci", ["TOKEN"], ["acme/app"])
+      assert Secrets.connect(vault, "checks", "elsewhere/app", actor) == {:error, :repository_not_accessible}
+      assert Secrets.connect(vault, "checks", "*", actor) == {:error, :repository_not_accessible}
+      assert Secrets.connect(vault, "checks", nil, actor) == {:error, :repository_not_accessible}
+
+      # Tokens and agents can't widen what a secret reaches.
+      assert Secrets.connect(vault, "checks", "acme/site", Map.put(actor, :source, "mcp")) == {:error, :sign_in_required}
+
+      stub(FunWithFlags, :enabled?, fn _flag, _opts -> false end)
+      assert Secrets.connect(vault, "checks", "acme/site", actor) == {:error, :checks_unavailable}
+      assert {:ok, vault} = Secrets.get_vault(context.account, vault.id)
+      assert Secrets.serialize(vault).connections == %{remote_builds: [], checks: ["acme/app"]}
+    end
+
+    test "vaults that reach the same repository can't hold the same name", %{actor: actor} = context do
+      check_vault(context, "first", ["TOKEN"], ["acme/app"])
+      second = check_vault(context, "second", ["TOKEN"], ["acme/site"])
+      # The same name for another feature is fine.
+      vault(context, "builds", ["TOKEN"], ["*"])
+
+      assert Secrets.connect(second, "checks", "acme/app", actor) == {:error, {:name_conflict, "TOKEN", "first"}}
+    end
+
+    test "disconnecting a name takes every repository that had it away", %{actor: actor} = context do
+      vault = check_vault(context, "ci", ["TOKEN"], ["acme/app"])
+      github(%{"acme/app" => 3})
+      {:ok, _} = Secrets.connect(vault, "checks", "acme/app", actor)
+
+      # Even once GitHub no longer knows it.
+      github(%{})
+      assert {:ok, %{connections: []}} = Secrets.disconnect(vault, "checks", "Acme/App", actor)
+      assert received(run(context)) == {[], false}
+      assert Secrets.disconnect(vault, "checks", "acme/app", actor) == {:error, :not_connected}
+    end
   end
 
   test "each delivery and refusal is in the log with its job", %{account: account, admin: admin, app: app} = context do

@@ -39,13 +39,21 @@ struct SecretCommandServiceTests {
     }
 
     @Test
-    func aConnectionNamesAProjectOrAllOfThem() throws {
-        #expect(try SecretVaultConnectCommand.parse(["ios", "--project", "app"]).target.handle == "app")
-        #expect(try SecretVaultConnectCommand.parse(["ios", "--all-projects"]).target.handle == "*")
+    func aConnectionNamesAProjectAllOfThemOrARepository() throws {
+        #expect(try SecretVaultConnectCommand.parse(["ios", "--project", "app"]).target
+            .connection == .remoteBuilds(project: "app"))
+        #expect(try SecretVaultConnectCommand.parse(["ios", "--all-projects"]).target.connection == .remoteBuilds(project: "*"))
+        #expect(
+            try SecretVaultDisconnectCommand.parse(["ios", "--repository", "acme/app"]).target.connection
+                == .checks(repository: "acme/app")
+        )
         // Leaving the project out must not mean all of them.
         #expect(throws: (any Error).self) { try SecretVaultConnectCommand.parse(["ios"]) }
         #expect(throws: (any Error).self) {
             try SecretVaultConnectCommand.parse(["ios", "--project", "app", "--all-projects"])
+        }
+        #expect(throws: (any Error).self) {
+            try SecretVaultConnectCommand.parse(["ios", "--repository", "acme/app", "--all-projects"])
         }
     }
 
@@ -57,7 +65,8 @@ struct SecretCommandServiceTests {
          {"name":"ios","connections":{"remote_builds":["app","site"],"later_feature":["x"]},"secrets":[
           {"name":"NPM_TOKEN","last_used_at":null,"updated_at":"2026-12-27T00:00:00Z"},
           {"name":"KEY","last_used_at":"2026-12-27T00:00:00Z","updated_at":"2026-12-27T00:00:00Z"}]},
-         {"name":"shared","connections":{"remote_builds":["*"]},"secrets":[]}]
+         {"name":"shared","connections":{"remote_builds":["*"],"checks":["acme/app"]},"secrets":[]},
+         {"name":"releases","connections":{"remote_builds":[],"checks":["acme/app","acme/site"]},"secrets":[]}]
         """)
         given(service).listVaults(accountHandle: .any, serverURL: .any).willReturn(vaults)
 
@@ -67,7 +76,8 @@ struct SecretCommandServiceTests {
         #expect(ui().contains("ios  remote builds of app, site"))
         #expect(ui().contains("  NPM_TOKEN  updated"))
         #expect(ui().contains("  KEY        updated"))
-        #expect(ui().contains("shared  remote builds of all projects"))
+        #expect(ui().contains("shared  remote builds of all projects and checks of acme/app"))
+        #expect(ui().contains("releases  checks of acme/app, acme/site"))
     }
 
     @Test(.withMockedEnvironment(), .withMockedNoora)
@@ -77,6 +87,8 @@ struct SecretCommandServiceTests {
         {"next_cursor":7,"events":[
           {"id":8,"type":"delivered","vault_name":"ios","secret_name":"NPM_TOKEN","project":"app","user":"ana",
            "workflow_job_id":42,"inserted_at":"2026-12-27T00:00:00Z"},
+          {"id":6,"type":"delivered","vault_name":"releases","secret_name":"NPM_TOKEN","repository":"acme/app",
+           "workflow_job_id":43,"inserted_at":"2026-12-27T00:00:00Z"},
           {"id":7,"type":"a_later_type","vault_name":"gone","project":"*","token_name":"ci","inserted_at":"2026-12-27T00:00:00Z"}]}
         """)
         given(service).listVaultEvents(
@@ -90,6 +102,7 @@ struct SecretCommandServiceTests {
         )
 
         #expect(ui().contains("delivered  vault ios  secret NPM_TOKEN  app  by ana  job 42"))
+        #expect(ui().contains("vault releases  secret NPM_TOKEN  acme/app  job 43"))
         #expect(ui().contains("a_later_type  vault gone  all projects  by ci"))
         #expect(ui().contains("--after 7"))
     }
@@ -105,27 +118,47 @@ struct SecretCommandServiceTests {
     @Test(.withMockedEnvironment(), .withMockedNoora)
     func disconnectSaysWhatStillReceivesTheSecrets() async throws {
         let subject = try await subject(value: "")
-        given(service).disconnectVault(accountHandle: .any, serverURL: .any, name: .any, project: .value("app"))
-            .willReturn(["*"])
-        given(service).disconnectVault(accountHandle: .any, serverURL: .any, name: .any, project: .value("*"))
-            .willReturn([])
+        given(service).disconnectVault(
+            accountHandle: .any,
+            serverURL: .any,
+            name: .any,
+            connection: .value(.remoteBuilds(project: "app"))
+        )
+        .willReturn([.remoteBuilds(project: "*")])
+        given(service).disconnectVault(
+            accountHandle: .any,
+            serverURL: .any,
+            name: .any,
+            connection: .value(.remoteBuilds(project: "*"))
+        )
+        .willReturn([])
 
-        try await subject.disconnectVault(name: "ios", project: "app", account: nil, path: "/project")
-        #expect(ui().contains("Remote builds of all projects still receive its secrets"))
+        try await subject.disconnectVault(name: "ios", connection: .remoteBuilds(project: "app"), account: nil, path: "/project")
+        #expect(ui().contains("Its secrets still reach remote builds of all projects"))
 
-        try await subject.disconnectVault(name: "android", project: "*", account: nil, path: "/project")
+        try await subject.disconnectVault(
+            name: "android",
+            connection: .remoteBuilds(project: "*"),
+            account: nil,
+            path: "/project"
+        )
         #expect(ui().contains("Disconnected android from remote builds of all projects"))
-        #expect(ui().components(separatedBy: "still receive").count == 2)
+        #expect(ui().components(separatedBy: "still reach").count == 2)
     }
 
     @Test(.withMockedEnvironment(), .withMockedNoora)
     func disconnectReportsNoSuccessWhenItIsRefused() async throws {
         let subject = try await subject(value: "")
         let refusal = SecretsServiceError.refused("The vault isn't connected to this project.")
-        given(service).disconnectVault(accountHandle: .any, serverURL: .any, name: .any, project: .any).willThrow(refusal)
+        given(service).disconnectVault(accountHandle: .any, serverURL: .any, name: .any, connection: .any).willThrow(refusal)
 
         await #expect(throws: refusal) {
-            try await subject.disconnectVault(name: "ios", project: "typo", account: nil, path: "/project")
+            try await subject.disconnectVault(
+                name: "ios",
+                connection: .remoteBuilds(project: "typo"),
+                account: nil,
+                path: "/project"
+            )
         }
         #expect(!ui().contains("Disconnected"))
     }
@@ -134,19 +167,23 @@ struct SecretCommandServiceTests {
     func theOtherCommandsNameTheirVaultAndSecret() async throws {
         let subject = try await subject(value: "")
         given(service).createVault(accountHandle: .any, serverURL: .any, name: .any).willReturn()
-        given(service).connectVault(accountHandle: .any, serverURL: .any, name: .any, project: .any).willReturn()
+        given(service).connectVault(accountHandle: .any, serverURL: .any, name: .any, connection: .any).willReturn()
         given(service).deleteSecret(accountHandle: .any, serverURL: .any, vault: .any, name: .any).willReturn()
         given(service).deleteVault(accountHandle: .any, serverURL: .any, name: .any).willReturn()
 
         try await subject.createVault(name: "ios", account: nil, path: "/project")
-        try await subject.connectVault(name: "ios", project: "*", account: nil, path: "/project")
+        try await subject.connectVault(name: "ios", connection: .checks(repository: "acme/app"), account: nil, path: "/project")
         try await subject.delete(name: "NPM_TOKEN", vault: "ios", account: nil, path: "/project")
         try await subject.deleteVault(name: "ios", account: nil, path: "/project")
 
         let account = "resolved-account"
         verify(service).createVault(accountHandle: .value(account), serverURL: .any, name: .value("ios")).called(1)
-        verify(service).connectVault(accountHandle: .value(account), serverURL: .any, name: .value("ios"), project: .value("*"))
-            .called(1)
+        verify(service).connectVault(
+            accountHandle: .value(account),
+            serverURL: .any,
+            name: .value("ios"),
+            connection: .value(.checks(repository: "acme/app"))
+        ).called(1)
         verify(service).deleteSecret(
             accountHandle: .value(account),
             serverURL: .any,

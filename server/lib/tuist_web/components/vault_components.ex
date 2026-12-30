@@ -122,10 +122,12 @@ defmodule TuistWeb.VaultComponents do
       <:col :let={event} label={dgettext("dashboard_account", "Secret")}>
         <.text_cell label={event.secret_name || "—"} />
       </:col>
-      <:col :let={event} label={dgettext("dashboard_account", "Project")}>
+      <:col :let={event} label={dgettext("dashboard_account", "Connection")}>
         <.text_and_description_cell
           :if={event.feature}
-          label={project_label(event.project)}
+          label={
+            target_label(if event.feature == "checks", do: event.repository, else: event.project)
+          }
           description={feature_label(event.feature)}
         />
         <.text_cell :if={!event.feature} label="—" />
@@ -204,9 +206,10 @@ defmodule TuistWeb.VaultComponents do
   defp source_label("system"), do: "Tuist"
   defp source_label(_source), do: nil
 
-  @doc "A project as a connection or the log names it (`Tuist.Secrets.connection_project/1`)."
-  def project_label("*"), do: dgettext("dashboard_account", "All projects")
-  def project_label(project), do: project
+  @doc "What a connection names (`Tuist.Secrets.connection_target/1`)."
+  def target_label("*"), do: dgettext("dashboard_account", "All projects")
+  def target_label(target), do: target
 
   def feature_label("remote_builds"), do: dgettext("dashboard_account", "Remote builds")
+  def feature_label("checks"), do: dgettext("dashboard_account", "Checks")
 end

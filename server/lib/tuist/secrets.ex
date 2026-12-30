@@ -5,11 +5,15 @@ defmodule Tuist.Secrets do
   vault reaches nothing until it is connected (`Tuist.Secrets.Connection`).
 
   A connection says where secrets go. Which runs get them isn't a setting: each
-  feature has one rule for the runs it trusts. Remote builds
-  (`Tuist.Runners.RemoteBuilds`) are the only feature today. A build runs the
-  source its caller uploads, so whoever starts one can read what it receives,
-  and only builds that someone who may change the secrets starts while signed in
-  are trusted. Those of agents and tokens are not.
+  feature has one rule for the runs it trusts:
+
+  - A remote build (`Tuist.Runners.RemoteBuilds`) runs the source its caller
+    uploads, so whoever starts one can read what it receives. Only builds that
+    someone who may change the secrets starts while signed in are trusted.
+    Those of agents and tokens are not.
+  - Checks (`Tuist.Checks`) run what anyone who can push wrote. Only the runs of
+    a push to the default branch are trusted, and never those of a pull request,
+    of another branch or that someone asked for.
 
   For the same reason only someone signed in can add a secret or connect a
   vault. A variable can change what a build runs, as `BASH_ENV` does, so whoever
@@ -40,6 +44,8 @@ defmodule Tuist.Secrets do
   alias Tuist.Accounts.AuthenticatedAccount
   alias Tuist.Accounts.User
   alias Tuist.Authorization
+  alias Tuist.Checks
+  alias Tuist.Checks.Run
   alias Tuist.Projects.Project
   alias Tuist.Repo
   alias Tuist.Runners.RemoteBuilds.RemoteBuild
@@ -103,7 +109,7 @@ defmodule Tuist.Secrets do
     connections =
       from(c in Connection,
         left_join: p in assoc(c, :project),
-        order_by: [desc: c.everywhere, asc: p.name],
+        order_by: [desc: c.feature, desc: c.everywhere, asc: p.name, asc: c.repository],
         preload: [project: p]
       )
 
@@ -158,17 +164,24 @@ defmodule Tuist.Secrets do
   end
 
   @doc """
-  Lets jobs of `feature` receive the vault's secrets, for the project with this
-  handle or `*` for all of them. Connecting it again changes nothing. Only
+  Lets jobs of `feature` receive the vault's secrets. `target` is the handle of
+  a project for `remote_builds`, or `*` for all of them, and the `owner/name` of
+  a GitHub repository for `checks`. Connecting it again changes nothing. Only
   someone signed in can.
   """
-  def connect(%Vault{} = vault, feature, project, actor) do
+  def connect(%Vault{} = vault, feature, target, actor) do
+    # A repository is read from GitHub, so before the transaction.
+    with {:ok, attrs} <- target(vault, feature, target), do: connect(vault, attrs, actor)
+  end
+
+  defp connect(vault, attrs, actor) do
     change(vault, fn vault ->
       wanted =
         %Connection{vault_id: vault.id}
-        |> Connection.changeset(target(vault, feature, project))
+        |> Connection.changeset(attrs)
         |> Changeset.apply_action(:insert)
         |> ok!()
+        |> Repo.preload(:project)
 
       connections = Repo.all(Ecto.assoc(vault, :connections))
 
@@ -182,7 +195,7 @@ defmodule Tuist.Secrets do
         true ->
           require_person(actor)
           Repo.insert!(wanted)
-          record(vault, "connected", Map.merge(actor, %{feature: feature, project: project}))
+          record(vault, "connected", Map.merge(actor, event_target(wanted)))
           refuse_conflicts(vault)
       end
 
@@ -195,22 +208,27 @@ defmodule Tuist.Secrets do
   have is an error, so that nobody believes they took access away when they
   didn't.
   """
-  def disconnect(%Vault{} = vault, feature, project, actor) do
+  def disconnect(%Vault{} = vault, feature, target, actor) do
     change(vault, fn vault ->
-      wanted = struct!(%Connection{}, target(vault, feature, project))
-      connections = Repo.all(Ecto.assoc(vault, :connections))
+      connections = vault |> Ecto.assoc(:connections) |> Repo.all() |> Repo.preload(:project)
 
-      connection =
-        Enum.find(connections, &same_target?(&1, wanted)) ||
+      # Two repositories can have had the same name, and both have to go.
+      case Enum.filter(connections, &(&1.feature == feature and named?(&1, target))) do
+        [] ->
           Repo.rollback(
             if Enum.any?(connections, &(&1.everywhere and &1.feature == feature)),
               do: :connected_to_all_projects,
               else: :not_connected
           )
 
-      Repo.delete!(connection)
+        found ->
+          for connection <- found do
+            Repo.delete!(connection)
+            record(vault, "disconnected", Map.merge(actor, event_target(connection)))
+          end
+      end
+
       forget_previous(vault)
-      record(vault, "disconnected", Map.merge(actor, %{feature: feature, project: project}))
       vault
     end)
   end
@@ -228,17 +246,36 @@ defmodule Tuist.Secrets do
     end
   end
 
-  defp target(_vault, feature, "*"), do: %{feature: feature, everywhere: true}
+  defp target(%Vault{account_id: account_id}, "checks", repository) do
+    with {:ok, repository} <- Account |> Repo.get!(account_id) |> Checks.repository(repository),
+         do: {:ok, %{feature: "checks", github_repository_id: repository.id, repository: repository.full_name}}
+  end
+
+  defp target(_vault, feature, "*"), do: {:ok, %{feature: feature, everywhere: true}}
 
   defp target(%Vault{account_id: account_id}, feature, project) do
     id =
       is_binary(project) &&
         Repo.one(from(p in Project, where: p.account_id == ^account_id and p.name == ^project, select: p.id))
 
-    %{feature: feature, project_id: id || nil}
+    {:ok, %{feature: feature, project_id: id || nil}}
   end
 
-  defp same_target?(a, b), do: {a.feature, a.everywhere, a.project_id} == {b.feature, b.everywhere, b.project_id}
+  defp same_target?(a, b) do
+    fields = [:feature, :everywhere, :project_id, :github_repository_id]
+    Map.take(a, fields) == Map.take(b, fields)
+  end
+
+  # GitHub's names don't tell upper from lower case.
+  defp named?(%Connection{feature: "checks", repository: name}, target),
+    do: is_binary(target) and String.downcase(name) == String.downcase(target)
+
+  defp named?(connection, target), do: connection_target(connection) == target
+
+  defp event_target(%Connection{feature: "checks"} = connection),
+    do: %{feature: "checks", repository: connection.repository}
+
+  defp event_target(connection), do: %{feature: connection.feature, project: connection_target(connection)}
 
   @doc "Creates the vault's secret `name`, which only someone signed in can, or changes its value."
   def put_secret(%Vault{} = vault, name, value, actor), do: set(vault, name, value, actor, :replace)
@@ -344,7 +381,8 @@ defmodule Tuist.Secrets do
           join: oc in Connection,
           on:
             oc.vault_id == other.vault_id and oc.feature == c.feature and
-              (oc.everywhere or c.everywhere or oc.project_id == c.project_id),
+              (oc.everywhere or c.everywhere or oc.project_id == c.project_id or
+                 oc.github_repository_id == c.github_repository_id),
           join: ov in assoc(other, :vault),
           where: s.vault_id == ^vault.id,
           order_by: [s.name, ov.name],
@@ -391,9 +429,10 @@ defmodule Tuist.Secrets do
   def projects(%Account{id: account_id}),
     do: Repo.all(from(p in Project, where: p.account_id == ^account_id, order_by: p.name, select: p.name))
 
-  @doc "What a connection names, as `connect/4` takes it: a project's handle, or `*`."
-  def connection_project(%Connection{everywhere: true}), do: "*"
-  def connection_project(%Connection{project: %Project{name: name}}), do: name
+  @doc "What a connection names, as `connect/4` takes it: a project's handle, `*` or a repository."
+  def connection_target(%Connection{repository: name}) when is_binary(name), do: name
+  def connection_target(%Connection{everywhere: true}), do: "*"
+  def connection_target(%Connection{project: %Project{name: name}}), do: name
 
   # Every change is also in the account's audit log (`Tuist.Accounts.Audit`),
   # next to its other settings.
@@ -406,7 +445,7 @@ defmodule Tuist.Secrets do
 
     metadata =
       event
-      |> Map.take([:vault_name, :project, :feature, :source])
+      |> Map.take([:vault_name, :project, :repository, :feature, :source])
       |> Map.put(:name, event.secret_name || event.vault_name)
       |> Map.reject(fn {_key, value} -> is_nil(value) end)
       |> Map.new(fn {key, value} -> {to_string(key), value} end)
@@ -427,11 +466,12 @@ defmodule Tuist.Secrets do
     do: record(vault, type, Map.merge(attrs, %{secret_id: secret.id, secret_name: secret.name}))
 
   @doc """
-  What a claimed remote build receives, once the log has it: `{:ok, values,
-  withheld?}`, with a map of name to value, and whether its project has secrets
-  that it didn't get because of who started it. `{:error, :secrets_unavailable}`
-  when the log can't be written or a value can't be decrypted. `job` is the
-  runner job (`Tuist.Runners.APIJobs.Job`).
+  What the claimed job of a remote build or a check run receives, once the log
+  has it: `{:ok, values, withheld?}`, with a map of name to value, and whether
+  its project or repository has secrets that it didn't get because the run isn't
+  trusted. `{:error, :secrets_unavailable}` when the log can't be written or a
+  value can't be decrypted. `job` is the runner job
+  (`Tuist.Runners.APIJobs.Job`).
   """
   def deliver(%RemoteBuild{} = build, job) do
     %{project: project} = build = Repo.preload(build, [:account, :project, :created_by_user])
@@ -444,41 +484,67 @@ defmodule Tuist.Secrets do
         select: c.vault_id
       )
 
-    secrets =
-      Repo.all(
-        from(s in Secret,
-          join: v in assoc(s, :vault),
-          where: v.account_id == ^build.account_id and v.id in subquery(connected),
-          order_by: s.name,
-          preload: [vault: v]
-        )
-      )
+    secrets = connected_secrets(build.account_id, connected)
 
     details =
       Map.merge(starter(build), %{
-        account_id: build.account_id,
         type: if(trusted?, do: "delivered", else: "refused"),
         feature: "remote_builds",
-        repository: job.repository,
-        project: project.name,
-        workflow_job_id: job.workflow_job_id,
-        commit_sha: job.commit_sha,
-        inserted_at: DateTime.utc_now()
+        project: project.name
       })
 
-    entries =
-      for %{vault: vault} = secret <- secrets do
-        Map.merge(details, %{
-          vault_id: vault.id,
-          vault_name: vault.name,
-          secret_id: secret.id,
-          secret_name: secret.name
-        })
-      end
-
     with {:ok, values} <- decrypt(build.account, if(trusted?, do: secrets, else: [])),
-         :ok <- record_all(entries),
+         :ok <- record_all(secrets, details, job),
          do: {:ok, values, secrets != [] and not trusted?}
+  end
+
+  # Runs from before Tuist kept the repository's ID.
+  def deliver(%Run{github_repository_id: nil}, _job), do: {:ok, %{}, false}
+
+  def deliver(%Run{trusted: trusted?} = run, job) do
+    run = Repo.preload(run, :account)
+
+    connected =
+      from(c in Connection,
+        where: c.feature == "checks" and c.github_repository_id == ^run.github_repository_id,
+        select: c.vault_id
+      )
+
+    secrets = connected_secrets(run.account_id, connected)
+    delivered = if trusted?, do: secrets, else: []
+    details = %{type: "delivered", feature: "checks", user_id: run.created_by_user_id}
+
+    # The jobs of a pull request going without is what always happens, so the
+    # log doesn't have it: it would bury the deliveries.
+    with {:ok, values} <- decrypt(run.account, delivered),
+         :ok <- record_all(delivered, details, job),
+         do: {:ok, values, secrets != [] and not trusted?}
+  end
+
+  defp connected_secrets(account_id, connected) do
+    Repo.all(
+      from(s in Secret,
+        join: v in assoc(s, :vault),
+        where: v.account_id == ^account_id and v.id in subquery(connected),
+        order_by: s.name,
+        preload: [vault: v]
+      )
+    )
+  end
+
+  @doc """
+  The values a job received, to mask them where it can print them: `{:ok,
+  values}` or `{:error, :secrets_unavailable}`. One that was changed or deleted
+  since is no longer known.
+  """
+  def delivered_values(_account, nil), do: {:ok, []}
+
+  def delivered_values(%Account{} = account, workflow_job_id) do
+    received =
+      from(e in Event, where: e.workflow_job_id == ^workflow_job_id and e.type == "delivered", select: e.secret_id)
+
+    secrets = Repo.all(from(s in Secret, where: s.account_id == ^account.id and s.id in subquery(received)))
+    with {:ok, values} <- decrypt(account, secrets), do: {:ok, Map.values(values)}
   end
 
   defp decrypt(account, secrets) do
@@ -499,7 +565,22 @@ defmodule Tuist.Secrets do
     end)
   end
 
-  defp record_all(entries) do
+  defp record_all(secrets, details, job) do
+    entries =
+      for %{vault: vault} = secret <- secrets do
+        Map.merge(details, %{
+          account_id: vault.account_id,
+          vault_id: vault.id,
+          vault_name: vault.name,
+          secret_id: secret.id,
+          secret_name: secret.name,
+          repository: job.repository,
+          workflow_job_id: job.workflow_job_id,
+          commit_sha: job.commit_sha,
+          inserted_at: DateTime.utc_now()
+        })
+      end
+
     Repo.insert_all(Event, entries)
     :ok
   rescue
@@ -560,11 +641,11 @@ defmodule Tuist.Secrets do
   for each feature, so that a client can skip the ones it doesn't know.
   """
   def serialize(%Vault{} = vault) do
-    projects = for %{feature: "remote_builds"} = connection <- vault.connections, do: connection_project(connection)
+    targets = Enum.group_by(vault.connections, & &1.feature, &connection_target/1)
 
     %{
       name: vault.name,
-      connections: %{remote_builds: projects},
+      connections: %{remote_builds: targets["remote_builds"] || [], checks: targets["checks"] || []},
       secrets: Enum.map(vault.secrets, &Map.take(&1, [:name, :last_used_at, :updated_at]))
     }
   end
@@ -589,7 +670,13 @@ defmodule Tuist.Secrets do
   def error_message(:encryption_unavailable), do: "The secret could not be encrypted, so it was not saved."
   def error_message(:vault_not_found), do: "The account has no vault with this name."
   def error_message(:secret_not_found), do: "The vault has no secret with this name."
-  def error_message(:not_connected), do: "The vault isn't connected to this project."
+  def error_message(:not_connected), do: "The vault isn't connected to it."
+
+  def error_message(:repository_not_accessible),
+    do: "Tuist's GitHub App isn't installed for this repository, so the vault can't be connected to its checks."
+
+  def error_message(reason) when reason in [:checks_unavailable, :github_not_connected, :github_unavailable],
+    do: Checks.error_message(reason)
 
   def error_message(:connected_to_all_projects),
     do: "The vault is connected to all projects, not to this one by name, so its remote builds still receive the secrets."
@@ -599,7 +686,7 @@ defmodule Tuist.Secrets do
       "Only someone signed in can add a secret or connect a vault, on the dashboard or with the Tuist CLI. Tokens and agents can change the values of existing secrets."
 
   def error_message({:name_conflict, secret, vault}),
-    do: ~s(The vault "#{vault}" also has a secret named #{secret}, and the same builds would receive both.)
+    do: ~s(The vault "#{vault}" also has a secret named #{secret}, and the same jobs would receive both.)
 
   def error_message(%Changeset{} = changeset) do
     changeset

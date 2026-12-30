@@ -1,6 +1,7 @@
 defmodule Tuist.MCP.Components.Tools.RunnerInteractiveTools do
   @moduledoc false
   alias Tuist.Accounts.User
+  alias Tuist.Checks
   alias Tuist.Environment
   alias Tuist.MCP.Tool, as: MCPTool
   alias Tuist.Runners.InteractiveSessions
@@ -9,6 +10,7 @@ defmodule Tuist.MCP.Components.Tools.RunnerInteractiveTools do
   alias Tuist.Runners.RemoteBuilds.RemoteBuild
   alias Tuist.Runners.ShellCommands
   alias Tuist.Sandboxes
+  alias Tuist.Secrets
 
   require Logger
 
@@ -80,13 +82,17 @@ defmodule Tuist.MCP.Components.Tools.RunnerInteractiveTools do
     end
   end
 
-  # An agent must not read the account's secrets out of a build that someone
-  # else started. People keep the dashboard terminal.
+  # An agent must not read the account's secrets out of a job that someone else
+  # started. People keep the dashboard terminal.
   defp without_secrets(account, job) do
-    case RemoteBuilds.get(account.id, job.workflow_job_id) do
-      %RemoteBuild{receives_secrets: true} -> {:error, :holds_secrets}
-      _ -> :ok
-    end
+    receives? =
+      case RemoteBuilds.get(account.id, job.workflow_job_id) do
+        %RemoteBuild{receives_secrets: receives?} -> receives?
+        # Until a check job runs, it may still receive some.
+        nil -> job.status == "claimed" and Checks.trusted_job?(job.workflow_job_id)
+      end
+
+    if receives? or Secrets.delivered?(job.workflow_job_id), do: {:error, :holds_secrets}, else: :ok
   end
 
   defp outcome_text({:ok, %{timed_out: true}}), do: "timed out"
@@ -107,7 +113,7 @@ defmodule Tuist.MCP.Components.Tools.RunnerInteractiveTools do
 
   defp error_text(:holds_secrets),
     do:
-      "code: holds_secrets\nThis remote build may hold the account's secrets, so agents can't run commands in it. Read its log, or ask the user to open its terminal on the dashboard."
+      "code: holds_secrets\nThis job may hold the account's secrets, so agents can't run commands in it. Read its log, or ask the user to open its terminal on the dashboard."
 
   defp error_text(:pod_unavailable), do: "code: pod_unavailable\nThe job has no runner VM yet. Try again shortly."
 

@@ -148,6 +148,29 @@ defmodule Tuist.MCP.Components.Tools.RunnerInteractiveToolsTest do
       assert run.()["structuredContent"]["exit_status"] == 0
     end
 
+    test "refuses a check job that received the account's secrets, or still may", context do
+      %{account: account, member: member} = context
+      conn = %Plug.Conn{assigns: %{current_user: member}}
+      result = {:ok, %{exit_status: 0, output: "", output_truncated: false, timed_out: false}}
+      stub(ShellCommands, :run, fn _job, _account, _user, "env", _opts -> result end)
+
+      for {status, trusted?, delivered?, allowed?} <- [
+            {"claimed", true, false, false},
+            {"claimed", false, false, true},
+            {"running", true, true, false},
+            {"running", true, false, true}
+          ] do
+        stub(Jobs, :get_for_account, fn _account_id, 42 -> {:ok, job(account, %{status: status})} end)
+        stub(Tuist.Checks, :trusted_job?, fn 42 -> trusted? end)
+        stub(Tuist.Secrets, :delivered?, fn 42 -> delivered? end)
+        response = RunRunnerJobCommand.call(conn, args(account, %{"command" => "env"}))
+
+        if allowed?,
+          do: assert(response["structuredContent"]["exit_status"] == 0),
+          else: assert(error_text(response) =~ "code: holds_secrets")
+      end
+    end
+
     test "refuses a job that is no longer running", %{account: account, member: member} do
       stub(Jobs, :get_for_account, fn _account_id, 42 -> {:ok, job(account, %{status: "completed"})} end)
       reject(&ShellCommands.run/5)

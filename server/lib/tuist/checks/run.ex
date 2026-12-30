@@ -5,7 +5,8 @@ defmodule Tuist.Checks.Run do
 
   `revision` is the commit under test and `definition_revision` the one the
   triggers are read from. A `trusted` run tests a push GitHub reported to the
-  repository's default branch, the only kind whose jobs write the shared cache.
+  repository's default branch, the only kind whose jobs write the shared cache
+  and receive the account's secrets (`Tuist.Secrets`).
   """
   use Ecto.Schema
 
@@ -25,6 +26,8 @@ defmodule Tuist.Checks.Run do
   @foreign_key_type UUIDv7
   schema "check_runs" do
     field :repository, :string
+    # GitHub's ID of it, which outlives a rename and is never used again.
+    field :github_repository_id, :integer
     field :idempotency_key, :string
     field :event, :string
     field :ref, :string

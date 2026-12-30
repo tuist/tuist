@@ -22,6 +22,8 @@ defmodule Tuist.ChecksTest do
   alias Tuist.Runners.WorkflowJob
   alias Tuist.Sandboxes.Repositories
   alias Tuist.Sandboxes.RepositorySetups
+  alias Tuist.Secrets
+  alias Tuist.VCS
   alias Tuist.VCS.GitHubAppInstallation
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
@@ -39,7 +41,7 @@ defmodule Tuist.ChecksTest do
     stub(Allowance, :exhausted?, fn _ -> false end)
 
     stub(Client, :get_repository, fn _installation, _repository ->
-      {:ok, %{"private" => false, "full_name" => "acme/app", "default_branch" => "main"}}
+      {:ok, %{"id" => 1, "private" => false, "full_name" => "acme/app", "default_branch" => "main"}}
     end)
 
     stub(Client, :create_check_run, fn params ->
@@ -292,6 +294,40 @@ defmodule Tuist.ChecksTest do
     {:ok, acquisition} = APIJobs.mint_acquisition(context.account.id, job.workflow_job_id)
     refute Map.has_key?(acquisition["secrets"], "TUIST_TOKEN")
     assert acquisition["env"]["TUIST_URL"]
+  end
+
+  test "only the jobs of a push to the default branch receive the repository's vaults", context do
+    %{account: account} = context
+    stub(VCS, :installation_repository, fn _, "acme/app" -> {:ok, %{id: 1, full_name: "acme/app"}} end)
+    actor = Secrets.actor(AccountsFixtures.user_fixture(), :dashboard)
+    {:ok, vault} = Secrets.create_vault(account, "ci", actor)
+    {:ok, vault} = Secrets.put_secret(vault, "NPM_TOKEN", "s3cret", actor)
+    {:ok, _} = Secrets.connect(vault, "checks", "acme/app", actor)
+
+    for {event, receives?} <- [
+          {push(), true},
+          {push(@head, "refs/heads/feature"), false},
+          {pull_request(), false}
+        ] do
+      [run | _] = deliver(event, context)
+      {:ok, planning} = APIJobs.mint_acquisition(account.id, run.plan_workflow_job_id)
+      refute Map.has_key?(planning["secrets"], "NPM_TOKEN")
+
+      %{jobs: [job]} = post_plan(run, plan([{"ci", [entry("build", "//app")]}]))
+      {:ok, acquisition} = APIJobs.mint_acquisition(account.id, job.workflow_job_id)
+      assert acquisition["secrets"]["NPM_TOKEN"] == if(receives?, do: "s3cret")
+      assert acquisition["secrets"]["TUIST_TOKEN"]
+      assert is_binary(acquisition["env"]["TUIST_SECRETS_NOTICE"]) == not receives?
+      assert Checks.trusted_job?(job.workflow_job_id) == receives?
+      refute acquisition["script"] =~ "s3cret"
+    end
+
+    # Rerunning a push runs the same code, so it stays trusted.
+    pushed = Repo.one!(from(r in Run, where: r.account_id == ^account.id and r.trusted))
+    {:ok, rerun} = Checks.rerun(pushed, nil)
+    %{jobs: [job]} = post_plan(rerun, plan([{"ci", [entry("build", "//app")]}]))
+    {:ok, acquisition} = APIJobs.mint_acquisition(account.id, job.workflow_job_id)
+    assert acquisition["secrets"]["NPM_TOKEN"] == "s3cret"
   end
 
   test "a job's token covers the projects of its own repository only", context do

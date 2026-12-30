@@ -6,6 +6,7 @@ defmodule TuistWeb.VaultsLiveTest do
   import Phoenix.LiveViewTest
 
   alias Tuist.Accounts
+  alias Tuist.Checks
   alias Tuist.Environment
   alias Tuist.Secrets
   alias TuistTestSupport.Fixtures.AccountsFixtures
@@ -79,19 +80,45 @@ defmodule TuistWeb.VaultsLiveTest do
     projects = fn -> for v <- Secrets.list_vaults(account), do: Secrets.serialize(v).connections.remote_builds end
     assert html =~ "Nothing receives it until you connect the vault."
 
-    assert render_submit(lv, "connect", %{"project" => ""}) =~ "Select a project"
+    assert render_submit(lv, "connect", %{"target" => ""}) =~ "Select a project"
     assert projects.() == [[]]
-    assert render_submit(lv, "connect", %{"project" => "app"}) =~ "Remote builds of these projects will receive it: app."
+    assert render_submit(lv, "connect", %{"target" => "app"}) =~ "Remote builds of these projects will receive it: app."
     assert projects.() == [["app"]]
 
     # Another with the same secret can't reach the same project.
     other = vault_fixture(context, "android")
     {:ok, other_lv, _html} = live(context.conn, "#{context.path}/#{other.id}")
-    assert render_submit(other_lv, "connect", %{"project" => "*"}) =~ "also has a secret named NPM_TOKEN"
+    assert render_submit(other_lv, "connect", %{"target" => "*"}) =~ "also has a secret named NPM_TOKEN"
 
-    render_click(lv, "disconnect", %{"feature" => "remote_builds", "project" => "app"})
+    render_click(lv, "disconnect", %{"feature" => "remote_builds", "target" => "app"})
     assert projects.() == [[], []]
     assert render(lv) =~ "Disconnected"
+  end
+
+  test "a vault connects to a repository's checks, only for accounts with them", %{account: account} = context do
+    vault = vault_fixture(context)
+    page = "#{context.path}/#{vault.id}"
+    {:ok, lv, _html} = live(context.conn, page)
+    refute has_element?(lv, "#connect-vault-form [name='feature']")
+
+    stub(Checks, :available?, fn _account -> true end)
+    stub(Checks, :installed_repositories, fn _account -> ["acme/app", "acme/site"] end)
+    stub(Checks, :repository, fn _account, "acme/app" -> {:ok, %{id: 1, full_name: "acme/app"}} end)
+    {:ok, lv, _html} = live(context.conn, page)
+    render_async(lv)
+
+    html = render_hook(lv, "select_feature", %{"value" => ["checks"]})
+    assert html =~ "acme/site"
+    assert html =~ "Checks of pull requests never receive any."
+    assert render_submit(lv, "connect", %{"target" => ""}) =~ "Select a repository"
+
+    assert render_submit(lv, "connect", %{"target" => "acme/app"}) =~
+             "Checks of these repositories will receive it: acme/app."
+
+    connections = fn -> for v <- Secrets.list_vaults(account), do: Secrets.serialize(v).connections.checks end
+    assert connections.() == [["acme/app"]]
+    render_click(lv, "disconnect", %{"feature" => "checks", "target" => "acme/app"})
+    assert connections.() == [[]]
   end
 
   test "the log filters by event, on its own page and the vault's", context do
@@ -147,7 +174,7 @@ defmodule TuistWeb.VaultsLiveTest do
 
     for {event, params} <- [
           {"add_secret", %{"secret" => %{"name" => "A", "value" => "x"}}},
-          {"connect", %{"project" => "*"}},
+          {"connect", %{"target" => "*"}},
           {"delete_secret", %{"name" => "NPM_TOKEN"}},
           {"delete_vault", %{}}
         ] do

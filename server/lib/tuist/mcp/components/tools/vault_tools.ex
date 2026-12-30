@@ -15,9 +15,17 @@ defmodule Tuist.MCP.Components.Tools.VaultTools do
     "feature" => %{"type" => "string", "enum" => Connection.features()},
     "project" => %{
       "type" => "string",
-      "description" => "The handle of the project whose remote builds receive the vault's secrets, or * for all."
+      "description" =>
+        "For remote_builds: the handle of the project whose remote builds receive the vault's secrets, or * for all."
+    },
+    "repository" => %{
+      "type" => "string",
+      "description" => "For checks: the owner/name of the GitHub repository whose checks receive the vault's secrets."
     }
   }
+
+  @doc "The schema of a connection's target, which depends on its feature."
+  def targets, do: Map.take(@properties, ["project", "repository"])
 
   @doc "A schema that requires the account's handle and these properties, and takes the `optional` ones."
   def input_schema(required \\ [], optional \\ %{}) do
@@ -49,6 +57,12 @@ defmodule Tuist.MCP.Components.Tools.VaultTools do
             "type" => "array",
             "items" => %{"type" => "string"},
             "description" => "The projects whose remote builds receive the secrets. * stands for all."
+          },
+          "checks" => %{
+            "type" => "array",
+            "items" => %{"type" => "string"},
+            "description" =>
+              "The GitHub repositories whose checks receive the secrets, when a push to the default branch starts them."
           }
         }),
       "secrets" => %{
@@ -242,7 +256,7 @@ defmodule Tuist.MCP.Components.Tools.DeleteVault do
   @impl EMCP.Tool
   def description,
     do:
-      "Delete a vault with all of its secrets and connections. Remote builds that need them fail afterwards. Its log stays. Ask the user first."
+      "Delete a vault with all of its secrets and connections. Jobs that need them fail afterwards. Its log stays. Ask the user first."
 
   def execute(conn, arguments) do
     delete = fn account, actor ->
@@ -261,7 +275,11 @@ defmodule Tuist.MCP.Components.Tools.DisconnectVault do
     title: "Disconnect Vault",
     read_only_hint: false,
     destructive_hint: true,
-    schema: Tuist.MCP.Components.Tools.VaultTools.input_schema(["vault", "feature", "project"]),
+    schema:
+      Tuist.MCP.Components.Tools.VaultTools.input_schema(
+        ["vault", "feature"],
+        Tuist.MCP.Components.Tools.VaultTools.targets()
+      ),
     output_schema: Tuist.MCP.Components.Tools.VaultTools.vault_output()
 
   alias Tuist.MCP.Components.Tools.VaultTools
@@ -270,10 +288,12 @@ defmodule Tuist.MCP.Components.Tools.DisconnectVault do
   @impl EMCP.Tool
   def description,
     do:
-      "Take a connection from a vault, named as list_vaults returns it. The project's remote builds stop receiving its secrets, and fail if they need them. While the vault is connected to *, every project's builds still receive them. Only the user can connect it again."
+      "Take a connection from a vault, named as list_vaults returns it. Pass `project` for remote_builds and `repository` for checks. Its jobs stop receiving the secrets, and fail if they need them. While the vault is connected to *, every project's builds still receive them. Only the user can connect it again."
 
-  def execute(conn, %{"feature" => feature, "project" => project} = arguments),
-    do: VaultTools.change_vault(conn, arguments, &Secrets.disconnect(&1, feature, project, &2))
+  def execute(conn, %{"feature" => feature} = arguments) do
+    target = arguments[if(feature == "checks", do: "repository", else: "project")]
+    VaultTools.change_vault(conn, arguments, &Secrets.disconnect(&1, feature, target, &2))
+  end
 end
 
 defmodule Tuist.MCP.Components.Tools.SetSecret do

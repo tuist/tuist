@@ -74,7 +74,7 @@ Switch to **Timeline** to see when each target ran, what ran at the same time an
 
 Choose a target in the graph, the timeline or the table to read what it printed, live while it runs. A failed run opens on the target that broke. When the graph only draws a target as part of a group, the path under its name leads from the target you asked for to it. A log of more than 20 lines has a search that shows the lines that match.
 
-Tuist keeps logs for 90 days, and up to 16 MiB for each target. Choose a job in the **Jobs** table to read its whole output. Struo redacts the secrets a target declares, and Tuist masks its own token. Anything else a target prints is stored, so don't print credentials.
+Tuist keeps logs for 90 days, and up to 16 MiB for each target. Choose a job in the **Jobs** table to read its whole output. Struo redacts the secrets a target declares, and Tuist masks its own token and the secrets it gave the job. Anything else a target prints is stored, so don't print credentials.
 
 Only members of your organization can read logs, including the job's own. If your organization is public, anyone signed in to Tuist can still see its runs and their targets.
 
@@ -103,12 +103,68 @@ A Struo action's result is cached on its inputs, which don't include the tools `
 
 A Struo action doesn't inherit the job's environment. Set what a `genrule` needs with `env`, or have its script find its tools.
 
+## Secrets {#secrets}
+
+A check that publishes a package or deploys needs a credential. Keep it in a <.localized_link href="/guides/features/remote-builds#secrets">vault</.localized_link>, and connect the vault to the repository's checks under **Settings > Vaults**, or with the CLI:
+
+```bash
+tuist secret vault create releases
+tuist secret set NPM_TOKEN --vault releases
+tuist secret vault connect releases --repository acme/app
+```
+
+Only the jobs that **a push to the default branch** starts receive the secrets, as environment variables of the job. Pull requests, other branches, tags, and runs started through the API or the MCP server never do, and their log says so. Rerunning such a push receives them too, as it runs the same commit.
+
+Anyone who can push to the default branch can change what its checks run, and so can read the secrets. Protect the branch and require reviews before you connect a vault.
+
+A target doesn't see the job's environment. Declare the secret in a target kind, which passes it to the one action that needs it. Save this as `release/publish.star`:
+
+```python
+npm_token = secret("npm", source = secret_from_env("NPM_TOKEN"))
+
+def _publish_impl(ctx):
+    run_action(
+        argv = ["bash", ctx["attr"]["script"]],
+        inputs = [ctx["attr"]["script"]],
+        secrets = {"NPM_TOKEN": npm_token},
+        cacheable = False,
+    )
+    return {"label_id": ctx["label"]["id"]}
+
+publish_script = target_kind(
+    docs = "Runs a script that publishes a release.",
+    attrs = [attr("script", "string", required = True, docs = "Path of the script from the workspace root.")],
+    verbs = [verb("run", ["default"])],
+    impl = _publish_impl,
+)
+```
+
+Then run it when the default branch changes:
+
+```python
+load("release/publish.star", "publish_script")
+
+publish_script(name = "publish", script = "scripts/publish.sh")
+
+trigger(
+    id = "publish",
+    on = {"event": "vcs.ref_changed", "refs": ["refs/heads/main"]},
+    invoke = [{"target": "publish", "verb": "run", "configuration": LINUX}],
+)
+```
+
+Without the secret the action fails instead of running, so don't invoke such a target from a pull request's trigger.
+
+Declaring a secret keeps it from reaching other targets by accident. It isn't a wall between them: every target of the job, and its `prepare` script, runs on the same machine as the same user. Tuist and Struo mask the values in logs, but not in files a target writes.
+
+Two vaults connected to the same repository can't hold secrets with the same name. Every delivery is in the vault's <.localized_link href="/guides/features/remote-builds#secrets-access">log</.localized_link>, with the job that received it. A connection follows the repository when GitHub renames it, and another repository that takes the old name receives nothing.
+
 ## Pull requests and security {#security}
 
 - The triggers of a pull request are read from its base commit, so a pull request can't remove its own checks. A change to `struo.star`'s triggers takes effect once it is merged.
 - Pull requests from forks don't start runs.
 - Only a push to the default branch can write the shared cache. Every other run reads it.
-- Jobs don't receive the account's build secrets.
+- Only a push to the default branch receives <.localized_link href="/guides/features/checks#secrets">secrets</.localized_link>.
 - A newer commit of a pull request cancels the runs of its older commits.
 
 To block merging until your checks pass, require the `tuist/checks/<branch>` check in that branch's protection rules, such as `tuist/checks/main` for `main`. Each base branch has a check of its own, so a pull request into another branch with the same commit can't pass for it. A pull request that starts no trigger reports it as skipped, which GitHub accepts.
@@ -132,4 +188,4 @@ The [API](https://tuist.dev/api/docs) starts, lists, reads, cancels and reruns r
 
 ## Limitations {#limitations}
 
-Checks don't support dependencies between jobs, path filters, secrets, service containers, uploaded artifacts, merge queues or timetables for `schedule` yet.
+Checks don't support dependencies between jobs, path filters, service containers, uploaded artifacts, merge queues or timetables for `schedule` yet.

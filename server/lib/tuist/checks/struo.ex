@@ -54,7 +54,9 @@ defmodule Tuist.Checks.Struo do
   by, or nil to run every test.
   """
   def job_script(platform, job, prepare, changed_files) do
-    install(platform) <> prepare(prepare) <> run(job, changed_files)
+    install(platform) <>
+      ~s([ -z "${TUIST_SECRETS_NOTICE:-}" ] || echo "$TUIST_SECRETS_NOTICE" >&2\n) <>
+      prepare(prepare) <> run(job, changed_files)
   end
 
   defp run(%{target: nil}, []), do: "echo 'The change touches no files, so it affects no tests.'\n"

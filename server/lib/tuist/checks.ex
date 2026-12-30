@@ -24,8 +24,9 @@ defmodule Tuist.Checks do
 
   A pull request's triggers are read from its base commit, so it can't drop
   its own checks; other events read them from the commit they test. Jobs run
-  code anyone who can push wrote: they get no account secrets, and only a
-  `trusted` run's token can write the cache. Pull requests from forks don't
+  code anyone who can push wrote, so only those of a `trusted` run receive the
+  secrets of the vaults connected to the repository (`Tuist.Secrets`) and can
+  write the cache. Planning jobs never receive any. Pull requests from forks don't
   start runs.
   """
 
@@ -52,6 +53,7 @@ defmodule Tuist.Checks do
   alias Tuist.Runners.APIJobs
   alias Tuist.Runners.Profile
   alias Tuist.Sandboxes.RepositorySetups
+  alias Tuist.Secrets
   alias Tuist.VCS
   alias Tuist.VCS.GitHubAppInstallation
 
@@ -65,6 +67,7 @@ defmodule Tuist.Checks do
   @max_compared_files 300
   @page_size 20
   @rerun_key "rerun:"
+  @secrets_withheld "This job didn't receive the repository's secrets. Only checks of a push to the default branch do."
 
   @doc "Whether the account can use checks at all."
   def available?(account), do: Environment.runners_available?() and FeatureFlags.ci_enabled?(account)
@@ -80,6 +83,11 @@ defmodule Tuist.Checks do
   def runner_job?(workflow_job_id) do
     Repo.exists?(from(j in Job, where: j.workflow_job_id == ^workflow_job_id)) or
       Repo.exists?(from(r in Run, where: r.plan_workflow_job_id == ^workflow_job_id))
+  end
+
+  @doc "Whether the runner job runs checks that can receive the account's secrets."
+  def trusted_job?(workflow_job_id) do
+    Repo.exists?(from(j in Job, join: r in assoc(j, :run), where: j.workflow_job_id == ^workflow_job_id and r.trusted))
   end
 
   @doc """
@@ -123,7 +131,8 @@ defmodule Tuist.Checks do
 
         # Both read GitHub, so before the transaction.
         nil ->
-          clone = clone(installation, run.repository)
+          {id, clone} = read_repository(installation, run.repository)
+          changeset = Changeset.change(changeset, github_repository_id: id)
           setup = setup(account, run.repository, :linux)
 
           if {:error, :github_unavailable} in [clone, setup],
@@ -237,26 +246,51 @@ defmodule Tuist.Checks do
 
   defp revision(nil, _ref, _repository, _installation), do: {:error, :unknown_ref}
 
-  # What a runner job clones with: nothing for a public repository, whose
+  @doc """
+  The repository with this `owner/name` that can have checks, as
+  `{:ok, %{id: _, full_name: _}}`: one that the account's GitHub App
+  installation covers.
+  """
+  def repository(%Account{} = account, name) do
+    with :ok <- check_available(account),
+         {:ok, installation} <- installation(account.id),
+         do: VCS.installation_repository(installation, to_string(name))
+  end
+
+  @doc "The names of the repositories `repository/2` finds, or none when GitHub can't list them."
+  def installed_repositories(%Account{} = account) do
+    with {:ok, installation} <- installation(account.id),
+         {:ok, repositories} <- VCS.get_github_app_installation_repositories(installation) do
+      repositories |> Enum.map(& &1.full_name) |> Enum.sort_by(&String.downcase/1)
+    else
+      _ -> []
+    end
+  end
+
+  defp clone(installation, repository), do: installation |> read_repository(repository) |> elem(1)
+
+  # GitHub's ID of the repository, and what a runner job clones with: nothing for a public one, whose
   # installation may not grant Tuist its contents. Checking that a private one
   # does here turns a job that could never be claimed into an error.
-  defp clone(installation, repository) do
+  defp read_repository(installation, repository) do
     name = repository |> String.split("/") |> List.last()
 
     case Client.get_repository(installation, repository) do
-      {:ok, %{"private" => false}} ->
-        {:ok, nil}
+      {:ok, %{"private" => false} = found} ->
+        {found["id"], {:ok, nil}}
 
-      {:ok, _private} ->
+      {:ok, found} ->
         case App.create_scoped_installation_token(installation, [name], %{"contents" => "read"}) do
-          {:ok, _token} -> {:ok, %{"installation_id" => installation.id, "repository" => name}}
-          {:error, reason} -> {:error, if(refused?(reason), do: :repository_unreadable, else: :github_unavailable)}
+          {:ok, _token} -> {found["id"], {:ok, %{"installation_id" => installation.id, "repository" => name}}}
+          {:error, reason} -> {found["id"], unreadable(reason)}
         end
 
       {:error, reason} ->
-        {:error, if(refused?(reason), do: :repository_unreadable, else: :github_unavailable)}
+        {nil, unreadable(reason)}
     end
   end
+
+  defp unreadable(reason), do: {:error, if(refused?(reason), do: :repository_unreadable, else: :github_unavailable)}
 
   # GitHub's client describes errors in words. An answer of GitHub's that isn't
   # a rate limit or an outage would be the same the next time.
@@ -704,31 +738,41 @@ defmodule Tuist.Checks do
   end
 
   @doc """
-  Gives a claimed check job the token Struo reaches the cache and reports
-  with. It covers the account's projects connected to the run's repository; a
+  Gives a claimed check job the secrets of the vaults connected to its
+  repository, when its run is trusted, and the token Struo reaches the cache and
+  reports with. The token covers the account's projects connected to the run's repository; a
   repository without one gets no token. Any other job's payload is returned
   unchanged. The token ends with the job, and one minted for an earlier claim
   is deleted.
 
   An account that lost access since gets its run cancelled instead.
   """
-  def put_acquisition(payload, %{workflow_job_id: workflow_job_id}) do
+  def put_acquisition(payload, %{workflow_job_id: workflow_job_id} = runner_job) do
     case Repo.one(from(j in Job, where: j.workflow_job_id == ^workflow_job_id, preload: [run: :account])) do
       nil ->
         {:ok, payload}
 
       %{run: run} = job ->
-        case available?(run.account) && project_ids(run) do
-          false ->
-            cancel_run(run, error_message(:checks_unavailable))
-            {:error, :checks_unavailable}
-
-          [] ->
-            {:ok, put_env(payload, %{})}
-
-          project_ids ->
-            mint_token(payload, job, project_ids)
+        with {:ok, payload} <- acquisition(payload, job),
+             # Last, so the log only has jobs that got this far.
+             {:ok, values, withheld?} <- Secrets.deliver(run, runner_job) do
+          payload = if withheld?, do: put_in(payload, ["env", "TUIST_SECRETS_NOTICE"], @secrets_withheld), else: payload
+          {:ok, Map.put(payload, "secrets", Map.merge(values, payload["secrets"] || %{}))}
         end
+    end
+  end
+
+  defp acquisition(payload, %{run: run} = job) do
+    case available?(run.account) && project_ids(run) do
+      false ->
+        cancel_run(run, error_message(:checks_unavailable))
+        {:error, :checks_unavailable}
+
+      [] ->
+        {:ok, put_env(payload, %{})}
+
+      project_ids ->
+        mint_token(payload, job, project_ids)
     end
   end
 

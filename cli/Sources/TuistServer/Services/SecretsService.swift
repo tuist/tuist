@@ -22,9 +22,15 @@ public enum SecretsServiceError: LocalizedError, Equatable {
     }
 }
 
+/// What can receive a vault's secrets.
+public enum ServerVaultConnection: Equatable, Sendable {
+    /// The remote builds of the project with this handle, or of all of them for `*`.
+    case remoteBuilds(project: String)
+    /// The checks of the GitHub repository with this `owner/name`.
+    case checks(repository: String)
+}
+
 /// An account's vaults and their secrets (`/api/accounts/:account_handle/vaults`), whose values never come back.
-///
-/// `project` is a project's handle, or `*` for all of them.
 @Mockable
 public protocol SecretsServicing: Sendable {
     func listVaults(accountHandle: String, serverURL: URL) async throws -> [ServerVault]
@@ -40,10 +46,15 @@ public protocol SecretsServicing: Sendable {
     ) async throws -> ServerVaultEvents
     func createVault(accountHandle: String, serverURL: URL, name: String) async throws
     func deleteVault(accountHandle: String, serverURL: URL, name: String) async throws
-    /// Lets the remote builds of `project` receive the vault's secrets.
-    func connectVault(accountHandle: String, serverURL: URL, name: String, project: String) async throws
-    /// Returns the projects whose remote builds still receive the vault's secrets.
-    func disconnectVault(accountHandle: String, serverURL: URL, name: String, project: String) async throws -> [String]
+    /// Lets the jobs of `connection` receive the vault's secrets.
+    func connectVault(accountHandle: String, serverURL: URL, name: String, connection: ServerVaultConnection) async throws
+    /// Returns the connections of the same kind the vault still has.
+    func disconnectVault(
+        accountHandle: String,
+        serverURL: URL,
+        name: String,
+        connection: ServerVaultConnection
+    ) async throws -> [ServerVaultConnection]
     /// Creates the secret, or changes its value.
     func putSecret(accountHandle: String, serverURL: URL, vault: String, name: String, value: String) async throws
     func deleteSecret(accountHandle: String, serverURL: URL, vault: String, name: String) async throws
@@ -132,12 +143,21 @@ public struct SecretsService: SecretsServicing {
         }
     }
 
-    public func connectVault(accountHandle: String, serverURL: URL, name: String, project: String) async throws {
+    public func connectVault(
+        accountHandle: String,
+        serverURL: URL,
+        name: String,
+        connection: ServerVaultConnection
+    ) async throws {
+        let body: Operations.connectVault.Input.Body.jsonPayload = switch connection {
+        case let .remoteBuilds(project): .init(feature: .remote_builds, project: project)
+        case let .checks(repository): .init(feature: .checks, repository: repository)
+        }
         let response = try await send {
             try await makeClient(serverURL)
                 .connectVault(.init(
                     path: .init(account_handle: accountHandle, vault_name: name),
-                    body: .json(.init(feature: .remote_builds, project: project))
+                    body: .json(body)
                 ))
         }
         switch response {
@@ -151,16 +171,30 @@ public struct SecretsService: SecretsServicing {
         }
     }
 
-    public func disconnectVault(accountHandle: String, serverURL: URL, name: String, project: String) async throws -> [String] {
+    public func disconnectVault(
+        accountHandle: String,
+        serverURL: URL,
+        name: String,
+        connection: ServerVaultConnection
+    ) async throws -> [ServerVaultConnection] {
+        let query: Operations.disconnectVault.Input.Query = switch connection {
+        case let .remoteBuilds(project): .init(feature: .remote_builds, project: project)
+        case let .checks(repository): .init(feature: .checks, repository: repository)
+        }
         let response = try await send {
             try await makeClient(serverURL)
                 .disconnectVault(.init(
                     path: .init(account_handle: accountHandle, vault_name: name),
-                    query: .init(feature: .remote_builds, project: project)
+                    query: query
                 ))
         }
         switch response {
-        case let .ok(value): return try value.body.json.connections.remote_builds ?? []
+        case let .ok(value):
+            let connections = try value.body.json.connections
+            return switch connection {
+            case .remoteBuilds: (connections.remote_builds ?? []).map { .remoteBuilds(project: $0) }
+            case .checks: (connections.checks ?? []).map { .checks(repository: $0) }
+            }
         case let .badRequest(value): throw SecretsServiceError.refused(try value.body.json.message)
         case let .forbidden(value): throw SecretsServiceError.refused(try value.body.json.message)
         case let .notFound(value): throw SecretsServiceError.notFound(try value.body.json.message)

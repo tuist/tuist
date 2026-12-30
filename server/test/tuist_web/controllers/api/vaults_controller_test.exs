@@ -3,6 +3,7 @@ defmodule TuistWeb.API.VaultsControllerTest do
   use Mimic
 
   alias Tuist.Accounts
+  alias Tuist.Checks
   alias Tuist.Environment
   alias Tuist.Secrets
   alias TuistTestSupport.Fixtures.AccountsFixtures
@@ -31,7 +32,7 @@ defmodule TuistWeb.API.VaultsControllerTest do
        %{conn: conn, url: url, log_url: log_url} = context do
     # It reaches nothing until it is connected.
     assert conn |> post(url, %{name: "ios"}) |> json_response(200) ==
-             %{"name" => "ios", "secrets" => [], "connections" => %{"remote_builds" => []}}
+             %{"name" => "ios", "secrets" => [], "connections" => %{"remote_builds" => [], "checks" => []}}
 
     filled = conn |> put("#{url}/ios/secrets/NPM_TOKEN", %{value: "s3cret-value"}) |> json_response(200)
     assert %{"secrets" => [%{"name" => "NPM_TOKEN", "last_used_at" => nil}]} = filled
@@ -59,6 +60,23 @@ defmodule TuistWeb.API.VaultsControllerTest do
              ~w(vault_deleted secret_deleted disconnected connected connected secret_created vault_created)
 
     assert Enum.all?(log["events"], &(&1["source"] == "api" and &1["user"] == context.user.account.name))
+  end
+
+  test "connects a vault to a repository's checks", %{conn: conn, url: url} do
+    stub(Checks, :repository, fn
+      _account, "acme/app" -> {:ok, %{id: 1, full_name: "acme/app"}}
+      _account, _name -> {:error, :repository_not_accessible}
+    end)
+
+    conn |> post(url, %{name: "ci"}) |> json_response(200)
+    connect = &post(conn, "#{url}/ci/connections", Map.put(&1, :feature, "checks"))
+    assert %{"connections" => %{"checks" => ["acme/app"]}} = json_response(connect.(%{repository: "acme/app"}), 200)
+
+    for wrong <- [%{}, %{project: "app"}, %{repository: "other/app"}],
+        do: assert(json_response(connect.(wrong), 422)["message"] =~ "GitHub App isn't installed")
+
+    assert %{"connections" => %{"checks" => []}} =
+             conn |> delete("#{url}/ci/connections?feature=checks&repository=acme/app") |> json_response(200)
   end
 
   test "pages and filters the log", %{conn: conn, url: url, log_url: log_url} do

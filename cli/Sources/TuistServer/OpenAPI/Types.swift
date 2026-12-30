@@ -307,7 +307,7 @@ public protocol APIProtocol: Sendable {
     func deleteVault(_ input: Operations.deleteVault.Input) async throws -> Operations.deleteVault.Output
     /// Connect a vault.
     ///
-    /// Lets a project's jobs receive the vault's secrets, now and as they change. Only remote builds started by someone signed in who can manage the account's secrets receive them. Only someone signed in can connect a vault, not an account token.
+    /// Lets a project's remote builds, or a repository's checks, receive the vault's secrets, now and as they change. Only remote builds started by someone signed in who can manage the account's secrets receive them, and only checks that a push to the default branch starts. Only someone signed in can connect a vault, not an account token.
     ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/vaults/{vault_name}/connections`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/{vault_name}/connections/post(connectVault)`.
@@ -3136,7 +3136,7 @@ extension APIProtocol {
     }
     /// Connect a vault.
     ///
-    /// Lets a project's jobs receive the vault's secrets, now and as they change. Only remote builds started by someone signed in who can manage the account's secrets receive them. Only someone signed in can connect a vault, not an account token.
+    /// Lets a project's remote builds, or a repository's checks, receive the vault's secrets, now and as they change. Only remote builds started by someone signed in who can manage the account's secrets receive them, and only checks that a push to the default branch starts. Only someone signed in can connect a vault, not an account token.
     ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/vaults/{vault_name}/connections`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/{vault_name}/connections/post(connectVault)`.
@@ -79198,7 +79198,7 @@ public enum Operations {
                             ///
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vault-events/GET/responses/200/content/json/eventsPayload/token_name`.
                             public var token_name: Swift.String?
-                            /// What happened: `vault_created`, `vault_deleted`, `connected`, `disconnected`, `secret_created`, `value_changed`, `secret_deleted`, `delivered`, `refused`. `delivered` and `refused` are builds of a project the vault is connected to: a build is refused when nobody who can manage the secrets started it while signed in.
+                            /// What happened: `vault_created`, `vault_deleted`, `connected`, `disconnected`, `secret_created`, `value_changed`, `secret_deleted`, `delivered`, `refused`. `delivered` names a job that received the secret. `refused` is a remote build of a project the vault is connected to that nobody who can manage the secrets started while signed in.
                             ///
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vault-events/GET/responses/200/content/json/eventsPayload/type`.
                             public var _type: Swift.String
@@ -79224,7 +79224,7 @@ public enum Operations {
                             ///   - secret_name:
                             ///   - source: For a change, where it came from: `dashboard`, `cli`, `api`, `mcp` or `system`.
                             ///   - token_name: The account token that made the change or started the job.
-                            ///   - _type: What happened: `vault_created`, `vault_deleted`, `connected`, `disconnected`, `secret_created`, `value_changed`, `secret_deleted`, `delivered`, `refused`. `delivered` and `refused` are builds of a project the vault is connected to: a build is refused when nobody who can manage the secrets started it while signed in.
+                            ///   - _type: What happened: `vault_created`, `vault_deleted`, `connected`, `disconnected`, `secret_created`, `value_changed`, `secret_deleted`, `delivered`, `refused`. `delivered` names a job that received the secret. `refused` is a remote build of a project the vault is connected to that nobody who can manage the secrets started while signed in.
                             ///   - user: The handle of the user who made the change or started the job.
                             ///   - vault_name:
                             ///   - workflow_job_id: The runner job.
@@ -79672,6 +79672,10 @@ public enum Operations {
                             ///
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/GET/responses/200/content/json/vaultsPayload/connections`.
                             public struct connectionsPayload: Codable, Hashable, Sendable {
+                                /// The GitHub repositories whose checks receive them, as `owner/name`.
+                                ///
+                                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/GET/responses/200/content/json/vaultsPayload/connections/checks`.
+                                public var checks: [Swift.String]?
                                 /// The handles of the projects whose remote builds receive them. `*` stands for all projects.
                                 ///
                                 /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/GET/responses/200/content/json/vaultsPayload/connections/remote_builds`.
@@ -79679,11 +79683,17 @@ public enum Operations {
                                 /// Creates a new `connectionsPayload`.
                                 ///
                                 /// - Parameters:
+                                ///   - checks: The GitHub repositories whose checks receive them, as `owner/name`.
                                 ///   - remote_builds: The handles of the projects whose remote builds receive them. `*` stands for all projects.
-                                public init(remote_builds: [Swift.String]? = nil) {
+                                public init(
+                                    checks: [Swift.String]? = nil,
+                                    remote_builds: [Swift.String]? = nil
+                                ) {
+                                    self.checks = checks
                                     self.remote_builds = remote_builds
                                 }
                                 public enum CodingKeys: String, CodingKey {
+                                    case checks
                                     case remote_builds
                                 }
                             }
@@ -80162,6 +80172,10 @@ public enum Operations {
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/POST/responses/200/content/json/connections`.
                         public struct connectionsPayload: Codable, Hashable, Sendable {
+                            /// The GitHub repositories whose checks receive them, as `owner/name`.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/POST/responses/200/content/json/connections/checks`.
+                            public var checks: [Swift.String]?
                             /// The handles of the projects whose remote builds receive them. `*` stands for all projects.
                             ///
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/POST/responses/200/content/json/connections/remote_builds`.
@@ -80169,11 +80183,17 @@ public enum Operations {
                             /// Creates a new `connectionsPayload`.
                             ///
                             /// - Parameters:
+                            ///   - checks: The GitHub repositories whose checks receive them, as `owner/name`.
                             ///   - remote_builds: The handles of the projects whose remote builds receive them. `*` stands for all projects.
-                            public init(remote_builds: [Swift.String]? = nil) {
+                            public init(
+                                checks: [Swift.String]? = nil,
+                                remote_builds: [Swift.String]? = nil
+                            ) {
+                                self.checks = checks
                                 self.remote_builds = remote_builds
                             }
                             public enum CodingKeys: String, CodingKey {
+                                case checks
                                 case remote_builds
                             }
                         }
@@ -80964,7 +80984,7 @@ public enum Operations {
     }
     /// Connect a vault.
     ///
-    /// Lets a project's jobs receive the vault's secrets, now and as they change. Only remote builds started by someone signed in who can manage the account's secrets receive them. Only someone signed in can connect a vault, not an account token.
+    /// Lets a project's remote builds, or a repository's checks, receive the vault's secrets, now and as they change. Only remote builds started by someone signed in who can manage the account's secrets receive them, and only checks that a push to the default branch starts. Only someone signed in can connect a vault, not an account token.
     ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/vaults/{vault_name}/connections`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/{vault_name}/connections/post(connectVault)`.
@@ -81016,30 +81036,39 @@ public enum Operations {
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/POST/requestBody/json/feature`.
                     @frozen public enum featurePayload: String, Codable, Hashable, Sendable, CaseIterable {
                         case remote_builds = "remote_builds"
+                        case checks = "checks"
                     }
                     /// The feature whose jobs receive the secrets.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/POST/requestBody/json/feature`.
                     public var feature: Operations.connectVault.Input.Body.jsonPayload.featurePayload
-                    /// The handle of the project whose remote builds receive the secrets, or `*` for all of them.
+                    /// For `remote_builds`, which require it: the handle of the project whose remote builds receive the secrets, or `*` for all of them.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/POST/requestBody/json/project`.
-                    public var project: Swift.String
+                    public var project: Swift.String?
+                    /// For `checks`, which require it: the `owner/name` of the GitHub repository whose checks receive the secrets.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/POST/requestBody/json/repository`.
+                    public var repository: Swift.String?
                     /// Creates a new `jsonPayload`.
                     ///
                     /// - Parameters:
                     ///   - feature: The feature whose jobs receive the secrets.
-                    ///   - project: The handle of the project whose remote builds receive the secrets, or `*` for all of them.
+                    ///   - project: For `remote_builds`, which require it: the handle of the project whose remote builds receive the secrets, or `*` for all of them.
+                    ///   - repository: For `checks`, which require it: the `owner/name` of the GitHub repository whose checks receive the secrets.
                     public init(
                         feature: Operations.connectVault.Input.Body.jsonPayload.featurePayload,
-                        project: Swift.String
+                        project: Swift.String? = nil,
+                        repository: Swift.String? = nil
                     ) {
                         self.feature = feature
                         self.project = project
+                        self.repository = repository
                     }
                     public enum CodingKeys: String, CodingKey {
                         case feature
                         case project
+                        case repository
                     }
                 }
                 /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/POST/requestBody/content/application\/json`.
@@ -81072,6 +81101,10 @@ public enum Operations {
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/POST/responses/200/content/json/connections`.
                         public struct connectionsPayload: Codable, Hashable, Sendable {
+                            /// The GitHub repositories whose checks receive them, as `owner/name`.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/POST/responses/200/content/json/connections/checks`.
+                            public var checks: [Swift.String]?
                             /// The handles of the projects whose remote builds receive them. `*` stands for all projects.
                             ///
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/POST/responses/200/content/json/connections/remote_builds`.
@@ -81079,11 +81112,17 @@ public enum Operations {
                             /// Creates a new `connectionsPayload`.
                             ///
                             /// - Parameters:
+                            ///   - checks: The GitHub repositories whose checks receive them, as `owner/name`.
                             ///   - remote_builds: The handles of the projects whose remote builds receive them. `*` stands for all projects.
-                            public init(remote_builds: [Swift.String]? = nil) {
+                            public init(
+                                checks: [Swift.String]? = nil,
+                                remote_builds: [Swift.String]? = nil
+                            ) {
+                                self.checks = checks
                                 self.remote_builds = remote_builds
                             }
                             public enum CodingKeys: String, CodingKey {
+                                case checks
                                 case remote_builds
                             }
                         }
@@ -81553,6 +81592,7 @@ public enum Operations {
                 /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/DELETE/query/feature`.
                 @frozen public enum featurePayload: String, Codable, Hashable, Sendable, CaseIterable {
                     case remote_builds = "remote_builds"
+                    case checks = "checks"
                 }
                 ///
                 ///
@@ -81561,18 +81601,25 @@ public enum Operations {
                 ///
                 ///
                 /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/DELETE/query/project`.
-                public var project: Swift.String
+                public var project: Swift.String?
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/DELETE/query/repository`.
+                public var repository: Swift.String?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
                 ///   - feature:
                 ///   - project:
+                ///   - repository:
                 public init(
                     feature: Operations.disconnectVault.Input.Query.featurePayload,
-                    project: Swift.String
+                    project: Swift.String? = nil,
+                    repository: Swift.String? = nil
                 ) {
                     self.feature = feature
                     self.project = project
+                    self.repository = repository
                 }
             }
             public var query: Operations.disconnectVault.Input.Query
@@ -81614,6 +81661,10 @@ public enum Operations {
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/DELETE/responses/200/content/json/connections`.
                         public struct connectionsPayload: Codable, Hashable, Sendable {
+                            /// The GitHub repositories whose checks receive them, as `owner/name`.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/DELETE/responses/200/content/json/connections/checks`.
+                            public var checks: [Swift.String]?
                             /// The handles of the projects whose remote builds receive them. `*` stands for all projects.
                             ///
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/DELETE/responses/200/content/json/connections/remote_builds`.
@@ -81621,11 +81672,17 @@ public enum Operations {
                             /// Creates a new `connectionsPayload`.
                             ///
                             /// - Parameters:
+                            ///   - checks: The GitHub repositories whose checks receive them, as `owner/name`.
                             ///   - remote_builds: The handles of the projects whose remote builds receive them. `*` stands for all projects.
-                            public init(remote_builds: [Swift.String]? = nil) {
+                            public init(
+                                checks: [Swift.String]? = nil,
+                                remote_builds: [Swift.String]? = nil
+                            ) {
+                                self.checks = checks
                                 self.remote_builds = remote_builds
                             }
                             public enum CodingKeys: String, CodingKey {
+                                case checks
                                 case remote_builds
                             }
                         }
@@ -82154,6 +82211,10 @@ public enum Operations {
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/PUT/responses/200/content/json/connections`.
                         public struct connectionsPayload: Codable, Hashable, Sendable {
+                            /// The GitHub repositories whose checks receive them, as `owner/name`.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/PUT/responses/200/content/json/connections/checks`.
+                            public var checks: [Swift.String]?
                             /// The handles of the projects whose remote builds receive them. `*` stands for all projects.
                             ///
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/PUT/responses/200/content/json/connections/remote_builds`.
@@ -82161,11 +82222,17 @@ public enum Operations {
                             /// Creates a new `connectionsPayload`.
                             ///
                             /// - Parameters:
+                            ///   - checks: The GitHub repositories whose checks receive them, as `owner/name`.
                             ///   - remote_builds: The handles of the projects whose remote builds receive them. `*` stands for all projects.
-                            public init(remote_builds: [Swift.String]? = nil) {
+                            public init(
+                                checks: [Swift.String]? = nil,
+                                remote_builds: [Swift.String]? = nil
+                            ) {
+                                self.checks = checks
                                 self.remote_builds = remote_builds
                             }
                             public enum CodingKeys: String, CodingKey {
+                                case checks
                                 case remote_builds
                             }
                         }
@@ -82670,6 +82737,10 @@ public enum Operations {
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/DELETE/responses/200/content/json/connections`.
                         public struct connectionsPayload: Codable, Hashable, Sendable {
+                            /// The GitHub repositories whose checks receive them, as `owner/name`.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/DELETE/responses/200/content/json/connections/checks`.
+                            public var checks: [Swift.String]?
                             /// The handles of the projects whose remote builds receive them. `*` stands for all projects.
                             ///
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/DELETE/responses/200/content/json/connections/remote_builds`.
@@ -82677,11 +82748,17 @@ public enum Operations {
                             /// Creates a new `connectionsPayload`.
                             ///
                             /// - Parameters:
+                            ///   - checks: The GitHub repositories whose checks receive them, as `owner/name`.
                             ///   - remote_builds: The handles of the projects whose remote builds receive them. `*` stands for all projects.
-                            public init(remote_builds: [Swift.String]? = nil) {
+                            public init(
+                                checks: [Swift.String]? = nil,
+                                remote_builds: [Swift.String]? = nil
+                            ) {
+                                self.checks = checks
                                 self.remote_builds = remote_builds
                             }
                             public enum CodingKeys: String, CodingKey {
+                                case checks
                                 case remote_builds
                             }
                         }

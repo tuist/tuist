@@ -3,8 +3,10 @@ defmodule Tuist.Checks.Logs do
   What each target of a check job printed, from the same stream of events as
   `Tuist.Checks.Targets`.
 
-  Struo redacts the secrets a target declares before it sends its output. The
-  job's own Tuist token isn't one of those, so this masks it.
+  Struo redacts the secrets a target declares before it sends its output. A
+  target can still print the job's own Tuist token, or a secret of the account
+  that it didn't declare, so this masks both. A job whose secrets can't be read
+  to mask them stores no logs.
   """
 
   import Ecto.Query
@@ -18,6 +20,7 @@ defmodule Tuist.Checks.Logs do
   alias Tuist.Checks.Target
   alias Tuist.ClickHouseRepo
   alias Tuist.Repo
+  alias Tuist.Secrets
 
   # The start of a target's output is kept, as the job's log on its runner has
   # all of it.
@@ -47,7 +50,7 @@ defmodule Tuist.Checks.Logs do
   def ingest(nil, _struo_run_id, _events), do: :ok
 
   def ingest(%{job_id: job_id} = reporter, struo_run_id, events) do
-    chunks = Enum.flat_map(events, &chunk/1)
+    chunks = events |> Enum.flat_map(&chunk/1) |> mask_received(job_id)
     open = if chunks == [], do: MapSet.new(), else: count(job_id, chunks)
     now = DateTime.utc_now()
 
@@ -72,9 +75,14 @@ defmodule Tuist.Checks.Logs do
   `stored?` is false once the output has expired.
   """
   def read(%Target{} = target, search \\ "") do
-    {chunks, lines_before} = chunks(target)
+    {secrets, {chunks, lines_before}} =
+      case received(target.job_id) do
+        {:ok, secrets} -> {secrets, chunks(target)}
+        {:error, _reason} -> {[], {[], 0}}
+      end
+
     truncated? = lines_before > 0
-    lines = lines(if truncated?, do: without_partial_lines(chunks), else: chunks)
+    lines = lines(if(truncated?, do: without_partial_lines(chunks), else: chunks), secrets)
     # The first line shown would start halfway.
     lines = if truncated?, do: Enum.drop(lines, 1), else: without_headings(lines, target.target_id)
     numbered = Enum.with_index(lines, if(truncated?, do: lines_before + 2, else: 1))
@@ -116,6 +124,33 @@ defmodule Tuist.Checks.Logs do
   end
 
   defp chunk(_event), do: []
+
+  # A secret that two chunks split is only found again when they are read.
+  defp mask_received([], _job_id), do: []
+
+  defp mask_received(chunks, job_id) do
+    case received(job_id) do
+      {:ok, secrets} -> Enum.map(chunks, &%{&1 | bytes: mask_values(&1.bytes, secrets)})
+      {:error, _reason} -> []
+    end
+  end
+
+  defp mask_values(bytes, []), do: bytes
+  defp mask_values(bytes, secrets), do: String.replace(bytes, secrets, "***")
+
+  # The lines of the secrets the job received, as the runner masks its own log.
+  # Shorter ones would mask ordinary text.
+  defp received(job_id) do
+    job = Job |> Repo.get!(job_id) |> Repo.preload(run: :account)
+
+    with {:ok, values} <- Secrets.delivered_values(job.run.account, job.workflow_job_id) do
+      {:ok,
+       values
+       |> Enum.flat_map(&String.split(&1, "\n"))
+       |> Enum.map(&String.trim/1)
+       |> Enum.filter(&(byte_size(&1) >= 3))}
+    end
+  end
 
   # Counts the output of the targets the job has, and returns the ones that
   # still have room. A chunk that is sent again counts twice, so a target can
@@ -203,14 +238,14 @@ defmodule Tuist.Checks.Logs do
 
   # stdout and stderr can each stop halfway a line, so a line ends in the
   # stream it started in.
-  defp lines(chunks) do
+  defp lines(chunks, secrets) do
     {lines, unfinished} =
       Enum.flat_map_reduce(chunks, %{}, fn %{stream: stream, bytes: bytes}, unfinished ->
         {rest, lines} = List.pop_at(String.split(Map.get(unfinished, stream, "") <> bytes, "\n"), -1)
         {lines, Map.put(unfinished, stream, rest)}
       end)
 
-    Enum.map(lines ++ for({_stream, rest} <- unfinished, rest != "", do: rest), &clean/1)
+    Enum.map(lines ++ for({_stream, rest} <- unfinished, rest != "", do: rest), &clean(&1, secrets))
   end
 
   # Struo prints a blank line and `$ <target> (<action>)` before each action,
@@ -237,7 +272,7 @@ defmodule Tuist.Checks.Logs do
 
   # As a terminal would show it: a progress bar writes its line again after
   # each carriage return.
-  defp clean(line) do
+  defp clean(line, secrets) do
     line
     |> String.replace_invalid()
     |> String.trim_trailing("\r")
@@ -245,6 +280,7 @@ defmodule Tuist.Checks.Logs do
     |> List.last()
     |> String.replace(@terminal_control, "")
     |> mask()
+    |> mask_values(secrets)
     |> String.slice(0, @max_line_length)
   end
 

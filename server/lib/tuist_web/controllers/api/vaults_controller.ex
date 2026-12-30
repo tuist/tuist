@@ -57,7 +57,13 @@ defmodule TuistWeb.API.VaultsController do
   @feature %Schema{type: :string, enum: Connection.features(), description: "The feature whose jobs receive the secrets."}
   @project %Schema{
     type: :string,
-    description: "The handle of the project whose remote builds receive the secrets, or `*` for all of them."
+    description:
+      "For `remote_builds`, which require it: the handle of the project whose remote builds receive the secrets, or `*` for all of them."
+  }
+  @repository %Schema{
+    type: :string,
+    description:
+      "For `checks`, which require it: the `owner/name` of the GitHub repository whose checks receive the secrets."
   }
 
   @vault %Schema{
@@ -93,6 +99,11 @@ defmodule TuistWeb.API.VaultsController do
             type: :array,
             items: %Schema{type: :string},
             description: "The handles of the projects whose remote builds receive them. `*` stands for all projects."
+          },
+          checks: %Schema{
+            type: :array,
+            items: %Schema{type: :string},
+            description: "The GitHub repositories whose checks receive them, as `owner/name`."
           }
         }
       }
@@ -109,7 +120,7 @@ defmodule TuistWeb.API.VaultsController do
       type: %Schema{
         type: :string,
         description:
-          "What happened: #{Enum.map_join(Event.types(), ", ", &"`#{&1}`")}. `delivered` and `refused` are builds of a project the vault is connected to: a build is refused when nobody who can manage the secrets started it while signed in."
+          "What happened: #{Enum.map_join(Event.types(), ", ", &"`#{&1}`")}. `delivered` names a job that received the secret. `refused` is a remote build of a project the vault is connected to that nobody who can manage the secrets started while signed in."
       },
       vault_name: %Schema{type: :string},
       secret_name: %Schema{type: :string, nullable: true},
@@ -219,7 +230,7 @@ defmodule TuistWeb.API.VaultsController do
   operation(:connect,
     summary: "Connect a vault.",
     description:
-      "Lets a project's jobs receive the vault's secrets, now and as they change. Only remote builds started by someone signed in who can manage the account's secrets receive them. Only someone signed in can connect a vault, not an account token.",
+      "Lets a project's remote builds, or a repository's checks, receive the vault's secrets, now and as they change. Only remote builds started by someone signed in who can manage the account's secrets receive them, and only checks that a push to the default branch starts. Only someone signed in can connect a vault, not an account token.",
     operation_id: "connectVault",
     parameters: @vault_parameters,
     request_body:
@@ -227,14 +238,17 @@ defmodule TuistWeb.API.VaultsController do
        %Schema{
          title: "ConnectVault",
          type: :object,
-         properties: %{feature: @feature, project: @project},
-         required: [:feature, :project]
+         properties: %{feature: @feature, project: @project, repository: @repository},
+         required: [:feature]
        }},
     responses: @change_responses
   )
 
-  def connect(%{assigns: %{vault: vault}, body_params: %{feature: feature, project: project}} = conn, _params),
-    do: vault |> Secrets.connect(feature, project, actor(conn)) |> respond(conn)
+  def connect(%{assigns: %{vault: vault}, body_params: %{feature: feature} = params} = conn, _params),
+    do: vault |> Secrets.connect(feature, target(params), actor(conn)) |> respond(conn)
+
+  defp target(%{feature: "checks"} = params), do: params[:repository]
+  defp target(params), do: params[:project]
 
   operation(:disconnect,
     summary: "Disconnect a vault.",
@@ -245,13 +259,14 @@ defmodule TuistWeb.API.VaultsController do
       @vault_parameters ++
         [
           feature: [in: :query, required: true, schema: @feature],
-          project: [in: :query, required: true, schema: @project]
+          project: [in: :query, required: false, schema: @project],
+          repository: [in: :query, required: false, schema: @repository]
         ],
     responses: @change_responses
   )
 
-  def disconnect(%{assigns: %{vault: vault}} = conn, %{feature: feature, project: project}),
-    do: vault |> Secrets.disconnect(feature, project, actor(conn)) |> respond(conn)
+  def disconnect(%{assigns: %{vault: vault}} = conn, %{feature: feature} = params),
+    do: vault |> Secrets.disconnect(feature, target(params), actor(conn)) |> respond(conn)
 
   operation(:put_secret,
     summary: "Create or change a secret.",

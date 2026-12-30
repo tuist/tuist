@@ -74,7 +74,7 @@ struct SecretCommandService {
         let (accountHandle, serverURL) = try await resolve(account: account, path: path)
         try await secretsService.createVault(accountHandle: accountHandle, serverURL: serverURL, name: name)
         Noora.current.passthrough(
-            "Created \(name). Connect it with `tuist secret vault connect \(name) --project <PROJECT>`.\n"
+            "Created \(name). Connect it with `tuist secret vault connect \(name) --project <PROJECT>`, or `--repository <OWNER/NAME>` for checks.\n"
         )
     }
 
@@ -84,29 +84,28 @@ struct SecretCommandService {
         Noora.current.passthrough("Deleted \(name)\n")
     }
 
-    func connectVault(name: String, project: String, account: String?, path: String?) async throws {
+    func connectVault(name: String, connection: ServerVaultConnection, account: String?, path: String?) async throws {
         let (accountHandle, serverURL) = try await resolve(account: account, path: path)
         try await secretsService.connectVault(
             accountHandle: accountHandle,
             serverURL: serverURL,
             name: name,
-            project: project
+            connection: connection
         )
-        Noora.current.passthrough("Connected \(name) to remote builds of \(label(project))\n")
+        Noora.current.passthrough("Connected \(name) to \(receivers([connection]))\n")
     }
 
-    func disconnectVault(name: String, project: String, account: String?, path: String?) async throws {
+    func disconnectVault(name: String, connection: ServerVaultConnection, account: String?, path: String?) async throws {
         let (accountHandle, serverURL) = try await resolve(account: account, path: path)
         let remaining = try await secretsService.disconnectVault(
             accountHandle: accountHandle,
             serverURL: serverURL,
             name: name,
-            project: project
+            connection: connection
         )
-        Noora.current.passthrough("Disconnected \(name) from remote builds of \(label(project))\n")
+        Noora.current.passthrough("Disconnected \(name) from \(receivers([connection]))\n")
         if !remaining.isEmpty {
-            let projects = remaining.map(label).joined(separator: ", ")
-            Noora.current.passthrough("Remote builds of \(projects) still receive its secrets\n")
+            Noora.current.passthrough("Its secrets still reach \(receivers(remaining))\n")
         }
     }
 
@@ -145,7 +144,7 @@ struct SecretCommandService {
                 event._type,
                 "vault \(event.vault_name)",
                 event.secret_name.map { "secret \($0)" },
-                event.project.map(label),
+                event.project.map(label) ?? event.repository,
                 (event.user ?? event.token_name).map { "by \($0)" },
                 event.workflow_job_id.map { "job \($0)" },
             ]
@@ -170,9 +169,9 @@ struct SecretCommandService {
             return
         }
         for vault in vaults {
-            let projects = (vault.connections.remote_builds ?? []).map(label)
-            let receivers = projects.isEmpty ? "not connected" : "remote builds of \(projects.joined(separator: ", "))"
-            Noora.current.passthrough("\(vault.name)  \(receivers)\n")
+            let connections = (vault.connections.remote_builds ?? []).map { ServerVaultConnection.remoteBuilds(project: $0) } +
+                (vault.connections.checks ?? []).map { .checks(repository: $0) }
+            Noora.current.passthrough("\(vault.name)  \(connections.isEmpty ? "not connected" : receivers(connections))\n")
             let width = vault.secrets.map(\.name.count).max() ?? 0
             for secret in vault.secrets {
                 let padding = String(repeating: " ", count: width - secret.name.count)
@@ -181,6 +180,21 @@ struct SecretCommandService {
                 )
             }
         }
+    }
+
+    private func receivers(_ connections: [ServerVaultConnection]) -> String {
+        var projects: [String] = []
+        var repositories: [String] = []
+        for connection in connections {
+            switch connection {
+            case let .remoteBuilds(project): projects.append(label(project))
+            case let .checks(repository): repositories.append(repository)
+            }
+        }
+        return [("remote builds", projects), ("checks", repositories)]
+            .filter { !$0.1.isEmpty }
+            .map { "\($0.0) of \($0.1.joined(separator: ", "))" }
+            .joined(separator: " and ")
     }
 
     private func label(_ project: String) -> String {

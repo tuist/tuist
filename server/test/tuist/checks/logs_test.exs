@@ -1,5 +1,6 @@
 defmodule Tuist.Checks.LogsTest do
   use TuistTestSupport.Cases.DataCase, async: true
+  use Mimic
 
   import Ecto.Query
 
@@ -12,6 +13,7 @@ defmodule Tuist.Checks.LogsTest do
   alias Tuist.Checks.Run
   alias Tuist.Checks.Targets
   alias Tuist.Repo
+  alias Tuist.Secrets
   alias TuistTestSupport.Fixtures.AccountsFixtures
 
   setup do
@@ -196,6 +198,34 @@ defmodule Tuist.Checks.LogsTest do
 
     Logs.ingest(reporter, "run", List.flatten(lines))
     assert Enum.uniq(texts(reporter)) == ["a=*** b"]
+  end
+
+  test "masks the secrets the job received wherever two chunks split them", %{reporter: reporter} do
+    stub(Secrets, :delivered_values, fn _account, _job -> {:ok, ["s3cret-value", "first line\nsecond line\n", "ab"]} end)
+
+    split =
+      for at <- 1..11 do
+        {head, tail} = String.split_at("s3cret-value", at)
+        [chunk(at * 2, "a=" <> head), chunk(at * 2 + 1, tail <> " b\n")]
+      end
+
+    Logs.ingest(reporter, "run", List.flatten(split))
+    assert Enum.uniq(texts(reporter)) == ["a=*** b"]
+
+    # What one chunk holds is never stored. A short value would mask ordinary text.
+    Logs.ingest(reporter, "run", [chunk(30, "x second line s3cret-value ab\n")])
+    stub(Secrets, :delivered_values, fn _account, _job -> {:ok, []} end)
+    assert List.last(texts(reporter)) == "x *** *** ab"
+  end
+
+  test "stores and shows nothing while the job's secrets can't be read", %{reporter: reporter} do
+    Logs.ingest(reporter, "run", [chunk(1, "before\n")])
+    stub(Secrets, :delivered_values, fn _account, _job -> {:error, :secrets_unavailable} end)
+    Logs.ingest(reporter, "run", [chunk(2, "s3cret-value\n")])
+    assert texts(reporter) == []
+
+    stub(Secrets, :delivered_values, fn _account, _job -> {:ok, []} end)
+    assert texts(reporter) == ["before"]
   end
 
   test "a truncated log doesn't start halfway a token", %{reporter: reporter} do

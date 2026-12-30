@@ -1,5 +1,6 @@
 import ArgumentParser
 import Foundation
+import TuistServer
 
 struct SecretVaultCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
@@ -56,7 +57,7 @@ struct SecretVaultDeleteCommand: AsyncParsableCommand {
 struct SecretVaultConnectCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "connect",
-        abstract: "Let a project's remote builds receive all of a vault's secrets."
+        abstract: "Let a project's remote builds or a repository's checks receive all of a vault's secrets."
     )
 
     @Argument(help: "The vault's name.")
@@ -68,7 +69,7 @@ struct SecretVaultConnectCommand: AsyncParsableCommand {
     func run() async throws {
         try await SecretCommandService().connectVault(
             name: name,
-            project: target.handle,
+            connection: target.connection,
             account: options.account,
             path: options.path
         )
@@ -78,7 +79,7 @@ struct SecretVaultConnectCommand: AsyncParsableCommand {
 struct SecretVaultDisconnectCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "disconnect",
-        abstract: "Stop a project's remote builds from receiving a vault's secrets."
+        abstract: "Stop a project's remote builds or a repository's checks from receiving a vault's secrets."
     )
 
     @Argument(help: "The vault's name.")
@@ -90,7 +91,7 @@ struct SecretVaultDisconnectCommand: AsyncParsableCommand {
     func run() async throws {
         try await SecretCommandService().disconnectVault(
             name: name,
-            project: target.handle,
+            connection: target.connection,
             account: options.account,
             path: options.path
         )
@@ -98,16 +99,22 @@ struct SecretVaultDisconnectCommand: AsyncParsableCommand {
 }
 
 struct SecretVaultTarget: ParsableArguments {
-    @Option(name: .long, help: "The handle of a project of the account, such as app.")
+    @Option(name: .long, help: "The handle of the project whose remote builds to connect, such as app.")
     var project: String?
 
-    @Flag(name: .long, help: "The connection for all of the account's projects, including later ones.")
+    @Flag(name: .long, help: "Connect the remote builds of all the account's projects, including later ones.")
     var allProjects = false
 
-    /// As the server names it.
-    var handle: String { project ?? "*" }
+    @Option(name: .long, help: "The owner/name of the GitHub repository whose checks to connect, such as acme/app.")
+    var repository: String?
+
+    var connection: ServerVaultConnection {
+        if let repository { .checks(repository: repository) } else { .remoteBuilds(project: project ?? "*") }
+    }
 
     func validate() throws {
-        if (project == nil) != allProjects { throw ValidationError("Pass either --project or --all-projects.") }
+        guard [project != nil, allProjects, repository != nil].filter({ $0 }).count == 1 else {
+            throw ValidationError("Pass one of --project, --all-projects and --repository.")
+        }
     }
 }

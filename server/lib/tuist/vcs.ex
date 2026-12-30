@@ -2610,11 +2610,16 @@ defmodule Tuist.VCS do
     end
   end
 
-  # An installation token can read any public repository, so access is checked
-  # against the installation's own repositories, as the dashboard does. A cached
-  # list that failed or lacks the repository is fetched again, so a repository
-  # added to the installation since is found.
-  defp installation_repository(installation, repository_full_handle) do
+  @doc """
+  The repository with this `owner/name` that the installation covers, or
+  `{:error, :repository_not_accessible | :github_unavailable}`.
+
+  An installation token can read any public repository, so access is checked
+  against the installation's own repositories, as the dashboard does. A cached
+  list that failed or lacks the repository is fetched again, so a repository
+  added to the installation since is found.
+  """
+  def installation_repository(installation, repository_full_handle) do
     with {:ok, repositories} <- get_github_app_installation_repositories(installation),
          %{} = repository <- find_repository(repositories, repository_full_handle) do
       {:ok, repository}

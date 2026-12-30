@@ -891,7 +891,7 @@ These tools require account administration, or the `account:secrets:read` scope 
 | `list_vault_events` | List who changed the account's vaults and which jobs received or were refused a secret, newest first. Filter by `vault`, `secret_name` or `type`. | `account_handle` |
 | `create_vault` | Create an empty vault. Nothing receives its secrets until it is connected. | `account_handle`, `vault` |
 | `delete_vault` | Delete a vault with its secrets and connections. Its log stays. | `account_handle`, `vault` |
-| `disconnect_vault` | Take a connection from a vault (`feature` `remote_builds`; `project` is a handle, or `*` for the connection to all). | `account_handle`, `vault`, `feature`, `project` |
+| `disconnect_vault` | Take a connection from a vault. For `feature` `remote_builds`, pass `project`: a handle, or `*` for the connection to all. For `checks`, pass `repository`: its `owner/name`. | `account_handle`, `vault`, `feature` |
 | `set_secret` | Change the value of a secret the vault already has. | `account_handle`, `vault`, `name`, `value` |
 | `delete_secret` | Delete a secret from a vault. Its log stays. | `account_handle`, `vault`, `name` |
 
