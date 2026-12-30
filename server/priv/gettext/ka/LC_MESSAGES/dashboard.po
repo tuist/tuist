@@ -42,7 +42,7 @@ msgstr "429"
 msgid "500"
 msgstr "500"
 
-#: lib/tuist_web/components/account_dropdown.ex:65
+#: lib/tuist_web/components/account_dropdown.ex:73
 #, elixir-autogen, elixir-format
 msgid "Account settings"
 msgstr "ანგარიშის პარამეტრები"
@@ -92,7 +92,7 @@ msgstr "ქეშის გაშვებები"
 msgid "Create organization"
 msgstr "ორგანიზაციის შექმნა"
 
-#: lib/tuist_web/components/account_dropdown.ex:91
+#: lib/tuist_web/components/account_dropdown.ex:99
 #, elixir-autogen, elixir-format
 msgid "Download macOS app"
 msgstr "macOS აპის ჩამოტვირთვა"
@@ -162,7 +162,7 @@ msgstr "გაიგეთ მეტი"
 msgid "LiveDashboard"
 msgstr "LiveDashboard"
 
-#: lib/tuist_web/components/account_dropdown.ex:109
+#: lib/tuist_web/components/account_dropdown.ex:117
 #, elixir-autogen, elixir-format
 msgid "Log out"
 msgstr "გამოსვლა"
@@ -212,7 +212,7 @@ msgstr "უი! რაღაც მოხდა"
 msgid "Oops, we couldn't find that page"
 msgstr "უი, ეს გვერდი ვერ მოიძებნა"
 
-#: lib/tuist_web/components/account_dropdown.ex:81
+#: lib/tuist_web/components/account_dropdown.ex:89
 #, elixir-autogen, elixir-format
 msgid "Operations"
 msgstr "ოპერაციები"
@@ -282,7 +282,7 @@ msgstr "ბოდიში, თქვენ განახორციელე
 msgid "Storage"
 msgstr "საცავი"
 
-#: lib/tuist_web/components/account_dropdown.ex:100
+#: lib/tuist_web/components/account_dropdown.ex:108
 #, elixir-autogen, elixir-format
 msgid "Switch to your preferred theme"
 msgstr "გადართეთ სასურველ თემაზე"
@@ -307,7 +307,7 @@ msgstr "ტესტები"
 msgid "The account %{account_handle} was not found."
 msgstr "ანგარიში %{account_handle} ვერ მოიძებნა."
 
-#: lib/tuist_web/authentication.ex:1046 lib/tuist_web/live/layout_live.ex:204
+#: lib/tuist_web/authentication.ex:1070 lib/tuist_web/live/layout_live.ex:204
 #, elixir-autogen, elixir-format
 msgid "The account you are looking for doesn't exist or has been moved."
 msgstr "ანგარიში, რომელსაც ეძებთ, არ არსებობს ან გადატანილია."
@@ -357,7 +357,7 @@ msgstr "ზედმეტად ბევრი მოთხოვნა"
 msgid "Too many requests."
 msgstr "ზედმეტად ბევრი მოთხოვნა."
 
-#: lib/tuist_web/components/app_layout_components.ex:796 lib/tuist_web/components/app_layout_components.ex:834
+#: lib/tuist_web/components/app_layout_components.ex:802 lib/tuist_web/components/app_layout_components.ex:840
 #, elixir-autogen, elixir-format
 msgid "Tuist Icon"
 msgstr "Tuist-ის ხატულა"
@@ -577,7 +577,7 @@ msgstr "თქვენი იდენტიფიკაციის პრო�
 msgid "Your identity provider returned an authentication error. Please try again or contact your organization admin."
 msgstr "თქვენი იდენტიფიკაციის პროვაიდერმა დააბრუნა ავთენტიფიკაციის შეცდომა. გთხოვთ, სცადოთ ხელახლა ან დაუკავშირდეთ თქვენი ორგანიზაციის ადმინისტრატორს."
 
-#: lib/tuist_web/components/account_dropdown.ex:73
+#: lib/tuist_web/components/account_dropdown.ex:81
 #, elixir-autogen, elixir-format
 msgid "Dashboard"
 msgstr "დაფა"
@@ -1702,7 +1702,7 @@ msgstr "ჩაწერის დაყოვნება (ბაიტებშ
 msgid "Usage"
 msgstr "მოხმარება"
 
-#: lib/tuist_web/components/app_layout_components.ex:817 lib/tuist_web/components/dashboard_search.ex:93
+#: lib/tuist_web/components/app_layout_components.ex:823 lib/tuist_web/components/dashboard_search.ex:93
 #, elixir-autogen, elixir-format
 msgid "Documentation"
 msgstr "დოკუმენტაცია"
@@ -2517,7 +2517,7 @@ msgstr "ეს ანგარიში გადაცდა უფასო �
 msgid "Reset this account's free tier? It gets the full allowance again for the rest of the month, and the runs it has already made stop counting."
 msgstr "განვანულოთ ამ ანგარიშის უფასო ტარიფი? თვის ბოლომდე მას ისევ სრული ლიმიტი ექნება და უკვე განხორციელებული გაშვებები აღარ ჩაითვლება."
 
-#: lib/tuist_web/authentication.ex:1032
+#: lib/tuist_web/authentication.ex:1056
 #, elixir-autogen, elixir-format
 msgid "The project you are looking for doesn't exist or has been moved."
 msgstr "პროექტი, რომელსაც ეძებთ, არ არსებობს ან გადატანილია."
@@ -3199,7 +3199,7 @@ msgstr "გაშვების შედეგი"
 msgid "Search"
 msgstr "ძიება"
 
-#: lib/tuist_web/components/app_layout_components.ex:844 lib/tuist_web/components/dashboard_search.ex:12 lib/tuist_web/components/dashboard_search.ex:134 lib/tuist_web/components/dashboard_search.ex:150
+#: lib/tuist_web/components/app_layout_components.ex:850 lib/tuist_web/components/dashboard_search.ex:12 lib/tuist_web/components/dashboard_search.ex:134 lib/tuist_web/components/dashboard_search.ex:150
 #, elixir-autogen, elixir-format
 msgid "Search Tuist"
 msgstr "Tuist-ში ძიება"
@@ -3398,3 +3398,8 @@ msgstr "აუდიტის ჟურნალი"
 #, elixir-autogen, elixir-format
 msgid "See who changed the account's settings"
 msgstr "ნახეთ, ვინ შეცვალა ანგარიშის პარამეტრები"
+
+#: lib/tuist_web/components/account_dropdown.ex:26
+#, elixir-autogen, elixir-format
+msgid "Personal settings"
+msgstr "პირადი პარამეტრები"

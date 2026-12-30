@@ -45,7 +45,7 @@ msgstr "429"
 msgid "500"
 msgstr "500"
 
-#: lib/tuist_web/components/account_dropdown.ex:65
+#: lib/tuist_web/components/account_dropdown.ex:73
 #, elixir-autogen, elixir-format
 msgid "Account settings"
 msgstr "Configuración de la cuenta"
@@ -95,7 +95,7 @@ msgstr "Ejecuciones de caché"
 msgid "Create organization"
 msgstr "Crear organización"
 
-#: lib/tuist_web/components/account_dropdown.ex:91
+#: lib/tuist_web/components/account_dropdown.ex:99
 #, elixir-autogen, elixir-format
 msgid "Download macOS app"
 msgstr "Descargar app para macOS"
@@ -165,7 +165,7 @@ msgstr "Más información"
 msgid "LiveDashboard"
 msgstr "LiveDashboard"
 
-#: lib/tuist_web/components/account_dropdown.ex:109
+#: lib/tuist_web/components/account_dropdown.ex:117
 #, elixir-autogen, elixir-format
 msgid "Log out"
 msgstr "Cerrar sesión"
@@ -215,7 +215,7 @@ msgstr "¡Vaya! Algo ha salido mal"
 msgid "Oops, we couldn't find that page"
 msgstr "Vaya, no hemos podido encontrar esa página"
 
-#: lib/tuist_web/components/account_dropdown.ex:81
+#: lib/tuist_web/components/account_dropdown.ex:89
 #, elixir-autogen, elixir-format
 msgid "Operations"
 msgstr "Operaciones"
@@ -285,7 +285,7 @@ msgstr "Lo sentimos, has realizado demasiadas solicitudes. Inténtalo de nuevo m
 msgid "Storage"
 msgstr "Almacenamiento"
 
-#: lib/tuist_web/components/account_dropdown.ex:100
+#: lib/tuist_web/components/account_dropdown.ex:108
 #, elixir-autogen, elixir-format
 msgid "Switch to your preferred theme"
 msgstr "Cambiar a tu tema preferido"
@@ -310,7 +310,7 @@ msgstr "Tests"
 msgid "The account %{account_handle} was not found."
 msgstr "No se ha encontrado la cuenta %{account_handle}."
 
-#: lib/tuist_web/authentication.ex:1046 lib/tuist_web/live/layout_live.ex:204
+#: lib/tuist_web/authentication.ex:1070 lib/tuist_web/live/layout_live.ex:204
 #, elixir-autogen, elixir-format
 msgid "The account you are looking for doesn't exist or has been moved."
 msgstr "La cuenta que buscas no existe o se ha movido."
@@ -360,7 +360,7 @@ msgstr "Demasiadas solicitudes"
 msgid "Too many requests."
 msgstr "Demasiadas solicitudes."
 
-#: lib/tuist_web/components/app_layout_components.ex:796 lib/tuist_web/components/app_layout_components.ex:834
+#: lib/tuist_web/components/app_layout_components.ex:802 lib/tuist_web/components/app_layout_components.ex:840
 #, elixir-autogen, elixir-format
 msgid "Tuist Icon"
 msgstr "Icono de Tuist"
@@ -580,7 +580,7 @@ msgstr "Falta una dirección de correo electrónico en la respuesta de tu provee
 msgid "Your identity provider returned an authentication error. Please try again or contact your organization admin."
 msgstr "Tu proveedor de identidad devolvió un error de autenticación. Inténtalo de nuevo o contacta con el administrador de tu organización."
 
-#: lib/tuist_web/components/account_dropdown.ex:73
+#: lib/tuist_web/components/account_dropdown.ex:81
 #, elixir-autogen, elixir-format
 msgid "Dashboard"
 msgstr "Dashboard"
@@ -1705,7 +1705,7 @@ msgstr "Retraso de escritura (bytes)"
 msgid "Usage"
 msgstr "Uso"
 
-#: lib/tuist_web/components/app_layout_components.ex:817 lib/tuist_web/components/dashboard_search.ex:93
+#: lib/tuist_web/components/app_layout_components.ex:823 lib/tuist_web/components/dashboard_search.ex:93
 #, elixir-autogen, elixir-format
 msgid "Documentation"
 msgstr "Documentación"
@@ -2530,7 +2530,7 @@ msgstr "Esta cuenta ha superado su nivel gratuito y no puede acceder a la caché
 msgid "Reset this account's free tier? It gets the full allowance again for the rest of the month, and the runs it has already made stop counting."
 msgstr "¿Reiniciar el nivel gratuito de esta cuenta? Obtendrá la asignación completa de nuevo para el resto del mes y las ejecuciones que ya haya realizado dejarán de contar."
 
-#: lib/tuist_web/authentication.ex:1032
+#: lib/tuist_web/authentication.ex:1056
 #, elixir-autogen, elixir-format
 msgid "The project you are looking for doesn't exist or has been moved."
 msgstr "El proyecto que buscas no existe o se ha movido."
@@ -3214,7 +3214,7 @@ msgstr "Resultado de la ejecución"
 msgid "Search"
 msgstr "Buscar"
 
-#: lib/tuist_web/components/app_layout_components.ex:844 lib/tuist_web/components/dashboard_search.ex:12 lib/tuist_web/components/dashboard_search.ex:134 lib/tuist_web/components/dashboard_search.ex:150
+#: lib/tuist_web/components/app_layout_components.ex:850 lib/tuist_web/components/dashboard_search.ex:12 lib/tuist_web/components/dashboard_search.ex:134 lib/tuist_web/components/dashboard_search.ex:150
 #, elixir-autogen, elixir-format
 msgid "Search Tuist"
 msgstr "Buscar en Tuist"
@@ -3413,3 +3413,8 @@ msgstr "Registro de auditoría"
 #, elixir-autogen, elixir-format
 msgid "See who changed the account's settings"
 msgstr "Consulta quién cambió la configuración de la cuenta"
+
+#: lib/tuist_web/components/account_dropdown.ex:26
+#, elixir-autogen, elixir-format
+msgid "Personal settings"
+msgstr "Ajustes personales"

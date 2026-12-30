@@ -58,12 +58,12 @@ msgstr "Tüm özellikler, kredi kartı gerekmez"
 msgid "All members"
 msgstr "Tüm üyeler"
 
-#: lib/tuist_web/live/account_settings_live.ex:364
+#: lib/tuist_web/live/account_settings_live.ex:440
 #, elixir-autogen, elixir-format
 msgid "All regions"
 msgstr "Tüm bölgeler"
 
-#: lib/tuist_web/live/account_settings_live.html.heex:208 lib/tuist_web/live/account_settings_live.html.heex:285
+#: lib/tuist_web/live/account_settings_live.html.heex:140 lib/tuist_web/live/account_settings_live.html.heex:217
 #, elixir-autogen, elixir-format
 msgid "Are you sure you want to delete this?"
 msgstr "Bunu silmek istediğinizden emin misiniz?"
@@ -83,7 +83,7 @@ msgstr "Faturalandırma"
 msgid "Billing email"
 msgstr "Faturalandırma e-postası"
 
-#: lib/tuist_web/live/account_settings_live.ex:436 lib/tuist_web/live/account_settings_live.ex:523 lib/tuist_web/live/account_settings_live.html.heex:91 lib/tuist_web/live/account_settings_live.html.heex:163 lib/tuist_web/live/account_settings_live.html.heex:246 lib/tuist_web/live/account_settings_live.html.heex:321 lib/tuist_web/live/account_token_live.html.heex:49 lib/tuist_web/live/account_tokens_live.html.heex:250 lib/tuist_web/live/authentication_settings_live.html.heex:1313 lib/tuist_web/live/cache_live.ex:381 lib/tuist_web/live/cache_live.ex:446 lib/tuist_web/live/create_organization_live.ex:84 lib/tuist_web/live/create_organization_live.ex:90 lib/tuist_web/live/images_live.html.heex:249 lib/tuist_web/live/images_live.html.heex:312 lib/tuist_web/live/images_live.html.heex:828 lib/tuist_web/live/members_live.ex:211 lib/tuist_web/live/members_live.ex:259 lib/tuist_web/live/members_live.ex:522 lib/tuist_web/live/organization_ai_settings_live.html.heex:465 lib/tuist_web/live/organization_ai_settings_live.html.heex:563 lib/tuist_web/live/organization_ai_settings_live.html.heex:677 lib/tuist_web/live/organization_ai_settings_live.html.heex:782 lib/tuist_web/live/vault_live.ex:191 lib/tuist_web/live/vault_live.ex:274 lib/tuist_web/live/vault_live.ex:403 lib/tuist_web/live/vault_live.ex:535 lib/tuist_web/live/vaults_live.ex:157 lib/tuist_web/live/webhook_live.html.heex:339 lib/tuist_web/live/webhooks_live.html.heex:111
+#: lib/tuist_web/live/account_settings_live.ex:352 lib/tuist_web/live/account_settings_live.ex:512 lib/tuist_web/live/account_settings_live.ex:599 lib/tuist_web/live/account_settings_live.html.heex:91 lib/tuist_web/live/account_settings_live.html.heex:178 lib/tuist_web/live/account_settings_live.html.heex:253 lib/tuist_web/live/account_token_live.html.heex:49 lib/tuist_web/live/account_tokens_live.html.heex:250 lib/tuist_web/live/authentication_settings_live.html.heex:1313 lib/tuist_web/live/cache_live.ex:381 lib/tuist_web/live/cache_live.ex:446 lib/tuist_web/live/create_organization_live.ex:84 lib/tuist_web/live/create_organization_live.ex:90 lib/tuist_web/live/images_live.html.heex:249 lib/tuist_web/live/images_live.html.heex:312 lib/tuist_web/live/images_live.html.heex:828 lib/tuist_web/live/members_live.ex:211 lib/tuist_web/live/members_live.ex:259 lib/tuist_web/live/members_live.ex:522 lib/tuist_web/live/organization_ai_settings_live.html.heex:465 lib/tuist_web/live/organization_ai_settings_live.html.heex:563 lib/tuist_web/live/organization_ai_settings_live.html.heex:677 lib/tuist_web/live/organization_ai_settings_live.html.heex:782 lib/tuist_web/live/user_settings_live.html.heex:386 lib/tuist_web/live/vault_live.ex:191 lib/tuist_web/live/vault_live.ex:274 lib/tuist_web/live/vault_live.ex:403 lib/tuist_web/live/vault_live.ex:535 lib/tuist_web/live/vaults_live.ex:157 lib/tuist_web/live/webhook_live.html.heex:339 lib/tuist_web/live/webhooks_live.html.heex:111
 #, elixir-autogen, elixir-format
 msgid "Cancel"
 msgstr "İptal et"
@@ -98,7 +98,7 @@ msgstr "Abonelik planını değiştir"
 msgid "Change your subscription to fit your needs."
 msgstr "İhtiyaçlarınıza uygun şekilde aboneliğinizi değiştirin."
 
-#: lib/tuist_web/live/account_settings_live.ex:348
+#: lib/tuist_web/live/account_settings_live.ex:424
 #, elixir-autogen, elixir-format
 msgid "Choose where your artifacts, like module cache binaries, are stored for legal compliance."
 msgstr "Yasal uyumluluk için modül önbellek ikili dosyaları gibi yapıtlarınızın nerede saklanacağını seçin."
@@ -178,12 +178,12 @@ msgstr "Özel koşullar: Özel ihtiyaçlarınızı karşılamak için uyarlanmı
 msgid "Decline"
 msgstr "Reddet"
 
-#: lib/tuist_web/live/account_settings_live.ex:497 lib/tuist_web/live/account_settings_live.ex:531 lib/tuist_web/live/account_settings_live.ex:543 lib/tuist_web/live/account_settings_live.html.heex:254 lib/tuist_web/live/account_settings_live.html.heex:329 lib/tuist_web/live/vault_live.ex:171 lib/tuist_web/live/vault_live.ex:199 lib/tuist_web/live/vault_live.ex:317
+#: lib/tuist_web/live/account_settings_live.ex:573 lib/tuist_web/live/account_settings_live.ex:607 lib/tuist_web/live/account_settings_live.ex:619 lib/tuist_web/live/account_settings_live.html.heex:186 lib/tuist_web/live/account_settings_live.html.heex:261 lib/tuist_web/live/user_settings_live.html.heex:394 lib/tuist_web/live/vault_live.ex:171 lib/tuist_web/live/vault_live.ex:199 lib/tuist_web/live/vault_live.ex:317
 #, elixir-autogen, elixir-format
 msgid "Delete"
 msgstr "Sil"
 
-#: lib/tuist_web/live/account_settings_live.html.heex:270 lib/tuist_web/live/account_settings_live.html.heex:291
+#: lib/tuist_web/live/account_settings_live.html.heex:202 lib/tuist_web/live/account_settings_live.html.heex:223 lib/tuist_web/live/user_settings_live.html.heex:336 lib/tuist_web/live/user_settings_live.html.heex:357
 #, elixir-autogen, elixir-format
 msgid "Delete account"
 msgstr "Hesabı sil"
@@ -258,17 +258,17 @@ msgstr "OAuth2 uygulamanızdan alınan istemci kimliği."
 msgid "The client secret from your OAuth2 application."
 msgstr "OAuth2 uygulamanızdan alınan istemci gizli anahtarı."
 
-#: lib/tuist_web/live/account_settings_live.html.heex:187 lib/tuist_web/live/account_settings_live.html.heex:214 lib/tuist_web/live/user_permissions_live.ex:166
+#: lib/tuist_web/live/account_settings_live.html.heex:119 lib/tuist_web/live/account_settings_live.html.heex:146 lib/tuist_web/live/user_permissions_live.ex:166
 #, elixir-autogen, elixir-format
 msgid "Delete organization"
 msgstr "Kuruluşu sil"
 
-#: lib/tuist_web/live/account_settings_live.html.heex:227
+#: lib/tuist_web/live/account_settings_live.html.heex:159
 #, elixir-autogen, elixir-format
 msgid "Deleting the organization will delete all of its projects"
 msgstr "Kuruluşu silmek, ona ait tüm projeleri de siler"
 
-#: lib/tuist_web/live/account_settings_live.html.heex:303
+#: lib/tuist_web/live/account_settings_live.html.heex:235
 #, elixir-autogen, elixir-format
 msgid "Deleting your account will also delete all the projects that belong to it"
 msgstr "Hesabınızı silmek, ona ait tüm projeleri de siler"
@@ -298,12 +298,12 @@ msgstr "E-posta"
 msgid "Email address"
 msgstr "E-posta adresi"
 
-#: lib/tuist_web/live/account_settings_live.html.heex:234
+#: lib/tuist_web/live/account_settings_live.html.heex:166
 #, elixir-autogen, elixir-format
 msgid "Enter this organization's name to confirm"
 msgstr "Onaylamak için bu kuruluşun adını girin"
 
-#: lib/tuist_web/live/account_settings_live.html.heex:310
+#: lib/tuist_web/live/account_settings_live.html.heex:242
 #, elixir-autogen, elixir-format
 msgid "Enter your username to confirm"
 msgstr "Onaylamak için kullanıcı adınızı girin"
@@ -313,7 +313,7 @@ msgstr "Onaylamak için kullanıcı adınızı girin"
 msgid "Enterprise"
 msgstr "Enterprise"
 
-#: lib/tuist_web/live/account_settings_live.ex:365
+#: lib/tuist_web/live/account_settings_live.ex:441
 #, elixir-autogen, elixir-format
 msgid "Europe"
 msgstr "Avrupa"
@@ -478,7 +478,7 @@ msgstr "Şirket içi: Tuist örneğinizi kendiniz barındırın"
 msgid "Open source"
 msgstr "Açık kaynak"
 
-#: lib/tuist_web/live/account_settings_live.html.heex:82 lib/tuist_web/live/account_settings_live.html.heex:237
+#: lib/tuist_web/live/account_settings_live.html.heex:82 lib/tuist_web/live/account_settings_live.html.heex:169
 #, elixir-autogen, elixir-format
 msgid "Organization name"
 msgstr "Kuruluş adı"
@@ -543,7 +543,7 @@ msgstr "Öncelikli destek: Paylaşılan Slack kanalı üzerinden"
 msgid "Pro"
 msgstr "Pro"
 
-#: lib/tuist_web/live/account_settings_live.ex:361 lib/tuist_web/live/cache_live.ex:497
+#: lib/tuist_web/live/account_settings_live.ex:437 lib/tuist_web/live/cache_live.ex:497
 #, elixir-autogen, elixir-format
 msgid "Region"
 msgstr "Bölge"
@@ -558,7 +558,7 @@ msgstr "Kaldır"
 msgid "Remove member"
 msgstr "Üyeyi kaldır"
 
-#: lib/tuist_web/live/account_settings_live.html.heex:99 lib/tuist_web/live/account_settings_live.html.heex:171
+#: lib/tuist_web/live/account_settings_live.ex:360 lib/tuist_web/live/account_settings_live.html.heex:99
 #, elixir-autogen, elixir-format
 msgid "Rename"
 msgstr "Yeniden adlandır"
@@ -573,7 +573,7 @@ msgstr "Kuruluşu yeniden adlandır"
 msgid "Rename your organization?"
 msgstr "Kuruluşunuzu yeniden adlandırmak istiyor musunuz?"
 
-#: lib/tuist_web/live/account_settings_live.html.heex:77 lib/tuist_web/live/account_settings_live.html.heex:150
+#: lib/tuist_web/live/account_settings_live.ex:339 lib/tuist_web/live/account_settings_live.html.heex:77
 #, elixir-autogen, elixir-format
 msgid "Renaming can have unexpected consequences"
 msgstr "Yeniden adlandırma beklenmedik sonuçlara yol açabilir"
@@ -613,7 +613,7 @@ msgstr "Kaydet"
 msgid "Search members..."
 msgstr "Üyeleri ara..."
 
-#: lib/tuist_web/live/account_settings_live.ex:356
+#: lib/tuist_web/live/account_settings_live.ex:432
 #, elixir-autogen, elixir-format
 msgid "Select region"
 msgstr "Bölge seç"
@@ -648,7 +648,7 @@ msgstr "Standart destek: Slack ve e-posta üzerinden"
 msgid "Status"
 msgstr "Durum"
 
-#: lib/tuist_web/live/account_settings_live.ex:345
+#: lib/tuist_web/live/account_settings_live.ex:421
 #, elixir-autogen, elixir-format
 msgid "Storage region"
 msgstr "Depolama bölgesi"
@@ -663,7 +663,7 @@ msgstr "Topluluk forumu üzerinden destek"
 msgid "Tailored agreements to meet your specific needs"
 msgstr "Özel ihtiyaçlarınıza uygun anlaşmalar"
 
-#: lib/tuist_web/live/account_settings_live.html.heex:196 lib/tuist_web/live/account_settings_live.html.heex:273
+#: lib/tuist_web/live/account_settings_live.html.heex:128 lib/tuist_web/live/account_settings_live.html.heex:205
 #, elixir-autogen, elixir-format
 msgid "This action cannot be undone."
 msgstr "Bu işlem geri alınamaz."
@@ -688,7 +688,7 @@ msgstr "Arama teriminizi değiştirmeyi deneyin"
 msgid "Tuist Logo"
 msgstr "Tuist Logosu"
 
-#: lib/tuist_web/live/account_settings_live.ex:366
+#: lib/tuist_web/live/account_settings_live.ex:442
 #, elixir-autogen, elixir-format
 msgid "United States"
 msgstr "Amerika Birleşik Devletleri"
@@ -708,17 +708,17 @@ msgstr "Sınırsız proje"
 msgid "Update payment method"
 msgstr "Ödeme yöntemini güncelle"
 
-#: lib/tuist_web/live/account_settings_live.html.heex:115 lib/tuist_web/live/account_settings_live.html.heex:139
+#: lib/tuist_web/live/account_settings_live.ex:304 lib/tuist_web/live/account_settings_live.ex:328
 #, elixir-autogen, elixir-format
 msgid "Update username"
 msgstr "Kullanıcı adını güncelle"
 
-#: lib/tuist_web/live/account_settings_live.html.heex:133
+#: lib/tuist_web/live/account_settings_live.ex:322
 #, elixir-autogen, elixir-format
 msgid "Update your username?"
 msgstr "Kullanıcı adınız güncellensin mi?"
 
-#: lib/tuist_web/live/account_settings_live.html.heex:118
+#: lib/tuist_web/live/account_settings_live.ex:307
 #, elixir-autogen, elixir-format
 msgid "Updating your username can have unintended consequences."
 msgstr "Kullanıcı adınızı güncellemek istenmeyen sonuçlara yol açabilir."
@@ -783,7 +783,7 @@ msgstr "Açık kaynak olarak kaldığınız sürece tüm Tuist özelliklerini ku
 msgid "User"
 msgstr "Kullanıcı"
 
-#: lib/tuist_web/live/account_settings_live.html.heex:155 lib/tuist_web/live/account_settings_live.html.heex:313
+#: lib/tuist_web/live/account_settings_live.ex:344 lib/tuist_web/live/account_settings_live.html.heex:245 lib/tuist_web/live/user_settings_live.html.heex:378
 #, elixir-autogen, elixir-format
 msgid "Username"
 msgstr "Kullanıcı adı"
@@ -853,57 +853,57 @@ msgstr "%{next_charge_date} tarihinde ücretlendirilecek"
 msgid "xxxx xxxx xxxx %{card_number}"
 msgstr "xxxx xxxx xxxx %{card_number}"
 
-#: lib/tuist_web/live/account_settings_live.ex:444
+#: lib/tuist_web/live/account_settings_live.ex:520
 #, elixir-autogen, elixir-format
 msgid "Add"
 msgstr "Ekle"
 
-#: lib/tuist_web/live/account_settings_live.ex:406
+#: lib/tuist_web/live/account_settings_live.ex:482
 #, elixir-autogen, elixir-format
 msgid "Add cache endpoint"
 msgstr "Önbellek uç noktası ekle"
 
-#: lib/tuist_web/live/account_settings_live.ex:413 lib/tuist_web/live/webhooks_live.html.heex:35
+#: lib/tuist_web/live/account_settings_live.ex:489 lib/tuist_web/live/webhooks_live.html.heex:35
 #, elixir-autogen, elixir-format
 msgid "Add endpoint"
 msgstr "Uç nokta ekle"
 
-#: lib/tuist_web/live/account_settings_live.ex:426 lib/tuist_web/live/webhook_endpoint_form.ex:78 lib/tuist_web/live/webhook_live.html.heex:71
+#: lib/tuist_web/live/account_settings_live.ex:502 lib/tuist_web/live/webhook_endpoint_form.ex:78 lib/tuist_web/live/webhook_live.html.heex:71
 #, elixir-autogen, elixir-format
 msgid "Endpoint URL"
 msgstr "Uç Nokta URL'si"
 
-#: lib/tuist_web/live/account_settings_live.ex:483 lib/tuist_web/live/webhooks_live.html.heex:137
+#: lib/tuist_web/live/account_settings_live.ex:559 lib/tuist_web/live/webhooks_live.html.heex:137
 #, elixir-autogen, elixir-format
 msgid "URL"
 msgstr "URL"
 
-#: lib/tuist_web/live/account_settings_live.ex:490
+#: lib/tuist_web/live/account_settings_live.ex:566
 #, elixir-autogen, elixir-format
 msgid "Delete last cache endpoint?"
 msgstr "Son önbellek uç noktası silinsin mi?"
 
-#: lib/tuist_web/live/account_settings_live.ex:510
+#: lib/tuist_web/live/account_settings_live.ex:586
 #, elixir-autogen, elixir-format
 msgid "Removing the last custom cache endpoint will switch your organization back to Tuist-hosted caching. This affects all builds across your organization."
 msgstr "Son özel önbellek uç noktasını kaldırmak, kuruluşunuzu Tuist tarafından barındırılan önbelleğe geri döndürecektir. Bu, kuruluşunuz genelindeki tüm derlemeleri etkiler."
 
-#: lib/tuist_web/live/account_settings_live.ex:388
+#: lib/tuist_web/live/account_settings_live.ex:464
 #, elixir-autogen, elixir-format
 msgid "Cache endpoints"
 msgstr "Önbellek uç noktaları"
 
-#: lib/tuist_web/live/account_settings_live.ex:392
+#: lib/tuist_web/live/account_settings_live.ex:468
 #, elixir-autogen, elixir-format
 msgid "Configure custom cache endpoints for self-hosted cache setups. When enabled, Tuist will read from and write to these endpoints instead of the default Tuist-hosted cache."
 msgstr "Kendi barındırdığınız önbellek kurulumları için özel önbellek uç noktalarını yapılandırın. Etkinleştirildiğinde Tuist, varsayılan Tuist önbelleği yerine bu uç noktaları okuyup yazar."
 
-#: lib/tuist_web/live/account_settings_live.ex:460
+#: lib/tuist_web/live/account_settings_live.ex:536
 #, elixir-autogen, elixir-format
 msgid "Custom cache endpoints are disabled. Tuist will use the default Tuist-hosted cache."
 msgstr "Özel önbellek uç noktaları devre dışı. Tuist varsayılan Tuist önbelleğini kullanacaktır."
 
-#: lib/tuist_web/live/account_settings_live.ex:472
+#: lib/tuist_web/live/account_settings_live.ex:548
 #, elixir-autogen, elixir-format
 msgid "No custom cache endpoints configured. Tuist will use the default Tuist-hosted cache until endpoints are added."
 msgstr "Yapılandırılmış özel önbellek uç noktası yok. Uç noktalar eklenene kadar Tuist varsayılan Tuist önbelleğini kullanacaktır."
@@ -1033,22 +1033,22 @@ msgstr "Devam etmek için bir kuruluş oluşturun. Kuruluşlar ilgili projeleri 
 msgid "What's the name of your company or team? You can change this later in the settings"
 msgstr "Şirketinizin veya ekibinizin adı nedir? Bunu daha sonra ayarlardan değiştirebilirsiniz"
 
-#: lib/tuist_web/live/account_settings_live.ex:300
+#: lib/tuist_web/live/account_settings_live.ex:376
 #, elixir-autogen, elixir-format
 msgid "Browser default"
 msgstr "Tarayıcı varsayılanı"
 
-#: lib/tuist_web/live/account_settings_live.ex:310
+#: lib/tuist_web/live/account_settings_live.ex:386
 #, elixir-autogen, elixir-format
 msgid "Choose your preferred dashboard language."
 msgstr "Tercih ettiğiniz pano dilini seçin."
 
-#: lib/tuist_web/live/account_settings_live.ex:307
+#: lib/tuist_web/live/account_settings_live.ex:383
 #, elixir-autogen, elixir-format
 msgid "Dashboard language"
 msgstr "Pano dili"
 
-#: lib/tuist_web/live/account_settings_live.ex:315 lib/tuist_web/live/account_settings_live.ex:320
+#: lib/tuist_web/live/account_settings_live.ex:391 lib/tuist_web/live/account_settings_live.ex:396
 #, elixir-autogen, elixir-format
 msgid "Language"
 msgstr "Dil"
@@ -2926,7 +2926,7 @@ msgstr "%{macos} ücretsiz macOS ve %{linux} ücretsiz Linux dakikanız dahilind
 msgid "The page you are looking for doesn't exist or has been moved."
 msgstr "Aradığınız sayfa mevcut değil veya taşınmış."
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:112
+#: lib/tuist_web/live/authentication_settings_live.html.heex:112 lib/tuist_web/live/user_settings_live.html.heex:99
 #, elixir-autogen, elixir-format
 msgid "Two-factor authentication"
 msgstr "İki faktörlü kimlik doğrulama"
@@ -2936,7 +2936,7 @@ msgstr "İki faktörlü kimlik doğrulama"
 msgid "A recovery code was used to access or change security settings on your Tuist account."
 msgstr "Tuist hesabınızdaki güvenlik ayarlarına erişmek veya bunları değiştirmek için bir kurtarma kodu kullanıldı."
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:113
+#: lib/tuist_web/live/authentication_settings_live.html.heex:113 lib/tuist_web/live/user_settings_live.html.heex:100
 #, elixir-autogen, elixir-format
 msgid "Add an authenticator code to your password or SSO sign-in. Keep recovery codes as a backup."
 msgstr "Şifrenize veya SSO oturum açma işleminize bir kimlik doğrulayıcı kodu ekleyin. Kurtarma kodlarını yedek olarak saklayın."
@@ -2956,7 +2956,7 @@ msgstr "Tuist hesabınız için yeni kurtarma kodları oluşturuldu. Önceki kod
 msgid "Not enabled"
 msgstr "Etkin değil"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:64
+#: lib/tuist_web/live/authentication_settings_live.html.heex:64 lib/tuist_web/live/user_settings_live.html.heex:44
 #, elixir-autogen, elixir-format
 msgid "Passkeys"
 msgstr "Geçiş anahtarları"
@@ -2971,7 +2971,7 @@ msgstr "Kurtarma kodu kullanıldı"
 msgid "Recovery codes regenerated"
 msgstr "Kurtarma kodları yeniden oluşturuldu"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:65
+#: lib/tuist_web/live/authentication_settings_live.html.heex:65 lib/tuist_web/live/user_settings_live.html.heex:45
 #, elixir-autogen, elixir-format
 msgid "Sign in without a password using a passkey saved in your password manager or on a security key."
 msgstr "Parola yöneticinizde veya bir güvenlik anahtarında kayıtlı bir geçiş anahtarı kullanarak şifresiz oturum açın."
@@ -3511,7 +3511,7 @@ msgstr "SSH anahtarı eklendi"
 msgid "SSH key removed"
 msgstr "SSH anahtarı kaldırıldı"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:239
+#: lib/tuist_web/live/authentication_settings_live.html.heex:239 lib/tuist_web/live/user_settings_live.ex:22 lib/tuist_web/live/user_settings_live.html.heex:235
 #, elixir-autogen, elixir-format
 msgid "SSH keys"
 msgstr "SSH anahtarları"
@@ -3521,7 +3521,7 @@ msgstr "SSH anahtarları"
 msgid "The SSH keys that can connect to your accounts' sandboxes were changed."
 msgstr "Hesaplarınızın sandbox'larına bağlanabilecek SSH anahtarları değiştirildi."
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:240
+#: lib/tuist_web/live/authentication_settings_live.html.heex:240 lib/tuist_web/live/user_settings_live.html.heex:236
 #, elixir-autogen, elixir-format
 msgid "Connect to your sandboxes with ssh %{host}, without the Tuist CLI."
 msgstr "Tuist CLI olmadan ssh %{host} ile sandbox'larınıza bağlanın."
@@ -4265,12 +4265,12 @@ msgstr "Önbelleğe yaz"
 msgid "Only %{name} can change single sign-on for their own organization."
 msgstr "Yalnızca %{name} kendi organizasyonu için tek oturum açmayı değiştirebilir."
 
-#: lib/tuist_web/live/account_settings_live.ex:138
+#: lib/tuist_web/live/account_settings_live.ex:138 lib/tuist_web/live/user_settings_live.ex:83
 #, elixir-autogen, elixir-format
 msgid "Remove the other members before deleting your account."
 msgstr "Hesabınızı silmeden önce diğer üyeleri kaldırın."
 
-#: lib/tuist_web/live/account_settings_live.html.heex:192
+#: lib/tuist_web/live/account_settings_live.html.heex:124
 #, elixir-autogen, elixir-format
 msgid "This action cannot be undone. You keep your sign-in and username."
 msgstr "Bu işlem geri alınamaz. Oturum açma bilgilerinizi ve kullanıcı adınızı korursunuz."
@@ -4799,3 +4799,48 @@ msgstr "Kullanıcı rolünü varsayılan izinlerine sıfırla? Bu, Kullanıcı r
 #, elixir-autogen, elixir-format
 msgid "Audit log read"
 msgstr "Denetim günlüğü okuma"
+
+#: lib/tuist_web/live/user_settings_live.html.heex:351
+#, elixir-autogen, elixir-format
+msgid "Delete your account?"
+msgstr "Hesabınızı silmek istiyor musunuz?"
+
+#: lib/tuist_web/live/user_settings_live.ex:219
+#, elixir-autogen, elixir-format
+msgid "Deleting your account permanently deletes any previews you published in other workspaces."
+msgstr "Hesabınızı silmek, diğer çalışma alanlarında yayınladığınız önizlemeleri kalıcı olarak siler."
+
+#: lib/tuist_web/live/user_settings_live.ex:212
+#, elixir-autogen, elixir-format
+msgid "Deleting your account permanently deletes your organization %{name}, all its projects and any previews you published in other workspaces."
+msgstr "Hesabınızı silmek, %{name} organizasyonunuzu, tüm projelerini ve diğer çalışma alanlarında yayınladığınız önizlemeleri kalıcı olarak siler."
+
+#: lib/tuist_web/live/user_settings_live.ex:225
+#, elixir-autogen, elixir-format
+msgid "Deleting your account permanently deletes your personal projects and any previews you published in other workspaces."
+msgstr "Hesabınızı silmek, kişisel projelerinizi ve diğer çalışma alanlarında yayınladığınız önizlemeleri kalıcı olarak siler."
+
+#: lib/tuist_web/live/user_settings_live.html.heex:372
+#, elixir-autogen, elixir-format
+msgid "Enter %{name} to confirm"
+msgstr "Onaylamak için %{name} girin"
+
+#: lib/tuist_web/live/user_settings_live.ex:92
+#, elixir-autogen, elixir-format
+msgid "Enter your current username."
+msgstr "Mevcut kullanıcı adınızı girin."
+
+#: lib/tuist_web/live/user_settings_live.ex:20
+#, elixir-autogen, elixir-format
+msgid "General"
+msgstr "Genel"
+
+#: lib/tuist_web/live/user_settings_live.ex:36 lib/tuist_web/live/user_settings_live.html.heex:4
+#, elixir-autogen, elixir-format
+msgid "Personal settings"
+msgstr "Kişisel ayarlar"
+
+#: lib/tuist_web/live/user_settings_live.ex:21
+#, elixir-autogen, elixir-format
+msgid "Security"
+msgstr "Güvenlik"

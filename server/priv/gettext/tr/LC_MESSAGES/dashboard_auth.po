@@ -467,7 +467,7 @@ msgstr "Çok fazla kaydolma denemesi. Lütfen daha sonra tekrar deneyin."
 msgid "Your session has expired. Please reload the page and try again."
 msgstr "Oturumunuzun süresi doldu. Lütfen sayfayı yenileyin ve tekrar deneyin."
 
-#: lib/tuist_web/components/user_security.ex:274 lib/tuist_web/components/user_security.ex:321 lib/tuist_web/live/authentication_settings_live.html.heex:181 lib/tuist_web/live/choose_username_live.ex:293 lib/tuist_web/live/choose_username_live.ex:321 lib/tuist_web/live/choose_username_live.ex:332
+#: lib/tuist_web/components/user_security.ex:274 lib/tuist_web/components/user_security.ex:321 lib/tuist_web/live/authentication_settings_live.html.heex:181 lib/tuist_web/live/choose_username_live.ex:293 lib/tuist_web/live/choose_username_live.ex:321 lib/tuist_web/live/choose_username_live.ex:332 lib/tuist_web/live/user_settings_live.html.heex:169
 #, elixir-autogen, elixir-format
 msgid "Something went wrong. Please try again."
 msgstr "Bir şeyler ters gitti. Lütfen tekrar deneyin."
@@ -517,7 +517,7 @@ msgstr "Google ile oturum açma işlemi tamamlanamadı. Lütfen tekrar oturum a�
 msgid "Already linked"
 msgstr "Zaten bağlı"
 
-#: lib/tuist_web/components/user_security.ex:86 lib/tuist_web/components/user_security.ex:144 lib/tuist_web/components/user_security.ex:212 lib/tuist_web/components/user_security.ex:293 lib/tuist_web/components/user_security.ex:346 lib/tuist_web/controllers/device_code_html/confirm.html.heex:51 lib/tuist_web/controllers/github_connect_html/show.html.heex:46 lib/tuist_web/controllers/integration_installation_html/show.html.heex:39 lib/tuist_web/controllers/oauth/authorize_html/consent.html.heex:57 lib/tuist_web/controllers/sso_link_html/show.html.heex:46 lib/tuist_web/controllers/user_mfa_html/settings.html.heex:189 lib/tuist_web/controllers/user_passkey_html/confirm_delete.html.heex:58 lib/tuist_web/controllers/user_passkey_html/settings.html.heex:61 lib/tuist_web/live/authentication_settings_live.html.heex:204 lib/tuist_web/live/authentication_settings_live.html.heex:304 lib/tuist_web/live/ssh_connection_live.ex:69 lib/tuist_web/live/ssh_key_link_live.ex:162
+#: lib/tuist_web/components/user_security.ex:86 lib/tuist_web/components/user_security.ex:144 lib/tuist_web/components/user_security.ex:212 lib/tuist_web/components/user_security.ex:293 lib/tuist_web/components/user_security.ex:346 lib/tuist_web/controllers/device_code_html/confirm.html.heex:51 lib/tuist_web/controllers/github_connect_html/show.html.heex:46 lib/tuist_web/controllers/integration_installation_html/show.html.heex:39 lib/tuist_web/controllers/oauth/authorize_html/consent.html.heex:57 lib/tuist_web/controllers/sso_link_html/show.html.heex:46 lib/tuist_web/controllers/user_mfa_html/settings.html.heex:189 lib/tuist_web/controllers/user_passkey_html/confirm_delete.html.heex:58 lib/tuist_web/controllers/user_passkey_html/settings.html.heex:61 lib/tuist_web/live/authentication_settings_live.html.heex:204 lib/tuist_web/live/authentication_settings_live.html.heex:304 lib/tuist_web/live/ssh_connection_live.ex:69 lib/tuist_web/live/ssh_key_link_live.ex:162 lib/tuist_web/live/user_settings_live.html.heex:197 lib/tuist_web/live/user_settings_live.html.heex:300
 #, elixir-autogen, elixir-format
 msgid "Cancel"
 msgstr "İptal"
@@ -692,7 +692,7 @@ msgstr "Kararsız testler"
 msgid "Speed up CI by testing only what changed."
 msgstr "Yalnızca değişenleri test ederek CI'ı hızlandırın."
 
-#: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:121 lib/tuist_web/live/authentication_settings_live.html.heex:188
+#: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:121 lib/tuist_web/live/authentication_settings_live.html.heex:188 lib/tuist_web/live/user_settings_live.html.heex:181
 #, elixir-autogen, elixir-format
 msgid "Authentication code"
 msgstr "Kimlik doğrulama kodu"
@@ -727,7 +727,7 @@ msgstr "İki faktörlü kimlik doğrulamayı etkinleştir"
 msgid "Enter a code from your authenticator app or an unused recovery code."
 msgstr "Kimlik doğrulama uygulamanızdan bir kod veya kullanılmamış bir kurtarma kodu girin."
 
-#: lib/tuist_web/controllers/user_mfa_html/recovery.html.heex:39
+#: lib/tuist_web/controllers/user_mfa_html/recovery.html.heex:43
 #, elixir-autogen, elixir-format
 msgid "I saved my recovery codes"
 msgstr "Kurtarma kodlarımı kaydettim"
@@ -737,7 +737,7 @@ msgstr "Kurtarma kodlarımı kaydettim"
 msgid "Protect your account with an authenticator app and recovery codes."
 msgstr "Hesabınızı bir kimlik doğrulama uygulaması ve kurtarma kodlarıyla koruyun."
 
-#: lib/tuist_web/controllers/user_mfa_html/recovery.html.heex:2 lib/tuist_web/live/authentication_settings_live.html.heex:219
+#: lib/tuist_web/controllers/user_mfa_html/recovery.html.heex:2 lib/tuist_web/live/authentication_settings_live.html.heex:219 lib/tuist_web/live/user_settings_live.html.heex:217
 #, elixir-autogen, elixir-format
 msgid "Save your recovery codes"
 msgstr "Kurtarma kodlarınızı kaydedin"
@@ -747,7 +747,7 @@ msgstr "Kurtarma kodlarınızı kaydedin"
 msgid "Set up authenticator app"
 msgstr "Kimlik doğrulama uygulamasını ayarla"
 
-#: lib/tuist_web/controllers/user_mfa_controller.ex:231 lib/tuist_web/controllers/user_reauthentication_controller.ex:131
+#: lib/tuist_web/controllers/user_mfa_controller.ex:290 lib/tuist_web/controllers/user_reauthentication_controller.ex:140
 #, elixir-autogen, elixir-format
 msgid "The code is invalid, already used, or too many attempts were made. Try a new code later."
 msgstr "Kod geçersiz, zaten kullanılmış veya çok fazla deneme yapılmış. Daha sonra yeni bir kod deneyin."
@@ -757,7 +757,7 @@ msgstr "Kod geçersiz, zaten kullanılmış veya çok fazla deneme yapılmış. 
 msgid "Two-factor authentication"
 msgstr "İki faktörlü kimlik doğrulama"
 
-#: lib/tuist_web/controllers/user_mfa_controller.ex:221
+#: lib/tuist_web/controllers/user_mfa_controller.ex:280
 #, elixir-autogen, elixir-format
 msgid "Two-factor authentication · Tuist"
 msgstr "İki faktörlü kimlik doğrulama · Tuist"
@@ -767,32 +767,32 @@ msgstr "İki faktörlü kimlik doğrulama · Tuist"
 msgid "Verify"
 msgstr "Doğrula"
 
-#: lib/tuist_web/controllers/user_passkey_controller.ex:69
+#: lib/tuist_web/controllers/user_passkey_controller.ex:72
 #, elixir-autogen, elixir-format
 msgid "Passkey added."
 msgstr "Geçiş anahtarı eklendi."
 
-#: lib/tuist_web/controllers/user_passkey_controller.ex:117
+#: lib/tuist_web/controllers/user_passkey_controller.ex:120
 #, elixir-autogen, elixir-format
 msgid "Passkey removed."
 msgstr "Geçiş anahtarı kaldırıldı."
 
-#: lib/tuist_web/controllers/user_passkey_controller.ex:179
+#: lib/tuist_web/controllers/user_passkey_controller.ex:182
 #, elixir-autogen, elixir-format
 msgid "Remove a passkey before adding another one."
 msgstr "Yeni bir geçiş anahtarı eklemeden önce mevcut olanı kaldırın."
 
-#: lib/tuist_web/controllers/user_mfa_controller.ex:227 lib/tuist_web/controllers/user_passkey_controller.ex:146 lib/tuist_web/controllers/user_passkey_controller.ex:183 lib/tuist_web/controllers/user_reauthentication_controller.ex:127
+#: lib/tuist_web/controllers/user_mfa_controller.ex:286 lib/tuist_web/controllers/user_passkey_controller.ex:149 lib/tuist_web/controllers/user_passkey_controller.ex:186 lib/tuist_web/controllers/user_reauthentication_controller.ex:136
 #, elixir-autogen, elixir-format
 msgid "The passkey could not be verified. Try again."
 msgstr "Geçiş anahtarı doğrulanamadı. Tekrar deneyin."
 
-#: lib/tuist_web/controllers/user_passkey_controller.ex:181 lib/tuist_web/controllers/user_passkey_html/settings.html.heex:37 lib/tuist_web/live/authentication_settings_live.html.heex:96
+#: lib/tuist_web/controllers/user_passkey_controller.ex:184 lib/tuist_web/controllers/user_passkey_html/settings.html.heex:37 lib/tuist_web/live/authentication_settings_live.html.heex:96 lib/tuist_web/live/user_settings_live.html.heex:78
 #, elixir-autogen, elixir-format
 msgid "This passkey is already registered."
 msgstr "Bu geçiş anahtarı zaten kayıtlı."
 
-#: lib/tuist_web/authentication.ex:934
+#: lib/tuist_web/authentication.ex:958
 #, elixir-autogen, elixir-format
 msgid "Your organizations each require their own single sign-on, so this session can't sign in to the Tuist CLI, app, or MCP clients. Ask an organization admin for help."
 msgstr "Kuruluşlarınızın her biri kendi tek oturum açma yöntemini gerektirdiğinden, bu oturum Tuist CLI, uygulama veya MCP istemcilerinde oturum açamıyor. Yardım için bir kuruluş yöneticisine başvurun."
@@ -802,7 +802,7 @@ msgstr "Kuruluşlarınızın her biri kendi tek oturum açma yöntemini gerektir
 msgid "Add a passkey"
 msgstr "Geçiş anahtarı ekle"
 
-#: lib/tuist_web/controllers/user_passkey_html/settings.html.heex:34 lib/tuist_web/live/authentication_settings_live.html.heex:93
+#: lib/tuist_web/controllers/user_passkey_html/settings.html.heex:34 lib/tuist_web/live/authentication_settings_live.html.heex:93 lib/tuist_web/live/user_settings_live.html.heex:73
 #, elixir-autogen, elixir-format
 msgid "Adding the passkey was cancelled."
 msgstr "Geçiş anahtarı ekleme işlemi iptal edildi."
@@ -837,7 +837,7 @@ msgstr "Geçiş anahtarları"
 msgid "Remove"
 msgstr "Kaldır"
 
-#: lib/tuist_web/controllers/user_passkey_html/settings.html.heex:35 lib/tuist_web/live/authentication_settings_live.html.heex:94
+#: lib/tuist_web/controllers/user_passkey_html/settings.html.heex:35 lib/tuist_web/live/authentication_settings_live.html.heex:94 lib/tuist_web/live/user_settings_live.html.heex:75
 #, elixir-autogen, elixir-format
 msgid "The passkey could not be added. Try again."
 msgstr "Geçiş anahtarı eklenemedi. Yeniden deneyin."
@@ -847,7 +847,7 @@ msgstr "Geçiş anahtarı eklenemedi. Yeniden deneyin."
 msgid "The passkey could not be used. Try again."
 msgstr "Geçiş anahtarı kullanılamadı. Yeniden deneyin."
 
-#: lib/tuist_web/controllers/user_mfa_html/challenge.html.heex:39 lib/tuist_web/controllers/user_mfa_html/reauthenticate.html.heex:44 lib/tuist_web/controllers/user_passkey_html/settings.html.heex:39 lib/tuist_web/live/authentication_settings_live.html.heex:98
+#: lib/tuist_web/controllers/user_mfa_html/challenge.html.heex:39 lib/tuist_web/controllers/user_mfa_html/reauthenticate.html.heex:44 lib/tuist_web/controllers/user_passkey_html/settings.html.heex:39 lib/tuist_web/live/authentication_settings_live.html.heex:98 lib/tuist_web/live/user_settings_live.html.heex:81
 #, elixir-autogen, elixir-format
 msgid "This browser does not support passkeys."
 msgstr "Bu tarayıcı geçiş anahtarlarını desteklemiyor."
@@ -927,12 +927,12 @@ msgstr "Bu giriş bağlantısının süresi dolmuş veya zaten kullanılmış. G
 msgid "Too many attempts. Wait a few minutes and try again."
 msgstr "Çok fazla deneme. Birkaç dakika bekleyip tekrar deneyin."
 
-#: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:56 lib/tuist_web/live/authentication_settings_live.html.heex:159
+#: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:56 lib/tuist_web/live/authentication_settings_live.html.heex:159 lib/tuist_web/live/user_settings_live.html.heex:146
 #, elixir-autogen, elixir-format
 msgid "Authenticator setup QR code"
 msgstr "Kimlik doğrulayıcı kurulum QR kodu"
 
-#: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:59 lib/tuist_web/live/authentication_settings_live.html.heex:162
+#: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:59 lib/tuist_web/live/authentication_settings_live.html.heex:162 lib/tuist_web/live/user_settings_live.html.heex:149
 #, elixir-autogen, elixir-format
 msgid "Can't scan the QR code?"
 msgstr "QR kodunu tarayamıyor musunuz?"
@@ -972,7 +972,7 @@ msgstr "Bu kurulum anahtarını kimlik doğrulayıcı uygulamanıza girin."
 msgid "Generate new recovery codes"
 msgstr "Yeni kurtarma kodları oluştur"
 
-#: lib/tuist_web/controllers/user_passkey_html/settings.html.heex:41 lib/tuist_web/live/authentication_settings_live.html.heex:100
+#: lib/tuist_web/controllers/user_passkey_html/settings.html.heex:41 lib/tuist_web/live/authentication_settings_live.html.heex:100 lib/tuist_web/live/user_settings_live.html.heex:84
 #, elixir-autogen, elixir-format
 msgid "JavaScript is required to use passkeys."
 msgstr "Geçiş anahtarlarını kullanmak için JavaScript gereklidir."
@@ -982,7 +982,7 @@ msgstr "Geçiş anahtarlarını kullanmak için JavaScript gereklidir."
 msgid "Never used"
 msgstr "Hiç kullanılmadı"
 
-#: lib/tuist_web/controllers/user_passkey_controller.ex:83
+#: lib/tuist_web/controllers/user_passkey_controller.ex:86
 #, elixir-autogen, elixir-format
 msgid "Passkey renamed."
 msgstr "Geçiş anahtarı yeniden adlandırıldı."
@@ -1007,7 +1007,7 @@ msgstr "Tuist hesabınızdan %{name} geçiş anahtarını kaldırın."
 msgid "Remove passkey"
 msgstr "Geçiş anahtarını kaldır"
 
-#: lib/tuist_web/controllers/user_passkey_controller.ex:105
+#: lib/tuist_web/controllers/user_passkey_controller.ex:108
 #, elixir-autogen, elixir-format
 msgid "Remove passkey · Tuist"
 msgstr "Geçiş anahtarını kaldır · Tuist"
@@ -1027,7 +1027,7 @@ msgstr "Yeniden adlandır"
 msgid "Reset password link is invalid or it has expired."
 msgstr "Parola sıfırlama bağlantısı geçersiz veya süresi dolmuş."
 
-#: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:65 lib/tuist_web/live/authentication_settings_live.html.heex:167
+#: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:65 lib/tuist_web/live/authentication_settings_live.html.heex:167 lib/tuist_web/live/user_settings_live.html.heex:154
 #, elixir-autogen, elixir-format
 msgid "Setup key"
 msgstr "Kurulum anahtarı"
@@ -1047,7 +1047,7 @@ msgstr "Henüz geçiş anahtarı eklemediniz."
 msgid "Your other sessions will be signed out"
 msgstr "Diğer oturumlarınız kapatılacak"
 
-#: lib/tuist_web/controllers/user_passkey_controller.ex:39
+#: lib/tuist_web/controllers/user_passkey_controller.ex:42
 #, elixir-autogen, elixir-format
 msgid "Add a passkey · Tuist"
 msgstr "Geçiş anahtarı ekle · Tuist"
@@ -1092,12 +1092,12 @@ msgstr "Kimlik doğrulayıcınıza erişiminizi kaybederseniz her kod yalnızca 
 msgid "Open the browser extension, select your Tuist login, then choose Scan 2FA QR code from the three-dot menu. Save it, then enter the generated code."
 msgstr "Tarayıcı uzantısını açın, Tuist girişinizi seçin, ardından üç nokta menüsünden 2FA QR kodunu tara seçeneğini belirleyin. Kaydedin ve oluşturulan kodu girin."
 
-#: lib/tuist_web/controllers/user_mfa_html/recovery.html.heex:4 lib/tuist_web/live/authentication_settings_live.html.heex:221
+#: lib/tuist_web/controllers/user_mfa_html/recovery.html.heex:4 lib/tuist_web/live/authentication_settings_live.html.heex:221 lib/tuist_web/live/user_settings_live.html.heex:220
 #, elixir-autogen, elixir-format
 msgid "Save these codes somewhere safe. You won't see them again."
 msgstr "Bu kodları güvenli bir yere kaydedin. Bir daha göremeyeceksiniz."
 
-#: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:46 lib/tuist_web/live/authentication_settings_live.html.heex:140
+#: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:46 lib/tuist_web/live/authentication_settings_live.html.heex:140 lib/tuist_web/live/user_settings_live.html.heex:127
 #, elixir-autogen, elixir-format
 msgid "Scan the QR code, then enter the six-digit code."
 msgstr "QR kodunu tarayın, ardından altı haneli kodu girin."
@@ -1142,12 +1142,12 @@ msgstr "1Password kullanıyor musunuz?"
 msgid "Your old codes will stop working and other sessions will be signed out."
 msgstr "Eski kodlarınız çalışmayı durduracak ve diğer oturumlar kapatılacaktır."
 
-#: lib/tuist_web/controllers/user_passkey_controller.ex:177
+#: lib/tuist_web/controllers/user_passkey_controller.ex:180
 #, elixir-autogen, elixir-format
 msgid "Sign in again to continue changing passkeys."
 msgstr "Geçiş anahtarlarını değiştirmeye devam etmek için tekrar oturum açın."
 
-#: lib/tuist_web/controllers/user_mfa_controller.ex:225
+#: lib/tuist_web/controllers/user_mfa_controller.ex:284
 #, elixir-autogen, elixir-format
 msgid "Sign in again to continue changing two-factor authentication."
 msgstr "İki faktörlü kimlik doğrulamayı değiştirmeye devam etmek için tekrar oturum açın."
@@ -1172,27 +1172,27 @@ msgstr "İşlemler"
 msgid "Created"
 msgstr "Oluşturulma"
 
-#: lib/tuist_web/components/user_security.ex:12 lib/tuist_web/components/user_security.ex:171 lib/tuist_web/live/authentication_settings_live.html.heex:292 lib/tuist_web/live/ssh_key_link_live.ex:145
+#: lib/tuist_web/components/user_security.ex:12 lib/tuist_web/components/user_security.ex:171 lib/tuist_web/live/authentication_settings_live.html.heex:292 lib/tuist_web/live/ssh_key_link_live.ex:145 lib/tuist_web/live/user_settings_live.html.heex:288
 #, elixir-autogen, elixir-format
 msgid "Name"
 msgstr "Ad"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:75 lib/tuist_web/live/authentication_settings_live.html.heex:83
+#: lib/tuist_web/live/authentication_settings_live.html.heex:75 lib/tuist_web/live/authentication_settings_live.html.heex:83 lib/tuist_web/live/user_settings_live.html.heex:55 lib/tuist_web/live/user_settings_live.html.heex:63
 #, elixir-autogen, elixir-format
 msgid "Add passkey"
 msgstr "Geçiş anahtarı ekle"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:192
+#: lib/tuist_web/live/authentication_settings_live.html.heex:192 lib/tuist_web/live/user_settings_live.html.heex:185
 #, elixir-autogen, elixir-format
 msgid "XXXXXX"
 msgstr "XXXXXX"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:212
+#: lib/tuist_web/live/authentication_settings_live.html.heex:212 lib/tuist_web/live/user_settings_live.html.heex:205
 #, elixir-autogen, elixir-format
 msgid "Enable"
 msgstr "Etkinleştir"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:130 lib/tuist_web/live/authentication_settings_live.html.heex:138 lib/tuist_web/live/authentication_settings_live.html.heex:147
+#: lib/tuist_web/live/authentication_settings_live.html.heex:130 lib/tuist_web/live/authentication_settings_live.html.heex:138 lib/tuist_web/live/authentication_settings_live.html.heex:147 lib/tuist_web/live/user_settings_live.html.heex:117 lib/tuist_web/live/user_settings_live.html.heex:125 lib/tuist_web/live/user_settings_live.html.heex:134
 #, elixir-autogen, elixir-format
 msgid "Enable 2FA"
 msgstr "2FA'yı etkinleştir"
@@ -1212,7 +1212,7 @@ msgstr "Oluştur"
 msgid "Regenerate"
 msgstr "Yeniden oluştur"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:129
+#: lib/tuist_web/live/authentication_settings_live.html.heex:129 lib/tuist_web/live/user_settings_live.html.heex:116
 #, elixir-autogen, elixir-format
 msgid "Manage 2FA"
 msgstr "2FA Yönetimi"
@@ -1327,27 +1327,27 @@ msgstr "Kurulum projenizi yapılandırır, bağımlılık önbellekleme özelli�
 msgid "%{name} will no longer connect to your sandboxes. Open sessions stay connected until they end."
 msgstr "%{name} artık sandbox'larınıza bağlanmayacak. Açık oturumlar sona erene kadar bağlı kalır."
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:312
+#: lib/tuist_web/live/authentication_settings_live.html.heex:312 lib/tuist_web/live/user_settings_live.html.heex:308
 #, elixir-autogen, elixir-format
 msgid "Add"
 msgstr "Ekle"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:251 lib/tuist_web/live/authentication_settings_live.html.heex:256 lib/tuist_web/live/authentication_settings_live.html.heex:269 lib/tuist_web/live/ssh_key_link_live.ex:32
+#: lib/tuist_web/live/authentication_settings_live.html.heex:251 lib/tuist_web/live/authentication_settings_live.html.heex:256 lib/tuist_web/live/authentication_settings_live.html.heex:269 lib/tuist_web/live/ssh_key_link_live.ex:32 lib/tuist_web/live/user_settings_live.html.heex:247 lib/tuist_web/live/user_settings_live.html.heex:252 lib/tuist_web/live/user_settings_live.html.heex:265
 #, elixir-autogen, elixir-format
 msgid "Add SSH key"
 msgstr "SSH anahtarı ekle"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:293
+#: lib/tuist_web/live/authentication_settings_live.html.heex:293 lib/tuist_web/live/user_settings_live.html.heex:289
 #, elixir-autogen, elixir-format
 msgid "Defaults to the key's comment"
 msgstr "Varsayılan olarak anahtarın yorumu kullanılır"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:258
+#: lib/tuist_web/live/authentication_settings_live.html.heex:258 lib/tuist_web/live/user_settings_live.html.heex:254
 #, elixir-autogen, elixir-format
 msgid "Paste a public key, such as the contents of ~/.ssh/id_ed25519.pub."
 msgstr "~/.ssh/id_ed25519.pub dosyasının içeriği gibi bir genel anahtar yapıştırın."
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:281 lib/tuist_web/live/authentication_settings_live.html.heex:282
+#: lib/tuist_web/live/authentication_settings_live.html.heex:281 lib/tuist_web/live/authentication_settings_live.html.heex:282 lib/tuist_web/live/user_settings_live.html.heex:277 lib/tuist_web/live/user_settings_live.html.heex:278
 #, elixir-autogen, elixir-format
 msgid "Public key"
 msgstr "Genel anahtar"
@@ -1367,17 +1367,17 @@ msgstr "SSH anahtarını kaldır"
 msgid "Remove SSH key?"
 msgstr "SSH anahtarı kaldırılsın mı?"
 
-#: lib/tuist_web/live/authentication_settings_live.ex:156
+#: lib/tuist_web/live/authentication_settings_live.ex:156 lib/tuist_web/live/user_settings_live.ex:159
 #, elixir-autogen, elixir-format
 msgid "SSH key added."
 msgstr "SSH anahtarı eklendi."
 
-#: lib/tuist_web/live/authentication_settings_live.ex:187
+#: lib/tuist_web/live/authentication_settings_live.ex:187 lib/tuist_web/live/user_settings_live.ex:189
 #, elixir-autogen, elixir-format
 msgid "SSH key removed."
 msgstr "SSH anahtarı kaldırıldı."
 
-#: lib/tuist_web/live/authentication_settings_live.ex:168
+#: lib/tuist_web/live/authentication_settings_live.ex:168 lib/tuist_web/live/user_settings_live.ex:171
 #, elixir-autogen, elixir-format
 msgid "You can add up to %{count} SSH keys."
 msgstr "En fazla %{count} SSH anahtarı ekleyebilirsiniz."
@@ -1472,12 +1472,12 @@ msgstr "Başka bir hesapla oturum açıldı"
 msgid "This GitHub connection was started for the Tuist account %{handle}. Sign out, then sign in as %{handle} with email, Google or a passkey to connect GitHub."
 msgstr "Bu GitHub bağlantısı %{handle} Tuist hesabı için başlatıldı. GitHub'ı bağlamak için oturumu kapatın, ardından e-posta, Google veya geçiş anahtarıyla %{handle} olarak oturum açın."
 
-#: lib/tuist_web/authentication.ex:987
+#: lib/tuist_web/authentication.ex:1011
 #, elixir-autogen, elixir-format
 msgid "%{organization} requires two-factor authentication. Set up an authenticator app to continue."
 msgstr "%{organization} iki faktörlü kimlik doğrulama gerektiriyor. Devam etmek için bir kimlik doğrulayıcı uygulaması kurun."
 
-#: lib/tuist_web/authentication.ex:956
+#: lib/tuist_web/authentication.ex:980
 #, elixir-autogen, elixir-format
 msgid "%{organization} requires two-factor authentication. Use your passkey to continue."
 msgstr "%{organization} iki faktörlü kimlik doğrulama gerektiriyor. Devam etmek için geçiş anahtarınızı kullanın."
@@ -1492,7 +1492,7 @@ msgstr "Onayla"
 msgid "Confirm it's you"
 msgstr "Siz olduğunuzu doğrulayın"
 
-#: lib/tuist_web/controllers/user_reauthentication_controller.ex:112
+#: lib/tuist_web/controllers/user_reauthentication_controller.ex:121
 #, elixir-autogen, elixir-format
 msgid "Confirm it's you · Tuist"
 msgstr "Siz olduğunuzu doğrulayın · Tuist"
@@ -1507,7 +1507,7 @@ msgstr "Geçiş anahtarımı kullanamıyorum"
 msgid "Sign out and sign in again"
 msgstr "Oturumu kapatıp yeniden oturum açın"
 
-#: lib/tuist_web/controllers/user_reauthentication_controller.ex:119
+#: lib/tuist_web/controllers/user_reauthentication_controller.ex:128
 #, elixir-autogen, elixir-format
 msgid "The password is incorrect."
 msgstr "Parola yanlış."
@@ -1532,7 +1532,7 @@ msgstr "%{email} olarak devam etmek için geçiş anahtarınızı kullanın."
 msgid "Use your passkey to finish signing in as %{email}."
 msgstr "%{email} olarak oturum açmayı tamamlamak için geçiş anahtarınızı kullanın."
 
-#: lib/tuist_web/controllers/user_reauthentication_controller.ex:124
+#: lib/tuist_web/controllers/user_reauthentication_controller.ex:133
 #, elixir-autogen, elixir-format
 msgid "Use your passkey to continue."
 msgstr "Devam etmek için geçiş anahtarınızı kullanın."

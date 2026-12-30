@@ -1,8 +1,8 @@
 {
-  "hash": "d3a5238118164b1d2bae61a4682450b8e6a4c09bd046b45e780951fcfb7b4d77",
+  "hash": "eddf669280d8976ba8e7e2afa3ce4fcbe5483eabca1cceb98ad196e73450f702",
   "source_path": "server/priv/gettext/dashboard.pot",
   "output_path": "server/priv/gettext/ko/LC_MESSAGES/dashboard.po",
-  "output_hash": "5965202957902933dd59baf629fcf6963ffbe25611549623d19b57f1e6a4f161",
+  "output_hash": "4fde69e021091107b96086bc8ca78dfe3f3bee77555959b2cf31211a080f3c87",
   "hash_tree": {
     "root": {
       "kind": "translation_input",
@@ -13,10 +13,10 @@
           "kind": "source",
           "label": "server/priv/gettext/dashboard.pot",
           "metadata": {
-            "content_hash": "f0333cb1714e758207cc674392a10732c12bae1855ac91558b054f8669c2c7b9"
+            "content_hash": "d7b8497353beaf76721c4fe376090dc7ec2c3a7708f0f51ade28967ef0200e73"
           },
           "children": [],
-          "hash": "2bd868f2f263d6fc770569b2d98ebbf06156966ddded9f6a32a2f974ae44914e"
+          "hash": "ad2a231661a424e881ffdfecfcb744ca1960bb5f26b3f07a122f1e3b3cecf8c2"
         },
         {
           "kind": "translation_config",
@@ -48,7 +48,7 @@
           "hash": "514e581946689dce714aeac23171fa5d2ee017fce6a9f904da5b13df04581aeb"
         }
       ],
-      "hash": "d3a5238118164b1d2bae61a4682450b8e6a4c09bd046b45e780951fcfb7b4d77"
+      "hash": "eddf669280d8976ba8e7e2afa3ce4fcbe5483eabca1cceb98ad196e73450f702"
     }
   },
   "po_units": {
@@ -506,6 +506,7 @@
     "ab7b20334365144bd6e8ed41ebe36b9cafc15e7e0f696167eb33bae98b47ded5": "96f1ea65fff283462247e1c150e5b7e658eb0e52b700a3c0ef4fe748a66bfb84",
     "ab7d7385a0599697d214a4e8f2f094ad4e1f4d10cde529269aa106ed72e3cdf4": "fbc2cc08bb3947a1a660abae15b8ec1e8021102c0aa16521b6df41f5611fa8ef",
     "ab8e74636163fa156c7dd31d4f618b5629247dbb0f8b35114bd993c29b0fe7d1": "7569906e6dd2ed57c5b3d069fbd08b865b38050e9da7d17e6b90ef111879d6f4",
+    "ac043e0b369faae8a9b3b0b966b87c8b9849416c70dbd4fcc97e7bf078b303cc": "bf8d2bdb805eee7edff0c5799f0a2b778ae6518ce776397831718043c9bf4108",
     "ac1121e3db5b45c453cc6cbaffa7361953ae124c4bfac83e050b28be52360558": "cb8092caf766838caf3f862d27ff7661dd4a8b82ab49cd8fefc864efbfa783ee",
     "ac99b06ddc6126551dda281c4331aeb5101411b7edad818e76e9c63469357d3f": "2d305a19397288b810e8552e534b3953d0fb813ad38b083b894e9b1124a57938",
     "acf15ca604db553f02522ebc29409902122c0fc3eded8043e0bc14bddab0c38c": "ee70b106170a2422adeb8de1bb05cbcb3a40de7607abaec44b138b2a7968637c",
@@ -734,7 +735,7 @@
   "protection_state": "recorded",
   "provider": "openai-compatible",
   "server_context": null,
-  "source_commit_sha": "2a024cc29ea36d5b50affcee813730f78079ca07",
-  "translated_at": "2026-12-29T18:22:26Z",
+  "source_commit_sha": "60b1167b5af62fc9b68462d9458381cdeb8366a5",
+  "translated_at": "2026-12-30T09:56:26Z",
   "translation_session_id": null
 }

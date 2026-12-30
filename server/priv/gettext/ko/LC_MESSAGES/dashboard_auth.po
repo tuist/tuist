@@ -467,7 +467,7 @@ msgstr "가입 시도가 너무 많습니다. 나중에 다시 시도해 주세�
 msgid "Your session has expired. Please reload the page and try again."
 msgstr "세션이 만료되었습니다. 페이지를 새로고침하고 다시 시도해 주세요."
 
-#: lib/tuist_web/components/user_security.ex:274 lib/tuist_web/components/user_security.ex:321 lib/tuist_web/live/authentication_settings_live.html.heex:181 lib/tuist_web/live/choose_username_live.ex:293 lib/tuist_web/live/choose_username_live.ex:321 lib/tuist_web/live/choose_username_live.ex:332
+#: lib/tuist_web/components/user_security.ex:274 lib/tuist_web/components/user_security.ex:321 lib/tuist_web/live/authentication_settings_live.html.heex:181 lib/tuist_web/live/choose_username_live.ex:293 lib/tuist_web/live/choose_username_live.ex:321 lib/tuist_web/live/choose_username_live.ex:332 lib/tuist_web/live/user_settings_live.html.heex:169
 #, elixir-autogen, elixir-format
 msgid "Something went wrong. Please try again."
 msgstr "문제가 발생했습니다. 다시 시도해 주세요."
@@ -517,7 +517,7 @@ msgstr "Google 로그인을 완료할 수 없습니다. 다시 로그인을 시�
 msgid "Already linked"
 msgstr "이미 연결됨"
 
-#: lib/tuist_web/components/user_security.ex:86 lib/tuist_web/components/user_security.ex:144 lib/tuist_web/components/user_security.ex:212 lib/tuist_web/components/user_security.ex:293 lib/tuist_web/components/user_security.ex:346 lib/tuist_web/controllers/device_code_html/confirm.html.heex:51 lib/tuist_web/controllers/github_connect_html/show.html.heex:46 lib/tuist_web/controllers/integration_installation_html/show.html.heex:39 lib/tuist_web/controllers/oauth/authorize_html/consent.html.heex:57 lib/tuist_web/controllers/sso_link_html/show.html.heex:46 lib/tuist_web/controllers/user_mfa_html/settings.html.heex:189 lib/tuist_web/controllers/user_passkey_html/confirm_delete.html.heex:58 lib/tuist_web/controllers/user_passkey_html/settings.html.heex:61 lib/tuist_web/live/authentication_settings_live.html.heex:204 lib/tuist_web/live/authentication_settings_live.html.heex:304 lib/tuist_web/live/ssh_connection_live.ex:69 lib/tuist_web/live/ssh_key_link_live.ex:162
+#: lib/tuist_web/components/user_security.ex:86 lib/tuist_web/components/user_security.ex:144 lib/tuist_web/components/user_security.ex:212 lib/tuist_web/components/user_security.ex:293 lib/tuist_web/components/user_security.ex:346 lib/tuist_web/controllers/device_code_html/confirm.html.heex:51 lib/tuist_web/controllers/github_connect_html/show.html.heex:46 lib/tuist_web/controllers/integration_installation_html/show.html.heex:39 lib/tuist_web/controllers/oauth/authorize_html/consent.html.heex:57 lib/tuist_web/controllers/sso_link_html/show.html.heex:46 lib/tuist_web/controllers/user_mfa_html/settings.html.heex:189 lib/tuist_web/controllers/user_passkey_html/confirm_delete.html.heex:58 lib/tuist_web/controllers/user_passkey_html/settings.html.heex:61 lib/tuist_web/live/authentication_settings_live.html.heex:204 lib/tuist_web/live/authentication_settings_live.html.heex:304 lib/tuist_web/live/ssh_connection_live.ex:69 lib/tuist_web/live/ssh_key_link_live.ex:162 lib/tuist_web/live/user_settings_live.html.heex:197 lib/tuist_web/live/user_settings_live.html.heex:300
 #, elixir-autogen, elixir-format
 msgid "Cancel"
 msgstr "취소"
@@ -692,7 +692,7 @@ msgstr "불안정한 테스트"
 msgid "Speed up CI by testing only what changed."
 msgstr "변경된 부분만 테스트하여 CI 속도를 높이세요."
 
-#: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:121 lib/tuist_web/live/authentication_settings_live.html.heex:188
+#: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:121 lib/tuist_web/live/authentication_settings_live.html.heex:188 lib/tuist_web/live/user_settings_live.html.heex:181
 #, elixir-autogen, elixir-format
 msgid "Authentication code"
 msgstr "인증 코드"
@@ -727,7 +727,7 @@ msgstr "이중 인증 활성화"
 msgid "Enter a code from your authenticator app or an unused recovery code."
 msgstr "인증 앱의 코드 또는 사용하지 않은 복구 코드를 입력하세요."
 
-#: lib/tuist_web/controllers/user_mfa_html/recovery.html.heex:39
+#: lib/tuist_web/controllers/user_mfa_html/recovery.html.heex:43
 #, elixir-autogen, elixir-format
 msgid "I saved my recovery codes"
 msgstr "복구 코드를 저장했습니다"
@@ -737,7 +737,7 @@ msgstr "복구 코드를 저장했습니다"
 msgid "Protect your account with an authenticator app and recovery codes."
 msgstr "인증 앱과 복구 코드로 계정을 보호하세요."
 
-#: lib/tuist_web/controllers/user_mfa_html/recovery.html.heex:2 lib/tuist_web/live/authentication_settings_live.html.heex:219
+#: lib/tuist_web/controllers/user_mfa_html/recovery.html.heex:2 lib/tuist_web/live/authentication_settings_live.html.heex:219 lib/tuist_web/live/user_settings_live.html.heex:217
 #, elixir-autogen, elixir-format
 msgid "Save your recovery codes"
 msgstr "복구 코드 저장"
@@ -747,7 +747,7 @@ msgstr "복구 코드 저장"
 msgid "Set up authenticator app"
 msgstr "인증 앱 설정"
 
-#: lib/tuist_web/controllers/user_mfa_controller.ex:231 lib/tuist_web/controllers/user_reauthentication_controller.ex:131
+#: lib/tuist_web/controllers/user_mfa_controller.ex:290 lib/tuist_web/controllers/user_reauthentication_controller.ex:140
 #, elixir-autogen, elixir-format
 msgid "The code is invalid, already used, or too many attempts were made. Try a new code later."
 msgstr "코드가 잘못되었거나, 이미 사용되었거나, 시도 횟수가 너무 많습니다. 나중에 새 코드를 시도하세요."
@@ -757,7 +757,7 @@ msgstr "코드가 잘못되었거나, 이미 사용되었거나, 시도 횟수�
 msgid "Two-factor authentication"
 msgstr "이중 인증"
 
-#: lib/tuist_web/controllers/user_mfa_controller.ex:221
+#: lib/tuist_web/controllers/user_mfa_controller.ex:280
 #, elixir-autogen, elixir-format
 msgid "Two-factor authentication · Tuist"
 msgstr "이중 인증 · Tuist"
@@ -767,32 +767,32 @@ msgstr "이중 인증 · Tuist"
 msgid "Verify"
 msgstr "확인"
 
-#: lib/tuist_web/controllers/user_passkey_controller.ex:69
+#: lib/tuist_web/controllers/user_passkey_controller.ex:72
 #, elixir-autogen, elixir-format
 msgid "Passkey added."
 msgstr "패스키가 추가되었습니다."
 
-#: lib/tuist_web/controllers/user_passkey_controller.ex:117
+#: lib/tuist_web/controllers/user_passkey_controller.ex:120
 #, elixir-autogen, elixir-format
 msgid "Passkey removed."
 msgstr "패스키가 제거되었습니다."
 
-#: lib/tuist_web/controllers/user_passkey_controller.ex:179
+#: lib/tuist_web/controllers/user_passkey_controller.ex:182
 #, elixir-autogen, elixir-format
 msgid "Remove a passkey before adding another one."
 msgstr "다른 패스키를 추가하기 전에 기존 패스키를 제거하세요."
 
-#: lib/tuist_web/controllers/user_mfa_controller.ex:227 lib/tuist_web/controllers/user_passkey_controller.ex:146 lib/tuist_web/controllers/user_passkey_controller.ex:183 lib/tuist_web/controllers/user_reauthentication_controller.ex:127
+#: lib/tuist_web/controllers/user_mfa_controller.ex:286 lib/tuist_web/controllers/user_passkey_controller.ex:149 lib/tuist_web/controllers/user_passkey_controller.ex:186 lib/tuist_web/controllers/user_reauthentication_controller.ex:136
 #, elixir-autogen, elixir-format
 msgid "The passkey could not be verified. Try again."
 msgstr "패스키를 확인할 수 없습니다. 다시 시도하세요."
 
-#: lib/tuist_web/controllers/user_passkey_controller.ex:181 lib/tuist_web/controllers/user_passkey_html/settings.html.heex:37 lib/tuist_web/live/authentication_settings_live.html.heex:96
+#: lib/tuist_web/controllers/user_passkey_controller.ex:184 lib/tuist_web/controllers/user_passkey_html/settings.html.heex:37 lib/tuist_web/live/authentication_settings_live.html.heex:96 lib/tuist_web/live/user_settings_live.html.heex:78
 #, elixir-autogen, elixir-format
 msgid "This passkey is already registered."
 msgstr "이미 등록된 패스키입니다."
 
-#: lib/tuist_web/authentication.ex:934
+#: lib/tuist_web/authentication.ex:958
 #, elixir-autogen, elixir-format
 msgid "Your organizations each require their own single sign-on, so this session can't sign in to the Tuist CLI, app, or MCP clients. Ask an organization admin for help."
 msgstr "각 조직마다 자체 단일 로그인이 필요하므로, 이 세션으로는 Tuist CLI, 앱 또는 MCP 클라이언트에 로그인할 수 없습니다. 조직 관리자에게 도움을 요청하세요."
@@ -802,7 +802,7 @@ msgstr "각 조직마다 자체 단일 로그인이 필요하므로, 이 세션�
 msgid "Add a passkey"
 msgstr "패스키 추가"
 
-#: lib/tuist_web/controllers/user_passkey_html/settings.html.heex:34 lib/tuist_web/live/authentication_settings_live.html.heex:93
+#: lib/tuist_web/controllers/user_passkey_html/settings.html.heex:34 lib/tuist_web/live/authentication_settings_live.html.heex:93 lib/tuist_web/live/user_settings_live.html.heex:73
 #, elixir-autogen, elixir-format
 msgid "Adding the passkey was cancelled."
 msgstr "패스키 추가가 취소되었습니다."
@@ -837,7 +837,7 @@ msgstr "패스키"
 msgid "Remove"
 msgstr "삭제"
 
-#: lib/tuist_web/controllers/user_passkey_html/settings.html.heex:35 lib/tuist_web/live/authentication_settings_live.html.heex:94
+#: lib/tuist_web/controllers/user_passkey_html/settings.html.heex:35 lib/tuist_web/live/authentication_settings_live.html.heex:94 lib/tuist_web/live/user_settings_live.html.heex:75
 #, elixir-autogen, elixir-format
 msgid "The passkey could not be added. Try again."
 msgstr "패스키를 추가할 수 없습니다. 다시 시도해 주세요."
@@ -847,7 +847,7 @@ msgstr "패스키를 추가할 수 없습니다. 다시 시도해 주세요."
 msgid "The passkey could not be used. Try again."
 msgstr "패스키를 사용할 수 없습니다. 다시 시도해 주세요."
 
-#: lib/tuist_web/controllers/user_mfa_html/challenge.html.heex:39 lib/tuist_web/controllers/user_mfa_html/reauthenticate.html.heex:44 lib/tuist_web/controllers/user_passkey_html/settings.html.heex:39 lib/tuist_web/live/authentication_settings_live.html.heex:98
+#: lib/tuist_web/controllers/user_mfa_html/challenge.html.heex:39 lib/tuist_web/controllers/user_mfa_html/reauthenticate.html.heex:44 lib/tuist_web/controllers/user_passkey_html/settings.html.heex:39 lib/tuist_web/live/authentication_settings_live.html.heex:98 lib/tuist_web/live/user_settings_live.html.heex:81
 #, elixir-autogen, elixir-format
 msgid "This browser does not support passkeys."
 msgstr "이 브라우저는 패스키를 지원하지 않습니다."
@@ -927,12 +927,12 @@ msgstr "이 로그인 링크가 만료되었거나 이미 사용되었습니다.
 msgid "Too many attempts. Wait a few minutes and try again."
 msgstr "시도 횟수가 너무 많습니다. 몇 분 후 다시 시도하세요."
 
-#: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:56 lib/tuist_web/live/authentication_settings_live.html.heex:159
+#: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:56 lib/tuist_web/live/authentication_settings_live.html.heex:159 lib/tuist_web/live/user_settings_live.html.heex:146
 #, elixir-autogen, elixir-format
 msgid "Authenticator setup QR code"
 msgstr "인증 앱 설정 QR 코드"
 
-#: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:59 lib/tuist_web/live/authentication_settings_live.html.heex:162
+#: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:59 lib/tuist_web/live/authentication_settings_live.html.heex:162 lib/tuist_web/live/user_settings_live.html.heex:149
 #, elixir-autogen, elixir-format
 msgid "Can't scan the QR code?"
 msgstr "QR 코드를 스캔할 수 없나요?"
@@ -972,7 +972,7 @@ msgstr "인증 앱에 이 설정 키를 입력하세요."
 msgid "Generate new recovery codes"
 msgstr "새 복구 코드 생성"
 
-#: lib/tuist_web/controllers/user_passkey_html/settings.html.heex:41 lib/tuist_web/live/authentication_settings_live.html.heex:100
+#: lib/tuist_web/controllers/user_passkey_html/settings.html.heex:41 lib/tuist_web/live/authentication_settings_live.html.heex:100 lib/tuist_web/live/user_settings_live.html.heex:84
 #, elixir-autogen, elixir-format
 msgid "JavaScript is required to use passkeys."
 msgstr "패스키를 사용하려면 JavaScript가 필요합니다."
@@ -982,7 +982,7 @@ msgstr "패스키를 사용하려면 JavaScript가 필요합니다."
 msgid "Never used"
 msgstr "사용한 적 없음"
 
-#: lib/tuist_web/controllers/user_passkey_controller.ex:83
+#: lib/tuist_web/controllers/user_passkey_controller.ex:86
 #, elixir-autogen, elixir-format
 msgid "Passkey renamed."
 msgstr "패스키 이름이 변경되었습니다."
@@ -1007,7 +1007,7 @@ msgstr "Tuist 계정에서 %{name}을(를) 제거합니다."
 msgid "Remove passkey"
 msgstr "패스키 제거"
 
-#: lib/tuist_web/controllers/user_passkey_controller.ex:105
+#: lib/tuist_web/controllers/user_passkey_controller.ex:108
 #, elixir-autogen, elixir-format
 msgid "Remove passkey · Tuist"
 msgstr "패스키 제거 · Tuist"
@@ -1027,7 +1027,7 @@ msgstr "이름 변경"
 msgid "Reset password link is invalid or it has expired."
 msgstr "비밀번호 재설정 링크가 유효하지 않거나 만료되었습니다."
 
-#: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:65 lib/tuist_web/live/authentication_settings_live.html.heex:167
+#: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:65 lib/tuist_web/live/authentication_settings_live.html.heex:167 lib/tuist_web/live/user_settings_live.html.heex:154
 #, elixir-autogen, elixir-format
 msgid "Setup key"
 msgstr "설정 키"
@@ -1047,7 +1047,7 @@ msgstr "아직 추가한 패스키가 없습니다."
 msgid "Your other sessions will be signed out"
 msgstr "다른 세션에서 로그아웃됩니다"
 
-#: lib/tuist_web/controllers/user_passkey_controller.ex:39
+#: lib/tuist_web/controllers/user_passkey_controller.ex:42
 #, elixir-autogen, elixir-format
 msgid "Add a passkey · Tuist"
 msgstr "패스키 추가 · Tuist"
@@ -1092,12 +1092,12 @@ msgstr "인증 앱에 접근할 수 없게 될 경우 각 코드를 한 번씩 �
 msgid "Open the browser extension, select your Tuist login, then choose Scan 2FA QR code from the three-dot menu. Save it, then enter the generated code."
 msgstr "브라우저 확장 프로그램을 열고, Tuist 로그인을 선택한 다음, 점 3개 메뉴에서 '2FA QR 코드 스캔'을 선택하세요. 저장한 후 생성된 코드를 입력하세요."
 
-#: lib/tuist_web/controllers/user_mfa_html/recovery.html.heex:4 lib/tuist_web/live/authentication_settings_live.html.heex:221
+#: lib/tuist_web/controllers/user_mfa_html/recovery.html.heex:4 lib/tuist_web/live/authentication_settings_live.html.heex:221 lib/tuist_web/live/user_settings_live.html.heex:220
 #, elixir-autogen, elixir-format
 msgid "Save these codes somewhere safe. You won't see them again."
 msgstr "이 코드들을 안전한 곳에 보관하세요. 다시 볼 수 없습니다."
 
-#: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:46 lib/tuist_web/live/authentication_settings_live.html.heex:140
+#: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:46 lib/tuist_web/live/authentication_settings_live.html.heex:140 lib/tuist_web/live/user_settings_live.html.heex:127
 #, elixir-autogen, elixir-format
 msgid "Scan the QR code, then enter the six-digit code."
 msgstr "QR 코드를 스캔한 후 6자리 코드를 입력하세요."
@@ -1142,12 +1142,12 @@ msgstr "1Password를 사용 중이신가요?"
 msgid "Your old codes will stop working and other sessions will be signed out."
 msgstr "기존 코드는 더 이상 작동하지 않으며 다른 세션은 로그아웃됩니다."
 
-#: lib/tuist_web/controllers/user_passkey_controller.ex:177
+#: lib/tuist_web/controllers/user_passkey_controller.ex:180
 #, elixir-autogen, elixir-format
 msgid "Sign in again to continue changing passkeys."
 msgstr "패스키 변경을 계속하려면 다시 로그인하세요."
 
-#: lib/tuist_web/controllers/user_mfa_controller.ex:225
+#: lib/tuist_web/controllers/user_mfa_controller.ex:284
 #, elixir-autogen, elixir-format
 msgid "Sign in again to continue changing two-factor authentication."
 msgstr "이중 인증 변경을 계속하려면 다시 로그인하세요."
@@ -1172,27 +1172,27 @@ msgstr "작업"
 msgid "Created"
 msgstr "생성됨"
 
-#: lib/tuist_web/components/user_security.ex:12 lib/tuist_web/components/user_security.ex:171 lib/tuist_web/live/authentication_settings_live.html.heex:292 lib/tuist_web/live/ssh_key_link_live.ex:145
+#: lib/tuist_web/components/user_security.ex:12 lib/tuist_web/components/user_security.ex:171 lib/tuist_web/live/authentication_settings_live.html.heex:292 lib/tuist_web/live/ssh_key_link_live.ex:145 lib/tuist_web/live/user_settings_live.html.heex:288
 #, elixir-autogen, elixir-format
 msgid "Name"
 msgstr "이름"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:75 lib/tuist_web/live/authentication_settings_live.html.heex:83
+#: lib/tuist_web/live/authentication_settings_live.html.heex:75 lib/tuist_web/live/authentication_settings_live.html.heex:83 lib/tuist_web/live/user_settings_live.html.heex:55 lib/tuist_web/live/user_settings_live.html.heex:63
 #, elixir-autogen, elixir-format
 msgid "Add passkey"
 msgstr "패스키 추가"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:192
+#: lib/tuist_web/live/authentication_settings_live.html.heex:192 lib/tuist_web/live/user_settings_live.html.heex:185
 #, elixir-autogen, elixir-format
 msgid "XXXXXX"
 msgstr "XXXXXX"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:212
+#: lib/tuist_web/live/authentication_settings_live.html.heex:212 lib/tuist_web/live/user_settings_live.html.heex:205
 #, elixir-autogen, elixir-format
 msgid "Enable"
 msgstr "사용"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:130 lib/tuist_web/live/authentication_settings_live.html.heex:138 lib/tuist_web/live/authentication_settings_live.html.heex:147
+#: lib/tuist_web/live/authentication_settings_live.html.heex:130 lib/tuist_web/live/authentication_settings_live.html.heex:138 lib/tuist_web/live/authentication_settings_live.html.heex:147 lib/tuist_web/live/user_settings_live.html.heex:117 lib/tuist_web/live/user_settings_live.html.heex:125 lib/tuist_web/live/user_settings_live.html.heex:134
 #, elixir-autogen, elixir-format
 msgid "Enable 2FA"
 msgstr "2FA 사용"
@@ -1212,7 +1212,7 @@ msgstr "생성"
 msgid "Regenerate"
 msgstr "다시 생성"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:129
+#: lib/tuist_web/live/authentication_settings_live.html.heex:129 lib/tuist_web/live/user_settings_live.html.heex:116
 #, elixir-autogen, elixir-format
 msgid "Manage 2FA"
 msgstr "2FA 관리"
@@ -1327,27 +1327,27 @@ msgstr "설정을 통해 프로젝트를 구성하고, 의존성 캐싱을 활�
 msgid "%{name} will no longer connect to your sandboxes. Open sessions stay connected until they end."
 msgstr "%{name}이(가) 더 이상 샌드박스에 연결되지 않습니다. 열려 있는 세션은 종료될 때까지 연결이 유지됩니다."
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:312
+#: lib/tuist_web/live/authentication_settings_live.html.heex:312 lib/tuist_web/live/user_settings_live.html.heex:308
 #, elixir-autogen, elixir-format
 msgid "Add"
 msgstr "추가"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:251 lib/tuist_web/live/authentication_settings_live.html.heex:256 lib/tuist_web/live/authentication_settings_live.html.heex:269 lib/tuist_web/live/ssh_key_link_live.ex:32
+#: lib/tuist_web/live/authentication_settings_live.html.heex:251 lib/tuist_web/live/authentication_settings_live.html.heex:256 lib/tuist_web/live/authentication_settings_live.html.heex:269 lib/tuist_web/live/ssh_key_link_live.ex:32 lib/tuist_web/live/user_settings_live.html.heex:247 lib/tuist_web/live/user_settings_live.html.heex:252 lib/tuist_web/live/user_settings_live.html.heex:265
 #, elixir-autogen, elixir-format
 msgid "Add SSH key"
 msgstr "SSH 키 추가"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:293
+#: lib/tuist_web/live/authentication_settings_live.html.heex:293 lib/tuist_web/live/user_settings_live.html.heex:289
 #, elixir-autogen, elixir-format
 msgid "Defaults to the key's comment"
 msgstr "키의 주석이 기본값으로 사용됩니다"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:258
+#: lib/tuist_web/live/authentication_settings_live.html.heex:258 lib/tuist_web/live/user_settings_live.html.heex:254
 #, elixir-autogen, elixir-format
 msgid "Paste a public key, such as the contents of ~/.ssh/id_ed25519.pub."
 msgstr "~/.ssh/id_ed25519.pub의 내용과 같은 공개 키를 붙여넣으세요."
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:281 lib/tuist_web/live/authentication_settings_live.html.heex:282
+#: lib/tuist_web/live/authentication_settings_live.html.heex:281 lib/tuist_web/live/authentication_settings_live.html.heex:282 lib/tuist_web/live/user_settings_live.html.heex:277 lib/tuist_web/live/user_settings_live.html.heex:278
 #, elixir-autogen, elixir-format
 msgid "Public key"
 msgstr "공개 키"
@@ -1367,17 +1367,17 @@ msgstr "SSH 키 제거"
 msgid "Remove SSH key?"
 msgstr "SSH 키를 제거하시겠습니까?"
 
-#: lib/tuist_web/live/authentication_settings_live.ex:156
+#: lib/tuist_web/live/authentication_settings_live.ex:156 lib/tuist_web/live/user_settings_live.ex:159
 #, elixir-autogen, elixir-format
 msgid "SSH key added."
 msgstr "SSH 키가 추가되었습니다."
 
-#: lib/tuist_web/live/authentication_settings_live.ex:187
+#: lib/tuist_web/live/authentication_settings_live.ex:187 lib/tuist_web/live/user_settings_live.ex:189
 #, elixir-autogen, elixir-format
 msgid "SSH key removed."
 msgstr "SSH 키가 제거되었습니다."
 
-#: lib/tuist_web/live/authentication_settings_live.ex:168
+#: lib/tuist_web/live/authentication_settings_live.ex:168 lib/tuist_web/live/user_settings_live.ex:171
 #, elixir-autogen, elixir-format
 msgid "You can add up to %{count} SSH keys."
 msgstr "최대 %{count}개의 SSH 키를 추가할 수 있습니다."
@@ -1472,12 +1472,12 @@ msgstr "다른 계정에 로그인됨"
 msgid "This GitHub connection was started for the Tuist account %{handle}. Sign out, then sign in as %{handle} with email, Google or a passkey to connect GitHub."
 msgstr "이 GitHub 연결은 %{handle} Tuist 계정에 대해 시작되었습니다. GitHub를 연결하려면 로그아웃한 후 이메일, Google 또는 패스키로 %{handle} 계정에 다시 로그인하세요."
 
-#: lib/tuist_web/authentication.ex:987
+#: lib/tuist_web/authentication.ex:1011
 #, elixir-autogen, elixir-format
 msgid "%{organization} requires two-factor authentication. Set up an authenticator app to continue."
 msgstr "%{organization}에서 2단계 인증을 요구합니다. 계속하려면 인증기 앱을 설정하세요."
 
-#: lib/tuist_web/authentication.ex:956
+#: lib/tuist_web/authentication.ex:980
 #, elixir-autogen, elixir-format
 msgid "%{organization} requires two-factor authentication. Use your passkey to continue."
 msgstr "%{organization}에서 2단계 인증을 요구합니다. 계속하려면 패스키를 사용하세요."
@@ -1492,7 +1492,7 @@ msgstr "확인"
 msgid "Confirm it's you"
 msgstr "본인 확인"
 
-#: lib/tuist_web/controllers/user_reauthentication_controller.ex:112
+#: lib/tuist_web/controllers/user_reauthentication_controller.ex:121
 #, elixir-autogen, elixir-format
 msgid "Confirm it's you · Tuist"
 msgstr "본인 확인 · Tuist"
@@ -1507,7 +1507,7 @@ msgstr "패스키를 사용할 수 없습니다"
 msgid "Sign out and sign in again"
 msgstr "로그아웃 후 다시 로그인"
 
-#: lib/tuist_web/controllers/user_reauthentication_controller.ex:119
+#: lib/tuist_web/controllers/user_reauthentication_controller.ex:128
 #, elixir-autogen, elixir-format
 msgid "The password is incorrect."
 msgstr "비밀번호가 올바르지 않습니다."
@@ -1532,7 +1532,7 @@ msgstr "%{email}(으)로 계속하려면 패스키를 사용하세요."
 msgid "Use your passkey to finish signing in as %{email}."
 msgstr "%{email}(으)로 로그인을 완료하려면 패스키를 사용하세요."
 
-#: lib/tuist_web/controllers/user_reauthentication_controller.ex:124
+#: lib/tuist_web/controllers/user_reauthentication_controller.ex:133
 #, elixir-autogen, elixir-format
 msgid "Use your passkey to continue."
 msgstr "계속하려면 패스키를 사용하세요."
