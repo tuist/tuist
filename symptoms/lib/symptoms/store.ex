@@ -189,19 +189,21 @@ defmodule Symptoms.Store do
   end
 
   @doc """
-  The non-retired entities `source` reported in the day before `at`, as maps
-  with `environment`, `service`, `kind` and `key`: the source's `:entities`
-  option.
+  The non-retired entities `source` reported in the day before `at`.
+  Presence keeps checking open and merged symptoms beyond that day so
+  dropping a silent service cannot count as recovery.
   """
   @spec expected_entities(String.t(), DateTime.t()) :: [map()]
   def expected_entities(source, at) do
     since = DateTime.shift(at, day: -1)
+    active = from(y in Symptom, where: y.state in ["open", "merged"], select: y.entity_id)
 
     Repo.all(
       from(s in SourceEntity,
         join: e in Entity,
         on: e.id == s.entity_id,
-        where: s.source == ^source and s.last_seen_at >= ^since and is_nil(e.retired_at),
+        where: s.source == ^source and is_nil(e.retired_at),
+        where: s.last_seen_at >= ^since or (s.source == "presence" and s.entity_id in subquery(active)),
         order_by: [e.service, e.kind, e.key],
         select: %{environment: e.environment, service: e.service, kind: e.kind, key: e.key}
       )

@@ -6,6 +6,8 @@ defmodule Symptoms.PipelineTest do
   alias Symptoms.FakeSource
   alias Symptoms.Log
   alias Symptoms.Pipeline
+  alias Symptoms.Sources.Presence
+  alias Symptoms.Sources.Pulse
   alias Symptoms.Store
   alias Symptoms.Store.AuditEvent
   alias Symptoms.Store.Revision
@@ -578,6 +580,55 @@ defmodule Symptoms.PipelineTest do
 
     assert Pipeline.pending_windows(60, now) ==
              Enum.map(0..4, &DateTime.shift(~U[2026-11-16 10:00:00.000000Z], minute: &1))
+  end
+
+  test "a silent service stays expected past a day until its logs recover" do
+    logs = %{environment: "production", service: "tuist-server", kind: "telemetry", key: "logs"}
+    Store.resolve_entities([logs], DateTime.shift(@t0, day: -30))
+    id = Store.entity_id(logs)
+
+    # Normal volumes for the two hours we exercise, one week earlier.
+    Store.insert_windows(
+      for day <- [0, 1], i <- 0..59 do
+        %{
+          entity_id: id,
+          source: "presence.volume",
+          phenomenon: "availability",
+          window_seconds: 60,
+          window_start: DateTime.shift(window(i), week: -1, day: day),
+          observed: 1000.0,
+          statistic: 0.0,
+          e: 1.0,
+          open_symptom: false,
+          examples: [],
+          inserted_at: @t0
+        }
+      end
+    )
+
+    stub(Pulse, :latest_window, fn _, _, opts -> {:ok, opts[:now]} end)
+    silent = DateTime.to_unix(window(2))..DateTime.to_unix(window(1446))
+
+    stub(Pulse, :query, fn sql, opts ->
+      if sql =~ "symptoms_log_totals_1m" and opts[:now] not in silent,
+        do: {:ok, [%{"service" => logs.service, "items" => 1000}]},
+        else: {:ok, []}
+    end)
+
+    # The first window ends at minute 1. Skip to the inclusive 24-hour boundary after opening.
+    for i <- 0..6, do: Pipeline.run_window(60, window(i), sources: [Presence])
+    assert [%{state: "open", entity_id: ^id, id: symptom_id}] = symptoms()
+    Pipeline.run_window(60, window(1440), sources: [Presence])
+    assert logs in Store.expected_entities("presence", window(1441))
+
+    for i <- 1441..1445, do: Pipeline.run_window(60, window(i), sources: [Presence])
+    assert logs in Store.expected_entities("presence", window(1446))
+    assert Repo.get!(Symptom, symptom_id).state == "open"
+    assert Repo.get_by!(Store.StreamWindow, entity_id: id, window_start: window(1445)).n == 0
+
+    for i <- 1446..1450, do: Pipeline.run_window(60, window(i), sources: [Presence])
+    assert Repo.get!(Symptom, symptom_id).state == "resolved"
+    refute logs in Store.expected_entities("presence", window(1451 + 1441))
   end
 
   test "a record with n = 0 does not keep its entity expected" do

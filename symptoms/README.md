@@ -35,7 +35,7 @@ follow.
 | Kubernetes events | `(workload, reason)` | Count per reason per workload | Negative binomial against the pair's baseline. Chronic reasons (`DNSConfigForming`, `Unhealthy` on known pods) go to a daily digest, never evidence | A first-seen pair is a new hypothesis |
 | Probes | Journey: signup, registry resolve, test upload, API, cache | Pass or fail per check per location | A failure confirmed from 2+ locations or 2 consecutive runs reaches the cap at once. A pass lowers evidence only for its journey | None |
 | Change events | Deploys (new `service.version`), config, rollouts | Version changes in traces, rollout events, commit ranges, `feature_flag_changes` | Not evidence. Start comparisons; add a small capped prior where they apply | Each is a hypothesis |
-| Presence | `(service, telemetry type)` and the evaluator | Expected count against what arrived, and Pulse lag | Missing data marks entities *unknown*, never quiet, and is evidence of a pipeline failure | None |
+| Presence | `(service, telemetry type)` and the evaluator | Expected count against what arrived, and Pulse lag | A current sink with no samples for an expected service counts as zero. Presence keeps checking the service beyond the one-day catalogue window while its symptom is open or merged. A lagging or unreadable sink marks the affected entities *unknown*, never quiet | None |
 
 ## Evidence record
 
