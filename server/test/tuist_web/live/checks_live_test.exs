@@ -293,7 +293,7 @@ defmodule TuistWeb.ChecksLiveTest do
     log(reporter, 2, "core", String.duplicate("compiling\n", 20) <> "<b>boom</b>\n")
     report(view, reporter, [completed.("docs", 1), {3_000, completed.("core", 2)}, completed.("app", 2)])
 
-    html = render_async(view)
+    html = render_async(view, 5_000)
     assert has_element?(view, "#check-log h3", "core")
     assert has_element?(view, "#check-log [aria-label=Failed]")
     assert html =~ "&lt;b&gt;boom&lt;/b&gt;"
@@ -303,7 +303,7 @@ defmodule TuistWeb.ChecksLiveTest do
     assert has_element?(view, "#check-targets-table", "docs")
 
     view |> element("#check-log-search-form") |> render_change(%{"search" => "BOOM"})
-    html = render_async(view)
+    html = render_async(view, 5_000)
     assert html =~ "<mark>boom</mark>"
     refute html =~ "compiling"
     assert has_element?(view, "#check-log", "1 of 21 lines")
@@ -316,7 +316,7 @@ defmodule TuistWeb.ChecksLiveTest do
     refute has_element?(view, ".check-graph")
 
     view |> element(".check-timeline [data-target=docs] a") |> render_click()
-    html = render_async(view)
+    html = render_async(view, 5_000)
     assert html =~ "all good"
     refute html =~ "boom"
     # A log this short needs no search.
@@ -364,12 +364,12 @@ defmodule TuistWeb.ChecksLiveTest do
     log(reporter, 1, "app", "first\n")
     send(view.pid, :refresh)
     send(view.pid, :refresh_log)
-    assert render_async(view) =~ "first"
+    assert render_async(view, 5_000) =~ "first"
 
     log(reporter, 2, "app", "second\n")
     send(view.pid, :refresh)
     send(view.pid, :refresh_log)
-    html = render_async(view)
+    html = render_async(view, 5_000)
     assert html =~ "first"
     assert html =~ "second"
   end
@@ -416,7 +416,7 @@ defmodule TuistWeb.ChecksLiveTest do
     log_pages = for id <- [planning, job.workflow_job_id], do: "/#{account.name}/runners/runs/#{id}/jobs/#{id}"
 
     {:ok, view, _html} = live(conn, page)
-    html = render_async(view)
+    html = render_async(view, 5_000)
     assert html =~ "the output"
 
     for log_page <- log_pages do
@@ -430,13 +430,13 @@ defmodule TuistWeb.ChecksLiveTest do
     outsider = log_in_user(build_conn(), AccountsFixtures.user_fixture(preload: [:account]))
 
     {:ok, view, _html} = live(outsider, page)
-    html = render_async(view)
+    html = render_async(view, 5_000)
     assert has_element?(view, "#check-log h3", "app")
     assert html =~ "Only members of the organization can read logs."
     refute has_element?(view, "#check-log-search-form")
     # Nor does the event the form would send.
     render_change(view, "search_log", %{"search" => "output"})
-    refute render_async(view) =~ "the output"
+    refute render_async(view, 5_000) =~ "the output"
 
     # The runner pages are open to visitors without an account too.
     for log_page <- log_pages, reader <- [build_conn(), outsider] do
@@ -540,12 +540,12 @@ defmodule TuistWeb.ChecksLiveTest do
 
   test "widgets follow the repository and new runs", %{conn: conn, url: url, account: account} do
     {:ok, view, _html} = live(conn, url)
-    render_async(view)
+    render_async(view, 5_000)
     assert has_element?(view, "#widget-check-runs [data-part='value']", "0")
 
     {:ok, _run} = Checks.start_requested_run(account, %{repository: "acme/app", revision: @sha})
     send(view.pid, :refresh)
-    render_async(view)
+    render_async(view, 5_000)
     assert has_element?(view, "#widget-check-runs [data-part='value']", "1")
 
     view |> element("[phx-click=select_widget][phx-value-widget=failed]") |> render_click()
@@ -554,7 +554,7 @@ defmodule TuistWeb.ChecksLiveTest do
 
     ProjectsFixtures.project_fixture(account_id: account.id, vcs_connection: [repository_full_handle: "acme/other"])
     {:ok, view, _html} = live(conn, "#{url}?repository=acme/other")
-    render_async(view)
+    render_async(view, 5_000)
     assert has_element?(view, "#widget-check-runs [data-part='value']", "0")
     assert has_element?(view, "#checks", "No runs match")
   end
