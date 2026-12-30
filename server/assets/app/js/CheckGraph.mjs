@@ -86,7 +86,8 @@ export default {
     const running = all.filter((node) => node.dataset.status === "running");
     // Without either, the requested target, which everything leads to.
     const last = Math.max(...all.map((node) => node.offsetLeft));
-    const nodes = [chosen, running, failed].find((some) => some.length > 0) ?? all.filter((node) => node.offsetLeft === last);
+    const nodes =
+      [chosen, running, failed].find((some) => some.length > 0) ?? all.filter((node) => node.offsetLeft === last);
     if (nodes.length === 0) return;
     // The same targets again, as each second redraws how long they have run.
     const key = nodes.map((node) => node.id).join();
