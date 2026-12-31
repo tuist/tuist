@@ -249,6 +249,14 @@ no-reboot`; changing its `talosctl` image does not install a new OS. The
 Hetzner snapshot selector only affects new servers. Neither is a substitute
 for the explicit Talos upgrade below.
 
+**This upgrade does not fix [CVE-2026-157840](https://www.cve.org/CVERecord?id=CVE-2026-157840).**
+Talos 1.13.14 ships Linux 6.18.68. For that CVE require a supported Talos
+release with Linux 6.18.71+ on 6.18, 7.3.11+ on 7.3, 7.4 or later, or a
+documented vendor backport. Check the running OS and kernel on every member.
+For a minor version change, review each intermediate release's upgrade
+instructions, Kubernetes compatibility and installer digest before using
+the health gates below. Do not reuse the 1.13-specific upgrade flags.
+
 [Talos 1.13.14](https://github.com/siderolabs/talos/releases/tag/v1.13.14)
 (2026-12-17) fixes four advisories, all `< 1.13.14`:
 

@@ -1,11 +1,7 @@
 name: Sandbox KVM Guest Kernel
 
-# Builds the Firecracker sandbox guest kernel with KVM built in
-# (infra/sandbox-kvm-kernel/) and on main publishes it as the
-# `sandbox-kvm-kernel@<kernel>-<revision>` GitHub release, whose `vmlinux` the
-# `android` sandbox template boots (KERNEL_URL in sandbox-image.yml), so its
-# sandboxes run Android emulators. build.sh fails when a KVM symbol did not
-# survive the config merge; the template's own build checks the emulator.
+# Publish both guest kernels before updating sandbox-image's URL and SHA-256
+# pins. Only the Android template gets the nested KVM variant.
 
 on:
   push:
@@ -36,8 +32,7 @@ jobs:
         id: release
         run: |
           . infra/sandbox-kvm-kernel/release.env
-          kernel="${KERNEL_TAG#microvm-kernel-}"
-          echo "tag=sandbox-kvm-kernel@${kernel%%-*}-${REVISION}" >> "$GITHUB_OUTPUT"
+          echo "tag=sandbox-kvm-kernel@${KERNEL_VERSION}-${REVISION}" >> "$GITHUB_OUTPUT"
       - name: Install kernel build dependencies
         run: |
           sudo apt-get update -qq
@@ -66,11 +61,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.build.outputs.tag }}
         run: |
-          # A published kernel is immutable: the android template pins its
-          # SHA-256, so a revision is never rebuilt in place.
+          # Templates pin the published binaries by SHA-256.
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
             echo "$TAG already published; bump REVISION in infra/sandbox-kvm-kernel/release.env to ship a new kernel."
             exit 0
           fi
           gh release create "$TAG" out/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "$TAG" --notes "Firecracker sandbox guest kernel with KVM built in, for the android sandbox template. See infra/sandbox-kvm-kernel/." --latest=false
+            --title "$TAG" --notes "Firecracker sandbox guest kernels: default and Android (nested KVM). See infra/sandbox-kvm-kernel/." --latest=false

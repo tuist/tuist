@@ -1,25 +1,8 @@
 # sandbox-kvm-kernel
 
-The Firecracker sandbox guest kernel with KVM built in, so a sandbox can run
-x86_64 Android emulators (cloud Android emulators). It is the kernel
-`infra/sandbox-image` boots by default (`KERNEL_URL`, Firecracker CI's
-6.1.155), rebuilt from the same source and config plus `kvm.conf`; nothing
-else changes. The default kernel sets only `CONFIG_KVM_GUEST`, so a sandbox
-never has `/dev/kvm` without this one.
-
-- `release.env` pins the source: Amazon Linux's microVM kernel tag that
-  Firecracker CI builds from, and the commit it must resolve to. Kernel.org's
-  6.1.155 is not the same kernel: it lacks `SYSGENID`, `VMCLOCK` and Amazon's
-  driver updates. It also pins Firecracker CI's config by SHA-256.
-- `.github/workflows/sandbox-kvm-kernel.yml` builds it on PRs and on `main`
-  publishes `vmlinux-<kernel>-kvm-<revision>`, its `.config` and `.sha256` as
-  the immutable `sandbox-kvm-kernel@<kernel>-<revision>` release, which
-  `infra/sandbox-image/android-kernel` names for the `android` template.
-  Bump `REVISION` to publish a changed kernel, then that file.
-- `build.sh <out>` merges `kvm.conf` onto that config, runs `olddefconfig`,
-  fails when a fragment symbol did not survive it, and builds `vmlinux`.
-  Needs gcc, make, flex, bison, bc, libelf-dev and libssl-dev; about 3
-  minutes on 16 cores.
+- `build.sh <out>` builds both Firecracker kernels. Only Android gets `kvm.conf` for nested virtualization. Install gcc, make, flex, bison, bc, libelf-dev and libssl-dev.
+- `release.env` pins Linux stable and Firecracker CI's config by SHA-256. Keep the Amazon microVM driver commit paired with its upstream base so the driver diff excludes unrelated stable updates.
+- `.github/workflows/sandbox-kvm-kernel.yml` publishes `sandbox-kvm-kernel@<kernel>-<revision>` on `main`. Bump `REVISION` for changes on the same kernel. After publication, verify the released binaries and pin the `default` URL and SHA-256 in `infra/sandbox-image/Dockerfile` and the `kvm` pair in `infra/sandbox-image/android-kernel`. Local builds can have different checksums.
 
 Hosts already load `kvm_amd` with nested virtualization for Kata runners,
 and Firecracker passes `svm` to guests because sandboxd sets no CPU template.
