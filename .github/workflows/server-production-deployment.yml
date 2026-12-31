@@ -833,99 +833,12 @@ jobs:
         if: always()
         run: tart delete tuist-xcresult-processor 2>/dev/null || true
 
-  # Builds the macOS server release the xcresult processor boots and publishes
-  # it to GHCR as an OCI artifact tagged like the server image. The processor's
-  # Tart image downloads it at boot, so a server change no longer needs a new
-  # image; the deploy pins the release by the digest it resolves from that tag.
-  # The xcresult processor boots a macOS release of the whole server, so a
-  # release is only reusable when none of its inputs changed: the server,
-  # its path dependencies, the toolchain pins, and the actions that build it.
-  # Git tree ids of those paths key the release; a release already tagged
-  # with the key is tagged for this commit too and reused, and only a miss
-  # builds on macOS (about 58% of builds had unchanged inputs).
-  xcresult-processor-release-key:
-    name: Look up xcresult processor release
-    needs: [check-releases]
-    if: needs.check-releases.outputs.build-required == 'true'
-    runs-on: tuist-linux
-    permissions:
-      actions: read
-      contents: read
-      packages: write
-    outputs:
-      key: ${{ steps.key.outputs.key }}
-      reuse_digest: ${{ steps.lookup.outputs.digest }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          ref: ${{ github.sha }}
-          submodules: false
-      - id: key
-        name: Hash the release inputs
-        run: |
-          set -euo pipefail
-          key="$(.github/scripts/xcresult-processor-release-key.sh HEAD)"
-          echo "key=$key" >> "$GITHUB_OUTPUT"
-          echo "xcresult processor release inputs key: $key"
-      - uses: ./.github/actions/mise-install
-        with:
-          install: "oras jq"
-          cache: "false"
-      - id: lookup
-        name: Reuse a release built from the same inputs
-        env:
-          KEY: ${{ steps.key.outputs.key }}
-          GH_TOKEN: ${{ github.token }}
-          REGISTRY_USERNAME: ${{ github.actor }}
-          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          repository=tuist/tuist-xcresult-processor-release
-          lookup() { .github/scripts/ghcr-artifact-layer-digest.sh "$repository" "inputs-${KEY}" 2>/dev/null; }
-
-          # Pushes minutes apart often have the same inputs, and the later
-          # run looked up before the earlier one had pushed its release, so
-          # both built it. Wait for an earlier, still running deploy whose
-          # commit has the same key instead; a cancelled or failed one ends
-          # the wait, and so do eight minutes.
-          earlier_running() {
-            gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/server-production-deployment.yml/runs?branch=main&status=in_progress&per_page=20" \
-              --jq ".workflow_runs[] | select(.run_number < ${GITHUB_RUN_NUMBER}) | .head_sha" | sort -u |
-              while read -r sha; do
-                git cat-file -e "${sha}^{commit}" 2>/dev/null || git fetch --quiet --depth=1 origin "$sha" || continue
-                if [ "$(.github/scripts/xcresult-processor-release-key.sh "$sha")" = "$KEY" ]; then
-                  echo "$sha"
-                fi
-              done
-          }
-
-          digest="$(lookup)" || digest=""
-          deadline=$((SECONDS + 480))
-          while [ -z "$digest" ] && [ "$SECONDS" -lt "$deadline" ]; do
-            building="$(earlier_running)" || building=""
-            if [ -z "$building" ]; then
-              break
-            fi
-            echo "Waiting for the release of an earlier deploy with the same inputs ($(echo $building | tr '\n' ' '))"
-            sleep 20
-            digest="$(lookup)" || digest=""
-          done
-          if [ -z "$digest" ]; then
-            echo "No release for inputs-${KEY}; building one on macOS."
-            exit 0
-          fi
-          # Manual redeploys resolve the release by the commit's tag.
-          echo "$REGISTRY_TOKEN" | oras login ghcr.io --username "$REGISTRY_USERNAME" --password-stdin
-          oras tag "ghcr.io/${repository}:inputs-${KEY}" "sha-${GITHUB_SHA:0:12}"
-          echo "digest=$digest" >> "$GITHUB_OUTPUT"
-          echo "Reusing ghcr.io/${repository}:inputs-${KEY} (${digest}), tagged sha-${GITHUB_SHA:0:12}." | tee -a "$GITHUB_STEP_SUMMARY"
-
+  # A mutable registry tag cannot establish who built the release. Pass the
+  # tarball digest computed on this run's macOS builder to every deploy leg.
   build-xcresult-processor-release:
     name: Build xcresult processor release
-    needs: [check-releases, xcresult-processor-release-key]
-    # The key job carries `build`'s gate; this builds only when no release
-    # with the same inputs exists.
-    if: needs.xcresult-processor-release-key.outputs.reuse_digest == ''
+    needs: [check-releases]
+    if: needs.check-releases.outputs.build-required == 'true'
     # The pool the acceptance tests already need, so this job adds no runner
     # dependency to the run: a queued job does not count toward
     # `timeout-minutes` and would hold the release concurrency group.
@@ -945,8 +858,6 @@ jobs:
         uses: ./.github/actions/xcresult-processor-release
         with:
           revision: ${{ github.sha }}
-          inputs-key: ${{ needs.xcresult-processor-release-key.outputs.key }}
-          cache-push: ${{ github.ref == 'refs/heads/main' && needs.check-releases.outputs.is-hotfix != 'true' }}
           registry-username: ${{ github.actor }}
           registry-token: ${{ secrets.GITHUB_TOKEN }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
@@ -968,8 +879,8 @@ jobs:
   # already waiting for or in the canary stage (cascade-queue-guard.sh).
   canary-queue:
     name: Queue for canary
-    needs: [check-releases, build, build-images, build-sandbox-template, build-sandboxd, xcresult-processor-release-key, build-xcresult-processor-release, release, xcresult-processor-mirror, kura-release]
-    if: ${{ always() && needs.build.result == 'success' && needs.build-images.result == 'success' && needs.build-sandbox-template.result == 'success' && needs.build-sandboxd.result == 'success' && needs.xcresult-processor-release-key.result == 'success' && (needs.xcresult-processor-release-key.outputs.reuse_digest != '' || needs.build-xcresult-processor-release.result == 'success') && (needs.check-releases.outputs.infra-should-release != 'true' || needs.release.outputs.infra-tagged == 'true') && contains(fromJSON('["success", "skipped"]'), needs.xcresult-processor-mirror.result) && needs.check-releases.outputs.is-hotfix != 'true' }}
+    needs: [check-releases, build, build-images, build-sandbox-template, build-sandboxd, build-xcresult-processor-release, release, xcresult-processor-mirror, kura-release]
+    if: ${{ always() && needs.build.result == 'success' && needs.build-images.result == 'success' && needs.build-sandbox-template.result == 'success' && needs.build-sandboxd.result == 'success' && needs.build-xcresult-processor-release.result == 'success' && (needs.check-releases.outputs.infra-should-release != 'true' || needs.release.outputs.infra-tagged == 'true') && contains(fromJSON('["success", "skipped"]'), needs.xcresult-processor-mirror.result) && needs.check-releases.outputs.is-hotfix != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -991,7 +902,7 @@ jobs:
 
   canary:
     name: Canary
-    needs: [check-releases, build, build-images, build-sandbox-template, build-sandboxd, xcresult-processor-release-key, build-xcresult-processor-release, canary-queue]
+    needs: [check-releases, build, build-images, build-sandbox-template, build-sandboxd, build-xcresult-processor-release, canary-queue]
     if: >-
       always() &&
       needs.canary-queue.result == 'success' &&
@@ -1000,8 +911,7 @@ jobs:
       needs.build-images.result == 'success' &&
       needs.build-sandbox-template.result == 'success' &&
       needs.build-sandboxd.result == 'success' &&
-      needs.xcresult-processor-release-key.result == 'success' &&
-      (needs.xcresult-processor-release-key.outputs.reuse_digest != '' || needs.build-xcresult-processor-release.result == 'success')
+      needs.build-xcresult-processor-release.result == 'success'
     concurrency:
       group: release-workflow-main-canary
       cancel-in-progress: false
@@ -1022,7 +932,7 @@ jobs:
       registry_image_tag: ${{ needs.build.outputs.registry_image_tag }}
       sandbox_template_image_tag: ${{ needs.build-sandbox-template.outputs.image_tag }}
       sandboxd_image_tag: ${{ needs.build-sandboxd.outputs.image_tag }}
-      xcresult_processor_release_digest: ${{ needs.xcresult-processor-release-key.outputs.reuse_digest || needs.build-xcresult-processor-release.outputs.tarball_digest }}
+      xcresult_processor_release_digest: ${{ needs.build-xcresult-processor-release.outputs.tarball_digest }}
       install_platform: ${{ needs.check-releases.outputs.platform-changed != 'false' }}
       install_observability: ${{ needs.check-releases.outputs.observability-changed != 'false' }}
       install_tailscale_operator: ${{ needs.check-releases.outputs.tailscale-operator-changed != 'false' }}
@@ -1036,15 +946,14 @@ jobs:
   # deployed canary: that run carries this one's changes.
   production:
     name: Production
-    needs: [check-releases, build, build-images, build-sandbox-template, build-sandboxd, xcresult-processor-release-key, build-xcresult-processor-release, release, canary]
+    needs: [check-releases, build, build-images, build-sandbox-template, build-sandboxd, build-xcresult-processor-release, release, canary]
     if: >-
       always() &&
       needs.build.result == 'success' &&
       needs.build-images.result == 'success' &&
       needs.build-sandbox-template.result == 'success' &&
       needs.build-sandboxd.result == 'success' &&
-      needs.xcresult-processor-release-key.result == 'success' &&
-      (needs.xcresult-processor-release-key.outputs.reuse_digest != '' || needs.build-xcresult-processor-release.result == 'success') &&
+      needs.build-xcresult-processor-release.result == 'success' &&
       (needs.check-releases.outputs.infra-should-release != 'true' || needs.release.outputs.infra-tagged == 'true') &&
       needs.canary.result == 'success' &&
       needs.canary.outputs.deployed == 'true' &&
@@ -1068,7 +977,7 @@ jobs:
       registry_image_tag: ${{ needs.build.outputs.registry_image_tag }}
       sandbox_template_image_tag: ${{ needs.build-sandbox-template.outputs.image_tag }}
       sandboxd_image_tag: ${{ needs.build-sandboxd.outputs.image_tag }}
-      xcresult_processor_release_digest: ${{ needs.xcresult-processor-release-key.outputs.reuse_digest || needs.build-xcresult-processor-release.outputs.tarball_digest }}
+      xcresult_processor_release_digest: ${{ needs.build-xcresult-processor-release.outputs.tarball_digest }}
       install_platform: ${{ needs.check-releases.outputs.platform-changed != 'false' }}
       install_observability: ${{ needs.check-releases.outputs.observability-changed != 'false' }}
       install_tailscale_operator: ${{ needs.check-releases.outputs.tailscale-operator-changed != 'false' }}
@@ -1131,8 +1040,8 @@ jobs:
   # production lock as the standard leg.
   production-hotfix:
     name: Production hotfix
-    needs: [check-releases, build, build-images, build-sandbox-template, build-sandboxd, xcresult-processor-release-key, build-xcresult-processor-release, release, xcresult-processor-mirror, kura-release]
-    if: ${{ always() && needs.build.result == 'success' && needs.build-images.result == 'success' && needs.build-sandbox-template.result == 'success' && needs.build-sandboxd.result == 'success' && needs.xcresult-processor-release-key.result == 'success' && (needs.xcresult-processor-release-key.outputs.reuse_digest != '' || needs.build-xcresult-processor-release.result == 'success') && (needs.check-releases.outputs.infra-should-release != 'true' || needs.release.outputs.infra-tagged == 'true') && contains(fromJSON('["success", "skipped"]'), needs.xcresult-processor-mirror.result) && needs.check-releases.outputs.is-hotfix == 'true' }}
+    needs: [check-releases, build, build-images, build-sandbox-template, build-sandboxd, build-xcresult-processor-release, release, xcresult-processor-mirror, kura-release]
+    if: ${{ always() && needs.build.result == 'success' && needs.build-images.result == 'success' && needs.build-sandbox-template.result == 'success' && needs.build-sandboxd.result == 'success' && needs.build-xcresult-processor-release.result == 'success' && (needs.check-releases.outputs.infra-should-release != 'true' || needs.release.outputs.infra-tagged == 'true') && contains(fromJSON('["success", "skipped"]'), needs.xcresult-processor-mirror.result) && needs.check-releases.outputs.is-hotfix == 'true' }}
     concurrency:
       group: release-workflow-main-production
       cancel-in-progress: false
@@ -1152,7 +1061,7 @@ jobs:
       registry_image_tag: ${{ needs.build.outputs.registry_image_tag }}
       sandbox_template_image_tag: ${{ needs.build-sandbox-template.outputs.image_tag }}
       sandboxd_image_tag: ${{ needs.build-sandboxd.outputs.image_tag }}
-      xcresult_processor_release_digest: ${{ needs.xcresult-processor-release-key.outputs.reuse_digest || needs.build-xcresult-processor-release.outputs.tarball_digest }}
+      xcresult_processor_release_digest: ${{ needs.build-xcresult-processor-release.outputs.tarball_digest }}
       install_platform: ${{ needs.check-releases.outputs.platform-changed != 'false' }}
       install_observability: ${{ needs.check-releases.outputs.observability-changed != 'false' }}
       install_tailscale_operator: ${{ needs.check-releases.outputs.tailscale-operator-changed != 'false' }}

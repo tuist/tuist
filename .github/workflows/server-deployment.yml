@@ -669,7 +669,6 @@ jobs:
           registry-username: ${{ github.actor }}
           registry-token: ${{ secrets.GITHUB_TOKEN }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          cache-push: ${{ github.ref == 'refs/heads/main' && env.DEPLOY_SHA == github.sha }}
 
   build-kura-runtime:
     # The kura runtime image (the Rust mesh node, not the controller) is

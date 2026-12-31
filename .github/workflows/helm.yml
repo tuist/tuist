@@ -44,6 +44,7 @@ on:
       - .github/scripts/helm-recovery*
       - .github/scripts/cascade-paths*
       - .github/scripts/cascade-model.test.mjs
+      - .github/actions/xcresult-processor-release/**
       - .github/workflows/server-production-stage.yml
       - .github/workflows/server-canary-stage.yml
       - infra/mise/tasks/k8s/install-platform.sh
@@ -81,6 +82,7 @@ on:
       - .github/scripts/helm-recovery*
       - .github/scripts/cascade-paths*
       - .github/scripts/cascade-model.test.mjs
+      - .github/actions/xcresult-processor-release/**
       - .github/workflows/server-production-stage.yml
       - .github/workflows/server-canary-stage.yml
       - infra/mise/tasks/k8s/install-platform.sh
