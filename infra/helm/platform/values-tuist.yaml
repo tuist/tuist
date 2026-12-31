@@ -247,6 +247,9 @@ kura-larch-runners-ingress-nginx:
 kura-sa-west-ingress-nginx:
   enabled: true
   controller:
+    image:
+      tag: v1.15.16-tuist.4
+      digest: sha256:f504a5605ce40dd82da3c3c9fa6cc9cbac123edf14e7b5d5ec12597976d6a0cf
     kind: DaemonSet
     hostNetwork: true
     dnsPolicy: ClusterFirstWithHostNet
