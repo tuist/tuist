@@ -132,10 +132,10 @@ defmodule Tuist.OIDCTest do
         {:ok, %{status: 200, body: jwks}}
       end)
 
-      stub(Tuist.Time, :utc_now, fn -> ~U[2026-12-31 23:59:59Z] end)
+      stub(Tuist.Time, :utc_now, fn -> ~U[2027-01-10 23:59:59Z] end)
       assert {:ok, %{repository: "tuist/tuist"}} = OIDC.claims(token)
 
-      stub(Tuist.Time, :utc_now, fn -> ~U[2027-01-01 00:00:00Z] end)
+      stub(Tuist.Time, :utc_now, fn -> ~U[2027-01-11 00:00:00Z] end)
       assert {:error, :bitrise_policy_required} = OIDC.claims(token)
     end
 

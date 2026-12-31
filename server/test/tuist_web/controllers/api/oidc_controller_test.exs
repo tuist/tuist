@@ -428,7 +428,7 @@ defmodule TuistWeb.API.OIDCControllerTest do
     # Bitrise takes the repository claims from the app's settings, which any
     # app admin can point at any repository.
     test "does not authorize projects linked to the repository a Bitrise app names", %{conn: conn} do
-      stub(Tuist.Time, :utc_now, fn -> ~U[2027-01-01 00:00:00Z] end)
+      stub(Tuist.Time, :utc_now, fn -> ~U[2027-01-11 00:00:00Z] end)
       victim = AccountsFixtures.organization_fixture(preload: [:account]).account
 
       ProjectsFixtures.project_fixture(
@@ -485,7 +485,7 @@ defmodule TuistWeb.API.OIDCControllerTest do
     end
 
     test "keeps authorizing the repository's projects for allowlisted Bitrise accounts until the cutoff", %{conn: conn} do
-      stub(Tuist.Time, :utc_now, fn -> ~U[2026-12-31 23:59:59Z] end)
+      stub(Tuist.Time, :utc_now, fn -> ~U[2027-01-10 23:59:59Z] end)
       account = AccountsFixtures.organization_fixture(preload: [:account]).account
       stub(OIDC, :legacy_bitrise_account_ids, fn -> [account.id] end)
 

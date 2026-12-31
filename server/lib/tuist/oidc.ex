@@ -16,7 +16,7 @@ defmodule Tuist.OIDC do
   - Configured workload identity providers, including Bitrise: its
     repository claims come from the app's settings, which any app admin can
     point at any repository, so an account trusts its own Bitrise workspace
-    or app through a trust policy instead. Until 2027-01-01, a Bitrise token
+    or app through a trust policy instead. Until 2027-01-11, a Bitrise token
     exchanged without an account handle still maps to the GitHub repository
     it names when that repository's projects belong to an account in
     `legacy_bitrise_account_ids/0`, so those customers' builds keep working
@@ -40,7 +40,7 @@ defmodule Tuist.OIDC do
   @amp_issuer "https://ampcode.com/api/workload-identity"
   # Not a built-in provider: see the module documentation.
   @bitrise_issuer "https://token.builds.bitrise.io"
-  @bitrise_repository_cutoff ~U[2027-01-01 00:00:00Z]
+  @bitrise_repository_cutoff ~U[2027-01-11 00:00:00Z]
   @audience "tuist"
   # Amp recommends an audience that names the relying service.
   @amp_audience "https://tuist.dev"
