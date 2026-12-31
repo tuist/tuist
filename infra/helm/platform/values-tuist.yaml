@@ -134,6 +134,9 @@ execution-eu-west-ingress-nginx:
 kura-eu-west-ingress-nginx:
   enabled: true
   controller:
+    image:
+      tag: v1.15.16-tuist.4
+      digest: sha256:f504a5605ce40dd82da3c3c9fa6cc9cbac123edf14e7b5d5ec12597976d6a0cf
     # EU-West runs entirely on OVH. Publish addresses from the gateway nodes
     # automatically so a replacement host does not require a static DNS edit.
     kind: DaemonSet
