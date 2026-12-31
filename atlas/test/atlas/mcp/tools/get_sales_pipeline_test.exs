@@ -11,12 +11,9 @@ defmodule Atlas.MCP.Tools.GetSalesPipelineTest do
   alias Atlas.Agents.Sessions.Session
   alias Atlas.LLMs.Runner
   alias Atlas.MCP.Tools.GetSalesPipeline
+  alias Ecto.Adapters.SQL.Sandbox
 
-  test "structured inference keeps evidence outside instructions and distinguishes purchases in one meeting" do
-    account = insert_account!()
-    event = insert_event!(account, %{body: "Separate renewal and expansion evaluations started."})
-    {:ok, %{"deals" => [renewal]}} = result(account, event)
-    expansion = %{renewal | "kind" => "expansion", "decision_number" => 2}
+  defp stub_provider(plug) do
     caller = self()
     session_id = Condukt.SessionID.generate()
 
@@ -24,29 +21,54 @@ defmodule Atlas.MCP.Tools.GetSalesPipelineTest do
       session_id,
       [[:condukt, :agent, :start], [:condukt, :llm_turn, :start], [:condukt, :tool_call, :start]],
       fn _, _, metadata, _ ->
-        if metadata[:session_id] == session_id, do: Ecto.Adapters.SQL.Sandbox.allow(Repo, caller, self())
+        if metadata[:session_id] == session_id, do: Sandbox.allow(Repo, caller, self())
       end,
       nil
     )
 
     on_exit(fn -> :telemetry.detach(session_id) end)
+    stub(Runner, :fetch_config, fn -> {:ok, %{}} end)
+    stub(Runner, :client_opts, fn _ -> [id: session_id] ++ client_opts(plug) end)
+  end
 
-    plug = fn conn ->
+  test "persistent provider throttling costs only two requests per attempt" do
+    account = insert_account!()
+    insert_event!(account, %{body: "Testing started"})
+    caller = self()
+
+    stub_provider(fn conn ->
+      send(caller, :request)
+      Req.Test.json(Plug.Conn.put_status(conn, 429), %{error: %{message: "Throttled"}})
+    end)
+
+    assert {:error, %{status: 429}} = SalesReview.reconcile(account.id)
+    assert_received :request
+    assert_received :request
+    refute_received :request
+  end
+
+  test "structured inference keeps evidence outside instructions and distinguishes purchases in one meeting" do
+    account = insert_account!()
+    event = insert_event!(account, %{body: "Separate renewal and expansion evaluations started."})
+    {:ok, %{"deals" => [renewal]}} = result(account, event)
+    expansion = %{renewal | "kind" => "expansion", "decision_number" => 2}
+    caller = self()
+
+    stub_provider(fn conn ->
       {:ok, body, conn} = Plug.Conn.read_body(conn)
-      messages = JSON.decode!(body)["messages"]
-      send(caller, {:messages, messages})
+      request = JSON.decode!(body)
+      messages = request["messages"]
+      send(caller, {:messages, request["tool_choice"], messages})
 
       if Enum.any?(messages, &(&1["role"] == "tool")) do
         Req.Test.json(Plug.Conn.put_status(conn, 400), %{error: %{message: "Unexpected follow-up"}})
       else
         Req.Test.json(conn, tool_call("submit_result", %{"deals" => [renewal, expansion], "question" => ""}))
       end
-    end
+    end)
 
-    stub(Runner, :fetch_config, fn -> {:ok, %{}} end)
-    stub(Runner, :client_opts, fn _ -> [id: session_id] ++ client_opts(plug) end)
     assert :ok = SalesReview.reconcile(account.id)
-    assert_receive {:messages, messages}
+    assert_receive {:messages, "required", messages}
     system = Enum.find(messages, &(&1["role"] == "system"))
     assert system["content"] =~ "binding commercial order"
     refute system["content"] =~ event.body
@@ -195,6 +217,34 @@ defmodule Atlas.MCP.Tools.GetSalesPipelineTest do
 
     assert {:ok, %{deals: [%{"events" => facts}]}} = execute_tool(GetSalesPipeline, nil, %{"account_id" => account.id})
     assert Enum.uniq(Enum.map(facts, & &1["source_id"])) == [first.id, last.id]
+  end
+
+  test "a timed-out batch resumes in smaller pieces without replaying its prefix or splitting later batches" do
+    account = insert_account!()
+
+    for n <- 1..23, do: insert_event!(account, %{occurred_at: DateTime.add(~U[2025-01-01 00:00:00Z], n)})
+
+    ok = {:ok, %{"deals" => [], "question" => ""}}
+
+    assert {:error, :timeout} =
+             SalesReview.reconcile(
+               account.id,
+               fn batch ->
+                 if hd(batch.events).date.second == 1, do: ok, else: {:error, :timeout}
+               end,
+               true
+             )
+
+    assert :ok =
+             SalesReview.reconcile(account.id, fn batch ->
+               send(self(), {:chunk, hd(batch.events).date.second, length(batch.events)})
+               ok
+             end)
+
+    assert_received {:chunk, 11, 5}
+    assert_received {:chunk, 16, 5}
+    assert_received {:chunk, 21, 3}
+    refute_received {:chunk, _, _}
   end
 
   test "a failed batch resumes without publishing partial deals or reusing changed evidence" do

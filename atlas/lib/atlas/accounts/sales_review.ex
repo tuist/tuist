@@ -88,6 +88,7 @@ defmodule Atlas.Accounts.SalesReview do
   defp current(id), do: Repo.one(from r in __MODULE__, where: r.account_id == ^id, order_by: [desc: r.id], limit: 1)
 
   defp failure_reason({:invalid_output, _}), do: "invalid_sales_result"
+  defp failure_reason({:turn_crashed, _}), do: "turn_crashed"
   defp failure_reason({:session_exit, :timeout}), do: "timeout"
   defp failure_reason({:session_exit, _}), do: "session_exit"
   defp failure_reason(%Timeout{}), do: "timeout"
@@ -144,6 +145,16 @@ defmodule Atlas.Accounts.SalesReview do
   defp interpret(input, revision, previous, extract) do
     input = Map.put(input, :previous, identities(previous, input))
 
+    split_at =
+      case previous do
+        %{revision: ^revision, result: %{"failed_batch" => number, "failure_reason" => reason}}
+        when reason in ~w(timeout extraction_failed) ->
+          number
+
+        _ ->
+          nil
+      end
+
     {completed, initial} =
       case Repo.get(SalesReviewCheckpoint, input.id) do
         %{revision: ^revision, completed: count, review: review} -> {count, review}
@@ -157,7 +168,12 @@ defmodule Atlas.Accounts.SalesReview do
     |> Enum.reduce_while({:ok, initial}, fn {events, index}, {:ok, review} ->
       batch = Map.merge(input, %{events: events, current: review["deals"], question: review["question"]})
 
-      case extract_batch(batch, extract) do
+      result =
+        if index + 1 == split_at and length(events) > 1,
+          do: split_batch(batch, extract),
+          else: extract_batch(batch, extract)
+
+      case result do
         {:ok, _} = result -> {:cont, result}
         {:error, reason} -> {:halt, {:error, reason, index, review}}
       end
@@ -203,19 +219,19 @@ defmodule Atlas.Accounts.SalesReview do
             extract_batch(Map.put(batch, :retry_reason, category), extract)
 
           length(batch.events) > 1 and (category in @correctable or Condukt.Retry.context_overflow?(reason)) ->
-            # Split once. Both halves must validate against their own sources and the combined history.
-            {left, right} = Enum.split(batch.events, div(length(batch.events), 2))
-
-            with {:ok, prefix} <- extract_and_validate(%{batch | events: left}, extract) do
-              extract_and_validate(
-                %{batch | events: right, current: prefix["deals"], question: prefix["question"]},
-                extract
-              )
-            end
+            split_batch(batch, extract)
 
           true ->
             error
         end
+    end
+  end
+
+  defp split_batch(batch, extract) do
+    {left, right} = Enum.split(batch.events, div(length(batch.events), 2))
+
+    with {:ok, prefix} <- extract_and_validate(%{batch | events: left}, extract) do
+      extract_and_validate(%{batch | events: right, current: prefix["deals"], question: prefix["question"]}, extract)
     end
   end
 

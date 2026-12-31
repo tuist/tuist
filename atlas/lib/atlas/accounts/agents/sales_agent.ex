@@ -51,14 +51,17 @@ defmodule Atlas.Accounts.Agents.SalesAgent do
 
   def extract(input) do
     with {:ok, llm} <- Runner.fetch_config() do
+      opts = Runner.client_opts(llm)
+      request = Keyword.merge(opts[:llm_request_options] || [], tool_choice: :required, max_retries: 1)
+
       Sessions.run(
         __MODULE__,
         system_prompt(),
-        Keyword.merge(Runner.client_opts(llm),
+        Keyword.merge(opts,
           input: input,
           load_project_instructions: false,
           max_turns: 1,
-          retry: [max_attempts: 2, base_delay_ms: 1000],
+          llm_request_options: request,
           account_id: input.id,
           output: schema(input)
         )
