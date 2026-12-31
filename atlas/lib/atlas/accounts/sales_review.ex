@@ -62,9 +62,9 @@ defmodule Atlas.Accounts.SalesReview do
           {:ok, result} ->
             persist(input, revision, previous, result)
 
-          {:error, _} = error when final_attempt ->
-            persist(input, revision, previous, %{"deals" => [], "question" => "", "failed" => true})
-            error
+          {:error, reason} = error when final_attempt ->
+            failure = %{"deals" => [], "question" => "", "failed" => true, "failure_reason" => failure_reason(reason)}
+            with :ok <- persist(input, revision, previous, failure), do: error
 
           {:error, _} = error ->
             error
@@ -73,6 +73,20 @@ defmodule Atlas.Accounts.SalesReview do
   end
 
   defp current(id), do: Repo.one(from r in __MODULE__, where: r.account_id == ^id, order_by: [desc: r.id], limit: 1)
+
+  defp failure_reason({:invalid_output, _}), do: "invalid_sales_result"
+
+  defp failure_reason(reason)
+       when reason in [
+              :no_result_submitted,
+              :timeout,
+              :invalid_sales_result,
+              :unsupported_sales_evidence,
+              :inconsistent_purchase,
+              :llm_not_configured
+            ], do: Atom.to_string(reason)
+
+  defp failure_reason(_), do: "extraction_failed"
 
   defp evidence(id, members) do
     ids = Enum.map(members, & &1.id)
@@ -104,13 +118,55 @@ defmodule Atlas.Accounts.SalesReview do
   defp interpret(%{events: []}, _, _, _), do: {:ok, %{"deals" => [], "question" => "", "no_evidence" => true}}
 
   defp interpret(input, _, previous, extract) do
-    prior =
-      if previous,
-        do: Enum.map(previous.result["deals"], &Map.take(&1, ~w(anchor_id decision_number kind product account_id))),
-        else: []
+    input = Map.put(input, :previous, identities(previous, input))
 
-    with {:ok, raw} <- extract.(Map.put(input, :previous, prior)) do
-      validate(raw, input)
+    input.events
+    |> Enum.chunk_every(10)
+    |> Enum.reduce_while({:ok, %{"deals" => [], "question" => ""}}, fn events, {:ok, review} ->
+      batch = Map.merge(input, %{events: events, current: review["deals"], question: review["question"]})
+
+      case extract_batch(batch, extract) do
+        {:ok, _} = result -> {:cont, result}
+        {:error, _} = error -> {:halt, error}
+      end
+    end)
+  end
+
+  defp identities(%{result: %{"failed" => true}}, input) do
+    last_good =
+      Repo.one(
+        from r in __MODULE__,
+          where: r.account_id == ^input.id and is_nil(r.result["failed"]),
+          order_by: [desc: r.id],
+          limit: 1
+      )
+
+    identities(last_good, input)
+  end
+
+  defp identities(nil, _), do: []
+
+  defp identities(previous, input) do
+    if previous.result["members"] == Enum.map(input.accounts, & &1.id) do
+      Enum.map(previous.result["deals"], &Map.take(&1, ~w(anchor_id decision_number kind product account_id)))
+    else
+      []
+    end
+  end
+
+  defp extract_batch(batch, extract) do
+    with {:ok, raw} <- extract.(batch), {:ok, _} = result <- validate(raw, batch) do
+      result
+    else
+      {:error, reason} = error ->
+        category = failure_reason(reason)
+
+        if not Map.has_key?(batch, :retry_reason) and
+             category in ~w(no_result_submitted invalid_sales_result unsupported_sales_evidence inconsistent_purchase) do
+          extract_batch(Map.put(batch, :retry_reason, category), extract)
+        else
+          error
+        end
     end
   end
 
@@ -118,8 +174,25 @@ defmodule Atlas.Accounts.SalesReview do
     sources = Map.new(input.events, &{&1.id, &1})
     ids = Enum.map(input.accounts, & &1.id)
 
-    if Enum.all?(deals, &valid_deal?(&1, ids, sources)) and Enum.uniq_by(deals, &deal_id/1) == deals do
-      {:ok, %{"deals" => Enum.map(deals, &normalize/1), "question" => String.slice(question, 0, 400)}}
+    current = Map.new(input.current, &{&1["id"], &1})
+
+    if Enum.all?(deals, &valid_deal?(&1, ids, sources, current)) and Enum.uniq_by(deals, &deal_id/1) == deals do
+      changes = Map.new(deals, &{deal_id(&1), normalize(&1)})
+
+      merged =
+        Map.merge(current, changes, fn _, old, new ->
+          events = Enum.sort_by(old["events"] ++ new["events"], & &1["date"])
+          old |> Map.merge(new) |> Map.put("events", events)
+        end)
+
+      if Enum.all?(merged, fn {_, deal} -> consistent_close?(deal["events"]) end) do
+        order = Enum.map(input.current, & &1["id"]) ++ Enum.map(deals, &deal_id/1)
+
+        {:ok,
+         %{"deals" => Enum.map(Enum.uniq(order), &Map.fetch!(merged, &1)), "question" => String.slice(question, 0, 400)}}
+      else
+        {:error, :inconsistent_purchase}
+      end
     else
       {:error, :unsupported_sales_evidence}
     end
@@ -127,14 +200,26 @@ defmodule Atlas.Accounts.SalesReview do
 
   defp validate(_, _), do: {:error, :invalid_sales_result}
 
-  defp valid_deal?(%{"events" => [_ | _] = events, "product" => product} = d, ids, sources) do
+  defp valid_deal?(
+         %{"events" => [_ | _] = events, "product" => product, "anchor_id" => anchor, "decision_number" => number} = d,
+         ids,
+         sources,
+         current
+       )
+       when is_binary(anchor) and is_integer(number) and number > 0 do
+    previous = current[deal_id(d)]
+    identity = ~w(account_id kind product)
+
+    valid_anchor =
+      if previous,
+        do: Map.take(previous, identity) == Map.take(d, identity),
+        else: Map.has_key?(sources, anchor)
+
     d["account_id"] in ids and d["kind"] in ~w(new_business renewal expansion) and is_binary(product) and
-      is_integer(d["decision_number"]) and d["decision_number"] > 0 and
-      Map.has_key?(sources, d["anchor_id"]) and optional_date?(d["due"]) and
-      Enum.all?(events, &valid_fact?(&1, sources)) and consistent_close?(events)
+      valid_anchor and optional_date?(d["due"]) and Enum.all?(events, &valid_fact?(&1, sources))
   end
 
-  defp valid_deal?(_, _, _), do: false
+  defp valid_deal?(_, _, _, _), do: false
 
   defp consistent_close?(events) do
     stages = for %{"type" => "stage", "value" => value} <- Enum.sort_by(events, & &1["date"]), do: value
@@ -212,7 +297,8 @@ defmodule Atlas.Accounts.SalesReview do
         current(id) != previous or members != input.accounts or digest(evidence(id, members)) != revision ->
           {:error, :evidence_changed}
 
-        match?(%{revision: ^revision, attention: ^attention}, previous) ->
+        match?(%{revision: ^revision, attention: ^attention}, previous) and
+            previous.result["failure_reason"] == result["failure_reason"] ->
           {:ok, :unchanged}
 
         true ->

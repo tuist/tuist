@@ -116,12 +116,92 @@ defmodule Atlas.MCP.Tools.GetSalesPipelineTest do
 
     assert {:ok, failed} = execute_tool(GetSalesPipeline, nil, %{})
     assert failed.quality.failed_groups == 1
-    assert [%{attention: ["reconciliation_failed"]}] = failed.accounts
+    assert [%{attention: ["reconciliation_failed"], failure_reason: "unsupported_sales_evidence"}] = failed.accounts
     assert failed.deals == []
     assert :ok = SalesReview.reconcile(account.id, fn _ -> result(account, event) end)
     assert {:ok, recovered} = execute_tool(GetSalesPipeline, nil, %{})
     assert recovered.quality.failed_groups == 0
     assert [%{attention: ["overdue:" <> _]}] = recovered.accounts
+  end
+
+  test "recovers a long failed timeline, retrying only the rejected batch and joining the same purchase" do
+    account = insert_account!()
+
+    events =
+      for n <- 1..91 do
+        insert_event!(account, %{body: "Progress #{n}", occurred_at: DateTime.add(~U[2025-01-01 00:00:00Z], n)})
+      end
+
+    first = hd(events)
+    last = List.last(events)
+    assert {:error, _} = SalesReview.reconcile(account.id, fn _ -> {:error, {:provider, "private"}} end, true)
+    assert {:ok, failed} = execute_tool(GetSalesPipeline, nil, %{})
+    assert [%{failure_reason: "extraction_failed"}] = failed.accounts
+
+    extract = fn input ->
+      assert length(input.events) <= 10
+      send(self(), {:batch, hd(input.events).id})
+
+      cond do
+        hd(input.events).id == first.id ->
+          result(account, first)
+
+        List.last(input.events).id != last.id ->
+          {:ok, %{"deals" => [], "question" => ""}}
+
+        !Map.has_key?(input, :retry_reason) ->
+          result(account, first)
+
+        true ->
+          assert [%{"anchor_id" => anchor}] = input.current
+          assert anchor == first.id
+          {:ok, response} = result(account, last)
+          {:ok, put_in(response, ["deals", Access.at(0), "anchor_id"], anchor)}
+      end
+    end
+
+    assert :ok = SalesReview.reconcile(account.id, extract)
+    assert_receive {:batch, id} when id == first.id
+    refute_received {:batch, ^id}
+    assert {:ok, report} = execute_tool(GetSalesPipeline, nil, %{"account_id" => account.id})
+    assert report.quality.failed_groups == 0
+    assert [%{"events" => facts}] = report.deals
+    assert Enum.uniq(Enum.map(facts, & &1["source_id"])) == [first.id, last.id]
+  end
+
+  test "a later batch cannot reopen a closed purchase and a retry retains its last verified identity" do
+    account = insert_account!()
+    first = insert_event!(account, %{body: "Order signed"})
+    {:ok, raw} = result(account, first)
+    won = put_in(raw, ["deals", Access.at(0), "events", Access.at(0), "value"], "won")
+    assert :ok = SalesReview.reconcile(account.id, fn _ -> {:ok, won} end)
+
+    for n <- 1..9, do: insert_event!(account, %{occurred_at: DateTime.add(first.occurred_at, n)})
+    last = insert_event!(account, %{body: "Testing again", occurred_at: DateTime.add(first.occurred_at, 10)})
+    {:ok, later} = result(account, last)
+    reopened = put_in(later, ["deals", Access.at(0), "anchor_id"], first.id)
+
+    assert {:error, :inconsistent_purchase} =
+             SalesReview.reconcile(
+               account.id,
+               fn
+                 %{current: []} -> {:ok, won}
+                 _ -> {:ok, reopened}
+               end,
+               true
+             )
+
+    assert {:ok, %{deals: [], accounts: [%{failure_reason: "inconsistent_purchase"}]}} =
+             execute_tool(GetSalesPipeline, nil, %{})
+
+    assert :ok =
+             SalesReview.reconcile(account.id, fn input ->
+               assert [%{"anchor_id" => anchor}] = input.previous
+               assert anchor == first.id
+               if input.current == [], do: {:ok, won}, else: result(account, last)
+             end)
+
+    assert {:ok, %{deals: [%{stage: "won"}, %{stage: "evaluating"}]}} = execute_tool(GetSalesPipeline, nil, %{})
   end
 
   defp result(account, event) do

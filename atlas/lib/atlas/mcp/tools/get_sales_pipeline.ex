@@ -74,6 +74,7 @@ defmodule Atlas.MCP.Tools.GetSalesPipeline do
         members: Enum.map(members, & &1.id),
         reviewed_at: review && review.recorded_at,
         failed: review && review.result["failed"] == true,
+        failure_reason: review && review.result["failure_reason"],
         attention: (review && review.attention) || [],
         question: review && review.result["question"],
         no_evidence: review && review.result["no_evidence"] == true
