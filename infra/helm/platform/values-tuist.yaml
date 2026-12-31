@@ -161,6 +161,9 @@ kura-eu-west-ingress-nginx:
 kura-us-east-ingress-nginx:
   enabled: true
   controller:
+    image:
+      tag: v1.15.16-tuist.4
+      digest: sha256:f504a5605ce40dd82da3c3c9fa6cc9cbac123edf14e7b5d5ec12597976d6a0cf
     # US East is on the OVH Vint Hill (VA) bare-metal box: the regional gateway
     # runs host-network so serving traffic hits the box NIC directly (OVH has no
     # Hetzner LB), the same shape as eu-west on OVH above.
