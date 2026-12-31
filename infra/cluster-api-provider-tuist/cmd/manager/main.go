@@ -488,6 +488,11 @@ func main() {
 			rackHostActionsCacheStores[site] = store
 			return nil
 		})
+	// Accepted and ignored. A deploy moves the live Deployment to a new image
+	// before Helm updates its args (runner-kvm-prepare.sh), so removing a flag
+	// production still passes crash-loops the new Pod and fails the deploy.
+	// Remove this once no live Deployment passes the flag.
+	flag.String("rackhost-metrics-job-repair-hosts", "", "Ignored: every Mac gets the metrics job repairs.")
 	rackHostVMNetworkGuards := map[string]string{}
 	flag.Func("rackhost-vm-network-guard",
 		"<host>=<off|observe|enforce>: how the tart-kubelet of RackHost <host>, or * for every host not named, pins its VMs to their "+
