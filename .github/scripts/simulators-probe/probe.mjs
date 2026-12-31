@@ -316,9 +316,17 @@ async function main() {
 
   await step("tap", async () => {
     // The center of the screen, in the tree's points (iOS) or pixels (Android).
-    const ui = await api("GET", `/${simulator.id}/ui`);
-    const frame = ui?.elements?.[0]?.frame;
-    if (!frame?.width) throw new StepError("the accessibility tree has no root element with a frame");
+    // Launch returns once the app's process starts, which can be before its
+    // first window is in the tree, so wait up to 10 s for a root frame.
+    const deadline = Date.now() + 10_000;
+    let frame;
+    while (true) {
+      const ui = await api("GET", `/${simulator.id}/ui`);
+      frame = ui?.elements?.[0]?.frame;
+      if (frame?.width) break;
+      if (Date.now() > deadline) throw new StepError("the accessibility tree has no root element with a frame");
+      await sleep(1_000);
+    }
     const body = {
       input: "tap",
       x: Math.round(frame.x + frame.width / 2),
