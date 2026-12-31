@@ -803,8 +803,9 @@ enum PackageResolver {
     /// validation resolves against the restored workspace without fetching sources, so run it when a source-control
     /// swift-syntax pin has no recorded prebuilt. It only runs again for the same inputs when it recorded some, since a
     /// validation that left the prebuilts unchanged is reused. Prebuilts are an optimization, so failures only warn, and only
-    /// when SwiftPM recorded none. Preparing the workspace detaches links into legacy shared Git checkouts for SwiftPM to
-    /// fetch again, which it can't do without the fetch credentials, so after a failure the restored links are put back.
+    /// when SwiftPM recorded none. Preparing the workspace detaches restored checkout and artifact links (privatizing
+    /// Git-free snapshots and removing legacy Git links) so SwiftPM never mutates the shared cache, so after validation
+    /// finishes — whether it succeeded or failed — those links are restored.
     static func recordMissingPrebuilts(
         resolved: ResolvedPins,
         packageDir: URL,
@@ -826,15 +827,7 @@ enum PackageResolver {
         }),
             !(try await recordsPrebuilts())
         else { return }
-        let checkouts = scratchDir.appendingPathComponent("checkouts")
-        func checkoutNames() async throws -> Set<String> {
-            guard try await fileSystem.exists(checkouts.absolutePath) else { return [] }
-            return Set(try await fileSystem.contentsOfDirectory(at: checkouts).map(\.lastPathComponent))
-        }
-        let restoredLinks = try await fileSystem.exists(checkouts.absolutePath)
-            ? try await fileSystem.contentsOfDirectory(at: checkouts).filter { fileSystem.isSymlink($0) }
-            .map { ($0.lastPathComponent, $0.resolvingSymlinksInPath()) }
-            : []
+        let restoredLinks = try await restoredWorkspaceLinks(in: scratchDir)
         do {
             try await assertResolvedFileUpToDate(
                 packageDir: packageDir,
@@ -846,17 +839,9 @@ enum PackageResolver {
                 scmToRegistryTransformation: scmToRegistryTransformation
             )
         } catch {
+            if error is CancellationError { throw error }
             try Task.checkCancellation()
-            let remainingCheckouts = try await checkoutNames()
-            for (name, destination) in restoredLinks where !remainingCheckouts.contains(name) {
-                if !(try await fileSystem.exists(checkouts.absolutePath)) {
-                    try await fileSystem.makeDirectory(at: checkouts.absolutePath, options: [.createTargetParentDirectories])
-                }
-                try await fileSystem.createSymbolicLink(
-                    from: checkouts.appendingPathComponent(name).absolutePath,
-                    to: destination.absolutePath
-                )
-            }
+            try await relinkRestoredWorkspaceLinks(restoredLinks, scratchDir: scratchDir)
             // SwiftPM records prebuilts while it resolves, before the forced-lockfile check that can fail, for example on
             // a lockfile another Xcode wrote. This path doesn't force the lockfile, so only the prebuilts matter.
             if try await recordsPrebuilts() {
@@ -868,7 +853,64 @@ enum PackageResolver {
                     "could not record SwiftPM's prebuilts, so swift-syntax builds from source: \(error)"
                 )
             }
+            return
         }
+        try await relinkRestoredWorkspaceLinks(restoredLinks, scratchDir: scratchDir)
+    }
+
+    private static func restoredWorkspaceLinks(in scratchDir: URL) async throws -> [(link: URL, destination: URL)] {
+        var links: [(link: URL, destination: URL)] = []
+        let checkouts = scratchDir.appendingPathComponent("checkouts")
+        if try await fileSystem.exists(checkouts.absolutePath) {
+            for checkout in try await fileSystem.contentsOfDirectory(at: checkouts) where fileSystem.isSymlink(checkout) {
+                links.append((checkout, checkout.resolvingSymlinksInPath()))
+            }
+        }
+        let artifacts = scratchDir.appendingPathComponent("artifacts")
+        if try await fileSystem.exists(artifacts.absolutePath) {
+            for package in try await fileSystem.contentsOfDirectory(at: artifacts)
+                where fileSystem.isDirectoryAndNotSymlink(package)
+            {
+                for artifact in try await fileSystem.contentsOfDirectory(at: package) where fileSystem.isSymlink(artifact) {
+                    links.append((artifact, artifact.resolvingSymlinksInPath()))
+                }
+            }
+        }
+        return links
+    }
+
+    private static func relinkRestoredWorkspaceLinks(
+        _ restoredLinks: [(link: URL, destination: URL)],
+        scratchDir: URL
+    ) async throws {
+        guard !restoredLinks.isEmpty else { return }
+        let scratchLock = try await PathLock.acquire(at: scratchDir.appendingPathComponent(".swifterpm.lock"))
+        defer { withExtendedLifetime(scratchLock) {} }
+        let trash = ScratchTrash(scratchDir: scratchDir)
+        do {
+            for (link, destination) in restoredLinks {
+                guard !fileSystem.isSymlink(link) else { continue }
+                let exists = fileSystem.existsIncludingSymlinks(link)
+                // Links into legacy shared Git checkouts are removed by `NativeWorkspace.prepare` so SwiftPM can
+                // fetch a clean working copy; only put them back when SwiftPM left nothing in their place.
+                if exists, fileSystem.existsIncludingSymlinks(destination.appendingPathComponent(".git")) {
+                    continue
+                }
+                guard try await fileSystem.exists(destination.absolutePath) else { continue }
+                if exists {
+                    try await trash.discard(link)
+                }
+                let parent = link.deletingLastPathComponent()
+                if !(try await fileSystem.exists(parent.absolutePath)) {
+                    try await fileSystem.makeDirectory(at: parent.absolutePath, options: [.createTargetParentDirectories])
+                }
+                try await fileSystem.createSymbolicLink(from: link.absolutePath, to: destination.absolutePath)
+            }
+        } catch {
+            await trash.purge()
+            throw error
+        }
+        await trash.purge()
     }
 
     private static func normalizeLoadedResolvedFile(

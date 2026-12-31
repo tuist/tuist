@@ -639,24 +639,107 @@ struct ResolveTests {
         #expect(phases.contains { $0.hasPrefix("validating Package.resolved with SwiftPM took") } == runsSwiftPM)
     }
 
+    /// Recording missing prebuilts runs SwiftPM, whose `NativeWorkspace.prepare` privatizes
+    /// symlinked checkouts into copies so SwiftPM never mutates the shared cache. Once SwiftPM
+    /// finishes, a symlink-mode warm install must re-link every restored checkout (not just
+    /// `swift-syntax`) back to the cache, while copy/CI mode must leave copies as copies.
+    @Test(.inTemporaryDirectory, arguments: [false, true])
+    func warmInstallRelinksCheckoutsAfterRecordingPrebuilts(copyCheckouts: Bool) async throws {
+        let root = try #require(FileSystem.temporaryTestDirectory).fileURL
+        let swiftSyntax = root.appendingPathComponent("swift-syntax")
+        let other = root.appendingPathComponent("Dependency")
+        for (directory, name) in [(swiftSyntax, "swift-syntax"), (other, "Dependency")] {
+            try await writeLibraryPackageManifest(at: directory, name: name)
+            try await initGitDependency(at: directory, tags: ["1.0.0"])
+        }
+        let cache = root.appendingPathComponent("cache")
+        let first = root.appendingPathComponent("first/App")
+        let second = root.appendingPathComponent("second/App")
+        let manifest = """
+        // swift-tools-version: 5.9
+        import PackageDescription
+        let package = Package(
+            name: "App",
+            dependencies: [
+                .package(url: "\(swiftSyntax.path)", exact: "1.0.0"),
+                .package(url: "\(other.path)", exact: "1.0.0"),
+            ],
+            targets: [
+                .target(name: "App", dependencies: [
+                    .product(name: "swift-syntax", package: "swift-syntax"),
+                    .product(name: "Dependency", package: "Dependency"),
+                ]),
+            ]
+        )
+        """
+        for package in [first, second] {
+            try await fileSystem.atomicWrite(manifest, to: package.appendingPathComponent("Package.swift"))
+            try await fileSystem.atomicWrite(
+                "public let app = 1\n", to: package.appendingPathComponent("Sources/App/App.swift")
+            )
+        }
+        _ = try await SwifterPM().resolve(SwifterPMResolutionRequest(
+            packageDirectory: first, cacheDirectory: cache, disableSandbox: true, quiet: true
+        ))
+        let resolved = try await fileSystem.readTextFile(at: first.appendingPathComponent("Package.resolved").absolutePath)
+        try await fileSystem.atomicWrite(resolved, to: second.appendingPathComponent("Package.resolved"))
+        var environment = ProcessInfo.processInfo.environment
+        for key in ["CI", "GITHUB_RUN_ID", "BUILD_NUMBER"] { environment.removeValue(forKey: key) }
+        if copyCheckouts { environment["CI"] = "1" }
+        let messages = Mutex([String]())
+        try await Environment.$values.withValue(environment) {
+            try await SwifterPM.withDebugHandler({ message in messages.withLock { $0.append(message) } }) {
+                _ = try await SwifterPM().resolve(SwifterPMResolutionRequest(
+                    packageDirectory: second, cacheDirectory: cache, disableSandbox: true,
+                    cachedDirectoryMaterialization: .automatic, quiet: true
+                ))
+            }
+        }
+        #expect(messages.withLock { $0 }.contains { $0.hasPrefix("validating Package.resolved with SwiftPM took") })
+        let checkouts = second.appendingPathComponent(".build/checkouts")
+        let resolvedCache = cache.resolvingSymlinksInPath()
+        for name in ["swift-syntax", "Dependency"] {
+            let checkout = checkouts.appendingPathComponent(name)
+            #expect(try await fileSystem.exists(checkout.appendingPathComponent("Package.swift").absolutePath))
+            if copyCheckouts {
+                #expect(fileSystem.isDirectoryAndNotSymlink(checkout))
+            } else {
+                #expect(fileSystem.isSymlink(checkout))
+                #expect(checkout.resolvingSymlinksInPath().isDescendant(of: resolvedCache))
+            }
+        }
+    }
+
     enum PreparedCheckout: CaseIterable {
         /// A Git-free copy SwiftPM can use as is.
         case privateCopy
+        /// A link into a Git-free shared cache entry, which `NativeWorkspace.prepare` privatizes.
+        case cachedSourceLink
         /// A link into a legacy shared Git cache entry, which SwiftPM must fetch again.
         case legacyGitLink
     }
 
     /// Recording prebuilts is an optimization, so a failed SwiftPM run only warns. Preparing the workspace for it detaches
-    /// links into legacy shared Git checkouts for SwiftPM to fetch again, so when it fails, the install links them again
-    /// rather than going on without them.
+    /// links into the shared cache (privatizing Git-free snapshots and removing legacy Git links), so when it fails, the
+    /// install links them again rather than leaving copies or missing checkouts behind.
     @Test(.inTemporaryDirectory, arguments: PreparedCheckout.allCases)
     func failedPrebuiltRecordingWarnsAndKeepsRestoredCheckouts(_ checkout: PreparedCheckout) async throws {
         let root = try #require(FileSystem.temporaryTestDirectory).fileURL
         let (package, scratch) = try await packageWhoseSwiftPMValidationFails(root: root)
         let checkouts = scratch.appendingPathComponent("checkouts")
+        let expectedLinkTarget: URL?
         switch checkout {
         case .privateCopy:
             try await writeLibraryPackageManifest(at: checkouts.appendingPathComponent("swift-syntax"), name: "SwiftSyntax")
+            expectedLinkTarget = nil
+        case .cachedSourceLink:
+            let cached = root.appendingPathComponent("shared-cache/swift-syntax")
+            try await writeLibraryPackageManifest(at: cached, name: "SwiftSyntax")
+            try await fileSystem.makeDirectory(at: checkouts.absolutePath, options: [.createTargetParentDirectories])
+            try await fileSystem.createSymbolicLink(
+                from: checkouts.appendingPathComponent("swift-syntax").absolutePath, to: cached.absolutePath
+            )
+            expectedLinkTarget = cached
         case .legacyGitLink:
             let legacy = root.appendingPathComponent("legacy-cache/swift-syntax")
             try await writeLibraryPackageManifest(at: legacy, name: "SwiftSyntax")
@@ -665,6 +748,7 @@ struct ResolveTests {
             try await fileSystem.createSymbolicLink(
                 from: checkouts.appendingPathComponent("swift-syntax").absolutePath, to: legacy.absolutePath
             )
+            expectedLinkTarget = legacy
         }
         let warnings = Mutex([String]())
 
@@ -675,12 +759,14 @@ struct ResolveTests {
         #expect(warnings.withLock { $0 }.contains { $0.contains("could not record SwiftPM's prebuilts") })
         let swiftSyntax = checkouts.appendingPathComponent("swift-syntax")
         #expect(try await fileSystem.exists(swiftSyntax.appendingPathComponent("Package.swift").absolutePath))
-        if checkout == .legacyGitLink {
+        if let expectedLinkTarget {
             #expect(fileSystem.isSymlink(swiftSyntax))
             #expect(
                 swiftSyntax.resolvingSymlinksInPath().path
-                    == root.appendingPathComponent("legacy-cache/swift-syntax").resolvingSymlinksInPath().path
+                    == expectedLinkTarget.resolvingSymlinksInPath().path
             )
+        } else {
+            #expect(fileSystem.isDirectoryAndNotSymlink(swiftSyntax))
         }
     }
 
