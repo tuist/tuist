@@ -423,7 +423,10 @@ defmodule Atlas.Accounts.SalesReview do
           completed: completed,
           review: review,
           saved_at: DateTime.utc_now()
-        }, on_conflict: :replace_all, conflict_target: :account_id)
+        },
+        on_conflict: :replace_all,
+        conflict_target: :account_id
+      )
     end
   end
 
