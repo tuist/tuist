@@ -358,5 +358,5 @@ as `runner_job.started` / `runner_job.completed` webhooks.
   Logs are read by it, so a job claimed again doesn't show the lost runner's.
 - `clone/2` and `setup/3` tell a GitHub outage (`:github_unavailable`, which the
   workers retry) from a refusal, which fails the run.
-- Struo 4.5.0 and older name the requested target on all output, so a
-  dependency's log is empty until `Checks.Struo` pins a later release.
+- Struo before 4.11.0 names the requested target on all output and doesn't
+  report what an uncacheable action prints, so don't pin `Checks.Struo` to one.

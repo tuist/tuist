@@ -15,10 +15,10 @@ defmodule Tuist.Checks.Struo do
 
   # Every job of a run uses one release, so planning and running agree on the
   # language. The digests are the release assets', from GitHub.
-  @version "4.5.0"
+  @version "4.11.0"
   @assets %{
-    linux: {"x86_64-unknown-linux-gnu", "f5a9310bc2455232b2b1d0aedb2d2825728c14f091325436b38d70dcedf11a6e"},
-    macos: {"aarch64-apple-darwin", "1638304f89c1b1b7fe44260a1faa365b8e12f557f9a18f4aedfe00019bdd4a4b"}
+    linux: {"x86_64-unknown-linux-gnu", "647ff54791a59ee3e253e66ed93581773a5c6fc038690d18de25cf54038c6391"},
+    macos: {"aarch64-apple-darwin", "0c95ff7a684f3d92af87649cf7ad0ba9fbd50fef0da4c3fa917e7f757e1a6845"}
   }
   @verbs ~w(build test run)
   @max_jobs 100
