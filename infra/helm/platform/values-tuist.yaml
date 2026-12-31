@@ -248,10 +248,18 @@ kura-ap-southeast-ingress-nginx:
 # The alder rack's cache gateway, on its storage node (values.yaml).
 kura-ber1-runners-ingress-nginx:
   enabled: true
+  controller:
+    image:
+      tag: v1.15.16-tuist.4
+      digest: sha256:f504a5605ce40dd82da3c3c9fa6cc9cbac123edf14e7b5d5ec12597976d6a0cf
 
 # The larch rack's cache gateway, on its storage node (values.yaml).
 kura-larch-runners-ingress-nginx:
   enabled: true
+  controller:
+    image:
+      tag: v1.15.16-tuist.4
+      digest: sha256:f504a5605ce40dd82da3c3c9fa6cc9cbac123edf14e7b5d5ec12597976d6a0cf
 
 # South America West (Santiago, Vultr). Same host-network shape as the other
 # bare-metal regions: the region's gateway binds the box's public IP, and Vultr
