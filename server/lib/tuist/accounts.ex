@@ -14,6 +14,7 @@ defmodule Tuist.Accounts do
   alias Tuist.Accounts.AgentRegistration
   alias Tuist.Accounts.AmpWorkspaceConnection
   alias Tuist.Accounts.AmpWorkspaceConnections
+  alias Tuist.Accounts.Audit
   alias Tuist.Accounts.AuthenticatedAccount
   alias Tuist.Accounts.CredentialRevocation
   alias Tuist.Accounts.DeviceCode
@@ -3039,6 +3040,15 @@ defmodule Tuist.Accounts do
         actor: Keyword.get(opts, :actor),
         source: Keyword.get(opts, :source, :system)
       )
+
+      account = Repo.preload(organization, :account).account
+
+      Audit.record!(account.id, "updated", "organization_role", role.id, opts[:actor], %{
+        "name" => Atom.to_string(role.preset),
+        "permissions_added" => added,
+        "permissions_removed" => removed,
+        "source" => to_string(Keyword.get(opts, :source, :system))
+      })
     end
   end
 
@@ -4188,6 +4198,25 @@ defmodule Tuist.Accounts do
         end)
 
         {:ok, :created}
+      end)
+      |> Multi.run(:audit, fn _repo, %{token: token} ->
+        # Remote builds also mint short-lived project credentials without an issuer.
+        if created_by_account ||
+             Enum.any?(scopes, &(&1 in ~w(account:secrets:read account:secrets:write account:audit_log:read))) do
+          actor =
+            case created_by_account do
+              %Account{user_id: id} when not is_nil(id) -> %User{id: id}
+              other -> other
+            end
+
+          Audit.record!(account.id, "created", "account_token", token.id, actor, %{
+            "name" => token.name,
+            "scopes" => token.scopes,
+            "all_projects" => token.all_projects
+          })
+        end
+
+        {:ok, :ok}
       end)
       |> Repo.transaction()
 

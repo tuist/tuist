@@ -3,6 +3,8 @@ defmodule Tuist.MCP.Components.Tools.VaultToolsTest do
   use Mimic
 
   alias Tuist.Accounts
+  alias Tuist.Accounts.Audit
+  alias Tuist.Accounts.AuthenticatedAccount
   alias Tuist.Environment
   alias Tuist.MCP.Components.Tools.CreateVault
   alias Tuist.MCP.Components.Tools.DeleteSecret
@@ -52,6 +54,10 @@ defmodule Tuist.MCP.Components.Tools.VaultToolsTest do
     {:ok, _} = Secrets.connect(stored, "remote_builds", "*", actor)
     call.(SetSecret, value)
 
+    [rotation] = Enum.filter(Audit.list(context.account), &(&1.action == "updated"))
+    assert [%{actor_type: "agent", actor_name: name}] = Audit.serialize([rotation])
+    assert name == context.user.account.name
+
     assert %{"structuredContent" => %{"vaults" => [%{"name" => "ios", "secrets" => [%{"name" => "NPM_TOKEN"}]}]}} =
              ListVaults.call(conn, account)
 
@@ -65,6 +71,24 @@ defmodule Tuist.MCP.Components.Tools.VaultToolsTest do
              call.(ListVaultEvents, %{"page_size" => 2})
 
     assert is_integer(next)
+  end
+
+  test "keeps the connected app and its user in the audit log", context do
+    grant_id = Ecto.UUID.generate()
+
+    subject = %AuthenticatedAccount{
+      account: context.user.account,
+      issued_by: context.user,
+      scopes: ["mcp"],
+      connection: {:oauth_grant, "client", grant_id}
+    }
+
+    conn = context.conn |> assign(:current_subject, subject) |> assign(:current_user, context.user)
+    assert %{"structuredContent" => _} = CreateVault.call(conn, context.vault)
+    assert [event] = Audit.list(context.account)
+    assert event.actor["connection"] == %{"type" => "oauth_grant", "client_id" => "client", "id" => grant_id}
+    assert event.actor["issued_by_user_id"] == context.user.id
+    assert [%{actor_type: "connected_app"}] = Audit.serialize([event])
   end
 
   test "a member who isn't an admin can't use them", %{conn: conn, vault: vault} = context do

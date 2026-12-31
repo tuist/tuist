@@ -10,6 +10,7 @@ defmodule Tuist.Runners.InteractiveSessions do
   import Ecto.Query
 
   alias Tuist.Accounts.Account
+  alias Tuist.Accounts.Audit
   alias Tuist.Accounts.User
   alias Tuist.Authorization
   alias Tuist.Checks
@@ -562,6 +563,21 @@ defmodule Tuist.Runners.InteractiveSessions do
 
     with {:ok, active} <- Repo.update(InteractiveSession.changeset(session, attrs)),
          {:ok, _connection} <- create_connection(active.id, connection_id, now) do
+      if may_hold_secrets?(active.workflow_job_id) do
+        Audit.record!(
+          active.account_id,
+          "connected",
+          "interactive_session",
+          active.id,
+          %User{id: active.requested_by_user_id},
+          %{
+            "name" => "#{active.kind} • #{active.workflow_job_id}",
+            "kind" => to_string(active.kind),
+            "workflow_job_id" => active.workflow_job_id
+          }
+        )
+      end
+
       {:ok, %{active | token: nil}}
     end
   end

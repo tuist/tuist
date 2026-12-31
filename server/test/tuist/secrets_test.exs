@@ -88,6 +88,13 @@ defmodule Tuist.SecretsTest do
     assert {:ok, %{connections: []}} = Secrets.get_vault_by_name(account, "ios")
   end
 
+  test "delivery resolves the current value for an earlier build", context do
+    vault = vault(context, "ios", ["TOKEN"], ["app"])
+    earlier = build(context, context.app)
+    assert {:ok, _} = Secrets.change_value(vault, "TOKEN", "new-fixture", context.actor)
+    assert {:ok, %{"TOKEN" => "new-fixture"}, false} = Secrets.deliver(earlier, job())
+  end
+
   test "only builds that someone who manages secrets started while signed in receive them", context do
     %{account: account, organization: organization, app: app} = context
     vault(context, "ios", ["TOKEN"], ["app"])

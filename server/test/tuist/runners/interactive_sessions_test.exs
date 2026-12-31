@@ -7,6 +7,7 @@ defmodule Tuist.Runners.InteractiveSessionsTest do
   import TuistTestSupport.Fixtures.AccountsFixtures
 
   alias Tuist.Accounts
+  alias Tuist.Accounts.Audit
   alias Tuist.Kubernetes.Client, as: K8sClient
   alias Tuist.Repo
   alias Tuist.Runners.Claims
@@ -533,10 +534,21 @@ defmodule Tuist.Runners.InteractiveSessionsTest do
 
       for request <- [&InteractiveSessions.request_shell/3, &InteractiveSessions.request_vnc/3] do
         assert request.(job, account, member) == {:error, :secrets_access_required}
-        assert {:ok, %InteractiveSession{}} = request.(job, account, admin)
+        assert {:ok, session} = request.(job, account, admin)
+        assert {:ok, _} = InteractiveSessions.mark_active(session)
         # A job that received none is open to whoever could open it before.
-        assert {:ok, %InteractiveSession{}} = request.(job(account), account, member)
+        assert {:ok, ordinary} = request.(job(account), account, member)
+        assert {:ok, _} = InteractiveSessions.mark_active(ordinary)
       end
+
+      events = Enum.filter(Audit.list(account), &(&1.resource_type == "interactive_session"))
+      assert Enum.sort(Enum.map(events, & &1.metadata["kind"])) == ["shell", "vnc"]
+
+      assert Enum.all?(
+               events,
+               &(&1.action == "connected" and &1.actor == Audit.describe(admin) and
+                   &1.metadata["workflow_job_id"] == job.workflow_job_id)
+             )
     end
 
     test "closes sessions opened before it received them", %{account: account, admin: admin, member: member} do

@@ -1,7 +1,8 @@
 defmodule Tuist.Accounts.Audit do
   @moduledoc """
   Records who changed an account's trust policies, Amp connections, webhook endpoints,
-  account images and vaults (`account_audit_events`), which Settings > Audit log shows.
+  account images, roles, tokens and vaults, and who connected to jobs that may
+  hold secrets (`account_audit_events`), which Settings > Audit log shows.
 
   The actor is described, never authenticated, here: callers pass the subject
   they already authorized. Only identifiers are stored; never tokens, grants,
@@ -36,6 +37,7 @@ defmodule Tuist.Accounts.Audit do
   """
   def record!(account_id, action, resource_type, resource_id, actor, metadata \\ %{}) do
     actor = describe(actor)
+    actor = if metadata["source"] == "mcp", do: Map.put(actor, "source", "mcp"), else: actor
 
     event =
       %{
@@ -148,6 +150,7 @@ defmodule Tuist.Accounts.Audit do
   """
   def actor_type(%{"type" => "project"}), do: "project_token"
   def actor_type(%{"connection" => %{"type" => "oauth_grant"}}), do: "connected_app"
+  def actor_type(%{"source" => "mcp"}), do: "agent"
   def actor_type(%{"connection" => _}), do: "agent"
   def actor_type(%{"workload_subject" => _}), do: "agent"
   def actor_type(%{"type" => type}) when type in ["user", "account_token", "system"], do: type

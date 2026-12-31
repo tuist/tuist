@@ -26,6 +26,37 @@ defmodule Tuist.Accounts.AuditTest do
 
   defp events(account), do: account |> Audit.list() |> Enum.map(&{&1.resource_type, &1.action, &1.actor})
 
+  test "role permission changes reach the account log once", %{user: user} do
+    org = AccountsFixtures.organization_fixture(creator: user, preload: [:account])
+    role = Enum.find(Accounts.organization_roles(org), &(&1.preset == :user))
+    scopes = ~w(account:audit_log:read account:secrets:read account:secrets:write)
+    attrs = %{permissions: role.permissions ++ scopes}
+    for _ <- 1..2, do: assert({:ok, _} = Accounts.update_organization_role(role, attrs, actor: user, source: :dashboard))
+
+    assert [%{resource_type: "organization_role", action: "updated"} = event] = Audit.list(org.account)
+    assert event.actor == Audit.describe(user)
+    assert Enum.sort(event.metadata["permissions_added"]) == scopes
+  end
+
+  test "token creation records the issuer and scopes without credentials", %{user: user, account: account} do
+    scopes = ~w(account:audit_log:read account:secrets:write)
+
+    {:ok, {token, value}} =
+      Accounts.create_account_token(%{
+        account: account,
+        created_by_account: user.account,
+        name: "rotation",
+        scopes: scopes,
+        all_projects: true
+      })
+
+    assert [%{resource_type: "account_token", action: "created"} = event] = Audit.list(account)
+    assert event.actor == Audit.describe(user)
+    assert event.resource_id == token.id
+    assert event.metadata == %{"name" => "rotation", "scopes" => scopes, "all_projects" => true}
+    refute inspect(event) =~ value
+  end
+
   test "trust policy changes record the user who made them", %{user: user, account: account} do
     {:ok, policy} =
       Accounts.create_oidc_trust_policy(

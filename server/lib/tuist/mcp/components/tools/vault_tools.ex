@@ -1,6 +1,7 @@
 defmodule Tuist.MCP.Components.Tools.VaultTools do
   @moduledoc "What the vault tools share (`Tuist.Secrets`)."
 
+  alias Tuist.Accounts.AuthenticatedAccount
   alias Tuist.Accounts.User
   alias Tuist.Environment
   alias Tuist.MCP.Tool, as: MCPTool
@@ -128,8 +129,10 @@ defmodule Tuist.MCP.Components.Tools.VaultTools do
     with {:ok, vault} <- result, do: {:ok, %{vault: Secrets.serialize(vault)}}
   end
 
-  # The user behind the session, or its token.
-  defp actor(%{current_user: %User{} = user}), do: Secrets.actor(user, :mcp)
+  # Claimed agents can have a user alongside the credential that authenticated.
+  defp actor(%{current_subject: %AuthenticatedAccount{} = subject, current_user: %User{} = user}),
+    do: Secrets.actor(%{subject | issued_by: subject.issued_by || user}, :mcp)
+
   defp actor(assigns), do: assigns |> MCPTool.authenticated_subject() |> Secrets.actor(:mcp)
 end
 

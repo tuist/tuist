@@ -52,6 +52,28 @@ defmodule TuistWeb.VaultsLiveTest do
     assert render_submit(lv, "create_vault", %{"vault" => %{"name" => "ios"}}) =~ "already taken"
   end
 
+  for event <- ["add_secret", "change_value"] do
+    test "a channel crash filters #{event} form values", context do
+      vault = vault_fixture(context)
+      {:ok, lv, _} = live(context.conn, "#{context.path}/#{vault.id}")
+      Process.flag(:trap_exit, true)
+
+      :sys.replace_state(lv.pid, fn state ->
+        update_in(
+          state.socket,
+          &Phoenix.LiveView.attach_hook(&1, :fail, :handle_event, fn _, _, _ -> raise "fixture failure" end)
+        )
+      end)
+
+      params = %{"value" => "synthetic_marker_812"}
+      form = if unquote(event) == "add_secret", do: %{"secret" => Map.put(params, "name", "OTHER")}, else: params
+      log = ExUnit.CaptureLog.capture_log(fn -> catch_exit(render_submit(lv, unquote(event), form)) end)
+      assert String.contains?(log, "fixture failure")
+      assert String.contains?(log, "[FILTERED]")
+      refute String.contains?(log, "synthetic_marker_812")
+    end
+  end
+
   test "secrets are added, changed and deleted, and never shown", %{account: account} = context do
     vault = vault_fixture(context)
     {:ok, lv, _html} = live(context.conn, "#{context.path}/#{vault.id}")
