@@ -5,9 +5,11 @@ defmodule TuistWeb.API.ChecksControllerTest do
   alias Tuist.Checks
   alias Tuist.Checks.Job
   alias Tuist.Environment
+  alias Tuist.GitHub.App
   alias Tuist.GitHub.Client
   alias Tuist.Repo
   alias Tuist.Runners.Allowance
+  alias Tuist.Runners.APIJobs
   alias Tuist.Runners.Dispatch
   alias Tuist.Sandboxes.RepositorySetups
   alias TuistTestSupport.Fixtures.AccountsFixtures
@@ -129,6 +131,34 @@ defmodule TuistWeb.API.ChecksControllerTest do
     assert reader |> post("#{url}/runs", %{repository: "acme/app", revision: @sha}) |> json_response(403)
     assert reader |> post("#{url}/runs/#{run.id}/cancel") |> json_response(403)
     assert reader |> post("#{url}/runs/#{run.id}/rerun") |> json_response(403)
+  end
+
+  test "a public account keeps private repository checks out of public reads", %{
+    anonymous: anonymous,
+    conn: owner,
+    account: account,
+    url: url
+  } do
+    account = account |> Ecto.Changeset.change(visibility: :public) |> Repo.update!()
+
+    stub(Client, :get_repository, fn _, name ->
+      {:ok, %{"private" => true, "full_name" => name, "default_branch" => "main"}}
+    end)
+
+    stub(App, :create_scoped_installation_token, fn _, _, _ -> {:ok, "fixture"} end)
+    {:ok, run} = Checks.start_requested_run(account, %{repository: "acme/app", revision: @sha})
+    payload = JSON.decode!(APIJobs.get_job(run.plan_workflow_job_id).payload)
+    plan = %{"workflows" => %{"diagnostics" => [%{"message" => "struo.star:1: internal_rule"}]}}
+    assert {:ok, _} = Checks.receive_plan(payload["secrets"]["TUIST_CHECKS_TOKEN"], plan)
+    assert :ok = Checks.advance(run.id)
+    path = "#{url}/runs/#{run.id}"
+    assert %{"error" => "struo.star:1: internal_rule"} = owner |> get(path) |> json_response(200)
+
+    assert anonymous |> get("#{url}/runs") |> json_response(401)
+    assert anonymous |> get(path) |> json_response(401)
+    reader = Authentication.put_current_user(anonymous, AccountsFixtures.user_fixture(preload: [:account]))
+    assert %{"runs" => []} = reader |> get("#{url}/runs") |> json_response(200)
+    assert reader |> get(path) |> json_response(404)
   end
 
   test "the planning job's endpoint takes only its token", %{anonymous: conn} do

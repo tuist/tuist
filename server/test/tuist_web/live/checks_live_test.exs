@@ -17,6 +17,7 @@ defmodule TuistWeb.ChecksLiveTest do
   alias Tuist.Checks.Logs
   alias Tuist.Checks.Targets
   alias Tuist.Environment
+  alias Tuist.GitHub.App
   alias Tuist.GitHub.Client
   alias Tuist.Repo
   alias Tuist.Runners.Allowance
@@ -372,6 +373,35 @@ defmodule TuistWeb.ChecksLiveTest do
     html = render_async(view, 5_000)
     assert html =~ "first"
     assert html =~ "second"
+  end
+
+  test "a public account hides private runs and repository filters from outsiders", %{
+    conn: owner,
+    url: url,
+    account: account
+  } do
+    account = account |> Ecto.Changeset.change(visibility: :public) |> Repo.update!()
+
+    stub(Client, :get_repository, fn _, name ->
+      {:ok, %{"private" => true, "full_name" => name, "default_branch" => "main"}}
+    end)
+
+    stub(App, :create_scoped_installation_token, fn _, _, _ -> {:ok, "fixture"} end)
+    {:ok, run} = Checks.start_requested_run(account, %{repository: "acme/app", revision: @sha})
+    page = "#{url}/run/#{run.id}"
+
+    for path <- [url, page] do
+      assert {:error, {:redirect, _}} = live(build_conn(), path)
+    end
+
+    {:ok, _view, html} = live(owner, page)
+    assert html =~ "acme/app"
+    outsider = log_in_user(build_conn(), AccountsFixtures.user_fixture(preload: [:account]))
+    {:ok, view, _} = live(outsider, url)
+    html = render_async(view, 5_000)
+    assert html =~ "No runs yet"
+    refute html =~ "acme/app"
+    assert_raise NotFoundError, fn -> live(outsider, page) end
   end
 
   test "a public account's runs can be read by any user, and their logs by its members", %{

@@ -514,7 +514,7 @@ defmodule Tuist.Secrets do
 
     secrets = connected_secrets(run.account_id, connected)
     delivered = if trusted?, do: secrets, else: []
-    details = %{type: "delivered", feature: "checks", user_id: run.created_by_user_id}
+    details = Map.merge(starter(run), %{type: "delivered", feature: "checks"})
 
     # The jobs of a pull request going without is what always happens, so the
     # log doesn't have it: it would bury the deliveries.
@@ -614,7 +614,7 @@ defmodule Tuist.Secrets do
       {:error, :secrets_unavailable}
   end
 
-  defp starter(%RemoteBuild{created_by_user_id: user_id, created_by_token_id: token_id}) do
+  defp starter(%{created_by_user_id: user_id, created_by_token_id: token_id}) do
     name = token_id && Repo.one(from(t in AccountToken, where: t.id == ^token_id, select: t.name))
     %{user_id: user_id, token_id: token_id, token_name: name}
   end

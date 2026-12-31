@@ -5,6 +5,7 @@ defmodule Tuist.MCP.Components.Tools.CheckTools do
   alias Tuist.Accounts.User
   alias Tuist.Checks
   alias Tuist.Checks.Run
+  alias Tuist.MCP.Authorization
   alias Tuist.MCP.Tool, as: MCPTool
 
   def account_properties do
@@ -92,9 +93,12 @@ defmodule Tuist.MCP.Components.Tools.CheckTools do
     end
   end
 
+  def public_only?(assigns, account),
+    do: not Authorization.authorize_request(assigns, :read, account, :runners_check_logs)
+
   def get_run(%{"check_run_id" => run_id} = arguments, assigns, action) do
     with {:ok, account} <- authorize(arguments, assigns, action),
-         {:ok, run} <- Checks.get_run(account, run_id) do
+         {:ok, run} <- Checks.get_run(account, run_id, public_only: public_only?(assigns, account)) do
       {:ok, account, run}
     else
       {:error, :not_found} -> {:error, "The check run was not found."}
@@ -163,6 +167,7 @@ defmodule Tuist.MCP.Components.Tools.ListCheckRuns do
     with {:ok, account} <- CheckTools.authorize(arguments, conn.assigns, :read) do
       {runs, cursor} =
         Checks.list_runs(account,
+          public_only: CheckTools.public_only?(conn.assigns, account),
           repository: arguments["repository"],
           status: arguments["status"],
           page_size: arguments["page_size"],
@@ -290,7 +295,9 @@ defmodule Tuist.MCP.Components.Tools.CancelCheckRun do
 
   def execute(conn, arguments) do
     with {:ok, account, run} <- CheckTools.get_run(arguments, conn.assigns, :update) do
-      run |> Checks.cancel_run() |> CheckTools.run_result(account)
+      run
+      |> Checks.cancel_run(actor: Tuist.MCP.Tool.authenticated_subject(conn.assigns))
+      |> CheckTools.run_result(account)
     end
   end
 end
@@ -318,7 +325,7 @@ defmodule Tuist.MCP.Components.Tools.RerunCheckRun do
 
   def execute(conn, arguments) do
     with {:ok, account, run} <- CheckTools.get_run(arguments, conn.assigns, :update) do
-      run |> Checks.rerun(CheckTools.user_id(conn.assigns)) |> CheckTools.run_result(account)
+      run |> Checks.rerun(Tuist.MCP.Tool.authenticated_subject(conn.assigns)) |> CheckTools.run_result(account)
     end
   end
 end

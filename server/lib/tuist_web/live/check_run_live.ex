@@ -2,8 +2,8 @@ defmodule TuistWeb.CheckRunLive do
   @moduledoc """
   One check run and its jobs, kept current while the page is open. A job's
   targets are a graph or a timeline, with the log of the chosen one under it.
-  The log of a whole job is on its runner job's page. Any user can open a public
-  account's runs, but only its members see what they printed
+  The log of a whole job is on its runner job's page. Public account readers
+  can open public repository runs, but only members see what they printed
   (`Tuist.Checks.logs_readable?/2`).
   """
   use TuistWeb, :live_view
@@ -119,12 +119,12 @@ defmodule TuistWeb.CheckRunLive do
   def handle_event(_event, _params, socket), do: {:noreply, socket}
 
   defp run_event("cancel", %{assigns: %{run: run}} = socket) do
-    {:ok, _run} = Checks.cancel_run(run)
+    {:ok, _run} = Checks.cancel_run(run, actor: Authentication.current_user(socket))
     {:noreply, load_run(socket, run.id)}
   end
 
   defp run_event("rerun", %{assigns: %{run: run} = assigns} = socket) do
-    case Checks.rerun(run, Authentication.current_user(socket).id) do
+    case Checks.rerun(run, Authentication.current_user(socket)) do
       {:ok, run} ->
         {:noreply,
          push_navigate(socket,
@@ -313,7 +313,7 @@ defmodule TuistWeb.CheckRunLive do
   end
 
   defp load_run(%{assigns: %{selected_account: account}} = socket, id) do
-    case Checks.get_run(account, id) do
+    case Checks.get_run(account, id, public_only: not Checks.logs_readable?(Authentication.current_user(socket), account)) do
       {:ok, run} -> assign(socket, :run, run)
       {:error, :not_found} -> raise NotFoundError
     end

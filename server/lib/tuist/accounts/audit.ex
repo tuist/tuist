@@ -1,8 +1,9 @@
 defmodule Tuist.Accounts.Audit do
   @moduledoc """
   Records who changed an account's trust policies, Amp connections, webhook endpoints,
-  account images, roles, tokens and vaults, and who connected to jobs that may
-  hold secrets (`account_audit_events`), which Settings > Audit log shows.
+  account images, roles, tokens and vaults, who connected to jobs that may hold
+  secrets, and who reran or cancelled check runs (`account_audit_events`), which
+  Settings > Audit log shows.
 
   The actor is described, never authenticated, here: callers pass the subject
   they already authorized. Only identifiers are stored; never tokens, grants,
@@ -22,8 +23,8 @@ defmodule Tuist.Accounts.Audit do
 
   @page_size 20
 
-  @actions ~w(created registered updated deleted connected disconnected secret_rotated build_requested)
-  @resource_types ~w(vault vault_secret webhook_endpoint oidc_trust_policy amp_workspace_connection account_image)
+  @actions ~w(created registered updated deleted connected disconnected secret_rotated build_requested rerun cancelled)
+  @resource_types ~w(vault vault_secret webhook_endpoint oidc_trust_policy amp_workspace_connection account_image check_run)
 
   @doc "What can happen to a resource, as events name it."
   def actions, do: @actions

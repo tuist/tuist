@@ -36,6 +36,9 @@ defmodule Tuist.Checks do
   alias Tuist.Accounts
   alias Tuist.Accounts.Account
   alias Tuist.Accounts.AccountToken
+  alias Tuist.Accounts.Audit
+  alias Tuist.Accounts.AuthenticatedAccount
+  alias Tuist.Accounts.User
   alias Tuist.Authorization
   alias Tuist.Checks.Job
   alias Tuist.Checks.Run
@@ -77,9 +80,8 @@ defmodule Tuist.Checks do
   def available?(account), do: Environment.runners_available?() and FeatureFlags.ci_enabled?(account)
 
   @doc """
-  Whether `subject` may read what the account's checks print. Any user can see
-  a public account's runs, but only its members their logs: checks run on every
-  branch, before anyone looked at what they print.
+  Whether `subject` may read private runs and logs. Public account access
+  alone covers only runs of public repositories and never their logs.
   """
   def logs_readable?(subject, account), do: Authorization.authorize(:runners_check_logs_read, subject, account) == :ok
 
@@ -154,8 +156,8 @@ defmodule Tuist.Checks do
 
         # Both read GitHub, so before the transaction.
         nil ->
-          {id, clone} = read_repository(installation, run.repository)
-          changeset = Changeset.change(changeset, github_repository_id: id)
+          {id, clone, public?} = read_repository(installation, run.repository)
+          changeset = Changeset.change(changeset, github_repository_id: id, public_repository: public?)
           setup = setup(account, run.repository, :linux)
           expected = attrs[:github_repository_id]
 
@@ -163,7 +165,7 @@ defmodule Tuist.Checks do
             {:error, :github_unavailable} in [clone, setup] -> {:error, :github_unavailable}
             # Another repository has taken over the name.
             expected && id && id != expected -> {:error, :unknown_repository}
-            true -> insert_run(changeset, account, installation, clone, setup)
+            true -> insert_run(changeset, account, installation, clone, setup, attrs[:rerun])
           end
       end
     else
@@ -216,28 +218,47 @@ defmodule Tuist.Checks do
   end
 
   @doc "Starts a new run of the same event at the same commits."
-  def rerun(%Run{} = run, created_by_user_id) do
+  def rerun(%Run{} = run, subject) when is_struct(subject, User) or is_struct(subject, AuthenticatedAccount) do
     run = Repo.preload(run, :account)
 
-    start_run(
-      run.account,
-      run
-      |> Map.take([
-        :repository,
-        :github_repository_id,
-        :event,
-        :ref,
-        :revision,
-        :base,
-        :definition_revision,
-        :pull_request_number,
-        :trusted
-      ])
-      |> Map.merge(%{idempotency_key: @rerun_key <> UUIDv7.generate(), created_by_user_id: created_by_user_id})
-    )
+    # Vaults are resolved at acquisition, so even a run with no vault today
+    # could receive secrets by the time its jobs start.
+    if run.trusted and Authorization.authorize(:secrets_update, subject, run.account) != :ok do
+      {:error, :secrets_access_required}
+    else
+      {user_id, token_id} =
+        case subject do
+          %User{id: id} -> {id, nil}
+          %AuthenticatedAccount{issued_by: user, token_id: id} -> {user && user.id, id}
+        end
+
+      attrs =
+        Map.take(run, [
+          :repository,
+          :github_repository_id,
+          :event,
+          :ref,
+          :revision,
+          :base,
+          :definition_revision,
+          :pull_request_number,
+          :trusted
+        ])
+
+      start_run(
+        run.account,
+        Map.merge(attrs, %{
+          idempotency_key: @rerun_key <> UUIDv7.generate(),
+          created_by_user_id: user_id,
+          created_by_token_id: token_id,
+          rerun: {run.id, subject}
+        })
+      )
+    end
   end
 
   @doc "What to tell whoever asked for a run `start_run/2` or `start_requested_run/2` refused."
+  def error_message(:secrets_access_required), do: "Rerunning a trusted check requires account:secrets:write."
   def error_message(:checks_unavailable), do: "Checks are not available for this account."
   def error_message(:github_not_connected), do: "Install Tuist's GitHub App for this account to run checks."
   def error_message(:github_unavailable), do: "The repository could not be read from GitHub. Try again in a moment."
@@ -317,16 +338,16 @@ defmodule Tuist.Checks do
 
     case Client.get_repository(installation, repository) do
       {:ok, %{"private" => false} = found} ->
-        {found["id"], {:ok, nil}}
+        {found["id"], {:ok, nil}, Map.get(found, "visibility", "public") == "public"}
 
       {:ok, found} ->
         case App.create_scoped_installation_token(installation, [name], %{"contents" => "read"}) do
-          {:ok, _token} -> {found["id"], {:ok, %{"installation_id" => installation.id, "repository" => name}}}
-          {:error, reason} -> {found["id"], unreadable(reason)}
+          {:ok, _token} -> {found["id"], {:ok, %{"installation_id" => installation.id, "repository" => name}}, false}
+          {:error, reason} -> {found["id"], unreadable(reason), false}
         end
 
       {:error, reason} ->
-        {nil, unreadable(reason)}
+        {nil, unreadable(reason), false}
     end
   end
 
@@ -341,14 +362,22 @@ defmodule Tuist.Checks do
   defp refused?("Failed to get installation token"), do: true
   defp refused?(_reason), do: false
 
-  defp insert_run(changeset, account, installation, clone, setup) do
+  defp insert_run(changeset, account, installation, clone, setup, rerun) do
     fn ->
       run = Repo.insert!(changeset, on_conflict: :nothing, conflict_target: [:account_id, :repository, :idempotency_key])
 
       # A concurrent delivery of the same event won: its row has another ID.
       case Repo.get(Run, run.id) do
-        nil -> {:existing, Repo.get_by!(Run, Map.to_list(Map.take(run, [:account_id, :repository, :idempotency_key])))}
-        run -> {:created, queue_planning(run, account, installation, clone, setup)}
+        nil ->
+          {:existing, Repo.get_by!(Run, Map.to_list(Map.take(run, [:account_id, :repository, :idempotency_key])))}
+
+        run ->
+          if rerun do
+            {original_id, subject} = rerun
+            Audit.record!(account.id, "rerun", "check_run", run.id, subject, %{original_run_id: original_id})
+          end
+
+          {:created, queue_planning(run, account, installation, clone, setup)}
       end
     end
     |> Repo.transaction()
@@ -513,14 +542,15 @@ defmodule Tuist.Checks do
     end
   end
 
-  @doc "Cancels an unfinished run and its jobs. `error` says why, when nobody asked for it."
-  def cancel_run(%Run{id: id}, error \\ nil) do
+  @doc "Cancels an unfinished run and its jobs. Pass the requesting `:actor` or the system's `:error`."
+  def cancel_run(%Run{id: id}, opts \\ []) do
     update_locked(id, fn run ->
       if Run.finished?(run) do
         run
       else
+        if actor = opts[:actor], do: Audit.record!(run.account_id, "cancelled", "check_run", id, actor)
         enqueue_advance(run.id)
-        finish(run, "cancelled", error)
+        finish(run, "cancelled", opts[:error])
       end
     end)
   end
@@ -874,7 +904,7 @@ defmodule Tuist.Checks do
   defp acquisition(payload, %{run: run} = job) do
     case available?(run.account) && project_ids(run) do
       false ->
-        cancel_run(run, error_message(:checks_unavailable))
+        cancel_run(run, error: error_message(:checks_unavailable))
         {:error, :checks_unavailable}
 
       [] ->
@@ -902,7 +932,9 @@ defmodule Tuist.Checks do
   end
 
   defp mint_token(payload, %Job{run: %Run{account: account} = run} = job, project_ids) do
-    writes = if run.trusted, do: ["project:cache:write", "account:cache:write"], else: []
+    # Never account:cache:write: the account's repositories share that cache, and
+    # one that anybody can merge to could change what another's jobs read there.
+    writes = if run.trusted, do: ["project:cache:write"], else: []
     # Struo would otherwise try writes the token refuses.
     read_only = if run.trusted, do: %{}, else: %{"STRUO_CACHE_READ_ONLY" => "true"}
 
@@ -937,9 +969,9 @@ defmodule Tuist.Checks do
   defp delete_token(token_id), do: Repo.delete_all(from(t in AccountToken, where: t.id == ^token_id))
 
   @doc "An account's run with its jobs, or `{:error, :not_found}`."
-  def get_run(%Account{id: account_id}, id) do
+  def get_run(%Account{id: account_id}, id, opts \\ []) do
     with {:ok, id} <- UUIDv7.cast(id),
-         %Run{} = run <- Repo.get_by(Run, id: id, account_id: account_id) do
+         %Run{} = run <- Repo.get(visible_runs(account_id, opts), id) do
       {:ok, Repo.preload(run, created_by_user: :account, jobs: from(j in Job, order_by: j.position))}
     else
       _ -> {:error, :not_found}
@@ -1000,10 +1032,14 @@ defmodule Tuist.Checks do
     [{nulls_last, dynamic([r], fragment("? - ?", r.finished_at, r.inserted_at))}, {:desc, :id}]
   end
 
+  defp visible_runs(account_id, opts) do
+    query = from(r in Run, where: r.account_id == ^account_id)
+    if opts[:public_only], do: where(query, [r], r.public_repository), else: query
+  end
+
   defp runs_query(account_id, opts) do
     query =
-      from(r in Run,
-        where: r.account_id == ^account_id,
+      from(r in visible_runs(account_id, opts),
         where: not (r.status == "skipped" and r.event == "vcs.ref_changed"),
         preload: [jobs: ^from(j in Job, order_by: j.position)]
       )
@@ -1046,7 +1082,7 @@ defmodule Tuist.Checks do
   has its trend against the equally long period before and a value per bucket.
   """
   def runs_analytics(%Account{id: account_id}, {start_at, end_at}, opts \\ []) do
-    query = account_id |> runs_query(Keyword.take(opts, [:repository])) |> exclude(:preload)
+    query = account_id |> runs_query(Keyword.take(opts, [:repository, :public_only])) |> exclude(:preload)
     current = where(query, [r], r.inserted_at >= ^start_at and r.inserted_at <= ^end_at)
     previous_start = DateTime.add(start_at, -DateTime.diff(end_at, start_at))
     previous = where(query, [r], r.inserted_at >= ^previous_start and r.inserted_at < ^start_at)
@@ -1129,7 +1165,7 @@ defmodule Tuist.Checks do
   The repositories to offer for a run: those with runs, and those the
   account's projects are connected to.
   """
-  def repositories(%Account{id: account_id}) do
+  def repositories(%Account{id: account_id}, opts \\ []) do
     connected =
       from(c in VCSConnection,
         join: p in assoc(c, :project),
@@ -1138,9 +1174,9 @@ defmodule Tuist.Checks do
         select: c.repository_full_handle
       )
 
-    from(r in Run, where: r.account_id == ^account_id, distinct: true, select: r.repository)
+    from(r in visible_runs(account_id, opts), distinct: true, select: r.repository)
     |> Repo.all()
-    |> Enum.concat(Repo.all(connected))
+    |> Enum.concat(if(opts[:public_only], do: [], else: Repo.all(connected)))
     |> Enum.uniq_by(&String.downcase/1)
     |> Enum.sort_by(&String.downcase/1)
   end

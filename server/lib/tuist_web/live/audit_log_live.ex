@@ -82,7 +82,9 @@ defmodule TuistWeb.AuditLogLive do
       {"connected", dgettext("dashboard_account", "Connected")},
       {"disconnected", dgettext("dashboard_account", "Disconnected")},
       {"secret_rotated", dgettext("dashboard_account", "Signing secret rotated")},
-      {"build_requested", dgettext("dashboard_account", "Build requested")}
+      {"build_requested", dgettext("dashboard_account", "Build requested")},
+      {"rerun", dgettext("dashboard_account", "Rerun")},
+      {"cancelled", dgettext("dashboard_account", "Cancelled")}
     ]
   end
 
@@ -93,7 +95,8 @@ defmodule TuistWeb.AuditLogLive do
       {"webhook_endpoint", dgettext("dashboard_account", "Webhook")},
       {"oidc_trust_policy", dgettext("dashboard_account", "Trust policy")},
       {"amp_workspace_connection", dgettext("dashboard_account", "Amp workspace")},
-      {"account_image", dgettext("dashboard_account", "Image")}
+      {"account_image", dgettext("dashboard_account", "Image")},
+      {"check_run", dgettext("dashboard_account", "Check run")}
     ]
   end
 

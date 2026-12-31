@@ -897,7 +897,7 @@ These tools require account administration, or the `account:secrets:read` scope 
 
 #### Checks
 
-These tools are available to accounts with <.localized_link href="/guides/features/checks">Checks</.localized_link>. Read a job's log with `list_runner_job_logs` and its `workflow_job_id`.
+These tools are available to accounts with <.localized_link href="/guides/features/checks">Checks</.localized_link>. Public account access only shows runs for repositories that GitHub identified as public when the run started. Private runs require the same access as logs. Read a job's log with `list_runner_job_logs` and its `workflow_job_id`.
 
 | Tool | Description | Required parameters |
 |------|-------------|---------------------|

@@ -2,6 +2,7 @@ defmodule Tuist.MCP.Components.Tools.CheckToolsTest do
   use TuistTestSupport.Cases.ConnCase, async: true
   use Mimic
 
+  alias Tuist.Checks.Run
   alias Tuist.Environment
   alias Tuist.GitHub.Client
   alias Tuist.MCP.Components.Tools.CancelCheckRun
@@ -57,7 +58,7 @@ defmodule Tuist.MCP.Components.Tools.CheckToolsTest do
              StartCheckRun.call(conn, Map.merge(handles, %{"repository" => "acme/app", "revision" => @sha}))
 
     user_id = user.id
-    assert %{created_by_user_id: ^user_id} = Tuist.Repo.get!(Tuist.Checks.Run, id)
+    assert %{created_by_user_id: ^user_id} = Tuist.Repo.get!(Run, id)
 
     run = Map.put(handles, "check_run_id", id)
     assert %{"structuredContent" => %{"runs" => [%{"id" => ^id}]}} = ListCheckRuns.call(conn, handles)
@@ -71,6 +72,45 @@ defmodule Tuist.MCP.Components.Tools.CheckToolsTest do
     assert %{"isError" => true} = GetCheckRun.call(conn, %{run | "check_run_id" => UUIDv7.generate()})
   end
 
+  test "a runner credential cannot inherit its issuer's secret access", %{conn: conn, handles: handles, user: user} do
+    {:ok, run} =
+      Tuist.Checks.start_run(user.account, %{
+        repository: "acme/app",
+        event: "vcs.ref_changed",
+        ref: "refs/heads/main",
+        revision: @sha,
+        definition_revision: @sha,
+        trusted: true,
+        idempotency_key: "push"
+      })
+
+    subject = %Tuist.Accounts.AuthenticatedAccount{
+      account: user.account,
+      all_projects: true,
+      issued_by: user,
+      scopes: ["account:runners:write"],
+      token_id: Ecto.UUID.generate()
+    }
+
+    conn = conn |> assign(:current_subject, subject) |> assign(:current_user, user)
+    args = Map.put(handles, "check_run_id", run.id)
+    assert %{"structuredContent" => %{"run" => %{"status" => "cancelled"}}} = CancelCheckRun.call(conn, args)
+    assert %{"isError" => true} = RerunCheckRun.call(conn, args)
+    assert [%{action: "cancelled", resource_id: id, actor: actor}] = Tuist.Accounts.Audit.list(user.account)
+    assert id == run.id
+    assert actor["token_id"] == subject.token_id
+    assert actor["issued_by_user_id"] == user.id
+
+    {:ok, manual} = Tuist.Checks.start_requested_run(user.account, %{repository: "acme/app", revision: @sha})
+
+    assert %{"structuredContent" => %{"run" => %{"id" => id}}} =
+             RerunCheckRun.call(conn, %{args | "check_run_id" => manual.id})
+
+    rerun = Tuist.Repo.get!(Run, id)
+    refute rerun.trusted
+    assert {rerun.created_by_token_id, rerun.created_by_user_id} == {subject.token_id, user.id}
+  end
+
   test "an account without the :ci flag has no checks", %{conn: conn, handles: handles} do
     stub(FunWithFlags, :enabled?, fn
       :ci, _opts -> false
@@ -81,6 +121,25 @@ defmodule Tuist.MCP.Components.Tools.CheckToolsTest do
 
     assert %{"isError" => true} =
              StartCheckRun.call(conn, Map.merge(handles, %{"repository" => "acme/app", "revision" => @sha}))
+  end
+
+  test "public readers see only confirmed public runs before pagination", %{conn: conn, handles: handles, user: user} do
+    account = user.account |> Ecto.Changeset.change(visibility: :public) |> Tuist.Repo.update!()
+    attrs = %{repository: "acme/app", revision: @sha}
+    {:ok, %{id: public_id}} = Tuist.Checks.start_requested_run(account, attrs)
+
+    stub(Client, :get_repository, fn _, name ->
+      {:ok, %{"private" => false, "visibility" => "internal", "full_name" => name, "default_branch" => "main"}}
+    end)
+
+    {:ok, %{id: internal_id}} = Tuist.Checks.start_requested_run(account, attrs)
+    reader = assign(conn, :current_subject, AccountsFixtures.user_fixture(preload: [:account]))
+    run = Map.put(handles, "check_run_id", internal_id)
+    assert %{"structuredContent" => %{"run" => %{"id" => ^internal_id}}} = GetCheckRun.call(conn, run)
+    assert %{"isError" => true} = GetCheckRun.call(reader, run)
+
+    assert %{"structuredContent" => %{"runs" => [%{"id" => ^public_id}], "next_cursor" => nil}} =
+             ListCheckRuns.call(reader, Map.put(handles, "page_size", 1))
   end
 
   test "someone outside the account can't start or read runs", %{conn: conn, handles: handles} do

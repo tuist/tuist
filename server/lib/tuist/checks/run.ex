@@ -26,6 +26,7 @@ defmodule Tuist.Checks.Run do
   @foreign_key_type UUIDv7
   schema "check_runs" do
     field :repository, :string
+    field :public_repository, :boolean, default: false
     # GitHub's ID of it, which outlives a rename and is never used again.
     field :github_repository_id, :integer
     field :idempotency_key, :string
@@ -42,6 +43,7 @@ defmodule Tuist.Checks.Run do
     field :plan_workflow_job_id, :integer
     field :github_check_run_id, :integer
     field :finished_at, :utc_datetime
+    field :created_by_token_id, Ecto.UUID
 
     belongs_to :account, Account, type: :integer
     belongs_to :created_by_user, User, type: :integer
@@ -70,6 +72,7 @@ defmodule Tuist.Checks.Run do
       :definition_revision,
       :pull_request_number,
       :trusted,
+      :created_by_token_id,
       :created_by_user_id
     ])
     |> validate_required([:account_id, :repository, :idempotency_key, :event, :ref, :revision, :definition_revision])

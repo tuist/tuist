@@ -68,7 +68,8 @@ defmodule Tuist.ChecksTest do
       {:ok, %{pool_name: "pool", requested_dispatch_label: label, platform: :linux, vcpus: 4, memory_gb: 16}}
     end)
 
-    %{account: account} = AccountsFixtures.organization_fixture(preload: [:account])
+    admin = AccountsFixtures.user_fixture()
+    %{account: account} = AccountsFixtures.organization_fixture(creator: admin, preload: [:account])
     account_id = account.id
 
     # The flag cache is VM-wide, so enabling :ci for real would race other async tests.
@@ -87,7 +88,7 @@ defmodule Tuist.ChecksTest do
     installation =
       Repo.preload(project, vcs_connection: :github_app_installation).vcs_connection.github_app_installation
 
-    %{account: account, project: project, installation_id: installation.installation_id}
+    %{account: account, admin: admin, project: project, installation_id: installation.installation_id}
   end
 
   defp push(revision \\ @head, ref \\ "refs/heads/main") do
@@ -253,6 +254,8 @@ defmodule Tuist.ChecksTest do
       {:ok, _acquisition} = APIJobs.mint_acquisition(context.account.id, job.workflow_job_id)
       token = Repo.get!(AccountToken, Repo.get!(Job, job.id).token_id)
       assert {ref, "project:cache:write" in token.scopes} == {ref, writes}
+      # Other repositories' jobs read the account's own cache.
+      refute "account:cache:write" in token.scopes
     end
   end
 
@@ -329,12 +332,59 @@ defmodule Tuist.ChecksTest do
       refute acquisition["script"] =~ "s3cret"
     end
 
-    # Rerunning a push runs the same code, so it stays trusted.
+    # An authorized rerun of a push stays trusted.
     pushed = Repo.one!(from(r in Run, where: r.account_id == ^account.id and r.trusted))
-    {:ok, rerun} = Checks.rerun(pushed, nil)
+    {:ok, rerun} = Checks.rerun(pushed, context.admin)
     %{jobs: [job]} = post_plan(rerun, plan([{"ci", [entry("build", "//app")]}]))
     {:ok, acquisition} = APIJobs.mint_acquisition(account.id, job.workflow_job_id)
     assert acquisition["secrets"]["NPM_TOKEN"] == "s3cret"
+  end
+
+  for {scopes, expected} <- [{["account:runners:write"], 403}, {["account:runners:write", "account:secrets:write"], 201}] do
+    test "trusted rerun with #{inspect(scopes)} after a vault is connected", %{account: account} = context do
+      [original] = deliver(push(), context)
+      # Model main reset to the parent of the pushed revision.
+      stub(Client, :get_branch, fn _, "acme/app", "main" -> {:ok, %{"commit" => %{"sha" => @base}}} end)
+      stub(Client, :compare_commits, fn %{base: @head, head: @base} -> {:ok, %{"status" => "behind"}} end)
+      actor = Secrets.actor(context.admin, :dashboard)
+      {:ok, vault} = Secrets.create_vault(account, "ci", actor)
+      {:ok, vault} = Secrets.put_secret(vault, "TEST_VALUE", "fixture", actor)
+      {:ok, _} = Secrets.connect(vault, "checks", "acme/app", actor)
+
+      {:ok, {token, value}} =
+        Tuist.Accounts.create_account_token(%{
+          account: account,
+          scopes: unquote(scopes),
+          name: "rerun",
+          all_projects: true
+        })
+
+      url = "/api/accounts/#{account.name}/checks/runs/#{original.id}/rerun"
+
+      conn =
+        Phoenix.ConnTest.build_conn()
+        |> Plug.Conn.put_req_header("authorization", "Bearer #{value}")
+        |> Phoenix.ConnTest.dispatch(Tuist.Web.endpoint(), :post, url)
+
+      assert conn.status == unquote(expected)
+
+      if conn.status == 201 do
+        rerun = Repo.get!(Run, JSON.decode!(conn.resp_body)["id"])
+        assert rerun.revision == original.revision
+        assert rerun.created_by_token_id == token.id
+        %{jobs: [job]} = post_plan(rerun, plan([{"ci", [entry("build", "//app")]}]))
+        {:ok, acquisition} = APIJobs.mint_acquisition(account.id, job.workflow_job_id)
+        assert acquisition["secrets"]["TEST_VALUE"] == "fixture"
+        event = Repo.get_by!(Secrets.Event, workflow_job_id: job.workflow_job_id, type: "delivered")
+        audit = Enum.find(Tuist.Accounts.Audit.list(account), &(&1.resource_id == rerun.id))
+        assert {event.user_id, event.token_id, event.token_name} == {nil, token.id, token.name}
+        assert audit.action == "rerun"
+        assert audit.actor["token_id"] == token.id
+        assert audit.metadata["original_run_id"] == original.id
+      else
+        assert [^original] = Repo.all(from r in Run, where: r.account_id == ^account.id)
+      end
+    end
   end
 
   test "a repository that took over another one's name gets neither its events nor its reruns", context do
@@ -345,7 +395,7 @@ defmodule Tuist.ChecksTest do
       {:ok, %{"id" => 2, "private" => false, "full_name" => "acme/app", "default_branch" => "main"}}
     end)
 
-    assert {:error, :unknown_repository} = Checks.rerun(run, nil)
+    assert {:error, :unknown_repository} = Checks.rerun(run, context.admin)
     {event, params} = push(@newer)
     assert [%{id: id}] = deliver({event, put_in(params, ["repository", "id"], 1)}, context)
     assert id == run.id
@@ -386,7 +436,7 @@ defmodule Tuist.ChecksTest do
     assert Repo.get!(Job, old_job.id).status == "cancelled"
     assert %WorkflowJob{status: "cancelled"} = Repo.get!(WorkflowJob, old_job.workflow_job_id)
 
-    {:ok, rerun} = Checks.rerun(old, nil)
+    {:ok, rerun} = Checks.rerun(old, context.admin)
     assert {rerun.revision, rerun.base, rerun.pull_request_number} == {@head, @base, 7}
     assert reload(new).status == "planning"
   end
@@ -854,7 +904,7 @@ defmodule Tuist.ChecksTest do
       )
     end
 
-    insert.(~U[2026-03-01 23:59:59Z], 100, "passed", [])
+    insert.(~U[2026-03-01 23:59:59Z], 100, "passed", public_repository: true)
     insert.(~U[2026-03-02 00:00:00Z], 300, "failed", repository: "acme/other")
     insert.(~U[2026-03-02 10:00:00Z], 5, "cancelled", [])
     insert.(~U[2026-03-04 00:00:00Z], nil, "running", [])
@@ -874,6 +924,9 @@ defmodule Tuist.ChecksTest do
     assert %{count: 1, trend: +0.0, values: [0, 1, 0, 0]} = stats.failed
     assert %{avg: 200_000, p50: 200_000, p90: 280_000, p99: 298_000, trend_avg: -50.0} = stats.duration
     assert stats.duration.avg_values == [100_000, 300_000, 0, 0]
+
+    assert %{runs: %{count: 1, values: [1, 0, 0, 0]}, failed: %{count: 0}, duration: %{avg: 100_000}} =
+             Checks.runs_analytics(account, period, public_only: true)
 
     assert %{runs: %{count: 1}, failed: %{count: 1}} = Checks.runs_analytics(account, period, repository: "Acme/Other")
 

@@ -728,7 +728,7 @@ msgstr ""
 #: lib/tuist_web/live/account_settings_live.ex:48
 #: lib/tuist_web/live/account_settings_live.html.heex:3
 #: lib/tuist_web/live/account_tokens_live.html.heex:3
-#: lib/tuist_web/live/audit_log_live.ex:139
+#: lib/tuist_web/live/audit_log_live.ex:142
 #: lib/tuist_web/live/authentication_settings_live.html.heex:3
 #: lib/tuist_web/live/integrations_live.html.heex:2
 #: lib/tuist_web/live/organization_ai_settings_live.html.heex:2
@@ -907,7 +907,7 @@ msgstr ""
 msgid "Use all Tuist features as long as you stay open source."
 msgstr ""
 
-#: lib/tuist_web/live/audit_log_live.ex:126
+#: lib/tuist_web/live/audit_log_live.ex:129
 #: lib/tuist_web/live/authentication_settings_live.html.heex:856
 #: lib/tuist_web/live/members_live.ex:181
 #: lib/tuist_web/live/members_live.ex:899
@@ -1552,7 +1552,7 @@ msgstr ""
 #: lib/tuist_web/components/vault_components.ex:70
 #: lib/tuist_web/components/vault_components.ex:112
 #: lib/tuist_web/live/audit_log_live.ex:58
-#: lib/tuist_web/live/audit_log_live.ex:174
+#: lib/tuist_web/live/audit_log_live.ex:177
 #: lib/tuist_web/live/webhook_live.ex:278
 #: lib/tuist_web/live/webhook_live.html.heex:267
 #, elixir-autogen, elixir-format
@@ -1580,7 +1580,7 @@ msgid "Events to listen for"
 msgstr ""
 
 #: lib/tuist_web/components/vault_components.ex:94
-#: lib/tuist_web/live/audit_log_live.ex:160
+#: lib/tuist_web/live/audit_log_live.ex:163
 #: lib/tuist_web/live/images_live.html.heex:582
 #: lib/tuist_web/live/images_live.html.heex:862
 #: lib/tuist_web/live/webhook_live.html.heex:242
@@ -1946,7 +1946,7 @@ msgid "Run your own cache nodes. Generate a credential they authenticate with, a
 msgstr ""
 
 #: lib/tuist_web/components/vault_components.ex:122
-#: lib/tuist_web/live/audit_log_live.ex:92
+#: lib/tuist_web/live/audit_log_live.ex:94
 #: lib/tuist_web/live/cache_live.ex:406
 #, elixir-autogen, elixir-format
 msgid "Secret"
@@ -2339,7 +2339,7 @@ msgid "Token"
 msgstr ""
 
 #: lib/tuist_web/live/account_token_live.html.heex:14
-#: lib/tuist_web/live/audit_log_live.ex:128
+#: lib/tuist_web/live/audit_log_live.ex:131
 #, elixir-autogen, elixir-format
 msgid "Account token"
 msgstr ""
@@ -3809,7 +3809,7 @@ msgid "Cap how many sandboxes each member can run at once. Paused sandboxes don'
 msgstr ""
 
 #: lib/tuist_web/components/vault_components.ex:104
-#: lib/tuist_web/live/audit_log_live.ex:170
+#: lib/tuist_web/live/audit_log_live.ex:173
 #: lib/tuist_web/live/images_live.html.heex:605
 #: lib/tuist_web/live/images_live.html.heex:885
 #: lib/tuist_web/live/webhook_live.html.heex:252
@@ -3818,7 +3818,7 @@ msgid "Clear filters"
 msgstr ""
 
 #: lib/tuist_web/components/vault_components.ex:95
-#: lib/tuist_web/live/audit_log_live.ex:161
+#: lib/tuist_web/live/audit_log_live.ex:164
 #: lib/tuist_web/live/images_live.html.heex:583
 #: lib/tuist_web/live/images_live.html.heex:863
 #: lib/tuist_web/live/webhook_live.html.heex:243
@@ -4345,7 +4345,7 @@ msgstr ""
 msgid "%{kind} %{id}"
 msgstr ""
 
-#: lib/tuist_web/live/audit_log_live.ex:96
+#: lib/tuist_web/live/audit_log_live.ex:98
 #: lib/tuist_web/live/images_live.html.heex:76
 #, elixir-autogen, elixir-format
 msgid "Image"
@@ -4723,7 +4723,7 @@ msgid "All projects"
 msgstr ""
 
 #: lib/tuist_web/components/vault_components.ex:135
-#: lib/tuist_web/live/audit_log_live.ex:187
+#: lib/tuist_web/live/audit_log_live.ex:190
 #, elixir-autogen, elixir-format
 msgid "By"
 msgstr ""
@@ -4767,7 +4767,7 @@ msgid "New value"
 msgstr ""
 
 #: lib/tuist_web/components/vault_components.ex:152
-#: lib/tuist_web/live/audit_log_live.ex:202
+#: lib/tuist_web/live/audit_log_live.ex:205
 #, elixir-autogen, elixir-format
 msgid "No activity yet"
 msgstr ""
@@ -4830,7 +4830,7 @@ msgid "The environment variable jobs see."
 msgstr ""
 
 #: lib/tuist_web/components/vault_components.ex:143
-#: lib/tuist_web/live/audit_log_live.ex:193
+#: lib/tuist_web/live/audit_log_live.ex:196
 #, elixir-autogen, elixir-format
 msgid "Time"
 msgstr ""
@@ -4998,7 +4998,7 @@ msgid "Started by someone who can manage secrets"
 msgstr ""
 
 #: lib/tuist_web/components/vault_components.ex:119
-#: lib/tuist_web/live/audit_log_live.ex:91
+#: lib/tuist_web/live/audit_log_live.ex:93
 #: lib/tuist_web/live/vault_live.ex:202
 #, elixir-autogen, elixir-format
 msgid "Vault"
@@ -5033,13 +5033,13 @@ msgid "Create, disconnect and delete vaults, and change or delete their secrets.
 msgstr ""
 
 #: lib/tuist_web/components/vault_components.ex:162
-#: lib/tuist_web/live/audit_log_live.ex:209
+#: lib/tuist_web/live/audit_log_live.ex:212
 #, elixir-autogen, elixir-format
 msgid "No events found"
 msgstr ""
 
 #: lib/tuist_web/components/vault_components.ex:163
-#: lib/tuist_web/live/audit_log_live.ex:210
+#: lib/tuist_web/live/audit_log_live.ex:213
 #, elixir-autogen, elixir-format
 msgid "Try changing or clearing your filters."
 msgstr ""
@@ -5074,23 +5074,23 @@ msgstr ""
 msgid "unknown"
 msgstr ""
 
-#: lib/tuist_web/live/audit_log_live.ex:130
+#: lib/tuist_web/live/audit_log_live.ex:133
 #, elixir-autogen, elixir-format
 msgid "Agent"
 msgstr ""
 
-#: lib/tuist_web/live/audit_log_live.ex:95
+#: lib/tuist_web/live/audit_log_live.ex:97
 #, elixir-autogen, elixir-format
 msgid "Amp workspace"
 msgstr ""
 
 #: lib/tuist_web/live/audit_log_live.ex:18
-#: lib/tuist_web/live/audit_log_live.ex:148
+#: lib/tuist_web/live/audit_log_live.ex:151
 #, elixir-autogen, elixir-format
 msgid "Audit log"
 msgstr ""
 
-#: lib/tuist_web/live/audit_log_live.ex:131
+#: lib/tuist_web/live/audit_log_live.ex:134
 #, elixir-autogen, elixir-format
 msgid "Automatic"
 msgstr ""
@@ -5100,12 +5100,12 @@ msgstr ""
 msgid "Build requested"
 msgstr ""
 
-#: lib/tuist_web/live/audit_log_live.ex:204
+#: lib/tuist_web/live/audit_log_live.ex:207
 #, elixir-autogen, elixir-format
 msgid "Changes to the account's settings show up here."
 msgstr ""
 
-#: lib/tuist_web/live/audit_log_live.ex:129
+#: lib/tuist_web/live/audit_log_live.ex:132
 #, elixir-autogen, elixir-format
 msgid "Connected app"
 msgstr ""
@@ -5115,28 +5115,28 @@ msgstr ""
 msgid "Deleted"
 msgstr ""
 
-#: lib/tuist_web/live/audit_log_live.ex:120
+#: lib/tuist_web/live/audit_log_live.ex:123
 #, elixir-autogen, elixir-format
 msgid "Deleted project"
 msgstr ""
 
-#: lib/tuist_web/live/audit_log_live.ex:119
+#: lib/tuist_web/live/audit_log_live.ex:122
 #, elixir-autogen, elixir-format
 msgid "Deleted user"
 msgstr ""
 
-#: lib/tuist_web/live/audit_log_live.ex:127
+#: lib/tuist_web/live/audit_log_live.ex:130
 #, elixir-autogen, elixir-format
 msgid "Project token"
 msgstr ""
 
 #: lib/tuist_web/live/audit_log_live.ex:59
-#: lib/tuist_web/live/audit_log_live.ex:181
+#: lib/tuist_web/live/audit_log_live.ex:184
 #, elixir-autogen, elixir-format
 msgid "Resource"
 msgstr ""
 
-#: lib/tuist_web/live/audit_log_live.ex:107
+#: lib/tuist_web/live/audit_log_live.ex:110
 #, elixir-autogen, elixir-format
 msgid "Secret in %{vault}"
 msgstr ""
@@ -5147,17 +5147,17 @@ msgstr ""
 msgid "See who changed the account's vaults, webhooks, trust policies, images and connections."
 msgstr ""
 
-#: lib/tuist_web/live/audit_log_live.ex:94
+#: lib/tuist_web/live/audit_log_live.ex:96
 #, elixir-autogen, elixir-format
 msgid "Trust policy"
 msgstr ""
 
-#: lib/tuist_web/live/audit_log_live.ex:110
+#: lib/tuist_web/live/audit_log_live.ex:113
 #, elixir-autogen, elixir-format
 msgid "Vault, all projects"
 msgstr ""
 
-#: lib/tuist_web/live/audit_log_live.ex:113
+#: lib/tuist_web/live/audit_log_live.ex:116
 #, elixir-autogen, elixir-format
 msgid "Vault, project %{project}"
 msgstr ""
@@ -5167,12 +5167,12 @@ msgstr ""
 msgid "View audit log"
 msgstr ""
 
-#: lib/tuist_web/live/audit_log_live.ex:93
+#: lib/tuist_web/live/audit_log_live.ex:95
 #, elixir-autogen, elixir-format
 msgid "Webhook"
 msgstr ""
 
-#: lib/tuist_web/live/audit_log_live.ex:150
+#: lib/tuist_web/live/audit_log_live.ex:153
 #, elixir-autogen, elixir-format
 msgid "Who changed the account's vaults, webhooks, trust policies, images and Amp connections, newest first."
 msgstr ""
@@ -5297,4 +5297,19 @@ msgstr ""
 #: lib/tuist_web/live/account_settings_live.html.heex:42
 #, elixir-autogen, elixir-format
 msgid "Renaming this organization also changes your username."
+msgstr ""
+
+#: lib/tuist_web/live/audit_log_live.ex:87
+#, elixir-autogen, elixir-format
+msgid "Cancelled"
+msgstr ""
+
+#: lib/tuist_web/live/audit_log_live.ex:99
+#, elixir-autogen, elixir-format
+msgid "Check run"
+msgstr ""
+
+#: lib/tuist_web/live/audit_log_live.ex:86
+#, elixir-autogen, elixir-format
+msgid "Rerun"
 msgstr ""

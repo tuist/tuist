@@ -76,7 +76,7 @@ Choose a target in the graph, the timeline or the table to read what it printed,
 
 Tuist keeps logs for 90 days, and up to 16 MiB for each target. Choose a job in the **Jobs** table to read its whole output. Struo redacts the secrets a target declares, and Tuist masks its own token and the secrets it gave the job. Anything else a target prints is stored, so don't print credentials.
 
-Only members of your organization can read logs, including the job's own. If your organization is public, anyone signed in to Tuist can still see its runs and their targets.
+Only members of your organization can read logs, including the job's own. If your organization is public, anyone signed in to Tuist can see runs and targets for repositories that GitHub identified as public when each run started. Changing repository visibility affects future runs only. Runs without a visibility record stay private.
 
 ### All targets {#targets}
 
@@ -163,7 +163,7 @@ Two vaults connected to the same repository can't hold secrets with the same nam
 
 - The triggers of a pull request are read from its base commit, so a pull request can't remove its own checks. A change to `struo.star`'s triggers takes effect once it is merged.
 - Pull requests from forks don't start runs.
-- Only a push to the default branch can write the shared cache. Every other run reads it.
+- Only a push to the default branch can write the cache of the projects connected to its repository. Every other run reads it.
 - Only a push to the default branch receives <.localized_link href="/guides/features/checks#secrets">secrets</.localized_link>.
 - A newer commit of a pull request cancels the runs of its older commits.
 

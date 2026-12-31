@@ -41,7 +41,7 @@ defmodule TuistWeb.ChecksLive do
 
     if connected?(socket), do: Tuist.PubSub.subscribe(Checks.topic(account.id))
 
-    repositories = Checks.repositories(account)
+    public_only = not Checks.logs_readable?(user, account)
 
     {:ok,
      assign(socket,
@@ -49,7 +49,7 @@ defmodule TuistWeb.ChecksLive do
        docs_url: @docs_url,
        connected: match?({:ok, _installation}, VCS.get_github_app_installation_for_account(account.id)),
        refreshing: false,
-       repositories: repositories,
+       repositories: Checks.repositories(account, public_only: public_only),
        available_filters: available_filters(),
        selected_widget: "runs",
        duration_percentile: "avg"
@@ -138,9 +138,10 @@ defmodule TuistWeb.ChecksLive do
   # Reads the period again, since a preset ends now and the page stays open.
   defp assign_analytics(%{assigns: %{selected_account: account, repository: repository}} = socket) do
     %{period: period} = socket |> decoded_query() |> DatePicker.date_picker_params("analytics")
+    public_only = not Checks.logs_readable?(Authentication.current_user(socket), account)
 
     assign_async(socket, :analytics, fn ->
-      {:ok, %{analytics: Checks.runs_analytics(account, period, repository: repository)}}
+      {:ok, %{analytics: Checks.runs_analytics(account, period, repository: repository, public_only: public_only)}}
     end)
   end
 
@@ -149,6 +150,7 @@ defmodule TuistWeb.ChecksLive do
       Checks.list_runs_page(
         assigns.selected_account,
         [
+          public_only: not Checks.logs_readable?(Authentication.current_user(socket), assigns.selected_account),
           page: assigns.page,
           repository: assigns.repository,
           search: assigns.search,

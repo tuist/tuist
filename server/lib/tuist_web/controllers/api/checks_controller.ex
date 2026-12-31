@@ -139,6 +139,7 @@ defmodule TuistWeb.API.ChecksController do
   def index(%{assigns: %{selected_account: account}} = conn, params) do
     {runs, cursor} =
       Checks.list_runs(account,
+        public_only: not Checks.logs_readable?(Authentication.authenticated_subject(conn), account),
         repository: params[:repository],
         status: params[:status],
         page_size: params[:page_size],
@@ -215,7 +216,7 @@ defmodule TuistWeb.API.ChecksController do
 
   def cancel(%{assigns: %{selected_account: account}} = conn, %{check_run_id: run_id}) do
     with_run(conn, run_id, fn run ->
-      {:ok, _run} = Checks.cancel_run(run)
+      {:ok, _run} = Checks.cancel_run(run, actor: Authentication.authenticated_subject(conn))
       {:ok, run} = Checks.get_run(account, run_id)
       json(conn, Checks.serialize_run(run, account))
     end)
@@ -235,11 +236,13 @@ defmodule TuistWeb.API.ChecksController do
   )
 
   def rerun(conn, %{check_run_id: run_id}) do
-    with_run(conn, run_id, &(&1 |> Checks.rerun(attributed_user_id(conn)) |> render_started(conn)))
+    with_run(conn, run_id, &(&1 |> Checks.rerun(Authentication.authenticated_subject(conn)) |> render_started(conn)))
   end
 
   defp with_run(%{assigns: %{selected_account: account}} = conn, run_id, fun) do
-    case Checks.get_run(account, run_id) do
+    public_only = not Checks.logs_readable?(Authentication.authenticated_subject(conn), account)
+
+    case Checks.get_run(account, run_id, public_only: public_only) do
       {:ok, run} -> fun.(run)
       {:error, :not_found} -> conn |> put_status(:not_found) |> json(%{message: "The check run was not found."})
     end
@@ -249,6 +252,9 @@ defmodule TuistWeb.API.ChecksController do
     {:ok, run} = Checks.get_run(account, run.id)
     conn |> put_status(:created) |> json(Checks.serialize_run(run, account))
   end
+
+  defp render_started({:error, :secrets_access_required = reason}, conn),
+    do: conn |> put_status(:forbidden) |> json(%{message: Checks.error_message(reason)})
 
   defp render_started({:error, :github_unavailable = reason}, conn),
     do: conn |> put_status(:service_unavailable) |> json(%{message: Checks.error_message(reason)})

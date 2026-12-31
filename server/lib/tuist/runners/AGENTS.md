@@ -324,8 +324,12 @@ as `runner_job.started` / `runner_job.completed` webhooks.
   belong to the account and a repository, never to a project.
   `StartRunWorker` looks the file up before it uses a runner.
 - Pull requests read triggers from the base commit, forks start nothing, and
-  only `trusted` runs (webhook pushes to the default branch) get cache-write
-  scopes. Reruns copy `trusted`; requested runs never have it.
+  only `trusted` runs (webhook pushes to the default branch) get
+  `project:cache:write`, and never `account:cache:write`: repositories share the
+  account's cache. Reruns copy `trusted`, and rerunning a trusted run needs
+  `account:secrets:write`; requested runs never have it.
+- A public account's visitors see only runs with `public_repository`. Pass
+  `public_only:` to every new way to read runs.
 - `Checks.Struo` pins one Struo release for planning and jobs. When bumping
   it, update both digests and check `@no_tests` against the new release: it is
   how an `affected` job with nothing to run passes.
