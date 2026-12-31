@@ -134,7 +134,7 @@ defmodule Tuist.Sandboxes.Pricing do
     previous = Analytics.billable_usage(account_id, Timex.shift(period_start, months: -1), period_start)
     billable_days = billable_days(account_id, period_start, usage_end)
     billable = units(billable_days)
-    charges = Allowance.sandbox_charges(account, period_start, usage_end)
+    charges = Allowance.sandbox_charges(account, {period_start, usage_end}, billable)
 
     totals = totals(usage)
     previous_totals = totals(previous)

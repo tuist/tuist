@@ -267,7 +267,7 @@ defmodule Tuist.Sandboxes.PricingTest do
       assert %{
                macos: %{billed: macos_billed, trial_covered: macos_trial},
                linux: %{billed: linux_billed}
-             } = Allowance.sandbox_charges(account, from, to)
+             } = Allowance.sandbox_charges(account, @period, Pricing.metered_units(account.id, from, to))
 
       assert macos_billed == Money.new(200, :USD)
       assert macos_trial == Money.new(0, :USD)
@@ -284,9 +284,24 @@ defmodule Tuist.Sandboxes.PricingTest do
         |> Ecto.Changeset.change(runner_trial_started_at: ~U[2026-09-20 00:00:00Z])
         |> Repo.update!()
 
-      assert %{macos: %{billed: billed, trial_covered: trial_covered}} = Allowance.sandbox_charges(account, from, to)
+      units = Pricing.metered_units(account.id, from, to)
+
+      assert %{macos: %{billed: billed, trial_covered: trial_covered}} =
+               Allowance.sandbox_charges(account, @period, units)
+
       assert billed == Money.new(0, :USD)
       assert trial_covered == Money.new(300, :USD)
+    end
+
+    test "a partial trial cannot cover more than the period recorded", %{account: account} do
+      account = %{account | runner_trial_started_at: ~U[2026-10-05 00:00:00Z]}
+      stub(Pricing, :metered_units, fn _, _, _ -> %{macos: 61 * 60_000, linux: 10 * 60_000} end)
+
+      charges = Allowance.sandbox_charges(account, @period, %{macos: 60 * 60_000, linux: 3_010 * 60_000})
+
+      assert charges.macos.trial_covered == Money.new(300, :USD)
+      assert charges.macos.billed == Money.new(0, :USD)
+      assert charges.linux.billed == Money.new(120, :USD)
     end
   end
 
@@ -301,6 +316,9 @@ defmodule Tuist.Sandboxes.PricingTest do
       ran(account, "darwin", {8, 8192}, ~U[2026-10-05 10:00:00Z], ~U[2026-10-05 12:00:00Z])
       # After: 40 of the 100 free minutes are left, the other 20 bill $1.00.
       ran(account, "darwin", {8, 8192}, ~U[2026-10-12 10:00:00Z], ~U[2026-10-12 11:00:00Z])
+
+      # A later meter reading must not change the charge for the recorded hour.
+      stub(Pricing, :metered_units, fn _, _, _ -> %{macos: 60 * 60_000 - 2785} end)
 
       breakdown = Pricing.period_breakdown(account, @period)
       macos = Enum.find(breakdown.platforms, &(&1.platform == :macos))

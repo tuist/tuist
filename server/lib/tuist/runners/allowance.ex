@@ -323,12 +323,18 @@ defmodule Tuist.Runners.Allowance do
   left, so the runner and remote execution figures stay as they were and
   the three charges add up to what each meter bills.
   """
-  def sandbox_charges(%Account{id: account_id} = account, period_start, usage_end) do
+  def sandbox_charges(%Account{id: account_id} = account, {period_start, usage_end}, period_units) do
     trial_window = trial_window(account, period_start, usage_end)
 
-    Map.new(@priced_platforms, fn platform ->
-      sandbox_units = &(account_id |> SandboxPricing.metered_units(&1, &2) |> Map.get(platform, 0))
+    # Live usage can change between reads, even for the same period.
+    trial_units =
+      case trial_window do
+        nil -> %{}
+        {^period_start, ^usage_end} -> period_units
+        {from, to} -> SandboxPricing.metered_units(account_id, from, to)
+      end
 
+    Map.new(@priced_platforms, fn platform ->
       before_ms =
         billable_units(trial_window, period_start, usage_end, fn from, to ->
           runner_ms = account_id |> milliseconds_by_platform(from, to) |> Map.get(platform, 0)
@@ -338,12 +344,13 @@ defmodule Tuist.Runners.Allowance do
             else: runner_ms
         end)
 
-      sandbox_ms = billable_units(trial_window, period_start, usage_end, sandbox_units)
+      total_ms = Map.get(period_units, platform, 0)
+      covered_ms = min(Map.get(trial_units, platform, 0), total_ms)
+      sandbox_ms = total_ms - covered_ms
 
       {platform,
        %{
-         trial_covered:
-           Prepaid.on_demand_cost_for_milliseconds(platform, sandbox_units.(period_start, usage_end) - sandbox_ms),
+         trial_covered: Prepaid.on_demand_cost_for_milliseconds(platform, covered_ms),
          billed: Money.subtract(billed_cost(platform, before_ms + sandbox_ms), billed_cost(platform, before_ms))
        }}
     end)
