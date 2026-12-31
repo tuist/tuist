@@ -1043,7 +1043,9 @@ func TestHandoverLeavesVMsRunningForTheNextDaemon(t *testing.T) {
 	h := newHarness(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	h.create(t, "idle", 0)
+	// As long as the server's IDs, which the namespace names shorten.
+	const idle = "0f8e7d6c-5b4a-4938-a716-151413121110"
+	h.create(t, idle, 0)
 	h.create(t, "busy", 0)
 	h.create(t, "restored", 0)
 	if _, err := h.m.StartWorker(ctx, protocol.StartWorkerArgs{SandboxID: "busy", WorkID: "work-1"}); err != nil {
@@ -1062,7 +1064,7 @@ func TestHandoverLeavesVMsRunningForTheNextDaemon(t *testing.T) {
 
 	h.m.Handover(ctx)
 
-	for _, id := range []string{"idle", "busy"} {
+	for _, id := range []string{idle, "busy"} {
 		meta, _ := LoadMetadata(vm.RootDir(h.jailBase, id))
 		if meta.State != protocol.StateRunning || meta.Handover == nil || meta.Handover.PID != 4242 || meta.Handover.Start != instances[id].Start() {
 			t.Fatalf("%s after the handover: %+v", id, meta)
@@ -1080,11 +1082,11 @@ func TestHandoverLeavesVMsRunningForTheNextDaemon(t *testing.T) {
 
 	next := h.restart(t)
 	// The namespaces live on with their VMs.
-	next.net.Existing = []string{"sbx-idle", "sbx-busy", "sbx-restored"}
+	next.net.Existing = []string{network.NamespaceName(idle), "sbx-busy", "sbx-restored"}
 	if err := next.m.Recover(ctx); err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{"idle", "busy"} {
+	for _, id := range []string{idle, "busy"} {
 		info, err := next.m.Status(ctx, id)
 		if err != nil || info.State != protocol.StateRunning || info.ColdBoot {
 			t.Fatalf("%s after the next daemon's recovery: %+v, %v", id, info, err)
@@ -1108,21 +1110,21 @@ func TestHandoverLeavesVMsRunningForTheNextDaemon(t *testing.T) {
 	if busy, _ := next.m.Status(ctx, "busy"); busy.FinishedWorkID != "" {
 		t.Fatalf("a started worker must clear the finished work: %+v", busy)
 	}
-	res, err := next.m.Exec(ctx, protocol.ExecArgs{SandboxID: "idle", Cmd: []string{"echo", "hi"}}, nil)
+	res, err := next.m.Exec(ctx, protocol.ExecArgs{SandboxID: idle, Cmd: []string{"echo", "hi"}}, nil)
 	if err != nil || res.ExitCode != 0 {
 		t.Fatalf("exec on a re-attached sandbox: %+v, %v", res, err)
 	}
 	calls := strings.Join(next.net.Snapshot(), "\n")
-	for _, want := range []string{"adopt sbx-idle 4242", "adopt sbx-busy 4242"} {
+	for _, want := range []string{"adopt " + network.NamespaceName(idle) + " 4242", "adopt sbx-busy 4242"} {
 		if !strings.Contains(calls, want) {
 			t.Fatalf("missing %q in network calls:\n%s", want, calls)
 		}
 	}
-	if strings.Contains(calls, "teardown sbx-idle") || !strings.Contains(calls, "teardown sbx-restored") {
+	if strings.Contains(calls, "teardown "+network.NamespaceName(idle)) || !strings.Contains(calls, "teardown sbx-restored") {
 		t.Fatalf("recovery must tear down only the networks of sandboxes it did not re-attach:\n%s", calls)
 	}
 	// The re-attached VM is the new daemon's: its death is noticed.
-	instances["idle"].Crash()
+	instances[idle].Crash()
 	next.events.wait(t, protocol.EventSandboxDied, 5*time.Second)
 }
 
@@ -2239,7 +2241,7 @@ func TestDiffSnapshotsPreserveGuestMemory(t *testing.T) {
 				h.m.Handover(ctx)
 				h = h.restart(t)
 				h.m.cfg.DiffSnapshots = true
-				h.net.Existing = []string{"sbx-" + testID}
+				h.net.Existing = []string{network.NamespaceName(testID)}
 				if err := h.m.Recover(ctx); err != nil {
 					t.Fatal(err)
 				}
@@ -2319,7 +2321,7 @@ func TestDiffSnapshotsAfterAnAdoptTakeAFullOne(t *testing.T) {
 	h.m.Handover(ctx)
 	next := h.restart(t)
 	next.m.cfg.DiffSnapshots = true
-	next.net.Existing = []string{"sbx-" + testID}
+	next.net.Existing = []string{network.NamespaceName(testID)}
 	if err := next.m.Recover(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -2393,7 +2395,7 @@ func TestBalloonReinflationIsBoundedPerProcess(t *testing.T) {
 	h.m.Handover(ctx)
 	next := h.restart(t)
 	next.m.builder.Balloon = true
-	next.net.Existing = []string{"sbx-" + testID}
+	next.net.Existing = []string{network.NamespaceName(testID)}
 	if err := next.m.Recover(ctx); err != nil {
 		t.Fatal(err)
 	}
