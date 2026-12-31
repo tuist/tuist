@@ -71,27 +71,33 @@ defmodule TuistWeb.ChecksLiveTest do
     assert html =~ "bbbbbbb"
   end
 
-  test "an open run follows its jobs, and cancels", %{conn: conn, url: url, account: account} do
+  test "an open run follows its machines before they report, and cancels", %{conn: conn, url: url, account: account} do
     {:ok, run} = Checks.start_requested_run(account, %{repository: "acme/app", revision: @sha})
     {:ok, view, html} = live(conn, "#{url}/run/#{run.id}")
-    assert html =~ "Struo is finding the jobs"
+    assert html =~ "Struo is finding what this event starts"
 
     Repo.insert!(%Job{
       run_id: run.id,
       trigger: "ci",
       position: 0,
       verb: "test",
-      target: "//app:tests",
+      target: "app/tests",
       workflow_job_id: 4242,
-      configuration: %{"os" => "linux", "arch" => "x86_64"}
+      configuration: %{"os" => "macos", "arch" => "aarch64"}
     })
 
+    send(view.pid, :refresh)
+    node = "[data-part=node][data-target='app/tests']"
+    assert has_element?(view, "#{node}[data-status=queued]", "Waiting for a Mac")
+
+    # Without a connected project the job has no token, so nothing is reported.
     Checks.job_started(4242)
     send(view.pid, :refresh)
-    html = render(view)
-    assert html =~ "test //app:tests"
-    assert html =~ "Running"
-    assert html =~ "/runners/runs/4242/jobs/4242"
+    assert has_element?(view, "#{node}[data-status=running]", "tests")
+    view |> element("#{node} a") |> render_click()
+    assert has_element?(view, "#check-log", "isn't connected to a Tuist project")
+    assert has_element?(view, "#check-log [data-part=route]", "macOS · Started by ci")
+    assert has_element?(view, "#check-log a[href$='/runners/runs/4242/jobs/4242']", "Full log")
 
     view |> element("#cancel-check-run") |> render_click()
     assert {:ok, %{status: "cancelled"}} = Checks.get_run(account, run.id)
@@ -102,9 +108,64 @@ defmodule TuistWeb.ChecksLiveTest do
     Checks.advance(run.id)
     send(view.pid, :refresh)
     refute render(view) =~ "Running"
+    assert has_element?(view, "#{node}[data-status=not_run]")
   end
 
-  test "an open run draws its job's targets as Struo reports them", %{conn: conn, url: url, account: account} do
+  test "a run on two systems is one graph, which opens on what failed", %{conn: conn, url: url, account: account} do
+    {:ok, run} = Checks.start_requested_run(account, %{repository: "acme/app", revision: @sha})
+
+    [linux, mac, none] =
+      for {{os, attrs}, position} <-
+            Enum.with_index([
+              {"linux", %{status: "running", token_id: UUIDv7.generate(), workflow_job_id: 4250}},
+              {"macos", %{status: "running", token_id: UUIDv7.generate(), workflow_job_id: 4251}},
+              {"windows", %{status: "failed", error: "Tuist has no runner for this operating system and architecture."}}
+            ]) do
+        Repo.insert!(
+          struct!(
+            %Job{
+              run_id: run.id,
+              trigger: "ci",
+              position: position,
+              verb: "build",
+              target: "app",
+              configuration: %{"os" => os}
+            },
+            attrs
+          )
+        )
+      end
+
+    {:ok, view, _html} = live(conn, "#{url}/run/#{run.id}")
+    assert has_element?(view, "#check-log [data-part=heading]", "windows · Started by ci")
+    assert has_element?(view, "#check-log", none.error)
+
+    for job <- [linux, mac] do
+      reporter = %{job_id: job.id, run_id: run.id, account_id: account.id, token_id: job.token_id}
+      plan = [planned("app", ["core"]), planned("core", [])]
+      log(reporter, 1, "core", "never stored\n")
+      report(view, reporter, [{:graph_planned, %GraphPlanned{targets: plan}}])
+      log(reporter, 2, "core", "from #{job.configuration["os"]}\n")
+
+      report(view, reporter, [
+        {:target_completed, %TargetCompleted{target_execution_id: "core", result: 1}},
+        {:action_attempt_started, %ActionAttemptStarted{target_execution_id: "app"}}
+      ])
+    end
+
+    for system <- ["Linux", "macOS"] do
+      assert has_element?(view, "[data-part=node][data-target='app (#{system})'][data-status=running]", system)
+      assert has_element?(view, "path[data-from='core (#{system})'][data-to='app (#{system})'][data-status=active]")
+    end
+
+    view |> element("[data-part=node][data-target='core (macOS)'] a") |> render_click()
+    html = render_async(view, 5_000)
+    assert html =~ "from macos"
+    refute html =~ "from linux"
+    assert has_element?(view, "#check-log a[href$='/runners/runs/4251/jobs/4251']")
+  end
+
+  test "an open run draws its targets as Struo reports them", %{conn: conn, url: url, account: account} do
     {:ok, run} = Checks.start_requested_run(account, %{repository: "acme/app", revision: @sha})
 
     job =
@@ -120,7 +181,9 @@ defmodule TuistWeb.ChecksLiveTest do
       })
 
     {:ok, view, html} = live(conn, "#{url}/run/#{run.id}")
-    refute html =~ "check-graph"
+    # What the trigger asked for is drawn before Struo says what it needs.
+    assert has_element?(view, "[data-target=app][data-status=running]")
+    refute html =~ "lib/core"
 
     reporter = %{job_id: job.id, run_id: run.id, account_id: account.id, token_id: job.token_id}
     plan = for {id, deps} <- [{"app", ["lib/core"]}, {"lib/core", []}], do: planned(id, deps)
@@ -333,7 +396,7 @@ defmodule TuistWeb.ChecksLiveTest do
     {:ok, view, _html} = live(conn, "#{url}/run/#{run.id}?target=app")
     assert has_element?(view, "#check-log", "It didn't run, because core failed.")
 
-    # Struo 4.5.0 reports what a dependency prints as the requested target's.
+    # Older releases of Struo report what a dependency prints as the requested target's.
     log(reporter, 3, "app", "printed by ui\n")
     report(view, reporter, [{4_000, completed.("ui", 1)}])
     {:ok, view, _html} = live(conn, "#{url}/run/#{run.id}?target=ui")

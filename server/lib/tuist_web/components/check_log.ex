@@ -1,7 +1,8 @@
 defmodule TuistWeb.CheckLog do
   @moduledoc """
-  What one target of a check job printed (`Tuist.Checks.Logs`), a section of
-  the card under the graph or the timeline it was chosen in.
+  What one target of a check run printed (`Tuist.Checks.Logs`), a section of
+  the card under the graph or the timeline it was chosen in. It also has what
+  is known about the machine it ran on.
   """
   use Phoenix.Component
   use Gettext, backend: TuistWeb.Gettext
@@ -11,9 +12,11 @@ defmodule TuistWeb.CheckLog do
   import TuistWeb.Components.Skeleton
 
   alias Phoenix.LiveView.JS
+  alias Tuist.Checks.Job
   alias Tuist.Checks.Logs
   alias Tuist.Runners.LogFormatter
   alias TuistWeb.CheckGraph
+  alias TuistWeb.CheckGraph.Steps
 
   @done [:passed, :cached]
   # A target can be dozens of steps away from the requested one.
@@ -22,10 +25,11 @@ defmodule TuistWeb.CheckLog do
   @search_from_lines 20
 
   @doc """
-  The IDs from the requested target to `id`, by the fewest steps. The
-  requested target is `requested`, or else the first that nothing waits for.
+  The IDs from a target that a trigger asked for to `id`, by the fewest steps.
   """
-  def route(targets, requested, id) do
+  def route(targets, id) do
+    requested = for %{requested_by: [_ | _], target_id: id} <- targets, into: MapSet.new(), do: id
+
     dependents =
       Enum.group_by(for(target <- targets, dep <- target.deps, do: {dep, target.target_id}), &elem(&1, 0), &elem(&1, 1))
 
@@ -38,7 +42,7 @@ defmodule TuistWeb.CheckLog do
   defp route([[id | _] = path | paths], next, dependents, requested, seen) do
     waiting = Map.get(dependents, id, [])
 
-    if id == requested or waiting == [] do
+    if id in requested or waiting == [] do
       path
     else
       new = Enum.reject(waiting, &(&1 in seen))
@@ -50,8 +54,8 @@ defmodule TuistWeb.CheckLog do
   attr :id, :string, required: true
   attr :target, :map, required: true
   attr :chosen, :boolean, default: false, doc: "Whether the reader chose the target, which brings its log into view."
-  attr :targets, :list, required: true, doc: "Every target, as `TuistWeb.CheckGraph.resolve/2` returns them."
-  attr :route, :list, required: true, doc: "What `route/3` returns."
+  attr :targets, :list, required: true, doc: "Every target, from `TuistWeb.CheckGraph.Steps`."
+  attr :route, :list, required: true, doc: "What `route/2` returns."
 
   attr :grouped, :boolean, default: false, doc: "Whether the graph draws the target only as part of a group."
 
@@ -61,7 +65,7 @@ defmodule TuistWeb.CheckLog do
 
   attr :search, :string, required: true
   attr :now, DateTime, required: true
-  attr :job_path, :string, default: nil, doc: "The page with the whole log of the job."
+  attr :full_logs, :list, required: true, doc: "The jobs whose whole log is worth reading, as `{job, path}`."
   attr :path, :any, required: true, doc: "The page's path with these params changed; nil removes one."
 
   def check_log(assigns) do
@@ -76,7 +80,11 @@ defmodule TuistWeb.CheckLog do
       role="region"
       phx-hook="CheckLog"
       data-chosen={@chosen && @target.target_id}
-      aria-label={dgettext("dashboard_checks", "Log of %{target}", target: @target.target_id)}
+      aria-label={
+        dgettext("dashboard_checks", "Log of %{target}",
+          target: CheckGraph.full_name(@target.target_id)
+        )
+      }
     >
       <div data-part="header">
         <span
@@ -86,9 +94,11 @@ defmodule TuistWeb.CheckLog do
           aria-label={CheckGraph.status_label(@target.status)}
         ><.target_icon status={@target.status} /></span>
         <div data-part="heading">
-          <h3 title={@target.target_id}>{@target.target_id}</h3>
-          <div :if={@crumbs != []} data-part="route">
-            <span>{dgettext("dashboard_checks", "Needed by")}</span>
+          <h3 title={CheckGraph.path(@target.target_id)}>{CheckGraph.path(@target.target_id)}</h3>
+          <div data-part="route">
+            <span>{origin(@target)}</span>
+            <span :if={@crumbs != []} aria-hidden="true">·</span>
+            <span :if={@crumbs != []}>{dgettext("dashboard_checks", "Needed by")}</span>
             <%= for {crumb, index} <- Enum.with_index(@crumbs) do %>
               <.chevron_right :if={index > 0} />
               <span :if={is_integer(crumb)}>
@@ -101,6 +111,14 @@ defmodule TuistWeb.CheckLog do
           </div>
         </div>
         <span data-part="duration">{CheckGraph.duration(@target, @now)}</span>
+        <.link_button
+          :for={{job, path} <- @full_logs}
+          navigate={path}
+          label={full_log_label(job, @full_logs)}
+          variant="secondary"
+          size="medium"
+          underline
+        />
         <.dismiss_icon
           id={"#{@id}-close"}
           size="large"
@@ -131,9 +149,6 @@ defmodule TuistWeb.CheckLog do
       </div>
       <p :if={notice = notice(@log, @target)} data-part="notice">
         {notice}
-        <.link :if={@job_path} navigate={@job_path}>
-          {dgettext("dashboard_checks", "View the job's log")}
-        </.link>
       </p>
       <div
         id={"#{@id}-lines-#{CheckGraph.digest(@target.target_id)}"}
@@ -159,15 +174,25 @@ defmodule TuistWeb.CheckLog do
         <% else %>
           <p :if={@log != :loading or @target.log_bytes == 0} data-part="empty">
             {empty_message(@log, @search, @target, @targets, List.first(@route))}
-            <.link :if={@job_path} navigate={@job_path}>
-              {dgettext("dashboard_checks", "View the job's log")}
-            </.link>
           </p>
         <% end %>
       </div>
     </.card_section>
     """
   end
+
+  # Where it ran, and the triggers that asked for it.
+  defp origin(%{job: job, requested_by: requested_by}) do
+    triggers = requested_by |> Enum.map(& &1.trigger) |> Enum.uniq() |> Enum.join(", ")
+    system = Steps.system(job)
+
+    if triggers == "",
+      do: system,
+      else: dgettext("dashboard_checks", "%{system} · Started by %{triggers}", system: system, triggers: triggers)
+  end
+
+  defp full_log_label(_job, [_]), do: dgettext("dashboard_checks", "Full log")
+  defp full_log_label(job, _logs), do: dgettext("dashboard_checks", "Full log of %{command}", command: Job.name(job))
 
   defp crumbs(route) when length(route) <= @max_crumbs, do: route
   defp crumbs([first | rest]), do: [first, length(rest) - 2 | Enum.take(rest, -2)]
@@ -183,12 +208,12 @@ defmodule TuistWeb.CheckLog do
         nil
 
       target.log_bytes >= Logs.max_target_bytes() ->
-        dgettext("dashboard_checks", "This target printed too much to keep. The job log has the rest.")
+        dgettext("dashboard_checks", "This target printed too much to keep. The full log has the rest.")
 
       is_map(log) and log.truncated? ->
         dgettext(
           "dashboard_checks",
-          "This log is long, so only its end is shown and searched. The job log has all of it."
+          "This log is long, so only its end is shown and searched. The full log has all of it."
         )
 
       is_map(log) and log.matches > length(log.lines) ->
@@ -228,6 +253,27 @@ defmodule TuistWeb.CheckLog do
   defp empty_message(%{total: total}, search, _target, _targets, _requested) when total > 0 and search != "",
     do: dgettext("dashboard_checks", "No lines match.")
 
+  defp empty_message(_log, _search, %{note: :waiting, job: job}, _targets, _requested),
+    do: CheckGraph.waiting_label(job) <> "."
+
+  defp empty_message(_log, _search, %{note: :preparing}, _targets, _requested),
+    do: dgettext("dashboard_checks", "Its machine is getting the repository and its tools ready.")
+
+  # Written by Tuist, in English like the run's own error.
+  defp empty_message(_log, _search, %{target: nil, job: %{error: error}}, _targets, _requested) when is_binary(error),
+    do: error
+
+  defp empty_message(_log, _search, %{target: nil, job: %{token_id: nil, started_at: %DateTime{}}}, _targets, _requested),
+    do:
+      dgettext(
+        "dashboard_checks",
+        "This repository isn't connected to a Tuist project, so only the full log has its output."
+      )
+
+  defp empty_message(_log, _search, %{status: :failed, job: %{status: "failed"}, target: target}, _targets, _requested)
+       when is_nil(target) or target.status != :failed,
+       do: dgettext("dashboard_checks", "Its machine failed outside of this target. The full log says why.")
+
   defp empty_message(_log, _search, %{status: :cached}, _targets, _requested),
     do: dgettext("dashboard_checks", "Its result came from the cache, so it didn't run this time.")
 
@@ -239,7 +285,7 @@ defmodule TuistWeb.CheckLog do
         dgettext("dashboard_checks", "Waiting for a free CPU.")
 
       [dep] ->
-        dgettext("dashboard_checks", "Waiting for %{target}.", target: dep)
+        dgettext("dashboard_checks", "Waiting for %{target}.", target: CheckGraph.full_name(dep))
 
       [dep | rest] ->
         dngettext(
@@ -247,18 +293,21 @@ defmodule TuistWeb.CheckLog do
           "Waiting for %{target} and %{count} more.",
           "Waiting for %{target} and %{count} more.",
           length(rest),
-          target: dep
+          target: CheckGraph.full_name(dep)
         )
     end
   end
 
-  defp empty_message(_log, _search, %{status: :not_run, started_at: nil}, targets, _requested) do
-    case Enum.find(targets, &(&1.status == :failed)) do
+  defp empty_message(_log, _search, %{status: :not_run, started_at: nil} = target, targets, _requested) do
+    # Another machine's failure doesn't stop this one.
+    case Enum.find(targets, &(&1.status == :failed and &1.job.id == target.job.id)) do
       nil ->
-        dgettext("dashboard_checks", "It didn't run, because the job ended first.")
+        dgettext("dashboard_checks", "It didn't run, because its machine stopped first.")
 
       failed ->
-        dgettext("dashboard_checks", "It didn't run, because %{target} failed.", target: failed.target_id)
+        dgettext("dashboard_checks", "It didn't run, because %{target} failed.",
+          target: CheckGraph.full_name(failed.target_id)
+        )
     end
   end
 
@@ -268,12 +317,12 @@ defmodule TuistWeb.CheckLog do
   defp empty_message(%{stored?: false}, _search, _target, _targets, _requested),
     do: dgettext("dashboard_checks", "The log is gone. Tuist keeps logs for 90 days.")
 
-  # Struo up to 4.7.0 reports what a dependency prints as the requested target's.
+  # Struo up to 4.10.0 reports what a dependency prints as the requested target's.
   defp empty_message(_log, _search, %{target_id: id}, targets, requested) do
     if requested != id and Enum.any?(targets, &(&1.target_id == requested and &1.log_bytes > 0)),
       do:
         dgettext("dashboard_checks", "No output was recorded for this target. It may be in the log of %{target}.",
-          target: requested
+          target: CheckGraph.full_name(requested)
         ),
       else: dgettext("dashboard_checks", "No output was recorded for this target.")
   end

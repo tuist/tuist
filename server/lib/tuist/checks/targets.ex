@@ -73,19 +73,8 @@ defmodule Tuist.Checks.Targets do
     :ok
   end
 
-  @doc "Which of the jobs have reported targets."
-  def reported(job_ids) do
-    from(j in Job,
-      as: :job,
-      where: j.id in ^job_ids and exists(from(t in Target, where: t.job_id == parent_as(:job).id)),
-      select: j.id
-    )
-    |> Repo.all()
-    |> MapSet.new()
-  end
-
-  @doc "A job's targets, by ID."
-  def list(job_id), do: Repo.all(from(t in Target, where: t.job_id == ^job_id, order_by: t.target_id))
+  @doc "The targets of a job, or of several, by ID."
+  def list(job_ids), do: Repo.all(from(t in Target, where: t.job_id in ^List.wrap(job_ids), order_by: t.target_id))
 
   @doc "Forgets a job's targets, for a runner that starts it again."
   def delete(job_id), do: Repo.delete_all(from(t in Target, where: t.job_id == ^job_id))

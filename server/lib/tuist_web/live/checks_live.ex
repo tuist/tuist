@@ -15,7 +15,6 @@ defmodule TuistWeb.ChecksLive do
   alias Noora.Filter
   alias Tuist.Authorization
   alias Tuist.Checks
-  alias Tuist.Checks.Job
   alias Tuist.Checks.Run
   alias Tuist.Utilities.DateFormatter
   alias Tuist.VCS
@@ -30,7 +29,7 @@ defmodule TuistWeb.ChecksLive do
   @docs_url "https://tuist.dev/en/docs/guides/features/checks"
   @sorts ~w(started repository duration)
   @widgets ~w(runs failed duration)
-  # A run with many jobs changes many times a second.
+  # A run with many targets changes many times a second.
   @refresh_ms 500
 
   def mount(_params, _session, %{assigns: %{selected_account: account}} = socket) do
@@ -280,9 +279,6 @@ defmodule TuistWeb.ChecksLive do
 
   defp run_path(account, run), do: ~p"/#{account.name}/checks/run/#{run.id}"
 
-  defp jobs_label(%Run{jobs: []}), do: "—"
-  defp jobs_label(%Run{jobs: jobs}), do: "#{Enum.count(jobs, &Job.finished?/1)}/#{length(jobs)}"
-
   @doc "What a run is about: its pull request, branch or tag."
   def subject_label(%Run{pull_request_number: number}) when is_integer(number),
     do: dgettext("dashboard_checks", "Pull request #%{number}", number: number)
@@ -294,7 +290,7 @@ defmodule TuistWeb.ChecksLive do
   def event_label("schedule"), do: dgettext("dashboard_checks", "Schedule")
   def event_label("manual"), do: dgettext("dashboard_checks", "Manual")
 
-  @doc "The label of a run's or a job's status."
+  @doc "The label of a run's status."
   def status_label("planning"), do: dgettext("dashboard_checks", "Planning")
   def status_label("queued"), do: dgettext("dashboard_checks", "Queued")
   def status_label("running"), do: dgettext("dashboard_checks", "Running")
@@ -303,7 +299,7 @@ defmodule TuistWeb.ChecksLive do
   def status_label("cancelled"), do: dgettext("dashboard_checks", "Cancelled")
   def status_label("skipped"), do: dgettext("dashboard_checks", "Skipped")
 
-  @doc "The badge status of a run's or a job's status."
+  @doc "The badge status of a run's status."
   def badge_status("passed"), do: "success"
   def badge_status("failed"), do: "error"
   def badge_status(status) when status in ["queued", "cancelled", "skipped"], do: "warning"
@@ -432,7 +428,7 @@ defmodule TuistWeb.ChecksLive do
             description={
               dgettext(
                 "dashboard_checks",
-                "Runs with a job that failed, or that Tuist couldn't plan or start."
+                "Runs with a target that failed, or that Tuist couldn't plan or start."
               )
             }
             legend_color="destructive"
@@ -451,7 +447,7 @@ defmodule TuistWeb.ChecksLive do
             description={
               dgettext(
                 "dashboard_checks",
-                "Time from the event to the end of the last job, for runs that passed or failed."
+                "Time from the event to the end of the last target, for runs that passed or failed."
               )
             }
             value={
@@ -606,9 +602,6 @@ defmodule TuistWeb.ChecksLive do
               </:col>
               <:col :let={run} label={dgettext("dashboard_checks", "Commit")}>
                 <.text_cell label={SHA.format_commit_sha(run.revision)} />
-              </:col>
-              <:col :let={run} label={dgettext("dashboard_checks", "Jobs finished")}>
-                <.text_cell label={jobs_label(run)} />
               </:col>
               <:col
                 :let={run}

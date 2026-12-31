@@ -1,8 +1,9 @@
 defmodule TuistWeb.CheckRunLive do
   @moduledoc """
-  One check run and its jobs, kept current while the page is open. A job's
-  targets are a graph or a timeline, with the log of the chosen one under it.
-  The log of a whole job is on its runner job's page. Public account readers
+  One check run, kept current while the page is open. What its event started is
+  one graph or timeline of targets, whichever machines run them
+  (`TuistWeb.CheckGraph.Steps`), with the log of the chosen one under it. The
+  whole log of a machine is on its runner job's page. Public account readers
   can open public repository runs, but only members see what they printed
   (`Tuist.Checks.logs_readable?/2`).
   """
@@ -13,7 +14,7 @@ defmodule TuistWeb.CheckRunLive do
   import TuistWeb.CheckLog, only: [check_log: 1]
 
   import TuistWeb.ChecksLive,
-    only: [badge_status: 1, duration_label: 1, event_label: 1, status_label: 1, subject_label: 1]
+    only: [duration_label: 1, event_label: 1, status_label: 1, subject_label: 1]
 
   import TuistWeb.CheckTargets, only: [check_targets: 1]
   import TuistWeb.CheckTimeline, only: [check_timeline: 1]
@@ -28,15 +29,14 @@ defmodule TuistWeb.CheckRunLive do
   alias Tuist.Checks.Targets
   alias Tuist.Utilities.DateFormatter
   alias TuistWeb.Authentication
-  alias TuistWeb.CheckGraph
   alias TuistWeb.CheckGraph.Groups
+  alias TuistWeb.CheckGraph.Steps
   alias TuistWeb.CheckLog
   alias TuistWeb.CheckTargets
   alias TuistWeb.Errors.NotFoundError
   alias TuistWeb.Utilities.SHA
 
   @params [
-    "job",
     "target",
     "view",
     "search",
@@ -47,7 +47,7 @@ defmodule TuistWeb.CheckRunLive do
     "filter_group_val"
   ]
 
-  # Struo reports a batch of events every 150 ms or so, and a job of a large
+  # Struo reports a batch of events every 150 ms or so, and a run of a large
   # repository thousands of targets.
   @graph_refresh_ms 250
   @graph_tick_ms 1_000
@@ -71,21 +71,15 @@ defmodule TuistWeb.CheckRunLive do
        :head_title,
        "#{subject_label(run)} · #{run.repository} · #{dgettext("dashboard_checks", "Checks")} · #{account.name} · Tuist"
      )
-     |> assign(graph_jobs: [], graph_job: nil, targets: [], params: %{}, refreshing: nil, graph_ticking: false)
+     |> assign(reported: %{}, targets: [], params: %{}, refreshing: nil, graph_ticking: false)
      |> assign(log_target: nil, log_route: [], log: :loading, log_search: "", log_refreshing: false, log_reading: nil)
      |> assign(:pull_request_url, Checks.pull_request_url(run))
-     |> authorize()}
+     |> authorize()
+     |> load_targets(:all)}
   end
 
   def handle_params(params, _uri, socket) do
-    params = Map.take(params, @params)
-    job = socket.assigns.graph_job
-    socket = assign(socket, :params, params)
-
-    # Choosing a target or a page of the table changes none of the targets.
-    if job && params["job"] in [nil, job.id],
-      do: {:noreply, list_targets(socket)},
-      else: {:noreply, load_graph(socket, params["job"])}
+    {:noreply, socket |> assign(:params, Map.take(params, @params)) |> list_targets()}
   end
 
   def handle_event("search_targets", %{"search" => search}, socket) do
@@ -145,21 +139,15 @@ defmodule TuistWeb.CheckRunLive do
     )
   end
 
-  def handle_info({:check_run_updated, id}, %{assigns: %{run: %{id: id}}} = socket), do: {:noreply, refresh(socket, :run)}
+  def handle_info({:check_run_updated, id}, %{assigns: %{run: %{id: id}}} = socket), do: {:noreply, refresh(socket, :all)}
 
-  # Another job's only matter until it has a graph to choose.
-  def handle_info(
-        {:check_targets_updated, %{run_id: id, job_id: job_id}},
-        %{assigns: %{run: %{id: id}, graph_job: shown, graph_jobs: jobs}} = socket
-      ) do
-    if match?(%{id: ^job_id}, shown) or not Enum.any?(jobs, &(&1.id == job_id)),
-      do: {:noreply, refresh(socket, :graph)},
-      else: {:noreply, socket}
-  end
+  def handle_info({:check_targets_updated, %{run_id: id, job_id: job_id}}, %{assigns: %{run: %{id: id}}} = socket),
+    do: {:noreply, refresh(socket, [job_id])}
 
-  def handle_info(:refresh, %{assigns: %{refreshing: refreshing, run: run, graph_job: job}} = socket) do
-    socket = if refreshing == :run, do: load_run(socket, run.id), else: socket
-    {:noreply, socket |> assign(:refreshing, nil) |> load_graph(job && job.id)}
+  def handle_info(:refresh, %{assigns: %{refreshing: refreshing, run: run}} = socket) do
+    changed = refreshing || :all
+    socket = if changed == :all, do: load_run(socket, run.id), else: socket
+    {:noreply, socket |> assign(:refreshing, nil) |> load_targets(changed) |> list_targets()}
   end
 
   def handle_info(:tick_graph, socket), do: {:noreply, socket |> assign(:graph_ticking, false) |> tick_graph()}
@@ -184,25 +172,26 @@ defmodule TuistWeb.CheckRunLive do
     {:noreply, if(reading == :again, do: load_log(socket), else: socket)}
   end
 
-  # A run of many jobs changes far more often than a page needs to follow.
-  defp refresh(%{assigns: %{refreshing: refreshing}} = socket, what) do
+  # A run changes far more often than a page needs to follow. `changed` are the
+  # IDs of the jobs whose targets did, or `:all` when the run itself did.
+  defp refresh(%{assigns: %{refreshing: refreshing}} = socket, changed) do
     if is_nil(refreshing), do: Process.send_after(self(), :refresh, @graph_refresh_ms)
-    assign(socket, :refreshing, if(refreshing == :run, do: :run, else: what))
+    all? = :all in [refreshing, changed]
+    assign(socket, :refreshing, if(all?, do: :all, else: Enum.uniq(changed ++ (refreshing || []))))
   end
 
-  # The job `id` names, or else the one most worth looking at. Once drawn, a
-  # job stays, so an open page doesn't switch to another one by itself.
-  defp load_graph(%{assigns: %{run: run}} = socket, id) do
-    reported = Targets.reported(Enum.map(run.jobs, & &1.id))
-    jobs = Enum.filter(run.jobs, &(&1.id in reported))
-    job = Enum.find(jobs, &(&1.id == id)) || Enum.min_by(jobs, &graph_priority/1, fn -> nil end)
-
-    targets = if job, do: job.id |> Targets.list() |> CheckGraph.resolve(Job.finished?(job)), else: []
+  # Only what changed is read again, as every machine of a large run reports
+  # thousands of targets.
+  defp load_targets(%{assigns: %{run: run, reported: reported}} = socket, changed) do
+    job_ids = if changed == :all, do: Enum.map(run.jobs, & &1.id), else: changed
+    read = job_ids |> Targets.list() |> Enum.group_by(& &1.job_id)
+    # A job that starts again on another machine has none for a moment.
+    reported = reported |> Map.drop(job_ids) |> Map.merge(read)
+    targets = Steps.build(run.jobs, reported)
     {nodes, node_ids} = Groups.build(targets)
 
     socket
-    |> assign(graph_jobs: jobs, graph_job: job, targets: targets, graph_nodes: nodes, graph_node_ids: node_ids)
-    |> list_targets()
+    |> assign(reported: reported, targets: targets, graph_nodes: nodes, graph_node_ids: node_ids)
     |> tick_graph()
   end
 
@@ -232,7 +221,7 @@ defmodule TuistWeb.CheckRunLive do
   defp log_target(targets, nil), do: Enum.find(targets, &(&1.status == :failed))
   defp log_target(targets, id), do: Enum.find(targets, &(&1.target_id == id))
 
-  defp open_log(%{assigns: %{params: params, targets: targets, log_target: open, run: run}} = socket) do
+  defp open_log(%{assigns: %{params: params, targets: targets, log_target: open}} = socket) do
     target = log_target(targets, params["target"])
     socket = assign(socket, :log_target, target)
 
@@ -240,11 +229,10 @@ defmodule TuistWeb.CheckRunLive do
       is_nil(target) ->
         assign(socket, log_route: [], log: :loading, log_search: "")
 
-      is_nil(open) or {open.job_id, open.target_id} != {target.job_id, target.target_id} ->
-        requested = Enum.find_value(run.jobs, &if(&1.id == target.job_id, do: &1.target))
-        route = CheckLog.route(targets, requested, target.target_id)
+      is_nil(open) or {open.job.id, open.target_id} != {target.job.id, target.target_id} ->
+        route = CheckLog.route(targets, target.target_id)
         socket = socket |> assign(log_route: route, log: :loading, log_search: "") |> load_log()
-        if Job.finished?(socket.assigns.graph_job), do: socket, else: refresh_log(socket)
+        if Job.finished?(target.job), do: socket, else: refresh_log(socket)
 
       open.log_bytes != target.log_bytes ->
         refresh_log(socket)
@@ -279,13 +267,13 @@ defmodule TuistWeb.CheckRunLive do
 
     socket
     |> assign(:log_reading, :once)
-    |> start_async(:log, fn -> {key, Logs.read(target, search)} end)
+    |> start_async(:log, fn -> {key, Logs.read(target.target, search)} end)
   end
 
   defp read_log(socket), do: socket
 
   defp log_key(%{log_target: nil}), do: nil
-  defp log_key(%{log_target: target, log_search: search}), do: {target.job_id, target.target_id, search}
+  defp log_key(%{log_target: target, log_search: search}), do: {target.job.id, target.target_id, search}
 
   defp parse_page(value) do
     case Integer.parse(value || "") do
@@ -300,14 +288,9 @@ defmodule TuistWeb.CheckRunLive do
     ~p"/#{account.name}/checks/run/#{run.id}?#{params}"
   end
 
-  defp graph_priority(%Job{status: "failed"}), do: 0
-  defp graph_priority(%Job{status: "running"}), do: 1
-  defp graph_priority(_job), do: 2
-
   # Running targets show how long they have run.
-  defp tick_graph(%{assigns: %{graph_job: job, targets: targets, graph_ticking: ticking}} = socket) do
-    running = job && not Job.finished?(job) && Enum.any?(targets, &(&1.status == :running))
-    tick = connected?(socket) and running == true and not ticking
+  defp tick_graph(%{assigns: %{targets: targets, graph_ticking: ticking}} = socket) do
+    tick = connected?(socket) and not ticking and Enum.any?(targets, &(&1.status == :running))
     if tick, do: Process.send_after(self(), :tick_graph, @graph_tick_ms)
     assign(socket, now: DateTime.utc_now(), graph_ticking: ticking or tick)
   end
@@ -326,6 +309,14 @@ defmodule TuistWeb.CheckRunLive do
 
   defp runner_job_path(_assigns, _id), do: nil
 
+  # The machine whose result a target shows, unless a trigger asked for it: then
+  # those of every job that did.
+  defp full_logs(assigns, %{job: job, requested_by: requested_by}) do
+    for job <- if(requested_by == [], do: [job], else: requested_by),
+        path = runner_job_path(assigns, job.workflow_job_id),
+        do: {job, path}
+  end
+
   defp header_status(%Run{status: "passed"}), do: :success
   defp header_status(%Run{status: "failed"}), do: :failure
   defp header_status(run), do: if(Run.finished?(run), do: :warning, else: :processing)
@@ -339,31 +330,11 @@ defmodule TuistWeb.CheckRunLive do
     end
   end
 
-  # The names and colors of the runner pages' Platform column.
-  defp platform_label(%Job{configuration: %{"os" => os}}) when os in ["macos", "darwin"],
-    do: dgettext("dashboard_checks", "macOS")
+  defp empty_message(%Run{status: "planning"}),
+    do: dgettext("dashboard_checks", "Struo is finding what this event starts.")
 
-  defp platform_label(%Job{configuration: %{"os" => "linux"}}), do: dgettext("dashboard_checks", "Linux")
-  defp platform_label(%Job{configuration: %{"os" => os}}), do: os
-
-  defp platform_color(%Job{configuration: %{"os" => os}}) when os in ["macos", "darwin"], do: "information"
-  defp platform_color(%Job{configuration: %{"os" => "linux"}}), do: "attention"
-  defp platform_color(_job), do: "neutral"
-
-  defp duration(%{started_at: nil}), do: "—"
-
-  defp duration(%{started_at: started_at, finished_at: finished_at}) do
-    (finished_at || DateTime.utc_now())
-    |> DateTime.diff(started_at, :millisecond)
-    |> max(0)
-    |> DateFormatter.format_duration_from_milliseconds()
-  end
-
-  defp jobs_message(%Run{status: "planning"}),
-    do: dgettext("dashboard_checks", "Struo is finding the jobs this event starts.")
-
-  defp jobs_message(%Run{status: "skipped"}), do: dgettext("dashboard_checks", "No trigger starts on this event.")
-  defp jobs_message(_run), do: dgettext("dashboard_checks", "The run ended before it had jobs.")
+  defp empty_message(%Run{status: "skipped"}), do: dgettext("dashboard_checks", "No trigger starts on this event.")
+  defp empty_message(_run), do: dgettext("dashboard_checks", "The run ended before it started anything.")
 
   def render(assigns) do
     ~H"""
@@ -523,7 +494,18 @@ defmodule TuistWeb.CheckRunLive do
       </.card>
 
       <.card
-        :if={@graph_job}
+        :if={@targets == []}
+        title={dgettext("dashboard_checks", "Targets")}
+        icon="share"
+        data-part="graph"
+      >
+        <.card_section data-part="graph-section">
+          <span data-part="no-targets">{empty_message(@run)}</span>
+        </.card_section>
+      </.card>
+
+      <.card
+        :if={@targets != []}
         title={dgettext("dashboard_checks", "Targets")}
         icon="share"
         data-part="graph"
@@ -541,26 +523,12 @@ defmodule TuistWeb.CheckRunLive do
               data-selected={@params["view"] == "timeline"}
             />
           </.button_group>
-          <.dropdown
-            :if={length(@graph_jobs) > 1}
-            id="check-graph-job-dropdown"
-            label={Job.name(@graph_job)}
-            secondary_text={dgettext("dashboard_checks", "Job:")}
-          >
-            <.menu_item
-              :for={job <- @graph_jobs}
-              value={job.id}
-              label={Job.name(job)}
-              patch={~p"/#{@selected_account.name}/checks/run/#{@run.id}?#{[job: job.id]}"}
-              selected={job.id == @graph_job.id}
-            />
-          </.dropdown>
         </:actions>
         <.card_section data-part="graph-section">
           <.check_summary targets={@targets} />
           <.check_graph
             :if={@params["view"] != "timeline"}
-            id={"check-graph-#{@graph_job.id}"}
+            id="check-graph"
             nodes={@graph_nodes}
             selected={
               (@log_target && @graph_node_ids[@log_target.target_id]) ||
@@ -573,7 +541,7 @@ defmodule TuistWeb.CheckRunLive do
           />
           <.check_timeline
             :if={@params["view"] == "timeline"}
-            id={"check-timeline-#{@graph_job.id}"}
+            id="check-timeline"
             targets={@targets}
             selected={@log_target && @log_target.target_id}
             focus={@params["target"]}
@@ -592,7 +560,7 @@ defmodule TuistWeb.CheckRunLive do
           log={@log}
           search={@log_search}
           now={@now}
-          job_path={runner_job_path(assigns, @graph_job.workflow_job_id)}
+          full_logs={full_logs(assigns, @log_target)}
           path={&run_path(assigns, &1)}
         />
         <.card_section data-part="targets-section">
@@ -605,40 +573,6 @@ defmodule TuistWeb.CheckRunLive do
             now={@now}
             path={&run_path(assigns, &1)}
           />
-        </.card_section>
-      </.card>
-
-      <.card title={dgettext("dashboard_checks", "Jobs")} icon="subtask" data-part="jobs">
-        <.card_section data-part="jobs-section">
-          <.table
-            :if={@run.jobs != []}
-            id="checks-jobs-table"
-            rows={@run.jobs}
-            row_key={& &1.id}
-            row_navigate={&runner_job_path(assigns, &1.workflow_job_id)}
-          >
-            <:col :let={job} label={dgettext("dashboard_checks", "Job")}>
-              <.text_cell :if={!job.error} label={Job.name(job)} />
-              <.text_and_description_cell
-                :if={job.error}
-                label={Job.name(job)}
-                description={job.error}
-              />
-            </:col>
-            <:col :let={job} label={dgettext("dashboard_checks", "Trigger")}>
-              <.text_cell label={job.trigger} />
-            </:col>
-            <:col :let={job} label={dgettext("dashboard_checks", "Status")}>
-              <.status_badge_cell label={status_label(job.status)} status={badge_status(job.status)} />
-            </:col>
-            <:col :let={job} label={dgettext("dashboard_checks", "Platform")}>
-              <.badge_cell label={platform_label(job)} color={platform_color(job)} style="light-fill" />
-            </:col>
-            <:col :let={job} label={dgettext("dashboard_checks", "Duration")}>
-              <.text_cell label={duration(job)} icon="history" />
-            </:col>
-          </.table>
-          <span :if={@run.jobs == []} data-part="no-jobs">{jobs_message(@run)}</span>
         </.card_section>
       </.card>
     </div>

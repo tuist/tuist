@@ -647,9 +647,7 @@
     }
   }
 
-  & [data-part="route"] > a,
-  & [data-part="notice"] > a,
-  & [data-part="empty"] > a {
+  & [data-part="route"] > a {
     color: var(--noora-link-button-primary-label);
     text-decoration: underline;
     overflow-wrap: anywhere;

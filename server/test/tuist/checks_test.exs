@@ -223,7 +223,7 @@ defmodule Tuist.ChecksTest do
     complete(second.workflow_job_id, "success")
     drain()
     assert reload(run).status == "failed"
-    assert_received {:check, %{conclusion: "failure", output: %{title: "1 of 2 jobs failed"}}}
+    assert_received {:check, %{conclusion: "failure", output: %{title: "1 of 2 targets failed"}}}
   end
 
   test "a pull request is planned from its base commit and never writes the cache", context do

@@ -200,7 +200,7 @@
     gap: var(--noora-spacing-8);
   }
 
-  & [data-part="no-jobs"] {
+  & [data-part="no-targets"] {
     color: var(--noora-surface-label-secondary);
     font: var(--noora-font-weight-regular) var(--noora-font-body-medium);
   }

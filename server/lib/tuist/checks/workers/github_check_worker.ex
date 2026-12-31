@@ -127,7 +127,7 @@ defmodule Tuist.Checks.Workers.GitHubCheckWorker do
   defp state("failed"), do: %{status: "completed", conclusion: "failure"}
   defp state(status), do: %{status: "completed", conclusion: status}
 
-  defp title(%Run{status: "planning"}), do: "Finding the jobs to run"
+  defp title(%Run{status: "planning"}), do: "Finding what to run"
   defp title(%Run{status: "skipped"}), do: "No trigger starts on this event"
   defp title(%Run{jobs: []} = run), do: String.capitalize(run.status)
 
@@ -136,9 +136,9 @@ defmodule Tuist.Checks.Workers.GitHubCheckWorker do
     failed = Enum.count(run.jobs, &(&1.status == "failed"))
 
     cond do
-      run.status == "running" -> "#{finished} of #{length(run.jobs)} jobs finished"
-      failed > 0 -> "#{failed} of #{length(run.jobs)} jobs failed"
-      true -> "#{String.capitalize(run.status)}: #{length(run.jobs)} jobs"
+      run.status == "running" -> "#{finished} of #{length(run.jobs)} targets finished"
+      failed > 0 -> "#{failed} of #{length(run.jobs)} targets failed"
+      true -> "#{String.capitalize(run.status)}: #{length(run.jobs)} targets"
     end
   end
 
@@ -147,7 +147,7 @@ defmodule Tuist.Checks.Workers.GitHubCheckWorker do
   # Trigger and target names come from the repository.
   defp summary(run) do
     rows = Enum.map(run.jobs, &"| #{cell(&1.trigger)} | #{cell(Job.name(&1))} | #{&1.status} |")
-    Enum.join(["| Trigger | Job | Status |", "| --- | --- | --- |" | rows], "\n")
+    Enum.join(["| Trigger | Target | Status |", "| --- | --- | --- |" | rows], "\n")
   end
 
   defp cell(text), do: "`" <> String.replace(text, ~r/[`|\r\n]/, " ") <> "`"

@@ -1,7 +1,7 @@
 defmodule TuistWeb.CheckGraph do
   @moduledoc """
-  Draws the targets of a check job (`Tuist.Checks.Target`) as a graph that
-  fills in while Struo runs them. `TuistWeb.CheckGraph.Groups` decides what it
+  Draws the targets of a check run as a graph that fills in while Struo runs
+  them. `TuistWeb.CheckGraph.Steps` makes one graph of what its machines report. `TuistWeb.CheckGraph.Groups` decides what it
   draws of a large one. The page passes new nodes as they change; this only
   renders them, so every state is in the markup and the motion is
   CSS. The `CheckGraph` hook adds scrolling to the work and highlighting what a
@@ -14,11 +14,12 @@ defmodule TuistWeb.CheckGraph do
   alias Tuist.Checks.Target
   alias Tuist.Utilities.DateFormatter
   alias TuistWeb.CheckGraph.Layout
+  alias TuistWeb.CheckGraph.Steps
 
   @done [:passed, :cached]
 
   @doc """
-  The targets with the status to show. `finished` says whether the job ended,
+  A job's targets with the status to show. `finished` says whether the job ended,
   so that nothing still runs.
   """
   def resolve(targets, finished) do
@@ -26,7 +27,7 @@ defmodule TuistWeb.CheckGraph do
     Enum.map(targets, &%{&1 | status: status(&1, finished, blocked)})
   end
 
-  attr :targets, :list, required: true, doc: "Every target, as `resolve/2` returns them."
+  attr :targets, :list, required: true, doc: "Every target, from `TuistWeb.CheckGraph.Steps`."
 
   @doc "How many targets have each status, as a bar and in numbers."
   def check_summary(assigns) do
@@ -194,13 +195,32 @@ defmodule TuistWeb.CheckGraph do
   def name("generated:" <> owner), do: name(owner)
   def name("folder:"), do: dgettext("dashboard_checks", "Other targets")
   def name("folder:" <> folder), do: folder
-  def name(id), do: id |> split_id() |> elem(1)
 
-  @doc "The directory a target is in, or nil for one of the root."
-  def directory(id) do
-    case split_id(id) do
-      {"", _name} -> nil
-      {directory, _name} -> directory
+  def name(id),
+    do: if(Steps.affected?(id), do: dgettext("dashboard_checks", "Affected tests"), else: elem(split_id(id), 1))
+
+  @doc "The target's whole ID, without the system a step's has if the run has several."
+  def path(id), do: if(Steps.affected?(id), do: name(id), else: id |> Steps.split_system() |> elem(0))
+
+  @doc "The target's whole ID, with its system if the run has several."
+  def full_name(id) do
+    case Steps.split_system(id) do
+      {_id, nil} -> path(id)
+      {_id, system} -> "#{path(id)} (#{system})"
+    end
+  end
+
+  @doc """
+  Where a target is: its system if the run has several, and its directory. nil
+  for one of the root of a run with one system.
+  """
+  def location(id) do
+    {_id, system} = Steps.split_system(id)
+    directory = if not Steps.affected?(id), do: id |> split_id() |> elem(0)
+
+    case Enum.reject([system, directory], &(&1 in [nil, ""])) do
+      [] -> nil
+      parts -> Enum.join(parts, " · ")
     end
   end
 
@@ -229,7 +249,16 @@ defmodule TuistWeb.CheckGraph do
     end
   end
 
-  defp description(target), do: directory(target.target_id) || kind(target.kind)
+  defp description(%{note: :waiting, job: job}), do: waiting_label(job)
+  defp description(%{note: :preparing}), do: dgettext("dashboard_checks", "Preparing its machine")
+  defp description(target), do: location(target.target_id) || kind(target.kind)
+
+  @doc "What a target whose job is queued waits for."
+  def waiting_label(job) do
+    if Steps.macos?(job),
+      do: dgettext("dashboard_checks", "Waiting for a Mac"),
+      else: dgettext("dashboard_checks", "Waiting for a Linux machine")
+  end
 
   defp progress(members) do
     counts = Enum.frequencies_by(members, & &1.status)
@@ -238,6 +267,8 @@ defmodule TuistWeb.CheckGraph do
 
   # `server/lib/core` and `//server/lib:core` both read as core, in server/lib.
   defp split_id(id) do
+    {id, _system} = Steps.split_system(id)
+
     case Regex.run(~r/\A(.*)[\/:]([^\/:]+)\z/s, id) do
       [_, directory, name] -> {String.trim_leading(directory, "/"), name}
       nil -> {"", id}
@@ -250,7 +281,10 @@ defmodule TuistWeb.CheckGraph do
   defp title(%{members: [_ | _]} = group), do: "#{name(group.target_id)} · #{description(group)}"
 
   defp title(target),
-    do: [target.target_id, kind(target.kind), status_label(target.status)] |> Enum.reject(&is_nil/1) |> Enum.join(" · ")
+    do:
+      [full_name(target.target_id), kind(target.kind), status_label(target.status)]
+      |> Enum.reject(&is_nil/1)
+      |> Enum.join(" · ")
 
   @doc "How long a target ran, or has been running. A group has none, as its targets overlap."
   def duration(target, now)

@@ -22,7 +22,7 @@ defmodule Tuist.Checks.Workers.AdvanceRunWorker do
     end
   rescue
     error ->
-      if attempt >= max_attempts, do: Checks.fail_run(run_id, "Tuist could not start the run's jobs.")
+      if attempt >= max_attempts, do: Checks.fail_run(run_id, "Tuist could not start the run.")
       reraise error, __STACKTRACE__
   end
 end

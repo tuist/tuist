@@ -1,11 +1,11 @@
 defmodule TuistWeb.CheckTimeline do
   @moduledoc """
-  When each target of a check job ran, one row per target that has started, so
-  a reader sees what ran at once and what held the job up. `TuistWeb.CheckGraph`
+  When each target of a check run ran, one row per target that has started, so
+  a reader sees what ran at once and what held the run up. `TuistWeb.CheckGraph`
   shows what waits for what.
 
-  A row holds its times and the container how long the job has run. The CSS turns
-  them into positions, so a running job's page only gets one new number each second.
+  A row holds its times and the container how long the run has taken. The CSS turns
+  them into positions, so a running page only gets one new number each second.
   """
   use Phoenix.Component
   use Gettext, backend: TuistWeb.Gettext
@@ -21,7 +21,7 @@ defmodule TuistWeb.CheckTimeline do
                 Enum.map([1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1_800, 3_600], &(&1 * 1_000))
 
   attr :id, :string, required: true
-  attr :targets, :list, required: true, doc: "Every target, as `TuistWeb.CheckGraph.resolve/2` returns them."
+  attr :targets, :list, required: true, doc: "Every target, from `TuistWeb.CheckGraph.Steps`."
   attr :selected, :string, default: nil, doc: "The ID of the target whose log is open."
   attr :focus, :string, default: nil, doc: "The ID the reader chose, which choosing it again clears."
   attr :now, DateTime, required: true
@@ -66,7 +66,10 @@ defmodule TuistWeb.CheckTimeline do
             }
             aria-label={
               Enum.join(
-                [row.target.target_id, CheckGraph.status_label(row.target.status)],
+                [
+                  CheckGraph.full_name(row.target.target_id),
+                  CheckGraph.status_label(row.target.status)
+                ],
                 ", "
               )
             }
@@ -76,7 +79,7 @@ defmodule TuistWeb.CheckTimeline do
           <span data-part="label">
             <span data-part="status-icon"><.target_icon status={row.target.status} /></span>
             <span data-part="name">{CheckGraph.name(row.target.target_id)}</span>
-            <span data-part="directory">{CheckGraph.directory(row.target.target_id)}</span>
+            <span data-part="directory">{CheckGraph.location(row.target.target_id)}</span>
           </span>
           <span data-part="track">
             <span data-part="bar"></span>
@@ -96,7 +99,7 @@ defmodule TuistWeb.CheckTimeline do
     """
   end
 
-  # Times are the runner's clock, except for what still runs, which ends now.
+  # Times are the runners' clocks, except for what still runs, which ends now.
   defp build(targets, now) do
     # The requested target of a failed run ends without having run.
     started = Enum.filter(targets, &(&1.started_at || (&1.finished_at && &1.status != :not_run)))
@@ -119,7 +122,7 @@ defmodule TuistWeb.CheckTimeline do
       rows: rows,
       total: total,
       ticks: ticks(total),
-      label_length: started |> Enum.map(&String.length(&1.target_id)) |> Enum.max(fn -> 0 end),
+      label_length: started |> Enum.map(&String.length(CheckGraph.full_name(&1.target_id))) |> Enum.max(fn -> 0 end),
       waiting: length(targets) - length(started)
     }
   end

@@ -1,6 +1,6 @@
 defmodule TuistWeb.CheckTargets do
   @moduledoc """
-  The table of a check job's targets under its graph (`TuistWeb.CheckGraph`).
+  The table of a check run's targets under its graph (`TuistWeb.CheckGraph`).
   The graph groups what doesn't fit; this lists every target, what failed and
   what runs first. Choosing a target opens its log and leaves the table as it
   is. Choosing a group, which has no log, lists its targets.
@@ -56,7 +56,10 @@ defmodule TuistWeb.CheckTargets do
     rows =
       targets
       |> in_group(nodes, filters[:group])
-      |> Enum.filter(&(status?(&1.status, filters[:status]) and String.contains?(String.downcase(&1.target_id), search)))
+      |> Enum.filter(
+        &(status?(&1.status, filters[:status]) and
+            String.contains?(String.downcase(CheckGraph.full_name(&1.target_id)), search))
+      )
       |> Enum.sort_by(&{rank(&1), &1.target_id})
 
     page = min(max(opts[:page] || 1, 1), max(ceil(length(rows) / @page_size), 1))
@@ -136,11 +139,14 @@ defmodule TuistWeb.CheckTargets do
       >
         <:col :let={row} label={dgettext("dashboard_checks", "Target")}>
           <.text_and_description_cell
-            :if={CheckGraph.directory(row.target_id)}
+            :if={CheckGraph.location(row.target_id)}
             label={CheckGraph.name(row.target_id)}
-            description={CheckGraph.directory(row.target_id)}
+            description={CheckGraph.location(row.target_id)}
           />
-          <.text_cell :if={!CheckGraph.directory(row.target_id)} label={row.target_id} />
+          <.text_cell
+            :if={!CheckGraph.location(row.target_id)}
+            label={CheckGraph.name(row.target_id)}
+          />
         </:col>
         <:col :let={row} label={dgettext("dashboard_checks", "Kind")}>
           <.text_cell label={row.kind || "—"} />

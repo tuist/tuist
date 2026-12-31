@@ -1,6 +1,6 @@
 defmodule TuistWeb.CheckGraph.Groups do
   @moduledoc """
-  What `TuistWeb.CheckGraph` draws of a check job's targets.
+  What `TuistWeb.CheckGraph` draws of a check run's targets.
 
   A real build has hundreds of targets, and nearly all are generated: Struo
   turns each third-party package into targets of its own. A graph of more than
@@ -46,7 +46,7 @@ defmodule TuistWeb.CheckGraph.Groups do
 
   # By the declared target that generated them, which joins its group: it only
   # collects them. The targets generated along with a requested one are what
-  # the job is about, as in a repository whose package manifest declares all
+  # the run is about, as in a repository whose package manifest declares all
   # its targets, so they stay.
   defp split_generated(targets, depths) do
     owners = for %{generated_by: owner} <- targets, is_binary(owner), into: MapSet.new(), do: owner
@@ -91,7 +91,7 @@ defmodule TuistWeb.CheckGraph.Groups do
     end
   end
 
-  defp single(target), do: target |> Map.from_struct() |> Map.put(:members, nil)
+  defp single(target), do: Map.put(target, :members, nil)
 
   defp group(id, members) do
     %{
