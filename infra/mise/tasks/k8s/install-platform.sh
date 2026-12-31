@@ -177,10 +177,11 @@ fi
 
 # Sized for a cold cluster: cert-manager CRDs, webhooks, and, on app
 # clusters, ingress-nginx admission hooks and LB provision can take
-# several minutes. 15m absorbs that with headroom; steady-state runs
-# finish in under a minute and exit as soon as helm finds nothing to
+# several minutes. The longest wait is a proxy rollout on the execution
+# gateways: 28 servers, one at a time, take about 13 minutes. Steady-state
+# runs finish in under a minute and exit as soon as helm finds nothing to
 # roll out.
-HELM_TIMEOUT="15m"
+HELM_TIMEOUT="25m"
 
 # Helm installs chart CRDs only on `install`, not on `upgrade`. It also refuses
 # to install when a recovery bootstrap has already created the CRDs without
