@@ -2627,13 +2627,14 @@ func (m *Manager) Recover(ctx context.Context) error {
 		m.mu.Unlock()
 		m.log.Info("recovered sandbox", "sandbox", meta.ID, "state", meta.State, "slot", meta.Slot)
 	}
-	adopted := map[string]bool{}
+	adopted, adoptedNS := map[string]bool{}, map[string]bool{}
 	for _, sb := range handedOver {
 		if err := m.adopt(ctx, sb, attacher); err != nil {
 			m.lostHandover(sb, err)
 			continue
 		}
 		adopted[sb.meta.ID] = true
+		adoptedNS[m.namespace(sb.meta.ID)] = true
 	}
 	// A VM no sandbox claims (its metadata moved on, or its adoption
 	// failed and killed it already) must not run on beside the sandbox's
@@ -2654,10 +2655,7 @@ func (m *Manager) Recover(ctx context.Context) error {
 		m.log.Warn("listing network namespaces", "error", err)
 	}
 	for _, ns := range namespaces {
-		if !strings.HasPrefix(ns, "sbx-") {
-			continue
-		}
-		if id, ok := strings.CutPrefix(ns, "sbx-"); ok && adopted[id] {
+		if !strings.HasPrefix(ns, "sbx-") || adoptedNS[ns] {
 			continue
 		}
 		if err := m.net.Teardown(ctx, ns, -1); err != nil {
