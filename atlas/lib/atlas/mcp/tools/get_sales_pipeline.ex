@@ -68,16 +68,19 @@ defmodule Atlas.MCP.Tools.GetSalesPipeline do
   defp coverage(groups, reviews) do
     for {id, members} <- groups do
       review = reviews[id]
+      result = review && review.result
 
       %{
         account_id: id,
         members: Enum.map(members, & &1.id),
         reviewed_at: review && review.recorded_at,
-        failed: review && review.result["failed"] == true,
-        failure_reason: review && review.result["failure_reason"],
+        failed: review && result["failed"] == true,
+        failure_reason: result["failure_reason"],
+        failed_batch: result["failed_batch"],
+        total_batches: result["total_batches"],
         attention: (review && review.attention) || [],
-        question: review && review.result["question"],
-        no_evidence: review && review.result["no_evidence"] == true
+        question: result["question"],
+        no_evidence: review && result["no_evidence"] == true
       }
     end
   end

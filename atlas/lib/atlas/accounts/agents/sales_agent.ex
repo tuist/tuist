@@ -21,7 +21,10 @@ defmodule Atlas.Accounts.Agents.SalesAgent do
     purchase copy its anchor_id, decision_number, account_id, kind and product from `current` exactly.
     For a new purchase choose an anchor from this batch. Omitted purchases carry forward unchanged.
     Return the updated next_action and due for each purchase you include. Carry forward the input
-    question unless resolved. If retry_reason is present, recheck citations, dates and identity.
+    question unless resolved. For unsupported_sales_evidence, copy a contiguous quote verbatim
+    from this batch for every fact. Omit purchases with no new facts. For inconsistent_purchase,
+    check current for existing bookings and closes. Do not repeat them or add later stages to
+    a closed purchase. Ask about conflicting evidence rather than inventing another purchase.
 
     Cite the source event_id and an exact short excerpt (quote) from its title or body for each fact.
     Use YYYY-MM-DD effective dates, never invent dates or intermediate steps. A delayed note can describe older facts.
@@ -51,8 +54,14 @@ defmodule Atlas.Accounts.Agents.SalesAgent do
       Sessions.run(
         __MODULE__,
         system_prompt(),
-        Runner.client_opts(llm) ++
-          [input: input, load_project_instructions: false, max_turns: 2, account_id: input.id, output: schema(input)]
+        Keyword.merge(Runner.client_opts(llm),
+          input: input,
+          load_project_instructions: false,
+          max_turns: 1,
+          retry: [max_attempts: 2, base_delay_ms: 1000],
+          account_id: input.id,
+          output: schema(input)
+        )
       )
     end
   end

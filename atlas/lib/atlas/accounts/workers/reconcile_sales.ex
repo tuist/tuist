@@ -5,8 +5,12 @@ defmodule Atlas.Accounts.Workers.ReconcileSales do
     max_attempts: 4,
     unique: [period: :infinity, states: [:available, :scheduled, :retryable]]
 
+  import Ecto.Query
+
   alias Atlas.Accounts.Agents.SalesAgent
   alias Atlas.Accounts.SalesReview
+  alias Atlas.Accounts.SalesReviewCheckpoint
+  alias Atlas.Repo
 
   @impl true
   def perform(%Oban.Job{args: %{"account_id" => id}} = job) do
@@ -19,6 +23,8 @@ defmodule Atlas.Accounts.Workers.ReconcileSales do
   end
 
   def perform(%Oban.Job{}) do
+    Repo.delete_all(from c in SalesReviewCheckpoint, where: c.saved_at < ago(24, "hour"))
+
     for id <- Map.keys(SalesReview.groups()) do
       Oban.insert!(new(%{account_id: id}))
     end

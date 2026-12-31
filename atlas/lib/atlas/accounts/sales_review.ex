@@ -7,8 +7,13 @@ defmodule Atlas.Accounts.SalesReview do
   alias Atlas.Accounts.Account
   alias Atlas.Accounts.Agents.SalesAgent
   alias Atlas.Accounts.Event
+  alias Atlas.Accounts.SalesReviewCheckpoint
   alias Atlas.Accounts.Workers.SalesAlert
   alias Atlas.Repo
+  alias ReqLLM.Error.API.Timeout
+
+  @batch_size 10
+  @correctable ~w(no_result_submitted invalid_sales_result unsupported_sales_evidence inconsistent_purchase)
 
   schema "sales_reviews" do
     field :account_id, :binary_id
@@ -62,12 +67,20 @@ defmodule Atlas.Accounts.SalesReview do
           {:ok, result} ->
             persist(input, revision, previous, result)
 
-          {:error, reason} = error when final_attempt ->
-            failure = %{"deals" => [], "question" => "", "failed" => true, "failure_reason" => failure_reason(reason)}
-            with :ok <- persist(input, revision, previous, failure), do: error
+          {:error, reason, completed, review} ->
+            failure =
+              if final_attempt do
+                %{
+                  "deals" => [],
+                  "question" => "",
+                  "failed" => true,
+                  "failure_reason" => failure_reason(reason),
+                  "failed_batch" => completed + 1,
+                  "total_batches" => Integer.ceil_div(length(input.events), @batch_size)
+                }
+              end
 
-          {:error, _} = error ->
-            error
+            with :ok <- persist(input, revision, previous, failure, {completed, review}), do: {:error, reason}
         end
     end
   end
@@ -75,6 +88,15 @@ defmodule Atlas.Accounts.SalesReview do
   defp current(id), do: Repo.one(from r in __MODULE__, where: r.account_id == ^id, order_by: [desc: r.id], limit: 1)
 
   defp failure_reason({:invalid_output, _}), do: "invalid_sales_result"
+  defp failure_reason({:session_exit, :timeout}), do: "timeout"
+  defp failure_reason({:session_exit, _}), do: "session_exit"
+  defp failure_reason(%Timeout{}), do: "timeout"
+  defp failure_reason(%{status: status}) when status in 400..599, do: "provider_http_#{status}"
+  defp failure_reason({:error, reason}), do: failure_reason(reason)
+  defp failure_reason(%{cause: cause}) when not is_nil(cause), do: failure_reason(cause)
+  defp failure_reason(%{reason: reason}), do: failure_reason(reason)
+  defp failure_reason(:etimedout), do: "timeout"
+  defp failure_reason(reason) when reason in [:closed, :nxdomain, :econnrefused, :econnreset], do: "transport_error"
 
   defp failure_reason(reason)
        when reason in [
@@ -119,17 +141,25 @@ defmodule Atlas.Accounts.SalesReview do
 
   defp interpret(%{events: []}, _, _, _), do: {:ok, %{"deals" => [], "question" => "", "no_evidence" => true}}
 
-  defp interpret(input, _, previous, extract) do
+  defp interpret(input, revision, previous, extract) do
     input = Map.put(input, :previous, identities(previous, input))
 
+    {completed, initial} =
+      case Repo.get(SalesReviewCheckpoint, input.id) do
+        %{revision: ^revision, completed: count, review: review} -> {count, review}
+        _ -> {0, %{"deals" => [], "question" => ""}}
+      end
+
     input.events
-    |> Enum.chunk_every(10)
-    |> Enum.reduce_while({:ok, %{"deals" => [], "question" => ""}}, fn events, {:ok, review} ->
+    |> Enum.drop(completed * @batch_size)
+    |> Enum.chunk_every(@batch_size)
+    |> Enum.with_index(completed)
+    |> Enum.reduce_while({:ok, initial}, fn {events, index}, {:ok, review} ->
       batch = Map.merge(input, %{events: events, current: review["deals"], question: review["question"]})
 
       case extract_batch(batch, extract) do
         {:ok, _} = result -> {:cont, result}
-        {:error, _} = error -> {:halt, error}
+        {:error, reason} -> {:halt, {:error, reason, index, review}}
       end
     end)
   end
@@ -156,18 +186,35 @@ defmodule Atlas.Accounts.SalesReview do
     end
   end
 
+  defp extract_and_validate(batch, extract) do
+    with {:ok, raw} <- extract.(batch), do: validate(raw, batch)
+  end
+
   defp extract_batch(batch, extract) do
-    with {:ok, raw} <- extract.(batch), {:ok, _} = result <- validate(raw, batch) do
-      result
-    else
+    case extract_and_validate(batch, extract) do
+      {:ok, _} = result ->
+        result
+
       {:error, reason} = error ->
         category = failure_reason(reason)
 
-        if not Map.has_key?(batch, :retry_reason) and
-             category in ~w(no_result_submitted invalid_sales_result unsupported_sales_evidence inconsistent_purchase) do
-          extract_batch(Map.put(batch, :retry_reason, category), extract)
-        else
-          error
+        cond do
+          category in @correctable and not Map.has_key?(batch, :retry_reason) ->
+            extract_batch(Map.put(batch, :retry_reason, category), extract)
+
+          length(batch.events) > 1 and (category in @correctable or Condukt.Retry.context_overflow?(reason)) ->
+            # Split once. Both halves must validate against their own sources and the combined history.
+            {left, right} = Enum.split(batch.events, div(length(batch.events), 2))
+
+            with {:ok, prefix} <- extract_and_validate(%{batch | events: left}, extract) do
+              extract_and_validate(
+                %{batch | events: right, current: prefix["deals"], question: prefix["question"]},
+                extract
+              )
+            end
+
+          true ->
+            error
         end
     end
   end
@@ -341,24 +388,18 @@ defmodule Atlas.Accounts.SalesReview do
     |> Map.put("events", events)
   end
 
-  defp persist(input, revision, previous, result) do
-    attention = alerts(result, Date.utc_today())
-    result = Map.put(result, "members", Enum.map(input.accounts, & &1.id))
-
+  defp persist(input, revision, previous, result, progress \\ nil) do
     Repo.transact(fn ->
       id = input.id
       Repo.one!(from a in Account, where: a.id == ^id, lock: "FOR UPDATE")
       members = groups()[id]
 
-      cond do
-        current(id) != previous or members != input.accounts or digest(evidence(id, members)) != revision ->
-          {:error, :evidence_changed}
+      if current(id) != previous or members != input.accounts or digest(evidence(id, members)) != revision do
+        {:error, :evidence_changed}
+      else
+        checkpoint(id, revision, progress)
 
-        match?(%{revision: ^revision, attention: ^attention, result: ^result}, previous) ->
-          {:ok, :unchanged}
-
-        true ->
-          save(%__MODULE__{account_id: id, revision: revision, result: result, attention: attention}, previous)
+        if result, do: save(input, revision, previous, result), else: {:ok, :retry}
       end
     end)
     |> case do
@@ -367,11 +408,45 @@ defmodule Atlas.Accounts.SalesReview do
     end
   end
 
-  defp save(review, previous) do
-    saved = Repo.insert!(%{review | recorded_at: DateTime.utc_now()})
-    prior = if previous, do: previous.attention, else: []
-    if review.attention -- prior != [], do: SalesAlert.enqueue(review.account_id, Atlas.UUIDv7.generate())
-    {:ok, saved}
+  defp checkpoint(id, _, nil), do: Repo.delete_all(from c in SalesReviewCheckpoint, where: c.account_id == ^id)
+
+  defp checkpoint(id, revision, {completed, review}) do
+    # Concurrent retries may finish out of order. Never overwrite a longer validated prefix.
+    existing = Repo.get(SalesReviewCheckpoint, id)
+    if existing && existing.revision != revision, do: Repo.delete!(existing)
+
+    if completed > 0 and (is_nil(existing) or existing.revision != revision or existing.completed < completed) do
+      Repo.insert!(
+        %SalesReviewCheckpoint{
+          account_id: id,
+          revision: revision,
+          completed: completed,
+          review: review,
+          saved_at: DateTime.utc_now()
+        }, on_conflict: :replace_all, conflict_target: :account_id)
+    end
+  end
+
+  defp save(input, revision, previous, result) do
+    attention = alerts(result, Date.utc_today())
+    result = Map.put(result, "members", Enum.map(input.accounts, & &1.id))
+
+    if match?(%{revision: ^revision, attention: ^attention, result: ^result}, previous) do
+      {:ok, :unchanged}
+    else
+      saved =
+        Repo.insert!(%__MODULE__{
+          account_id: input.id,
+          revision: revision,
+          result: result,
+          attention: attention,
+          recorded_at: DateTime.utc_now()
+        })
+
+      prior = if previous, do: previous.attention, else: []
+      if attention -- prior != [], do: SalesAlert.enqueue(input.id, Atlas.UUIDv7.generate())
+      {:ok, saved}
+    end
   end
 
   defp alerts(%{"failed" => true}, _today), do: ["reconciliation_failed"]

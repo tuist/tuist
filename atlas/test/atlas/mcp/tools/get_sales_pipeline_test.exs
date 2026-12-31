@@ -3,7 +3,7 @@ defmodule Atlas.MCP.Tools.GetSalesPipelineTest do
   use Mimic
   use Oban.Testing, repo: Atlas.Repo
 
-  import Atlas.OrbitFixtures, only: [client_opts: 1, completion: 1, tool_call: 2]
+  import Atlas.OrbitFixtures, only: [client_opts: 1, tool_call: 2]
 
   alias Atlas.Accounts.SalesReview
   alias Atlas.Accounts.Workers.ReconcileSales
@@ -22,7 +22,7 @@ defmodule Atlas.MCP.Tools.GetSalesPipelineTest do
 
     :telemetry.attach_many(
       session_id,
-      [[:condukt, :agent, :start], [:condukt, :llm_turn, :start]],
+      [[:condukt, :agent, :start], [:condukt, :llm_turn, :start], [:condukt, :tool_call, :start]],
       fn _, _, metadata, _ ->
         if metadata[:session_id] == session_id, do: Ecto.Adapters.SQL.Sandbox.allow(Repo, caller, self())
       end,
@@ -37,7 +37,7 @@ defmodule Atlas.MCP.Tools.GetSalesPipelineTest do
       send(caller, {:messages, messages})
 
       if Enum.any?(messages, &(&1["role"] == "tool")) do
-        Req.Test.json(conn, completion(%{"role" => "assistant", "content" => ""}))
+        Req.Test.json(Plug.Conn.put_status(conn, 400), %{error: %{message: "Unexpected follow-up"}})
       else
         Req.Test.json(conn, tool_call("submit_result", %{"deals" => [renewal, expansion], "question" => ""}))
       end
@@ -167,6 +167,78 @@ defmodule Atlas.MCP.Tools.GetSalesPipelineTest do
     assert report.quality.failed_groups == 0
     assert [%{"events" => facts}] = report.deals
     assert Enum.uniq(Enum.map(facts, & &1["source_id"])) == [first.id, last.id]
+  end
+
+  test "a rejected batch can recover in halves without allowing citations from the other half" do
+    account = insert_account!()
+    first = insert_event!(account, %{body: "Testing started"})
+    last = insert_event!(account, %{body: "Legal review started", occurred_at: DateTime.add(first.occurred_at, 1)})
+
+    extract = fn
+      %{events: [_, _]} -> {:error, :no_result_submitted}
+      %{events: [_], current: []} -> result(account, first)
+      %{events: [_], current: [_]} -> result(account, first)
+    end
+
+    assert {:error, :unsupported_sales_evidence} = SalesReview.reconcile(account.id, extract, true)
+    assert {:ok, %{deals: []}} = execute_tool(GetSalesPipeline, nil, %{})
+
+    assert :ok =
+             SalesReview.reconcile(account.id, fn
+               %{events: [_], current: [%{"anchor_id" => anchor}]} ->
+                 {:ok, raw} = result(account, last)
+                 {:ok, put_in(raw, ["deals", Access.at(0), "anchor_id"], anchor)}
+
+               input ->
+                 extract.(input)
+             end)
+
+    assert {:ok, %{deals: [%{"events" => facts}]}} = execute_tool(GetSalesPipeline, nil, %{"account_id" => account.id})
+    assert Enum.uniq(Enum.map(facts, & &1["source_id"])) == [first.id, last.id]
+  end
+
+  test "a failed batch resumes without publishing partial deals or reusing changed evidence" do
+    account = insert_account!()
+    first = insert_event!(account, %{body: "Testing started"})
+    for n <- 1..10, do: insert_event!(account, %{occurred_at: DateTime.add(first.occurred_at, n)})
+
+    fail_last = fn
+      %{current: []} -> result(account, first)
+      _ -> {:error, {:session_exit, :timeout}}
+    end
+
+    assert {:error, {:session_exit, :timeout}} = SalesReview.reconcile(account.id, fail_last, true)
+
+    assert {:ok, %{deals: [], accounts: [%{failure_reason: "timeout", failed_batch: 2, total_batches: 2}]}} =
+             execute_tool(GetSalesPipeline, nil, %{})
+
+    assert {:error, _} =
+             SalesReview.reconcile(
+               account.id,
+               fn %{events: [_], current: [_]} ->
+                 {:error, %{status: 429, reason: "private"}}
+               end,
+               true
+             )
+
+    assert {:ok, %{accounts: [%{failure_reason: "provider_http_429"}]}} = execute_tool(GetSalesPipeline, nil, %{})
+    insert_event!(account, %{occurred_at: DateTime.add(first.occurred_at, 11)})
+
+    assert {:error, _} =
+             SalesReview.reconcile(account.id, fn input ->
+               if input.current == [], do: send(self(), :restarted)
+               fail_last.(input)
+             end)
+
+    assert_received :restarted
+
+    assert :ok =
+             SalesReview.reconcile(account.id, fn %{events: [_, _], current: [_]} ->
+               {:ok, %{"deals" => [], "question" => ""}}
+             end)
+
+    assert {:ok, %{deals: [%{stage: "evaluating"}], quality: %{failed_groups: 0}}} =
+             execute_tool(GetSalesPipeline, nil, %{})
   end
 
   test "a later batch cannot reopen a closed purchase and a retry retains its last verified identity" do
