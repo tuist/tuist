@@ -135,6 +135,9 @@ defmodule TuistWeb.AgentAuthController do
       {:deny, _limit} ->
         render_identity_error(conn, :too_many_requests, "rate_limited", "Too many identity registrations.")
 
+      {:error, :unsupported_email} ->
+        render_unsupported_email(conn)
+
       {:error, reason} when reason in [:auth_time_missing, :auth_time_too_old] ->
         render_login_required(conn, reason)
 
@@ -386,6 +389,9 @@ defmodule TuistWeb.AgentAuthController do
 
       {:error, :sso_required} ->
         render_sso_required_error(conn)
+
+      {:error, :unsupported_email} ->
+        render_unsupported_email(conn)
 
       {:error, :organization_deleted} ->
         render_error(conn, :forbidden, "organization_deleted", @organization_deleted_message)
@@ -732,6 +738,11 @@ defmodule TuistWeb.AgentAuthController do
     render_error(conn, status, Atom.to_string(reason), "The agent identity assertion is invalid.")
   end
 
+  defp render_unsupported_email(conn) do
+    render_error(conn, :forbidden, "unsupported_email", "Use a different email domain to create a Tuist account.")
+  end
+
+  defp render_complete_claim_error(conn, :unsupported_email), do: render_unsupported_email(conn)
   defp render_complete_claim_error(conn, :sso_required), do: render_sso_required_error(conn)
 
   defp render_complete_claim_error(conn, :organization_deleted),

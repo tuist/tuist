@@ -268,6 +268,52 @@ defmodule TuistWeb.AgentAuthControllerTest do
       assert_received %Phoenix.Socket.Broadcast{event: "disconnect"}
     end
 
+    test "refuses an unsupported signup domain at claim completion without creating a user", %{conn: conn} do
+      stub(Tuist.FeatureFlags, :signup_domain_filter_enabled?, fn -> true end)
+      email = "x@agentmail.to"
+      assert {:error, :not_found} = Accounts.get_user_by_email(email)
+      claim = register_agent(email)
+
+      otp =
+        conn |> get("/agent/auth/claim/view", %{"token" => claim.claim_view_token}) |> html_response(200) |> extract_otp()
+
+      response = post(build_conn(), "/agent/auth/claim/complete", %{"claim_token" => claim.claim_token, "otp" => otp})
+      assert json_response(response, 403)["error"] == "unsupported_email"
+      assert {:error, :not_found} = Accounts.get_user_by_email(email)
+    end
+
+    test "the signup filter does not block an existing user", %{conn: conn} do
+      user = AccountsFixtures.user_fixture(email: "existing@agentmail.to")
+      stub(Tuist.FeatureFlags, :signup_domain_filter_enabled?, fn -> true end)
+      claim = register_agent(user.email)
+
+      otp =
+        conn |> get("/agent/auth/claim/view", %{"token" => claim.claim_view_token}) |> html_response(200) |> extract_otp()
+
+      response = post(build_conn(), "/agent/auth/claim/complete", %{"claim_token" => claim.claim_token, "otp" => otp})
+      assert json_response(response, 200)["status"] == "claimed"
+    end
+
+    for path <- ["/agent/auth", "/agent/identity"] do
+      test "refuses disposable provider signups on #{path}", %{conn: conn} do
+        stub(Tuist.FeatureFlags, :signup_domain_filter_enabled?, fn -> true end)
+        email = "person@mailinator.com"
+        {provider, assertion} = id_jag(email, UUIDv7.generate())
+        stub(Tuist.Environment, :agent_auth_trusted_providers, fn -> [provider] end)
+
+        response =
+          post(conn, unquote(path), %{
+            "type" => "identity_assertion",
+            "assertion_type" => "urn:ietf:params:oauth:token-type:id-jag",
+            "assertion" => assertion,
+            "requested_credential_type" => "access_token"
+          })
+
+        assert json_response(response, 403)["error"] == "unsupported_email"
+        assert {:error, :not_found} = Accounts.get_user_by_email(email)
+      end
+    end
+
     test "rejects replayed ID-JAG assertions", %{conn: conn} do
       email = AccountsFixtures.unique_user_email()
       {provider, assertion} = id_jag(email, "jti-replayed")
@@ -647,6 +693,7 @@ defmodule TuistWeb.AgentAuthControllerTest do
       "aud" => "http://www.example.com",
       "client_id" => "test-agent-client",
       "jti" => jti,
+      "auth_time" => DateTime.to_unix(DateTime.utc_now()),
       "iat" => DateTime.to_unix(DateTime.utc_now()),
       "exp" => DateTime.utc_now() |> DateTime.add(300, :second) |> DateTime.to_unix(),
       "email" => email,

@@ -65,9 +65,7 @@ defmodule TuistWeb.SignupProtection do
   end
 
   defp verify_domain(email, oauth) do
-    if not organization_sso?(oauth) and FeatureFlags.signup_domain_filter_enabled?(),
-      do: SignupDomains.verify(email),
-      else: :ok
+    if organization_sso?(oauth), do: :ok, else: SignupDomains.verify_signup(email)
   end
 
   def verify(session_token, params, expected_action) do

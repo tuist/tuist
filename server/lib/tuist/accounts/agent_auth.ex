@@ -27,6 +27,7 @@ defmodule Tuist.Accounts.AgentAuth do
   alias Tuist.Accounts.UserNotifier
   alias Tuist.Accounts.UserToken
   alias Tuist.Accounts.Workers.ExpireAgentRegistrationWorker
+  alias Tuist.Authentication.SignupDomains
   alias Tuist.Environment
   alias Tuist.KeyValueStore
   alias Tuist.Repo
@@ -817,7 +818,7 @@ defmodule Tuist.Accounts.AgentAuth do
            :ok <- ensure_email_otp_failure_budget(registration.email),
            :ok <- ensure_sso_policy_satisfied(registration.email),
            true <- secure_compare_hash(hash_secret(otp), registration.otp_hash),
-           user = get_or_provision_user!(registration.email),
+           {:ok, user} <- get_or_provision_user(registration.email),
            :ok <- ensure_claim_mfa_policy_satisfied(user),
            :ok <- ensure_holds_token(user, claimed_credential_type(registration)) do
         now = Time.utc_now()
@@ -1297,7 +1298,7 @@ defmodule Tuist.Accounts.AgentAuth do
   defp get_or_provision_user_from_assertion(claims, email, audience) do
     case get_user_by_delegation(claims, audience) do
       %User{} = user -> {:ok, Repo.preload(user, :account)}
-      nil -> {:ok, get_or_provision_user!(email)}
+      nil -> get_or_provision_user(email)
     end
   end
 
@@ -1380,9 +1381,9 @@ defmodule Tuist.Accounts.AgentAuth do
       create_protocol_step_up(claims, email, audience, registration_ip)
     else
       now = Time.utc_now()
-      user = get_or_provision_user!(email)
 
-      with {:ok, registration} <-
+      with {:ok, user} <- get_or_provision_user(email),
+           {:ok, registration} <-
              %{
                registration_type: :agent_provider,
                status: :claimed,
@@ -2051,22 +2052,24 @@ defmodule Tuist.Accounts.AgentAuth do
     Plug.Crypto.secure_compare(left, right)
   end
 
-  defp get_or_provision_user!(email) do
+  defp get_or_provision_user(email) do
     case Accounts.get_user_by_email(email) do
       {:ok, %User{} = user} ->
-        maybe_confirm_user!(user)
+        {:ok, maybe_confirm_user!(user)}
 
       {:error, :not_found} ->
-        case Accounts.create_user(email,
-               confirmed_at: NaiveDateTime.utc_now(),
-               email_verified_at: DateTime.truncate(DateTime.utc_now(), :second)
-             ) do
-          {:ok, user} ->
-            user
+        with :ok <- SignupDomains.verify_signup(email) do
+          case Accounts.create_user(email,
+                 confirmed_at: NaiveDateTime.utc_now(),
+                 email_verified_at: DateTime.truncate(DateTime.utc_now(), :second)
+               ) do
+            {:error, :email_taken} ->
+              {:ok, user} = Accounts.get_user_by_email(email)
+              {:ok, maybe_confirm_user!(user)}
 
-          {:error, :email_taken} ->
-            {:ok, user} = Accounts.get_user_by_email(email)
-            maybe_confirm_user!(user)
+            result ->
+              result
+          end
         end
     end
   end

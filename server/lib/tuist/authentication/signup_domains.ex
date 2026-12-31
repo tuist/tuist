@@ -41,6 +41,10 @@ defmodule Tuist.Authentication.SignupDomains do
     |> MapSet.reject(&String.ends_with?(&1, @personal_relay_suffixes))
   end
 
+  def verify_signup(email) do
+    if Tuist.FeatureFlags.signup_domain_filter_enabled?(), do: verify(email), else: :ok
+  end
+
   def verify(email, policy \\ :persistent_term.get(__MODULE__))
 
   def verify(email, policy) when is_binary(email) do
