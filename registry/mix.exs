@@ -41,6 +41,9 @@ defmodule TuistRegistry.MixProject do
       {:ex_aws, "~> 2.8"},
       {:ex_aws_s3, "~> 2.6"},
       {:ex_aws_sts, "~> 2.2"},
+      # tuist_common pins 0.21.x. Finch 0.24 closes HTTP/1 connections after timeouts
+      # so the next request cannot receive a stale response (Finch #397).
+      {:finch, "~> 0.24.0", override: true},
       {:mimic, "~> 1.7", only: :test},
       {:phoenix, "~> 1.7.12"},
       {:phoenix_html, "~> 4.0"},
