@@ -80,7 +80,8 @@ defmodule Atlas.Inference.Token do
   defp normalize_name(value), do: value
 
   defp encryption_keys do
-    secret_key_base = AtlasWeb.Endpoint.config(:secret_key_base)
+    # Inference workers start before the endpoint owns its configuration table.
+    secret_key_base = :atlas |> Application.fetch_env!(AtlasWeb.Endpoint) |> Keyword.fetch!(:secret_key_base)
 
     {
       KeyGenerator.generate(
