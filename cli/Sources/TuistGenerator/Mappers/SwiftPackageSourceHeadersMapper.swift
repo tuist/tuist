@@ -1,3 +1,4 @@
+import Foundation
 import Path
 import TuistCore
 import XcodeGraph
@@ -56,7 +57,10 @@ public struct SwiftPackageSourceHeadersMapper: GraphMapping {
                             with: graph.projects[source.path]?.xcodeProjPath.parentDirectory.pathString ?? source.path.pathString
                         )
                         .replacingOccurrences(of: "$(SOURCE_ROOT)", with: source.path.pathString)
-                    if let path = try? AbsolutePath(validating: resolved) {
+                    // `SettingsMapper` quotes paths with spaces. An absolute path left in the settings makes the
+                    // target's hash depend on where the project is checked out.
+                    let unquoted = resolved.trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+                    if !unquoted.contains("\""), let path = try? AbsolutePath(validating: unquoted) {
                         includes.insert("\"$(PROJECT_DIR)/\(path.relative(to: projectDirectory).pathString)\"")
                     } else {
                         includes.insert(resolved)
