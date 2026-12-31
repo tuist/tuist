@@ -30,8 +30,11 @@ defmodule Atlas.Accounts.Agents.SalesAgent do
     Exclude private details, contact names and credentials from all output.
 
     stage: discovery (concrete buyer need), qualified (agreed problem, evaluator and next step),
-    evaluating (actual assessment), selected (intent subject to approvals), ready_to_sign (approved
-    and routed), won (binding commercial order only), lost (explicit rejection or stopped project).
+    evaluating (actual assessment), selected (explicit buyer choice subject to approvals),
+    won (binding commercial order only), lost (explicit rejection or stopped project).
+    For ready_to_sign cite a statement that the commercial agreement was approved and actually sent
+    for signature. A request for terms, sharing an MSA or pending legal review establishes neither
+    selection nor readiness. Record legal work separately and keep the last supported buyer stage.
     An NDA, evaluation amendment, technical success, silence or invoice alone never closes a deal.
     start/finish describe actual poc, proposal, legal, security, procurement or finance work, never a
     request or license issuance. blocked/unblocked require an explicit dependency. Use the same party

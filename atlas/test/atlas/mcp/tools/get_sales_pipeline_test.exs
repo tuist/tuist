@@ -204,6 +204,63 @@ defmodule Atlas.MCP.Tools.GetSalesPipelineTest do
     assert {:ok, %{deals: [%{stage: "won"}, %{stage: "evaluating"}]}} = execute_tool(GetSalesPipeline, nil, %{})
   end
 
+  test "legal review alone cannot advance a purchase to signature, even on a cached review" do
+    account = insert_account!()
+    event = insert_event!(account, %{body: "The buyer is evaluating. Legal now has the MSA for review."})
+    {:ok, raw} = result(account, event)
+
+    ready = %{
+      "type" => "stage",
+      "value" => "ready_to_sign",
+      "date" => "2025-01-02",
+      "event_id" => event.id,
+      "quote" => "Legal now has the MSA for review."
+    }
+
+    selected = %{ready | "value" => "selected"}
+    proposed = update_in(raw, ["deals", Access.at(0), "events"], &(&1 ++ [selected, ready]))
+    assert :ok = SalesReview.reconcile(account.id, fn _ -> {:ok, proposed} end)
+    assert {:ok, %{deals: [%{stage: "evaluating"}]}} = execute_tool(GetSalesPipeline, nil, %{})
+
+    review = Repo.one!(SalesReview)
+    stale = ready |> Map.drop(["quote", "event_id"]) |> Map.put("source_id", event.id)
+
+    old =
+      update_in(review.result, ["deals", Access.at(0), "events"], &(&1 ++ [%{stale | "value" => "selected"}, stale]))
+
+    Repo.update!(Ecto.Changeset.change(review, result: old))
+    assert :ok = SalesReview.reconcile(account.id, fn _ -> flunk("unchanged evidence") end)
+    assert {:ok, %{deals: [%{stage: "evaluating"}]}} = execute_tool(GetSalesPipeline, nil, %{})
+    assert Repo.aggregate(SalesReview, :count) == 2
+  end
+
+  test "signature readiness requires approval and actual routing" do
+    for {body, stage} <- [
+          {"Legal approved the agreement.", "evaluating"},
+          {"Security approved the integration.", "evaluating"},
+          {"Finance approval was secured. Security is still reviewing.", "selected"},
+          {"The buyer chose us pending legal approval.", "selected"},
+          {"The order was not approved or sent for signature.", "evaluating"},
+          {"The order was approved and sent for signature.", "ready_to_sign"}
+        ] do
+      account = insert_account!()
+      event = insert_event!(account, %{body: body})
+      {:ok, raw} = result(account, event)
+
+      proposed =
+        update_in(raw, ["deals", Access.at(0), "events"], fn [fact | _] ->
+          [
+            fact,
+            %{fact | "value" => "selected", "date" => "2025-01-02"},
+            %{fact | "value" => "ready_to_sign", "date" => "2025-01-03"}
+          ]
+        end)
+
+      assert :ok = SalesReview.reconcile(account.id, fn _ -> {:ok, proposed} end)
+      assert {:ok, %{deals: [%{stage: ^stage}]}} = execute_tool(GetSalesPipeline, nil, %{"account_id" => account.id})
+    end
+  end
+
   defp result(account, event) do
     events =
       for {type, value} <- [{"stage", "evaluating"}, {"start", "poc"}, {"start", "legal"}] do

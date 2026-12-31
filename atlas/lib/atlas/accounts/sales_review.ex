@@ -112,8 +112,10 @@ defmodule Atlas.Accounts.SalesReview do
 
   defp digest(input), do: :crypto.hash(:sha256, :erlang.term_to_binary(input, [:deterministic]))
 
-  defp interpret(_, revision, %{revision: revision, result: result}, _) when not is_map_key(result, "failed"),
-    do: {:ok, result}
+  defp interpret(input, revision, %{revision: revision, result: result}, _) when not is_map_key(result, "failed") do
+    sources = Map.new(input.events, &{&1.id, &1})
+    {:ok, update_in(result["deals"], &check_stages(&1, sources))}
+  end
 
   defp interpret(%{events: []}, _, _, _), do: {:ok, %{"deals" => [], "question" => "", "no_evidence" => true}}
 
@@ -177,6 +179,7 @@ defmodule Atlas.Accounts.SalesReview do
     current = Map.new(input.current, &{&1["id"], &1})
 
     if Enum.all?(deals, &valid_deal?(&1, ids, sources, current)) and Enum.uniq_by(deals, &deal_id/1) == deals do
+      deals = check_stages(deals, sources)
       changes = Map.new(deals, &{deal_id(&1), normalize(&1)})
 
       merged =
@@ -189,7 +192,10 @@ defmodule Atlas.Accounts.SalesReview do
         order = Enum.map(input.current, & &1["id"]) ++ Enum.map(deals, &deal_id/1)
 
         {:ok,
-         %{"deals" => Enum.map(Enum.uniq(order), &Map.fetch!(merged, &1)), "question" => String.slice(question, 0, 400)}}
+         %{
+           "deals" => Enum.map(Enum.uniq(order), &Map.fetch!(merged, &1)),
+           "question" => String.slice(question, 0, 400)
+         }}
       else
         {:error, :inconsistent_purchase}
       end
@@ -199,6 +205,56 @@ defmodule Atlas.Accounts.SalesReview do
   end
 
   defp validate(_, _), do: {:error, :invalid_sales_result}
+
+  # Cached reviews retain source IDs, not quotes. Apply the same check to the cited
+  # source on a sweep so earlier false promotions don't require new customer mail.
+  defp check_stages(deals, sources) do
+    for deal <- deals,
+        facts = Enum.filter(deal["events"], &supported_stage?(&1, sources)),
+        facts != [] do
+      Map.put(deal, "events", facts)
+    end
+  end
+
+  defp supported_stage?(%{"type" => "stage", "value" => stage} = fact, sources)
+       when stage in ~w(selected ready_to_sign) do
+    source = Map.fetch!(sources, fact["event_id"] || fact["source_id"])
+    text = source.title <> "\n" <> (source.body || "")
+
+    text
+    |> String.split(~r/[.!?\n]/, trim: true)
+    |> Enum.any?(fn statement ->
+      quote = fact["quote"] || statement
+
+      cited =
+        String.contains?(statement, String.trim_trailing(quote, ".")) or String.contains?(quote, String.trim(statement))
+
+      cited and not Regex.match?(~r/\b(no|not|never|if|once|when|will|would|could|should|nda)\b|n['’]t\b/i, statement) and
+        stage_evidence?(stage, statement)
+    end)
+  end
+
+  defp supported_stage?(_, _), do: true
+
+  defp stage_evidence?("selected", statement) do
+    Regex.match?(
+      ~r/\b(selected|chose|chosen|decided to (proceed|move forward)|intent to (buy|purchase)|agreed to (buy|purchase))\b/i,
+      statement
+    ) or
+      Regex.match?(
+        ~r/\b(finance|budget|purchase)\b.{0,40}\bapproval (?:has been |was )?(secured|granted)\b/i,
+        statement
+      )
+  end
+
+  defp stage_evidence?("ready_to_sign", statement) do
+    not Regex.match?(~r/\b(pending|awaiting)\b/i, statement) and
+      Regex.match?(~r/\b(approved|cleared|signed off)\b/i, statement) and
+      Regex.match?(
+        ~r/\b(sent|routed|forwarded|submitted)\b.{0,80}\b(for signatures?|to signers?|to signatories)\b/i,
+        statement
+      )
+  end
 
   defp valid_deal?(
          %{"events" => [_ | _] = events, "product" => product, "anchor_id" => anchor, "decision_number" => number} = d,
@@ -287,6 +343,7 @@ defmodule Atlas.Accounts.SalesReview do
 
   defp persist(input, revision, previous, result) do
     attention = alerts(result, Date.utc_today())
+    result = Map.put(result, "members", Enum.map(input.accounts, & &1.id))
 
     Repo.transact(fn ->
       id = input.id
@@ -297,12 +354,10 @@ defmodule Atlas.Accounts.SalesReview do
         current(id) != previous or members != input.accounts or digest(evidence(id, members)) != revision ->
           {:error, :evidence_changed}
 
-        match?(%{revision: ^revision, attention: ^attention}, previous) and
-            previous.result["failure_reason"] == result["failure_reason"] ->
+        match?(%{revision: ^revision, attention: ^attention, result: ^result}, previous) ->
           {:ok, :unchanged}
 
         true ->
-          result = Map.put(result, "members", Enum.map(members, & &1.id))
           save(%__MODULE__{account_id: id, revision: revision, result: result, attention: attention}, previous)
       end
     end)
