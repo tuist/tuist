@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<!-- X and LinkedIn post: why a Gradle remote cache never gets a hit.
+     Set on the site's Open Graph template (og_template.png), in its 1920x1080 pixels. -->
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="card-sizes" content="x" />
+    <link rel="stylesheet" href="../templates/base.css" />
+    <style>
+      main {
+        position: relative;
+        zoom: 0.625;
+        width: 1920px;
+        height: 1080px;
+        background: url("../../server/priv/static/images/og_template.png") 0 0 / 100% 100%;
+      }
+
+      h1 {
+        position: absolute;
+        top: 403px;
+        left: 80px;
+        font-weight: 400;
+        font-size: 112px;
+        line-height: 137px;
+        letter-spacing: -0.025em;
+        white-space: nowrap;
+      }
+
+      svg {
+        position: absolute;
+        inset: 0;
+        font-family: var(--noora-font-code);
+      }
+
+      pre {
+        position: absolute;
+        color: var(--noora-surface-label-secondary);
+        font-family: var(--noora-font-code);
+        font-variant-ligatures: none;
+      }
+
+      pre b {
+        color: var(--noora-purple-300);
+        font-weight: 400;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <svg viewBox="0 0 1920 1080">
+        <rect x="880" y="170" width="960" height="740" rx="14" stroke="#4a4a4a" fill="#0e0e0e" stroke-width="2.5"/><path d="M880 246H1840" stroke="#4a4a4a" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/><text x="920" y="220" fill="#8a8a8a" text-anchor="start" font-size="34">gradle.properties</text><rect x="920" y="302" width="430" height="22" rx="4" fill="#2c2c2c"/><rect x="920" y="366" width="610" height="22" rx="4" fill="#2c2c2c"/><rect x="920" y="622" width="520" height="22" rx="4" fill="#2c2c2c"/><rect x="920" y="686" width="350" height="22" rx="4" fill="#2c2c2c"/><rect x="920" y="750" width="570" height="22" rx="4" fill="#2c2c2c"/><rect x="920" y="814" width="300" height="22" rx="4" fill="#2c2c2c"/><rect x="880" y="432" width="960" height="136" rx="0" stroke="var(--noora-purple-500)" fill="color-mix(in srgb, var(--noora-purple-500) 22%, #0e0e0e)" stroke-width="2.5"/>
+      </svg>
+      <h1>No cache hits?<br />Look here.</h1>
+      <pre style="left:920px;top:462px;font-size:62px;line-height:76px;color:#fff">org.gradle.caching=<b>true</b></pre>
+    </main>
+  </body>
+</html>

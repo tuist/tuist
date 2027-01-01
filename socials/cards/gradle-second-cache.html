@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<!-- X and LinkedIn post: try a second Gradle remote cache.
+     Set on the site's Open Graph template (og_template.png), in its 1920x1080 pixels. -->
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="card-sizes" content="x" />
+    <link rel="stylesheet" href="../templates/base.css" />
+    <style>
+      main {
+        position: relative;
+        zoom: 0.625;
+        width: 1920px;
+        height: 1080px;
+        background: url("../../server/priv/static/images/og_template.png") 0 0 / 100% 100%;
+      }
+
+      h1 {
+        position: absolute;
+        top: 403px;
+        left: 80px;
+        font-weight: 400;
+        font-size: 112px;
+        line-height: 137px;
+        letter-spacing: -0.025em;
+        white-space: nowrap;
+      }
+
+      svg {
+        position: absolute;
+        inset: 0;
+        font-family: var(--noora-font-code);
+      }
+
+      pre {
+        position: absolute;
+        color: var(--noora-surface-label-secondary);
+        font-family: var(--noora-font-code);
+        font-variant-ligatures: none;
+      }
+
+      pre b {
+        color: var(--noora-purple-300);
+        font-weight: 400;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <svg viewBox="0 0 1920 1080">
+        <rect x="800" y="150" width="1060" height="780" rx="14" stroke="#4a4a4a" fill="#0e0e0e" stroke-width="2.5"/><path d="M800 226H1860" stroke="#4a4a4a" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/><text x="840" y="200" fill="#8a8a8a" text-anchor="start" font-size="34">settings.gradle.kts</text>
+      </svg>
+      <h1>Two caches,<br />one switch.</h1>
+      <pre style="left:840px;top:258px;font-size:35px;line-height:50px">val useTuist = providers
+    .environmentVariable(<b>"TUIST_CACHE_PILOT"</b>)
+    .orNull == <b>"true"</b>
+
+tuist {
+    buildCache { enabled = <b>useTuist</b> }
+}
+
+buildCache {
+    remote&lt;HttpBuildCache&gt; {
+        url = uri("https://cache.example.com/")
+    }
+}</pre>
+    </main>
+  </body>
+</html>

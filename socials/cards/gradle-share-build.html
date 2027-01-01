@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<!-- X and LinkedIn post: share an Android build from Gradle.
+     Set on the site's Open Graph template (og_template.png), in its 1920x1080 pixels. -->
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="card-sizes" content="x" />
+    <link rel="stylesheet" href="../templates/base.css" />
+    <style>
+      main {
+        position: relative;
+        zoom: 0.625;
+        width: 1920px;
+        height: 1080px;
+        background: url("../../server/priv/static/images/og_template.png") 0 0 / 100% 100%;
+      }
+
+      h1 {
+        position: absolute;
+        top: 340px;
+        left: 80px;
+        font-weight: 400;
+        font-size: 128px;
+        line-height: 156px;
+        letter-spacing: -0.025em;
+        white-space: nowrap;
+      }
+
+      svg {
+        position: absolute;
+        inset: 0;
+        font-family: var(--noora-font-code);
+      }
+
+      pre {
+        position: absolute;
+        color: var(--noora-surface-label-secondary);
+        font-family: var(--noora-font-code);
+        font-variant-ligatures: none;
+      }
+
+      pre b {
+        color: var(--noora-purple-300);
+        font-weight: 400;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <svg viewBox="0 0 1920 1080">
+        <rect x="1290" y="150" width="480" height="1000" rx="64" stroke="#4a4a4a" fill="#0e0e0e" stroke-width="3"/><rect x="1304" y="164" width="452" height="972" rx="52" stroke="#2c2c2c" fill="none" stroke-width="2"/><circle cx="1530" cy="200" r="11" fill="#2c2c2c"/><rect x="1340" y="260" width="110" height="110" rx="24" stroke="var(--noora-purple-500)" fill="color-mix(in srgb, var(--noora-purple-500) 22%, #0e0e0e)" stroke-width="3"/><path d="M1395 288v46m-20 -18l20 20l20 -20" stroke="var(--noora-purple-400)" stroke-width="5" fill="none" stroke-linecap="round" stroke-linejoin="round"/><rect x="1474" y="278" width="230" height="26" rx="13" fill="#2c2c2c"/><rect x="1474" y="326" width="150" height="20" rx="10" fill="#222"/><rect x="1340" y="412" width="380" height="84" rx="42" fill="var(--noora-purple-500)"/><text x="1530" y="467" fill="#fff" text-anchor="middle" font-size="36" font-family="Inter Variable">Install</text><rect x="1340" y="540" width="120" height="240" rx="12" fill="#1b1b1b"/><rect x="1470" y="540" width="120" height="240" rx="12" fill="#1b1b1b"/><rect x="1600" y="540" width="120" height="240" rx="12" fill="#1b1b1b"/><rect x="1340" y="824" width="380" height="20" rx="10" fill="#222"/><rect x="1340" y="870" width="330" height="20" rx="10" fill="#222"/><rect x="1340" y="916" width="250" height="20" rx="10" fill="#222"/>
+      </svg>
+      <h1>Share your<br />Android build.</h1>
+      <pre style="left:84px;top:690px;font-size:44px;line-height:60px">./gradlew <b>:app:tuistShareDebug</b></pre>
+    </main>
+  </body>
+</html>
