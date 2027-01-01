@@ -32,7 +32,9 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     && GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 \
        go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/vmm ./cmd/vmm \
     && GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 \
-       go build -trimpath -ldflags="-s -w" -o /out/sandbox-data-key ./cmd/sandbox-data-key
+       go build -trimpath -ldflags="-s -w" -o /out/sandbox-data-key ./cmd/sandbox-data-key \
+    && GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 \
+       go build -trimpath -ldflags="-s -w" -o /out/egress-proxy ./cmd/egress-proxy
 
 # Build only the VMM from the pinned release source with our discard fix.
 # Keep the release's toolchain and version: the patch changes no snapshot format.
@@ -96,7 +98,7 @@ RUN apk add --no-cache iproute2 iptables e2fsprogs e2fsprogs-extra coreutils cur
 
 COPY --from=firecracker /usr/local/bin/firecracker /usr/local/bin/jailer /usr/local/bin/snapshot-editor /usr/local/bin/
 COPY --from=firecracker-patched /out/firecracker /usr/local/bin/firecracker
-COPY --from=builder /out/sandboxd /out/vmm /out/sandbox-data-key /usr/local/bin/
+COPY --from=builder /out/sandboxd /out/vmm /out/egress-proxy /out/sandbox-data-key /usr/local/bin/
 COPY infra/sandboxd/scripts/provision-sandbox-filesystem.sh /usr/local/bin/provision-sandbox-filesystem
 
 USER 0:0

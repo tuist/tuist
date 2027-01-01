@@ -1,14 +1,15 @@
 package egressproxy
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net"
-	"net/netip"
 	"os"
+	"os/signal"
+	"runtime"
 	"sync"
+	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -17,25 +18,43 @@ import (
 	"github.com/tuist/tuist/infra/sandboxd/pkg/protocol"
 )
 
-// claimTTL is how long the sandboxes a daemon left behind wait for the next
-// one to claim them.
+// claimTTL is how long a proxy whose daemon ended waits for the next one.
 const claimTTL = 10 * time.Minute
 
-// Server is the proxy's side of the daemon's control socket and holds the
-// sandboxes it told of.
-type Server struct {
-	Log *slog.Logger
+// controlFD is the descriptor the daemon passes the control socket as.
+const controlFD = 3
 
-	traffic egress.Log
-
-	mu         sync.Mutex
-	resolver   *egress.Resolver
-	sandboxes  map[string]*sandbox
-	generation int
+// Main serves one sandbox until its daemon kills it, or is gone for claimTTL.
+func Main(log *slog.Logger) error {
+	// Its stderr is a pipe to the daemon and breaks when that restarts.
+	signal.Ignore(syscall.SIGPIPE)
+	// A guest that fills its memory keeps the garbage collector busy, which
+	// takes as many cores as it may.
+	runtime.GOMAXPROCS(2)
+	// A spliced connection holds six descriptors: two sockets, two pipes.
+	_ = syscall.Setrlimit(syscall.RLIMIT_NOFILE, &syscall.Rlimit{Cur: 1 << 16, Max: 1 << 16})
+	file := os.NewFile(controlFD, "control")
+	ln, err := net.FileListener(file)
+	_ = file.Close()
+	if err != nil {
+		return fmt.Errorf("the control socket: %w", err)
+	}
+	return (&server{log: log}).serve(ln.(*net.UnixListener))
 }
 
-// Serve takes the daemon's connections until ln closes.
-func (s *Server) Serve(ln *net.UnixListener) error {
+// server is the proxy's side of the control socket.
+type server struct {
+	log     *slog.Logger
+	traffic egress.Log
+
+	mu       sync.Mutex
+	upstream []string
+	sandbox  *sandbox // Nil before the first set.
+	daemons  int
+}
+
+func (s *server) serve(ln *net.UnixListener) error {
+	unclaimed := time.AfterFunc(claimTTL, func() { _ = ln.Close() })
 	for {
 		conn, err := ln.AcceptUnix()
 		if err != nil {
@@ -44,11 +63,22 @@ func (s *Server) Serve(ln *net.UnixListener) error {
 			}
 			return err
 		}
-		go s.control(conn)
+		s.mu.Lock()
+		s.daemons++
+		unclaimed.Stop()
+		s.mu.Unlock()
+		go func() {
+			s.control(conn)
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if s.daemons--; s.daemons == 0 {
+				unclaimed.Reset(claimTTL)
+			}
+		}()
 	}
 }
 
-func (s *Server) control(conn *net.UnixConn) {
+func (s *server) control(conn *net.UnixConn) {
 	defer conn.Close()
 	for {
 		var req request
@@ -56,29 +86,26 @@ func (s *Server) control(conn *net.UnixConn) {
 		if err != nil {
 			return
 		}
-		if err := writeMessage(conn, s.do(req, file), nil); err != nil {
+		r := s.do(req, file)
+		if file != nil {
+			_ = file.Close()
+		}
+		if err := writeMessage(conn, r, nil); err != nil {
 			return
 		}
 	}
 }
 
-func (s *Server) do(req request, file *os.File) reply {
-	if req.Op != opSet && file != nil {
-		_ = file.Close()
-	}
+func (s *server) do(req request, file *os.File) reply {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	switch req.Op {
-	case opPing:
-		return reply{}
 	case opHello:
-		s.hello(req.Upstream)
-		return reply{}
+		return s.hello(req.Upstream, file)
 	case opSet:
 		if err := s.set(req.NS, file, req.Policy); err != nil {
 			return reply{Error: err.Error()}
 		}
-		return reply{}
-	case opRemove:
-		s.remove(req.NS)
 		return reply{}
 	case opDrain:
 		records, dropped := s.traffic.Drain()
@@ -88,92 +115,61 @@ func (s *Server) do(req request, file *os.File) reply {
 	}
 }
 
-// hello starts a daemon's turn. Sandboxes it does not set again within
-// claimTTL ended with the daemon before it.
-func (s *Server) hello(upstream []string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.resolver = &egress.Resolver{Upstream: upstream}
-	s.generation++
-	generation := s.generation
-	time.AfterFunc(claimTTL, func() { s.expire(generation) })
-}
-
-func (s *Server) expire(generation int) {
-	s.mu.Lock()
-	var gone []*sandbox
-	if s.generation == generation {
-		for ns, sb := range s.sandboxes {
-			if sb.generation < generation {
-				delete(s.sandboxes, ns)
-				gone = append(gone, sb)
-			}
+// hello starts a daemon's turn. logs, if any, is where stderr goes from now
+// on: the last daemon's ended with it.
+func (s *server) hello(upstream []string, logs *os.File) reply {
+	if logs != nil {
+		if err := unix.Dup3(int(logs.Fd()), int(os.Stderr.Fd()), 0); err != nil {
+			return reply{Error: err.Error()}
 		}
 	}
-	s.mu.Unlock()
-	for _, sb := range gone {
-		sb.close()
+	s.upstream = upstream
+	r := reply{Version: version}
+	if s.sandbox != nil {
+		s.sandbox.setResolver(upstream)
+		r.Netns = s.sandbox.inode
 	}
+	return r
 }
 
-// set takes ownership of netns, whose thread and sockets hold the namespace
-// from then on.
-func (s *Server) set(ns string, netns *os.File, wire *protocol.Egress) error {
-	if netns == nil {
-		return errors.New("no network namespace")
-	}
-	defer netns.Close()
+// set starts serving netns, whose thread and sockets hold the namespace from
+// then on, or changes its policy.
+func (s *server) set(ns string, netns *os.File, wire *protocol.Egress) error {
 	policy, err := egress.Parse(wire)
 	if err != nil {
 		return err
 	}
-	var stat unix.Stat_t
-	if err := unix.Fstat(int(netns.Fd()), &stat); err != nil {
+	if s.sandbox != nil {
+		s.sandbox.setPolicy(policy)
+		return nil
+	}
+	if netns == nil {
+		return errors.New("no network namespace")
+	}
+	inode, err := inodeOf(netns)
+	if err != nil {
 		return err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.resolver == nil {
-		return errors.New("no hello yet")
-	}
-	if sb, ok := s.sandboxes[ns]; ok {
-		if sb.inode == stat.Ino {
-			sb.generation = s.generation
-			sb.setPolicy(policy)
-			return nil
-		}
-		// The sandbox came back in a new namespace.
-		delete(s.sandboxes, ns)
-		go sb.close()
 	}
 	inside, err := enter(netns)
 	if err != nil {
 		return err
 	}
-	sb := &sandbox{server: s, ns: ns, inside: inside, inode: stat.Ino, generation: s.generation, policy: policy, flows: map[*flow]struct{}{}, sockets: map[*net.TCPConn]struct{}{}}
+	sb := &sandbox{
+		ns: ns, inode: inode, inside: inside, log: s.log.With("ns", ns), traffic: &s.traffic,
+		policy: policy, flows: map[*flow]struct{}{}, sockets: map[*net.TCPConn]*progress{}, opened: make(chan struct{}, 1),
+	}
+	sb.setResolver(s.upstream)
 	if err := sb.listen(); err != nil {
 		return err
 	}
-	if s.sandboxes == nil {
-		s.sandboxes = map[string]*sandbox{}
-	}
-	s.sandboxes[ns] = sb
+	s.sandbox = sb
 	return nil
 }
 
-func (s *Server) remove(ns string) {
-	s.mu.Lock()
-	sb, ok := s.sandboxes[ns]
-	delete(s.sandboxes, ns)
-	s.mu.Unlock()
-	if ok {
-		sb.close()
+func inodeOf(file *os.File) (uint64, error) {
+	var stat unix.Stat_t
+	if err := unix.Fstat(int(file.Fd()), &stat); err != nil {
+		return 0, err
 	}
-}
-
-func (s *Server) lookup(ctx context.Context, site string) ([]netip.Addr, error) {
-	s.mu.Lock()
-	resolver := s.resolver
-	s.mu.Unlock()
-	return resolver.Lookup(ctx, site)
+	return stat.Ino, nil
 }

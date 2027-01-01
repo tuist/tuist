@@ -223,15 +223,29 @@ func (c *Client) token() (string, error) {
 	return strings.TrimSpace(string(data)), nil
 }
 
+// lastLogTimeout bounds the last egress log, which a stopping daemon's pauses
+// wait for.
+const lastLogTimeout = 3 * time.Second
+
 func (c *Client) session(parent context.Context) error {
 	// ctx ends the session's loops. Its commands run under cmdCtx, which
 	// ends with the session unless the server handed the session over: then
 	// they keep running and answer on the next connection.
-	ctx, cancel := context.WithCancel(parent)
-	cmdCtx, cmdCancel := context.WithCancel(parent)
+	ctx, cancel := context.WithCancel(context.WithoutCancel(parent))
+	// A daemon that stops first sends what it logged since the last time.
+	// Its commands end after that: a write cut short closes the connection.
+	cmdCtx, cmdCancel := context.WithCancel(context.WithoutCancel(parent))
+	stop := context.AfterFunc(parent, func() {
+		logCtx, logCancel := context.WithTimeout(ctx, lastLogTimeout)
+		defer logCancel()
+		_ = c.sendEgressLog(logCtx)
+		cancel()
+		cmdCancel()
+	})
 	handedOver := false
 	defer func() {
 		if !handedOver {
+			stop()
 			cancel()
 			cmdCancel()
 		}
@@ -306,6 +320,9 @@ func (c *Client) session(parent context.Context) error {
 		pushCancel()
 		<-pushErr
 		handedOver = true
+		// The last log is the next session's to send.
+		stop()
+		stop = context.AfterFunc(parent, func() { cancel(); cmdCancel() })
 		go func() {
 			linger := time.AfterFunc(handoverLinger, func() { conn.Close(websocket.StatusNormalClosure, "handed over") })
 			<-readErr
@@ -314,6 +331,7 @@ func (c *Client) session(parent context.Context) error {
 			c.closeConn(conn)
 			cmds.Wait()
 			cmdCancel()
+			stop()
 		}()
 		return errHandover
 	}
@@ -348,6 +366,10 @@ func (c *Client) send(ctx context.Context, frame any) error {
 }
 
 func write(ctx context.Context, conn *websocket.Conn, frame any) error {
+	// Writing with an ended context would close the connection for the others.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	data, err := json.Marshal(frame)
 	if err != nil {
 		return err
@@ -463,16 +485,23 @@ func (c *Client) pushLoop(ctx context.Context) error {
 				return err
 			}
 		case <-egressTicker.C:
-			if c.cfg.EgressLog == nil {
-				continue
-			}
-			if frame := c.cfg.EgressLog(); frame != nil {
-				if err := c.send(ctx, frame); err != nil {
-					return fmt.Errorf("sending egress log: %w", err)
-				}
+			if err := c.sendEgressLog(ctx); err != nil {
+				return err
 			}
 		}
 	}
+}
+
+func (c *Client) sendEgressLog(ctx context.Context) error {
+	if c.cfg.EgressLog == nil {
+		return nil
+	}
+	if frame := c.cfg.EgressLog(); frame != nil {
+		if err := c.send(ctx, frame); err != nil {
+			return fmt.Errorf("sending egress log: %w", err)
+		}
+	}
+	return nil
 }
 
 func (c *Client) sendReport(ctx context.Context) error {

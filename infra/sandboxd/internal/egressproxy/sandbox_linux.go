@@ -7,13 +7,12 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"maps"
 	"net"
-	"net/http"
 	"net/netip"
 	"os"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/tuist/tuist/infra/sandboxd/internal/egress"
@@ -34,25 +33,30 @@ const (
 // client says why.
 var unrecognizedName = []byte{0x15, 0x03, 0x03, 0x00, 0x02, 0x02, 0x70}
 
-// sandbox is one restricted guest.
+// sandbox is the restricted guest this process serves. Nothing of it is ever
+// cleaned up but its connections: the process ends with it.
 type sandbox struct {
-	server     *Server
-	ns         string
-	inside     *inside
-	inode      uint64
-	generation int // Guarded by Server.mu.
-	listeners  []net.Listener
-	http       *http.Server
-	httpConns  *connQueue
+	ns        string
+	inode     uint64 // Of its network namespace.
+	inside    *inside
+	log       *slog.Logger
+	traffic   *egress.Log
+	httpConns *connQueue
+	// refused and ended are connections since the last report.
+	refused, ended atomic.Int64
+	// buffer is what a new connection's ends get, zero while the kernel sizes
+	// them, and opened tells of one (guard).
+	buffer atomic.Int64
+	opened chan struct{}
+	// full refuses new connections (guard).
+	full atomic.Bool
 
-	mu     sync.Mutex
-	policy *egress.Policy // nil is open.
-	flows  map[*flow]struct{}
+	mu       sync.Mutex
+	resolver *egress.Resolver
+	policy   *egress.Policy // nil is open.
+	flows    map[*flow]struct{}
 	// sockets are its connections' ends, on both sides (guard).
-	sockets map[*net.TCPConn]struct{}
-	closed  bool
-	// using counts what still dials from inside, which close waits for.
-	using sync.WaitGroup
+	sockets map[*net.TCPConn]*progress
 }
 
 // flow is a guest's connection, or its request on a plain HTTP one.
@@ -67,17 +71,22 @@ type flow struct {
 }
 
 func (sb *sandbox) listen() error {
-	sb.http, sb.httpConns = newHTTPServer(sb)
+	listeners := map[uint16]*net.TCPListener{}
 	for guestPort, port := range map[uint16]uint16{80: HTTPPort, 443: HTTPSPort} {
 		ln, err := sb.inside.listen(netip.AddrPortFrom(netip.MustParseAddr(ListenAddr), port))
 		if err != nil {
-			sb.close()
 			return err
 		}
-		sb.listeners = append(sb.listeners, ln)
+		listeners[guestPort] = ln
+	}
+	server := newHTTPServer(sb)
+	sb.httpConns = &connQueue{conns: make(chan net.Conn)}
+	go func() { _ = server.Serve(sb.httpConns) }()
+	for guestPort, ln := range listeners {
 		go sb.accept(ln, guestPort)
 	}
-	go func() { _ = sb.http.Serve(sb.httpConns) }()
+	go sb.guard()
+	go sb.report()
 	return nil
 }
 
@@ -85,10 +94,7 @@ func (sb *sandbox) accept(ln *net.TCPListener, port uint16) {
 	for {
 		conn, err := ln.AcceptTCP()
 		if err != nil {
-			if errors.Is(err, net.ErrClosed) {
-				return
-			}
-			sb.log().Warn("accepting a guest's web connection failed", "error", err)
+			sb.log.Warn("accepting a guest's web connection failed", "error", err)
 			time.Sleep(50 * time.Millisecond)
 			continue
 		}
@@ -100,15 +106,16 @@ func (sb *sandbox) accept(ln *net.TCPListener, port uint16) {
 			reset(conn)
 			continue
 		}
+		release := sb.hold(conn)
 		go func() {
 			defer cancel()
 			if port == 80 && !sb.observes() {
 				// The server owns conn now and drops f when it closes.
-				release := sb.hold(conn)
-				sb.httpConns.push(&trackedConn{TCPConn: conn, done: sync.OnceFunc(func() { release(); sb.drop(f) })})
+				sb.httpConns.conns <- &trackedConn{TCPConn: conn, done: sync.OnceFunc(func() { release(); sb.drop(f) })}
 				return
 			}
 			defer sb.drop(f)
+			defer release()
 			sb.serve(ctx, conn, port, f)
 		}()
 	}
@@ -127,7 +134,7 @@ func (sb *sandbox) serve(ctx context.Context, conn *net.TCPConn, port uint16, f 
 	if port == 80 {
 		sniff = sniffHTTP
 	}
-	site, first, err := sniff(conn)
+	site, first, err := sniff(&recorder{Conn: conn})
 	if len(first) == 0 && err != nil && !errors.Is(err, os.ErrDeadlineExceeded) {
 		return // It hung up without a word.
 	}
@@ -155,7 +162,7 @@ func (sb *sandbox) serve(ctx context.Context, conn *net.TCPConn, port uint16, f 
 		upstream, err = sb.dialSite(ctx, site, port, guestDst.Addr())
 	}
 	if err != nil {
-		sb.log().Debug("connecting to a guest's site failed", "site", site, "error", err)
+		sb.log.Debug("connecting to a guest's site failed", "site", site, "error", err)
 		reset(conn)
 		return
 	}
@@ -163,26 +170,35 @@ func (sb *sandbox) serve(ctx context.Context, conn *net.TCPConn, port uint16, f 
 	if !sb.join(f, direct, func() { _ = conn.Close(); _ = upstream.Close() }) {
 		return
 	}
+	defer sb.hold(upstream)()
 	if _, err := upstream.Write(first); err != nil {
 		reset(conn)
 		return
 	}
-	defer sb.hold(conn)()
-	defer sb.hold(upstream)()
 	relay(conn, upstream)
 }
 
+// spliceStep bounds what a direction holds in its pipe, which fills when its
+// reader stalls.
+const spliceStep = 128 << 10
+
 // relay copies both ways until both ends are done. Both are *net.TCPConn, so
-// io.Copy splices in the kernel.
+// io.CopyN splices in the kernel.
 func relay(a, b *net.TCPConn) {
 	var wg sync.WaitGroup
 	pipe := func(dst, src *net.TCPConn) {
-		if _, err := io.Copy(dst, src); err != nil {
-			reset(dst)
-			reset(src)
-			return
+		for {
+			_, err := io.CopyN(dst, src, spliceStep)
+			if errors.Is(err, io.EOF) {
+				_ = dst.CloseWrite()
+				return
+			}
+			if err != nil {
+				reset(dst)
+				reset(src)
+				return
+			}
 		}
-		_ = dst.CloseWrite()
 	}
 	wg.Go(func() { pipe(a, b) })
 	pipe(b, a)
@@ -197,12 +213,11 @@ func reset(conn *net.TCPConn) {
 
 // sniffTLS reads a ClientHello and returns the server name in it with every
 // byte read.
-func sniffTLS(conn net.Conn) (site string, first []byte, err error) {
-	rec := &recorder{Conn: conn}
+func sniffTLS(rec *recorder) (site string, first []byte, err error) {
 	stop := errors.New("read the client hello")
 	err = tls.Server(rec, &tls.Config{ //nolint:gosec // It never handshakes.
 		GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
-			site = egress.CanonicalName(hello.ServerName)
+			site = siteName(hello.ServerName)
 			return nil, stop
 		},
 	}).Handshake()
@@ -257,9 +272,17 @@ func (sb *sandbox) allowsSite(site string) bool {
 
 // hold counts conn among the sandbox's sockets until release.
 func (sb *sandbox) hold(conn *net.TCPConn) (release func()) {
+	select {
+	case sb.opened <- struct{}{}:
+	default:
+	}
+	p := &progress{buffer: sb.buffer.Load()}
+	if raw, err := conn.SyscallConn(); err == nil && p.buffer != 0 {
+		_ = raw.Control(func(fd uintptr) { resize(fd, p.buffer, p.buffer) })
+	}
 	sb.mu.Lock()
 	defer sb.mu.Unlock()
-	sb.sockets[conn] = struct{}{}
+	sb.sockets[conn] = p
 	return func() {
 		sb.mu.Lock()
 		defer sb.mu.Unlock()
@@ -267,40 +290,30 @@ func (sb *sandbox) hold(conn *net.TCPConn) (release func()) {
 	}
 }
 
-func (sb *sandbox) openSockets() []*net.TCPConn {
-	sb.mu.Lock()
-	defer sb.mu.Unlock()
-	return slices.Collect(maps.Keys(sb.sockets))
-}
-
 func (sb *sandbox) add(f *flow) bool {
 	sb.mu.Lock()
 	defer sb.mu.Unlock()
-	if sb.closed || len(sb.flows) >= MaxConnections {
+	if len(sb.flows) >= MaxConnections || sb.full.Load() {
+		sb.refused.Add(1)
 		return false
 	}
 	sb.flows[f] = struct{}{}
-	sb.using.Add(1)
 	return true
 }
 
 // join notes how f reached its site and ends now that it has both sides,
-// false if it ended already or the policy changed to refuse it.
+// false if the policy changed to refuse it.
 func (sb *sandbox) join(f *flow, direct bool, end func()) bool {
 	sb.mu.Lock()
 	defer sb.mu.Unlock()
-	if _, ok := sb.flows[f]; !ok || sb.closed {
-		return false
-	}
 	f.direct, f.end = direct, end
 	return sb.policy == nil || sb.policy.Observe || sb.allows(f)
 }
 
 func (sb *sandbox) drop(f *flow) {
 	sb.mu.Lock()
+	defer sb.mu.Unlock()
 	delete(sb.flows, f)
-	sb.mu.Unlock()
-	sb.using.Done()
 }
 
 func (sb *sandbox) setPolicy(policy *egress.Policy) {
@@ -318,26 +331,19 @@ func (sb *sandbox) setPolicy(policy *egress.Policy) {
 	}
 }
 
-func (sb *sandbox) close() {
-	for _, l := range sb.listeners {
-		_ = l.Close()
-	}
+func (sb *sandbox) setResolver(upstream []string) {
 	sb.mu.Lock()
-	sb.closed = true
-	for f := range sb.flows {
-		f.end()
-	}
-	sb.mu.Unlock()
-	_ = sb.http.Close()
-	sb.httpConns.drain()
-	sb.using.Wait()
-	sb.inside.leave()
+	defer sb.mu.Unlock()
+	sb.resolver = &egress.Resolver{Upstream: upstream}
 }
 
 // dialSite connects to site at the address the guest picked if site has it,
 // so a client that chose one keeps it, else at another of site's.
 func (sb *sandbox) dialSite(ctx context.Context, site string, port uint16, prefer netip.Addr) (*net.TCPConn, error) {
-	addrs, err := sb.server.lookup(ctx, site)
+	sb.mu.Lock()
+	resolver := sb.resolver
+	sb.mu.Unlock()
+	addrs, err := resolver.Lookup(ctx, site)
 	if err != nil {
 		return nil, err
 	}
@@ -380,9 +386,7 @@ func (sb *sandbox) record(site string, addr netip.Addr, port uint16, allowed, ob
 	default:
 		verdict = protocol.EgressDenied
 	}
-	sb.server.traffic.Record(sb.ns, protocol.EgressRecord{
+	sb.traffic.Record(sb.ns, protocol.EgressRecord{
 		Kind: protocol.EgressConnection, Host: site, Port: int(port), Protocol: "tcp", Verdict: verdict,
 	}, addr)
 }
-
-func (sb *sandbox) log() *slog.Logger { return sb.server.Log.With("ns", sb.ns) }

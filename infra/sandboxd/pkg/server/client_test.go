@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -264,6 +265,53 @@ var errUnknown = errorString("unknown op")
 type errorString string
 
 func (e errorString) Error() string { return string(e) }
+
+func TestAStoppingClientSendsItsLastEgressLog(t *testing.T) {
+	fs := &fakeServer{sessions: make(chan *session, 1)}
+	srv := httptest.NewServer(fs)
+	defer srv.Close()
+	tokenPath := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(tokenPath, []byte("tok"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var drained atomic.Bool
+	c := New(Config{
+		URL: srv.URL, NodeName: "node-a", TokenPath: tokenPath, Hello: func() protocol.Hello { return protocol.Hello{} },
+		EgressLog: func() *protocol.EgressLog {
+			if drained.Swap(true) {
+				return nil
+			}
+			return &protocol.EgressLog{Type: protocol.FrameEgressLog, Dropped: 7}
+		},
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		c.Run(ctx)
+	}()
+	// Sessions the server handed over leave it to the last one.
+	var s *session
+	for i := range 4 {
+		if i > 0 {
+			s.send(t, protocol.Reconnect{Type: protocol.FrameReconnect})
+		}
+		s = <-fs.sessions
+		if _, ok := s.next(t).(*protocol.Hello); !ok {
+			t.Fatal("expected hello")
+		}
+	}
+	// The client notes the connection right after its hello.
+	time.Sleep(20 * time.Millisecond)
+	for !c.Connected() {
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	if log, ok := s.next(t).(*protocol.EgressLog); !ok || log.Dropped != 7 {
+		t.Errorf("the last frame is %+v", log)
+	}
+	<-done
+}
 
 func TestReportNowSendsAReportAheadOfTheInterval(t *testing.T) {
 	fs := &fakeServer{sessions: make(chan *session, 2)}
