@@ -56,6 +56,9 @@ type fakeOSUpdateHost struct {
 	noToken     bool
 	downloads   []string
 	installs    []fakeInstall
+	// leaseReset is what ResetDHCPLeases reports; leaseResets counts calls.
+	leaseReset  bootstrap.DHCPLeaseReset
+	leaseResets int
 }
 
 func newFakeOSUpdateHost() *fakeOSUpdateHost {
@@ -85,6 +88,10 @@ func (f *fakeOSUpdateHost) SecureTokenEnabled(context.Context, string) (bool, er
 	return !f.noToken, nil
 }
 func (f *fakeOSUpdateHost) Close() error { return nil }
+func (f *fakeOSUpdateHost) ResetDHCPLeases(context.Context) (bootstrap.DHCPLeaseReset, error) {
+	f.leaseResets++
+	return f.leaseReset, nil
+}
 func (f *fakeOSUpdateHost) ListUpdates(context.Context) ([]bootstrap.OSUpdate, error) {
 	return f.updates, nil
 }

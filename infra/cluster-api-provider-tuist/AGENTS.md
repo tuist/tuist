@@ -1551,6 +1551,24 @@ power-cycle the box on every reconcile. `off` and `cycle` are refused while the
 host's Node is Ready and schedulable; cordon it first, or add
 `tuist.dev/power-action-force=true`.
 
+**Clear a host's DHCP lease list** (`/var/db/dhcpd_leases`, which hands VMs
+their addresses) when it holds an address twice, as
+`tuist_vm_dhcp_duplicate_addresses` shows:
+
+```bash
+kubectl annotate rackhost <name> tuist.dev/dhcp-leases-reset=<reason>
+```
+
+The machine controller cordons the Node (marked
+`tuist.dev/dhcp-leases-reset-cordon`), waits until no runner Pod is active and
+no `tart run` process is on the host, copies the list to
+`dhcpd_leases.tuist-<UTC time>`, removes it and restarts
+`system/com.apple.bootpd`. Success lifts its own cordon and clears the
+annotation; an event names the copy. A failure, or bootpd writing entries
+back, clears the annotation and leaves the Node cordoned for a person to read
+the host. A running VM (a sandbox too) only delays it. It waits for an OS update
+in progress, and refuses a lent host.
+
 **A host nobody can power-cycle** reports `PowerReachable=False` and publishes
 `capt_rackhost_power_reachable 0`. That is not a host fault: the mini may be
 running perfectly, but it means the fleet has lost its only remote repair for

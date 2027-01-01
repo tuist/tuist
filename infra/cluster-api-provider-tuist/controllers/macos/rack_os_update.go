@@ -94,6 +94,7 @@ type osUpdateHost interface {
 	Restart(ctx context.Context) error
 	ConsoleUser(ctx context.Context) (string, error)
 	SecureTokenEnabled(ctx context.Context, user string) (bool, error)
+	ResetDHCPLeases(ctx context.Context) (bootstrap.DHCPLeaseReset, error)
 	Close() error
 }
 

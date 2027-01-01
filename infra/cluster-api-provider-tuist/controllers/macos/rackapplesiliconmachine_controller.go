@@ -207,7 +207,7 @@ func (r *RackAppleSiliconMachineReconciler) powerCycleSettle() time.Duration {
 // +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=rackapplesiliconmachines,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=rackapplesiliconmachines/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=rackapplesiliconmachines/finalizers,verbs=update
-// +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=rackhosts,verbs=get;list;watch
+// +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=rackhosts,verbs=get;list;watch;patch
 // +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=rackhosts/status,verbs=get;update;patch
 
 // Reconcile uses named returns so the deferred patchHelper.Patch can promote a
@@ -492,6 +492,9 @@ func (r *RackAppleSiliconMachineReconciler) reconcileNormal(
 	machine.Status.Ready = true
 	if !terminalPhasePinned(machine.Status.FailureReason) {
 		machine.Status.Phase = "Ready"
+	}
+	if result, resetErr := r.reconcileDHCPLeasesReset(ctx, osUpdate); resetErr != nil || !result.IsZero() {
+		return result, resetErr
 	}
 	if osUpdatePending(machine) {
 		if result, updateErr := r.reconcileOSUpdate(ctx, osUpdate); updateErr != nil || !result.IsZero() {
