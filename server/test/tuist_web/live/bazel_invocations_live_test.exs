@@ -473,8 +473,21 @@ defmodule TuistWeb.BazelInvocationsLiveTest do
         ran_at: finished_at
       )
 
-    path =
-      ~p"/#{organization.account.name}/#{project.name}?analytics-date-range=custom&analytics-start-date=2026-01-01T00%3A00%3A00Z&analytics-end-date=2027-01-01T00%3A00%3A00Z&builds-date-range=custom&builds-start-date=2026-01-01T00%3A00%3A00Z&builds-end-date=2027-01-01T00%3A00%3A00Z"
+    today = Date.utc_today()
+    start_date = "#{Date.add(today, -30)}T00:00:00Z"
+    end_date = "#{Date.add(today, 1)}T00:00:00Z"
+
+    query =
+      URI.encode_query(%{
+        "analytics-date-range" => "custom",
+        "analytics-start-date" => start_date,
+        "analytics-end-date" => end_date,
+        "builds-date-range" => "custom",
+        "builds-start-date" => start_date,
+        "builds-end-date" => end_date
+      })
+
+    path = ~p"/#{organization.account.name}/#{project.name}" <> "?" <> query
 
     {:ok, live_view, _html} = live(conn, path)
     render_async(live_view, @render_async_timeout)
