@@ -56,6 +56,29 @@ ciliumEgressGateway:
 
 ingress-nginx:
   controller:
+    # One proxy on every general-pool server. A server without one
+    # refuses connections, and the load balancer needs up to 45 s to notice
+    # that a proxy left, so each replacement starts on the same server first.
+    kind: DaemonSet
+    nodeSelector: &generalPool
+      kubernetes.io/os: linux
+      node.cluster.x-k8s.io/pool: general
+    updateStrategy: &replaceOnSameServer
+      type: RollingUpdate
+      rollingUpdate:
+        maxSurge: 1
+        maxUnavailable: 0
+    minReadySeconds: 15
+    # Keep accepting connections until the server's NodePort has switched to
+    # the replacement.
+    extraArgs:
+      shutdown-grace-period: 30
+    # The servers that hold a database replica have about 200Mi left to
+    # request, and a restart needs room for four of these pods.
+    resources: &proxyResources
+      requests:
+        cpu: 100m
+        memory: 45Mi
     # Rolled out controller by controller; values.yaml takes these pins once
     # every one runs them.
     image: &rebuiltIngressNginxImage
@@ -87,37 +110,18 @@ ingress-nginx:
 grpc-ingress-nginx:
   enabled: true
   controller:
+    kind: DaemonSet
+    nodeSelector: *generalPool
+    updateStrategy: *replaceOnSameServer
+    minReadySeconds: 15
+    extraArgs:
+      shutdown-grace-period: 30
+    resources: *proxyResources
     image: *rebuiltIngressNginxImage
     service:
       annotations:
         load-balancer.hetzner.cloud/location: fsn1
         load-balancer.hetzner.cloud/node-selector: topology.kubernetes.io/region=fsn1
-
-# One web and one gRPC proxy on every general-pool server. A server
-# without a proxy refuses connections, and the load balancer needs up to 45 s to
-# notice that a proxy left, so each replacement starts on the same server first.
-ingressNodeProxies:
-  enabled: true
-  controller:
-    nodeSelector:
-      kubernetes.io/os: linux
-      node.cluster.x-k8s.io/pool: general
-    updateStrategy:
-      type: RollingUpdate
-      rollingUpdate:
-        maxSurge: 1
-        maxUnavailable: 0
-    minReadySeconds: 15
-    # Keep accepting connections until the server's NodePort has switched to the
-    # replacement.
-    extraArgs:
-      shutdown-grace-period: 30
-    # The servers that hold a database replica have about 200Mi left to request,
-    # and a restart needs room for four of these pods.
-    resources:
-      requests:
-        cpu: 100m
-        memory: 45Mi
 
 # Public non-production Kura now runs only on OVH ca-east.
 kura-eu-west-ingress-nginx:
