@@ -183,23 +183,23 @@ defmodule TuistWeb.OnceOverviewLiveTest do
     render_async(view, 5_000)
 
     assert has_element?(view, "#once-overview-analytics-environment-dropdown")
-    assert render(view) =~ "5.4s"
+    assert rendered_test_duration(view) == "5.4s"
 
     # Local must exclude the CI run, not just re-render the card.
     {:ok, view, _} = live(conn, path <> "?analytics-environment=local")
     render_async(view, 5_000)
-    refute render(view) =~ "5.4s"
+    assert rendered_test_duration(view) == "1.0s"
 
     # An unknown value falls back to unfiltered. Asserted as equivalence with
     # an explicit "any" rather than against the CI-only figure: unfiltered
     # averages the CI run together with the setup's local one, so it is
     # neither 5.4s nor absent.
     {:ok, any_view, _} = live(conn, path <> "?analytics-environment=any")
-    render_async(any_view, 2_000)
+    render_async(any_view, 5_000)
     any_duration = rendered_test_duration(any_view)
 
     {:ok, bogus_view, _} = live(conn, path <> "?analytics-environment=bogus")
-    render_async(bogus_view, 2_000)
+    render_async(bogus_view, 5_000)
 
     assert rendered_test_duration(bogus_view) == any_duration
     refute any_duration == "5.4s"
