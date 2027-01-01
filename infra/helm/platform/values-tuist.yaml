@@ -75,6 +75,35 @@ ciliumEgressGateway:
 # the platform LoadBalancer should stay with the fsn1 general pool.
 ingress-nginx:
   controller:
+    image: &rebuiltIngressNginxImage
+      tag: v1.15.16-tuist.4
+      digest: sha256:f504a5605ce40dd82da3c3c9fa6cc9cbac123edf14e7b5d5ec12597976d6a0cf
+    # One proxy on every server the load balancer can use. A server without one
+    # refuses connections, and the load balancer needs up to 45 s to notice
+    # that a proxy left, so each replacement starts on the same server first.
+    kind: DaemonSet
+    # The same region as the load balancer's node-selector. It includes the
+    # processor servers, which the general pool alone would leave out.
+    nodeSelector: &loadBalancerServers
+      kubernetes.io/os: linux
+      topology.kubernetes.io/region: fsn1
+    updateStrategy: &replaceOnSameServer
+      type: RollingUpdate
+      rollingUpdate:
+        maxSurge: 1
+        maxUnavailable: 0
+    minReadySeconds: 15
+    # Keep accepting connections until the server's NodePort has switched to
+    # the replacement.
+    extraArgs:
+      shutdown-grace-period: 30
+    # Other pods can reserve all of a server's CPU, and a pod of equal priority
+    # then never starts there. With this class the newest of them makes room.
+    priorityClassName: system-cluster-critical
+    resources: &proxyResources
+      requests:
+        cpu: 50m
+        memory: 200Mi
     # Take the client address only from the PROXY header, which a client
     # cannot write. See the staging overlay and the base http-snippet for
     # why: with forwarded headers on, a direct client that sends
@@ -98,43 +127,19 @@ ingress-nginx:
 grpc-ingress-nginx:
   enabled: true
   controller:
+    image: *rebuiltIngressNginxImage
+    kind: DaemonSet
+    nodeSelector: *loadBalancerServers
+    updateStrategy: *replaceOnSameServer
+    minReadySeconds: 15
+    extraArgs:
+      shutdown-grace-period: 30
+    priorityClassName: system-cluster-critical
+    resources: *proxyResources
     service:
       annotations:
         load-balancer.hetzner.cloud/location: fsn1
         load-balancer.hetzner.cloud/node-selector: topology.kubernetes.io/region=fsn1
-
-# One web and one gRPC proxy on every server the two load balancers can use. A
-# server without a proxy refuses connections, and the load balancer needs up to
-# 45 s to notice that a proxy left, so each replacement starts on the same
-# server first.
-ingressNodeProxies:
-  enabled: true
-  controller:
-    image:
-      tag: v1.15.16-tuist.4
-      digest: sha256:f504a5605ce40dd82da3c3c9fa6cc9cbac123edf14e7b5d5ec12597976d6a0cf
-    # The same region as the load balancers' node-selector. It includes the
-    # processor servers, which the general pool alone would leave out.
-    nodeSelector:
-      kubernetes.io/os: linux
-      topology.kubernetes.io/region: fsn1
-    updateStrategy:
-      type: RollingUpdate
-      rollingUpdate:
-        maxSurge: 1
-        maxUnavailable: 0
-    minReadySeconds: 15
-    # Keep accepting connections until the server's NodePort has switched to the
-    # replacement.
-    extraArgs:
-      shutdown-grace-period: 30
-    # Other pods can reserve all of a server's CPU, and a pod of equal priority
-    # then never starts there. With this class the newest of them makes room.
-    priorityClassName: system-cluster-critical
-    resources:
-      requests:
-        cpu: 50m
-        memory: 200Mi
 
 # The remote execution gateway's ingress, on the OVH Gravelines runner hosts
 # that also run the workers and the gateway Pods. Host network, like the
