@@ -185,6 +185,13 @@ ingress-nginx:
           prometheus.io/port: "10254"
           prometheus.io/path: /metrics
 
+# Step one of moving the main and gRPC controllers to one proxy per server; see
+# templates/ingress-node-proxies.yaml. `controller` overrides their settings for
+# the new proxies only.
+ingressNodeProxies:
+  enabled: false
+  controller: {}
+
 # Ingress controller for gRPC backends that run in this cluster, such as the
 # Once events listener on the Tuist server.
 #

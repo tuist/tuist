@@ -103,6 +103,38 @@ grpc-ingress-nginx:
         load-balancer.hetzner.cloud/location: fsn1
         load-balancer.hetzner.cloud/node-selector: topology.kubernetes.io/region=fsn1
 
+# One web and one gRPC proxy on every server the two load balancers can use. A
+# server without a proxy refuses connections, and the load balancer needs up to
+# 45 s to notice that a proxy left, so each replacement starts on the same
+# server first.
+ingressNodeProxies:
+  enabled: true
+  controller:
+    image:
+      tag: v1.15.16-tuist.4
+      digest: sha256:f504a5605ce40dd82da3c3c9fa6cc9cbac123edf14e7b5d5ec12597976d6a0cf
+    # The same region as the load balancers' node-selector. It includes the
+    # processor servers, which the general pool alone would leave out.
+    nodeSelector:
+      kubernetes.io/os: linux
+      topology.kubernetes.io/region: fsn1
+    updateStrategy:
+      type: RollingUpdate
+      rollingUpdate:
+        maxSurge: 1
+        maxUnavailable: 0
+    minReadySeconds: 15
+    # Keep accepting connections until the server's NodePort has switched to the
+    # replacement.
+    extraArgs:
+      shutdown-grace-period: 30
+    # A restart needs room for four of these pods on a server, and the fullest
+    # ones have about 250m CPU left to request.
+    resources:
+      requests:
+        cpu: 50m
+        memory: 200Mi
+
 # The remote execution gateway's ingress, on the OVH Gravelines runner hosts
 # that also run the workers and the gateway Pods. Host network, like the
 # eu-west Kura gateway: OVH has no load balancer, so every host answers on its
