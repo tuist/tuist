@@ -103,6 +103,25 @@ Struo is installed for you. Name a script that installs the other tools your tar
 
 A Struo action's result is cached on its inputs, which don't include the tools `prepare` installs. Name the file that pins their versions as an input, so that a new version runs the action again.
 
+A runner starts empty, and Struo restores a cached target's outputs without running it. A tool that the target installed elsewhere, such as in the home directory, is then missing, and a later target that needs it fails. Install tools in `prepare`, or make the tool an output of the target that installs it:
+
+```python
+genrule(
+    name = "prettier",
+    srcs = ["prettier-version.txt"],
+    outs = ["prettier"],
+    cmd_bash = "npm install --global --prefix $@ prettier@$$(cat $<)",
+)
+
+genrule(
+    name = "format",
+    srcs = glob(["src/**/*.js"]),
+    tools = ["prettier"],
+    outs = ["format.log"],
+    cmd_bash = "$(location prettier)/bin/prettier --check $(SRCS) > $@",
+)
+```
+
 A Struo action doesn't inherit the runner's environment. Set what a `genrule` needs with `env`, or have its script find its tools.
 
 ## Secrets {#secrets}
