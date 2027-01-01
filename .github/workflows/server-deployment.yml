@@ -48,10 +48,10 @@ on:
           - canary
           - production
       commit_sha:
-        description: Chart commit to deploy (defaults to the event's SHA). Keep this current and set image_tag to roll back only the server image.
+        description: Chart commit to deploy (defaults to the event's SHA). Keep this current when rolling back the server image and processor release.
         required: false
       image_tag:
-        description: Pre-built image tag to deploy instead of building
+        description: Pre-built server image tag. Requires xcresult_processor_release_digest.
         required: false
       debian_suite:
         description: Server image Debian suite (bookworm or trixie) for this deploy only; empty uses server.image.debianSuite from the environment's overlay. Revert a trixie environment with bookworm and the previous image_tag.
@@ -109,7 +109,7 @@ on:
         description: Pre-built xcresult processor Tart image tag to pin (e.g. `d0d53abc`, built by xcresult-processor-image.yml); wins over the resolved `xcresult-processor-image@*` semver. Use to validate an in-flight processor change on staging before tagging a release.
         required: false
       xcresult_processor_release_digest:
-        description: Layer digest (`sha256:...`) of the `tuist-xcresult-processor-release` artifact the processor boots; wins over the release published for the server image tag
+        description: Required with image_tag. Use the release.tar.gz layer digest (sha256) from the trusted processor build summary, not the manifest digest.
         required: false
       install_platform:
         description: Install the platform chart before the server chart
@@ -275,12 +275,8 @@ on:
         type: string
       xcresult_processor_release_digest:
         description: >-
-          Layer digest (`sha256:...`) of the `tuist-xcresult-processor-release`
-          artifact the xcresult processor boots. The production cascade passes
-          the release it built for this commit. When unset, a deploy that
-          builds its own image builds and pins the release too, and a deploy
-          of a pre-built image pins the release published for its tag, or
-          keeps the one the processor runs when that tag has none.
+          SHA-256 layer digest of the processor release tarball. Required with image_tag.
+          Otherwise this workflow builds the release when no digest is supplied.
         required: false
         type: string
       install_platform:
@@ -358,6 +354,20 @@ jobs:
       server-required-suites: ${{ steps.server-suites.outputs.required }}
       proceed: ${{ steps.order.outputs.proceed || 'true' }}
     steps:
+      - name: Validate xcresult processor release digest
+        id: processor-digest
+        env:
+          IMAGE_TAG: ${{ inputs.image_tag }}
+          DIGEST: ${{ inputs.xcresult_processor_release_digest }}
+        run: |
+          if [[ -n "$IMAGE_TAG" && -z "$DIGEST" ]]; then
+            echo "::error::image_tag requires xcresult_processor_release_digest. Use the tarball digest from the trusted processor build summary."
+            exit 1
+          fi
+          if [[ -n "$DIGEST" && ! "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::xcresult_processor_release_digest must be sha256: followed by 64 lowercase hexadecimal digits."
+            exit 1
+          fi
       # Build the Debian suite the environment's overlay (or a debian_suite
       # input) names. Commits from before the trixie build have no suite
       # support, so they build bookworm only.
@@ -646,9 +656,7 @@ jobs:
           cache-from: ${{ matrix.cache && format('type=registry,ref={0}/{1}', env.REGISTRY, matrix.cache) || '' }}
           cache-to: ${{ github.ref == 'refs/heads/main' && env.DEPLOY_SHA == github.sha && matrix.cache && format('type=registry,ref={0}/{1},mode=max,compression=zstd,ignore-error=true', env.REGISTRY, matrix.cache) || '' }}
 
-  # The macOS server release the xcresult processor boots, built alongside a
-  # server image this workflow builds itself. A pre-built image already has
-  # its release, published by whichever run built that image.
+  # Build the processor alongside the server unless the caller pinned a release.
   build-xcresult-processor-release:
     name: Build xcresult processor release
     needs: guard_production_source
@@ -1163,7 +1171,7 @@ jobs:
       RUNNERS_CONTROLLER_IMAGE_TAG_INPUT: ${{ inputs.runners_controller_image_tag }}
       EGRESS_TREE_AGENT_IMAGE_TAG_INPUT: ${{ inputs.egress_tree_agent_image_tag }}
       XCRESULT_PROCESSOR_IMAGE_TAG_INPUT: ${{ inputs.xcresult_processor_image_tag }}
-      XCRESULT_PROCESSOR_RELEASE_DIGEST_INPUT: ${{ inputs.xcresult_processor_release_digest != '' && inputs.xcresult_processor_release_digest || needs.build-xcresult-processor-release.outputs.tarball_digest }}
+      XCRESULT_PROCESSOR_RELEASE_DIGEST: ${{ inputs.xcresult_processor_release_digest || needs.build-xcresult-processor-release.outputs.tarball_digest }}
       KURA_CONTROLLER_NAMESPACE: kura
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -1743,40 +1751,6 @@ jobs:
           codebase_search_image_tag="${current_image#"$image_prefix"}"
           echo "CODEBASE_SEARCH_IMAGE_TAG=$codebase_search_image_tag" >> "$GITHUB_ENV"
           echo "Codebase search: preserving deployed image tag ${codebase_search_image_tag}"
-      - name: Resolve xcresult processor release
-        # The processor's Tart guest downloads the server release it boots by
-        # this layer digest, so the processor runs the same commit as the
-        # server. A pre-built image is matched to the release published for
-        # its tag; one with none keeps the release the processor runs. Still
-        # empty fails the processor chart's render, when it renders.
-        run: |
-          set -euo pipefail
-
-          if [ -n "$XCRESULT_PROCESSOR_RELEASE_DIGEST_INPUT" ]; then
-            echo "XCRESULT_PROCESSOR_RELEASE_DIGEST=$XCRESULT_PROCESSOR_RELEASE_DIGEST_INPUT" >> "$GITHUB_ENV"
-            echo "xcresult processor release: ${XCRESULT_PROCESSOR_RELEASE_DIGEST_INPUT}"
-            exit 0
-          fi
-
-          repository=tuist/tuist-xcresult-processor-release
-          if digest="$(.github/scripts/ghcr-artifact-layer-digest.sh "$repository" "$IMAGE_TAG")"; then
-            echo "XCRESULT_PROCESSOR_RELEASE_DIGEST=$digest" >> "$GITHUB_ENV"
-            echo "xcresult processor release: ghcr.io/${repository}:${IMAGE_TAG} is ${digest}"
-            exit 0
-          fi
-
-          digest="$(
-            kubectl -n "$NAMESPACE" get deployments \
-              -l app.kubernetes.io/component=xcresult-processor \
-              -o jsonpath='{.items[0].spec.template.spec.containers[0].env[?(@.name=="TUIST_XCRESULT_PROCESSOR_RELEASE_DIGEST")].value}' \
-              2>/dev/null || true
-          )"
-          if [ -n "$digest" ]; then
-            echo "XCRESULT_PROCESSOR_RELEASE_DIGEST=$digest" >> "$GITHUB_ENV"
-            echo "xcresult processor release: no release for ${IMAGE_TAG}; preserving deployed ${digest}"
-          else
-            echo "xcresult processor release: no release for ${IMAGE_TAG} and none deployed."
-          fi
       - name: kubectl apply CRDs
         # Helm 3 installs `crds/*.yaml` on `helm install` and skips
         # them on `helm upgrade` (intentional — Helm refuses to manage
@@ -1928,7 +1902,7 @@ jobs:
             xcresult_processor_image_tag="${XCRESULT_PROCESSOR_TAG:-}"
           fi
           add_set "xcresultProcessor.image.tag" "$xcresult_processor_image_tag"
-          add_set "xcresultProcessor.release.digest" "${XCRESULT_PROCESSOR_RELEASE_DIGEST:-}"
+          add_set "xcresultProcessor.release.digest" "${XCRESULT_PROCESSOR_RELEASE_DIGEST:?Missing xcresult processor release digest}"
           add_set "runnersFleet.runnerImageSemver" "${RUNNER_IMAGE_SEMVER:-}"
           if [ -n "${RUNNER_IMAGE_DIGESTS:-}" ]; then
             while IFS=$'\t' read -r xcode digest; do

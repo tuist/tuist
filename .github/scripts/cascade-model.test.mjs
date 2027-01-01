@@ -2,6 +2,7 @@
 // Check the workflow expressions themselves. GitHub scheduling, locks and the
 // effects of a job on the cluster are outside this finite model.
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { data, Evaluator, Lexer, Parser } from '@actions/expressions';
@@ -15,7 +16,7 @@ const flags = ['false', 'true'];
 function expression(source) {
   const always = { name: 'always', minArgs: 0, maxArgs: 0, call: () => new data.BooleanData(true) };
   const { tokens } = new Lexer(source.trim().replace(/^\$\{\{|\}\}$/g, '')).lex();
-  const tree = new Parser(tokens, ['steps', 'needs', 'jobs'], [always]).parse();
+  const tree = new Parser(tokens, ['steps', 'needs', 'jobs', 'inputs'], [always]).parse();
   return context => new Evaluator(tree, JSON.parse(JSON.stringify(context), data.reviver),
     new Map([['always', always]])).evaluate().coerceString();
 }
@@ -38,6 +39,28 @@ test('every deploy leg pins the processor tarball built by this run', () => {
   };
   for (const name of ['canary', 'production', 'production-hotfix']) {
     assert.equal(expression(jobs[name].with.xcresult_processor_release_digest)({ needs }), 'current', name);
+  }
+});
+
+test('prebuilt images require a processor layer digest; source builds supply their own', () => {
+  const { guard_production_source: guard, deploy } = workflow('server-deployment').jobs;
+  const check = guard.steps.find(step => step.id === 'processor-digest');
+  const digest = `sha256:${'ab'.repeat(32)}`;
+  const tag = 'sha-0123456789ab';
+  for (const [image_tag, xcresult_processor_release_digest, status] of [
+    [tag, '', 1], [tag, digest.slice(0, -1), 1], [tag, `${digest}\nextra`, 1],
+    [tag, digest.replace('sha256:', 'sha512:'), 1], ['', 'invalid', 1],
+    [tag, digest, 0], ['', digest, 0], ['', '', 0],
+  ]) {
+    const inputs = { image_tag, xcresult_processor_release_digest };
+    const env = Object.fromEntries(Object.entries(check.env).map(([key, value]) => [key, expression(value)({ inputs })]));
+    const result = spawnSync('bash', ['-e', '-c', check.run], { env });
+    assert.equal(result.status, status, JSON.stringify(inputs));
+    if (status === 0) {
+      const needs = { 'build-xcresult-processor-release': { outputs: { tarball_digest: 'built' } } };
+      assert.equal(expression(deploy.env.XCRESULT_PROCESSOR_RELEASE_DIGEST)({ inputs, needs }),
+        xcresult_processor_release_digest || 'built');
+    }
   }
 });
 
