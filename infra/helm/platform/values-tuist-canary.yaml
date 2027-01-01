@@ -93,6 +93,32 @@ grpc-ingress-nginx:
         load-balancer.hetzner.cloud/location: fsn1
         load-balancer.hetzner.cloud/node-selector: topology.kubernetes.io/region=fsn1
 
+# One web and one gRPC proxy on every general-pool server. A server
+# without a proxy refuses connections, and the load balancer needs up to 45 s to
+# notice that a proxy left, so each replacement starts on the same server first.
+ingressNodeProxies:
+  enabled: true
+  controller:
+    nodeSelector:
+      kubernetes.io/os: linux
+      node.cluster.x-k8s.io/pool: general
+    updateStrategy:
+      type: RollingUpdate
+      rollingUpdate:
+        maxSurge: 1
+        maxUnavailable: 0
+    minReadySeconds: 15
+    # Keep accepting connections until the server's NodePort has switched to the
+    # replacement.
+    extraArgs:
+      shutdown-grace-period: 30
+    # The servers that hold a database replica have about 200Mi left to request,
+    # and a restart needs room for four of these pods.
+    resources:
+      requests:
+        cpu: 100m
+        memory: 45Mi
+
 # Public non-production Kura now runs only on OVH ca-east.
 kura-eu-west-ingress-nginx:
   enabled: false
