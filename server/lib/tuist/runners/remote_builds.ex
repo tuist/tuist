@@ -400,7 +400,8 @@ defmodule Tuist.Runners.RemoteBuilds do
   remote build runs a working tree's uncommitted changes, so even a public
   account's remote builds are its members' only, as their Previews are, and an
   account token limited to some projects follows only their builds. Its checks'
-  logs are its members' only too (`Tuist.Checks.logs_readable?/2`).
+  logs are its members' only too, and such a token's repositories'
+  (`Tuist.Checks.job_permitted?/3`).
   """
   def job_readable?(subject, %{id: _} = account, workflow_job_id) do
     remote_build = get(account.id, workflow_job_id)
@@ -411,7 +412,7 @@ defmodule Tuist.Runners.RemoteBuilds do
           project_permitted?(subject, remote_build)
 
       Checks.runner_job?(workflow_job_id) ->
-        Checks.logs_readable?(subject, account)
+        Checks.job_permitted?(subject, account, workflow_job_id)
 
       true ->
         true

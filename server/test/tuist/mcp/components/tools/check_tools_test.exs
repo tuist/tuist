@@ -2,6 +2,7 @@ defmodule Tuist.MCP.Components.Tools.CheckToolsTest do
   use TuistTestSupport.Cases.ConnCase, async: true
   use Mimic
 
+  alias Tuist.Accounts.AuthenticatedAccount
   alias Tuist.Checks.Run
   alias Tuist.Environment
   alias Tuist.GitHub.Client
@@ -84,7 +85,7 @@ defmodule Tuist.MCP.Components.Tools.CheckToolsTest do
         idempotency_key: "push"
       })
 
-    subject = %Tuist.Accounts.AuthenticatedAccount{
+    subject = %AuthenticatedAccount{
       account: user.account,
       all_projects: true,
       issued_by: user,
@@ -140,6 +141,57 @@ defmodule Tuist.MCP.Components.Tools.CheckToolsTest do
 
     assert %{"structuredContent" => %{"runs" => [%{"id" => ^public_id}], "next_cursor" => nil}} =
              ListCheckRuns.call(reader, Map.put(handles, "page_size", 1))
+  end
+
+  test "a token limited to some projects reaches only their repositories' runs", %{
+    conn: conn,
+    handles: handles,
+    user: user
+  } do
+    stub(Client, :get_repository, fn _, name ->
+      {:ok, %{"private" => name != "acme/docs", "full_name" => name, "default_branch" => "main"}}
+    end)
+
+    stub(Tuist.GitHub.App, :create_scoped_installation_token, fn _, _, _ -> {:ok, "fixture"} end)
+
+    web =
+      ProjectsFixtures.project_fixture(account_id: user.account.id, vcs_connection: [repository_full_handle: "acme/web"])
+
+    {:ok, app} = Tuist.Checks.start_requested_run(user.account, %{repository: "acme/app", revision: @sha})
+    {:ok, %{id: web_id}} = Tuist.Checks.start_requested_run(user.account, %{repository: "acme/web", revision: @sha})
+    {:ok, %{id: docs_id}} = Tuist.Checks.start_requested_run(user.account, %{repository: "acme/docs", revision: @sha})
+
+    subject = %AuthenticatedAccount{
+      account: user.account,
+      all_projects: false,
+      project_ids: [web.id],
+      scopes: ["account:runners:write"],
+      token_id: Ecto.UUID.generate()
+    }
+
+    conn = assign(conn, :current_subject, subject)
+    app_run = Map.put(handles, "check_run_id", app.id)
+
+    docs_run = %{app_run | "check_run_id" => docs_id}
+
+    assert %{"structuredContent" => %{"runs" => [%{"id" => ^docs_id}, %{"id" => ^web_id}]}} =
+             ListCheckRuns.call(conn, handles)
+
+    assert %{"structuredContent" => %{"run" => %{"id" => ^docs_id}}} = GetCheckRun.call(conn, docs_run)
+    assert %{"isError" => true} = CancelCheckRun.call(conn, docs_run)
+    assert %{"isError" => true} = RerunCheckRun.call(conn, docs_run)
+
+    assert %{"structuredContent" => %{"run" => %{"id" => ^web_id}}} =
+             GetCheckRun.call(conn, %{app_run | "check_run_id" => web_id})
+
+    assert %{"isError" => true} = GetCheckRun.call(conn, app_run)
+    assert %{"isError" => true} = CancelCheckRun.call(conn, app_run)
+    assert %{"isError" => true} = RerunCheckRun.call(conn, app_run)
+
+    assert %{"isError" => true} =
+             StartCheckRun.call(conn, Map.merge(handles, %{"repository" => "acme/app", "revision" => @sha}))
+
+    assert %{status: "planning"} = Tuist.Repo.get!(Run, app.id)
   end
 
   test "someone outside the account can't start or read runs", %{conn: conn, handles: handles} do

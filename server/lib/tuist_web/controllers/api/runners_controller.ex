@@ -6,6 +6,7 @@ defmodule TuistWeb.API.RunnersController do
   alias Tuist.Accounts.AuthenticatedAccount
   alias Tuist.Accounts.User
   alias Tuist.Authorization
+  alias Tuist.Checks
   alias Tuist.Environment
   alias Tuist.Projects
   alias Tuist.Projects.Project
@@ -988,15 +989,22 @@ defmodule TuistWeb.API.RunnersController do
 
   # Cancelling any API job takes runner administration; a remote build can also
   # be cancelled by whoever may start one, such as an agent with
-  # account:remote_builds:write.
+  # account:remote_builds:write. A check job also takes its repository.
   defp authorize_cancel(
          %{assigns: %{selected_account: account}, params: %{workflow_job_id: workflow_job_id}} = conn,
          _opts
        ) do
-    if RemoteBuilds.cancelable?(Authentication.authenticated_subject(conn), account, workflow_job_id) do
-      conn
-    else
-      AuthorizationPlug.call(conn, {:account, :runners, :update})
+    subject = Authentication.authenticated_subject(conn)
+
+    cond do
+      RemoteBuilds.cancelable?(subject, account, workflow_job_id) ->
+        conn
+
+      Checks.runner_job?(workflow_job_id) and not Checks.job_permitted?(subject, account, workflow_job_id) ->
+        conn |> put_status(:not_found) |> json(%{message: "Runner job not found."}) |> halt()
+
+      true ->
+        AuthorizationPlug.call(conn, {:account, :runners, :update})
     end
   end
 

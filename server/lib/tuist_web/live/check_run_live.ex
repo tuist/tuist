@@ -296,7 +296,9 @@ defmodule TuistWeb.CheckRunLive do
   end
 
   defp load_run(%{assigns: %{selected_account: account}} = socket, id) do
-    case Checks.get_run(account, id, public_only: not Checks.logs_readable?(Authentication.current_user(socket), account)) do
+    case Checks.get_run(account, id,
+           private_repositories: Checks.private_repositories(Authentication.current_user(socket), account)
+         ) do
       {:ok, run} -> assign(socket, :run, run)
       {:error, :not_found} -> raise NotFoundError
     end

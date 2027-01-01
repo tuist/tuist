@@ -161,6 +161,67 @@ defmodule TuistWeb.API.ChecksControllerTest do
     assert reader |> get(path) |> json_response(404)
   end
 
+  test "a token limited to some projects reaches only their repositories' runs", %{
+    anonymous: anonymous,
+    account: account,
+    url: url
+  } do
+    stub(Client, :get_repository, fn _, name ->
+      {:ok, %{"private" => name != "acme/docs", "full_name" => name, "default_branch" => "main"}}
+    end)
+
+    stub(App, :create_scoped_installation_token, fn _, _, _ -> {:ok, "fixture"} end)
+    web = ProjectsFixtures.project_fixture(account_id: account.id, vcs_connection: [repository_full_handle: "Acme/Web"])
+    {:ok, app_run} = Checks.start_requested_run(account, %{repository: "acme/app", revision: @sha})
+    {:ok, web_run} = Checks.start_requested_run(account, %{repository: "acme/web", revision: @sha})
+    {:ok, docs_run} = Checks.start_requested_run(account, %{repository: "acme/docs", revision: @sha})
+
+    {:ok, {_token, value}} =
+      Tuist.Accounts.create_account_token(%{
+        account: account,
+        scopes: ["account:runners:write"],
+        name: "web",
+        all_projects: false,
+        project_ids: [web.id]
+      })
+
+    token = put_req_header(anonymous, "authorization", "Bearer #{value}")
+    job = &"/api/accounts/#{account.name}/runners/jobs/#{&1.plan_workflow_job_id}"
+    logs = &"#{job.(&1)}/logs"
+    {web_id, docs_id} = {web_run.id, docs_run.id}
+
+    assert %{"runs" => [%{"id" => ^docs_id}, %{"id" => ^web_id}]} = token |> get("#{url}/runs") |> json_response(200)
+    assert token |> get(logs.(docs_run)) |> json_response(404)
+    assert token |> post("#{url}/runs/#{docs_run.id}/cancel") |> json_response(404)
+    assert token |> post("#{job.(app_run)}/cancel") |> json_response(404)
+    assert token |> get("#{url}/runs/#{web_run.id}") |> json_response(200)
+    assert token |> get(logs.(web_run)) |> json_response(200)
+    assert token |> get("#{url}/runs/#{app_run.id}") |> json_response(404)
+    assert token |> get(logs.(app_run)) |> json_response(404)
+    assert token |> post("#{url}/runs/#{app_run.id}/cancel") |> json_response(404)
+    assert token |> post("#{url}/runs/#{app_run.id}/rerun") |> json_response(404)
+    assert token |> post("#{url}/runs", %{repository: "acme/app", revision: @sha}) |> json_response(400)
+    assert {:ok, %{status: "planning"}} = Checks.get_run(account, app_run.id)
+
+    [app_job, web_job] =
+      for {run, id} <- [{app_run, 71}, {web_run, 72}] do
+        Repo.insert!(%Job{
+          run_id: run.id,
+          trigger: "ci",
+          position: 0,
+          verb: "test",
+          target: "//:t",
+          configuration: %{},
+          workflow_job_id: id
+        })
+      end
+
+    subject = Authentication.authenticated_subject(get(token, "#{url}/runs"))
+    refute Checks.job_permitted?(subject, account, app_job.workflow_job_id)
+    assert Checks.job_permitted?(subject, account, web_job.workflow_job_id)
+    assert token |> post("#{url}/runs", %{repository: "acme/web", revision: @sha}) |> json_response(201)
+  end
+
   test "the planning job's endpoint takes only its token", %{anonymous: conn} do
     assert conn |> post("/api/internal/checks/plan", %{}) |> json_response(401)
 

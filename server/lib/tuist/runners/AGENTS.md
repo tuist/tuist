@@ -331,8 +331,11 @@ as `runner_job.started` / `runner_job.completed` webhooks.
   `project:cache:write`, and never `account:cache:write`: repositories share the
   account's cache. Reruns copy `trusted`, and rerunning a trusted run needs
   `account:secrets:write`; requested runs never have it.
-- A public account's visitors see only runs with `public_repository`. Pass
-  `public_only:` to every new way to read runs.
+- A public account's visitors see only runs with `public_repository`, and an
+  account token limited to some projects sees private runs only of the
+  repositories connected to them, which are also the only ones it can start,
+  cancel or rerun. Pass `Checks.private_repositories/2` as
+  `private_repositories:` to every new way to read runs.
 - `Checks.Struo` pins one Struo release for planning and jobs. When bumping
   it, update both digests and check `@no_tests` against the new release: it is
   how an `affected` job with nothing to run passes.
@@ -356,7 +359,7 @@ as `runner_job.started` / `runner_job.completed` webhooks.
 - Only an account's members read what checks print, also when the account is
   public. Gate a new way to read a runner job's log with
   `RemoteBuilds.job_readable?/3`, and one to read a target's with
-  `Checks.logs_readable?/2`.
+  `Checks.logs_readable?/2` (false for a token limited to some projects).
 - `check_jobs.token_id` identifies a claim of the job and outlives the token.
   Logs are read by it, so a job claimed again doesn't show the lost runner's.
 - `clone/2` and `setup/3` tell a GitHub outage (`:github_unavailable`, which the

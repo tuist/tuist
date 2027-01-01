@@ -93,12 +93,28 @@ defmodule Tuist.MCP.Components.Tools.CheckTools do
     end
   end
 
-  def public_only?(assigns, account),
-    do: not Authorization.authorize_request(assigns, :read, account, :runners_check_logs)
+  @doc """
+  `Checks.private_repositories/2` of the request. Only a token limited to some
+  projects gets a list; anyone else reads all of them as far as the request
+  does (`Tuist.MCP.Authorization.authorize_request/4`), which includes a Tuist
+  operator calling through Atlas.
+  """
+  def private_repositories(assigns, account) do
+    case MCPTool.authenticated_subject(assigns) do
+      %AuthenticatedAccount{all_projects: false} = subject ->
+        Checks.private_repositories(subject, account)
 
+      _subject ->
+        if Authorization.authorize_request(assigns, :read, account, :runners_check_logs), do: :all, else: []
+    end
+  end
+
+  @doc "The run, when the subject may see it and, to `:update` it, act on its repository."
   def get_run(%{"check_run_id" => run_id} = arguments, assigns, action) do
     with {:ok, account} <- authorize(arguments, assigns, action),
-         {:ok, run} <- Checks.get_run(account, run_id, public_only: public_only?(assigns, account)) do
+         repositories = private_repositories(assigns, account),
+         {:ok, run} <- Checks.get_run(account, run_id, private_repositories: repositories),
+         true <- (action == :read or Checks.repository_permitted?(repositories, run.repository)) || {:error, :not_found} do
       {:ok, account, run}
     else
       {:error, :not_found} -> {:error, "The check run was not found."}
@@ -167,7 +183,7 @@ defmodule Tuist.MCP.Components.Tools.ListCheckRuns do
     with {:ok, account} <- CheckTools.authorize(arguments, conn.assigns, :read) do
       {runs, cursor} =
         Checks.list_runs(account,
-          public_only: CheckTools.public_only?(conn.assigns, account),
+          private_repositories: CheckTools.private_repositories(conn.assigns, account),
           repository: arguments["repository"],
           status: arguments["status"],
           page_size: arguments["page_size"],
@@ -260,14 +276,17 @@ defmodule Tuist.MCP.Components.Tools.StartCheckRun do
   def execute(conn, arguments) do
     with {:ok, account} <- CheckTools.authorize(arguments, conn.assigns, :update) do
       account
-      |> Checks.start_requested_run(%{
-        repository: arguments["repository"],
-        event: arguments["event"],
-        ref: arguments["ref"],
-        revision: arguments["revision"],
-        idempotency_key: arguments["idempotency_key"],
-        created_by_user_id: CheckTools.user_id(conn.assigns)
-      })
+      |> Checks.start_requested_run(
+        %{
+          repository: arguments["repository"],
+          event: arguments["event"],
+          ref: arguments["ref"],
+          revision: arguments["revision"],
+          idempotency_key: arguments["idempotency_key"],
+          created_by_user_id: CheckTools.user_id(conn.assigns)
+        },
+        private_repositories: CheckTools.private_repositories(conn.assigns, account)
+      )
       |> CheckTools.run_result(account)
     end
   end

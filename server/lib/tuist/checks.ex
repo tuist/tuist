@@ -80,10 +80,67 @@ defmodule Tuist.Checks do
   def available?(account), do: Environment.runners_available?() and FeatureFlags.ci_enabled?(account)
 
   @doc """
-  Whether `subject` may read private runs and logs. Public account access
-  alone covers only runs of public repositories and never their logs.
+  Whether `subject` may read the private runs and logs of all the account's
+  repositories. Public account access alone covers only runs of public
+  repositories and never their logs, and an account token limited to some
+  projects covers only its repositories (`private_repositories/2`).
   """
+  def logs_readable?(%AuthenticatedAccount{all_projects: false}, _account), do: false
   def logs_readable?(subject, account), do: Authorization.authorize(:runners_check_logs_read, subject, account) == :ok
+
+  @doc """
+  The repositories whose private runs, and what their jobs print, `subject`
+  may read or act on: `:all`, or the lowercase names of the GitHub
+  repositories connected to the projects of an account token limited to some
+  projects. Runs belong to repositories, not projects, so such a token
+  otherwise reaches every repository of the account. Pass it as
+  `private_repositories:` to every way to read runs.
+  """
+  def private_repositories(%AuthenticatedAccount{all_projects: false, project_ids: project_ids} = subject, account) do
+    if Authorization.authorize(:runners_check_logs_read, subject, account) == :ok do
+      Repo.all(
+        from(c in VCSConnection,
+          join: p in assoc(c, :project),
+          where: p.account_id == ^account.id and p.id in ^project_ids and c.provider == :github,
+          distinct: true,
+          select: fragment("lower(?)", c.repository_full_handle)
+        )
+      )
+    else
+      []
+    end
+  end
+
+  def private_repositories(subject, account), do: if(logs_readable?(subject, account), do: :all, else: [])
+
+  @doc "Whether `private_repositories/2`'s answer covers `repository`."
+  def repository_permitted?(:all, _repository), do: true
+
+  def repository_permitted?(repositories, repository) when is_binary(repository),
+    do: String.downcase(repository) in repositories
+
+  def repository_permitted?(_repositories, _repository), do: false
+
+  @doc """
+  Whether `subject` may read what the account's check job `workflow_job_id`
+  prints, or act on it: whether its run's repository is one
+  `private_repositories/2` covers.
+  """
+  def job_permitted?(subject, account, workflow_job_id) do
+    case private_repositories(subject, account) do
+      :all ->
+        true
+
+      repositories ->
+        Repo.exists?(
+          from(r in Run,
+            left_join: j in assoc(r, :jobs),
+            where: r.account_id == ^account.id and fragment("lower(?)", r.repository) in ^repositories,
+            where: r.plan_workflow_job_id == ^workflow_job_id or j.workflow_job_id == ^workflow_job_id
+          )
+        )
+    end
+  end
 
   @doc "Whether a runner job plans or runs checks."
   def runner_job?(workflow_job_id) do
@@ -219,12 +276,15 @@ defmodule Tuist.Checks do
   @doc """
   Starts a run somebody asked for in `repository`: `ref` (the default branch
   by default) at `revision` (its head by default), as a `manual` or `schedule`
-  event.
+  event. A repository `private_repositories:` leaves out is unknown.
   """
-  def start_requested_run(%Account{} = account, attrs) do
+  def start_requested_run(%Account{} = account, attrs, opts \\ []) do
     with :ok <- check_available(account),
          {:ok, installation} <- installation(account.id),
          {:ok, repository, default_branch} <- github_repository(installation, attrs[:repository]),
+         true <-
+           repository_permitted?(Keyword.get(opts, :private_repositories, :all), repository) ||
+             {:error, :unknown_repository},
          ref = attrs[:ref] || "refs/heads/#{default_branch}",
          {:ok, revision} <- revision(attrs[:revision], ref, repository, installation) do
       start_run(account, %{
@@ -1054,9 +1114,16 @@ defmodule Tuist.Checks do
     [{nulls_last, dynamic([r], fragment("? - ?", r.finished_at, r.inserted_at))}, {:desc, :id}]
   end
 
+  # Runs of public repositories and the private ones `private_repositories:`
+  # names (`private_repositories/2`); all of them without it.
   defp visible_runs(account_id, opts) do
     query = from(r in Run, where: r.account_id == ^account_id)
-    if opts[:public_only], do: where(query, [r], r.public_repository), else: query
+
+    case Keyword.get(opts, :private_repositories, :all) do
+      :all -> query
+      [] -> where(query, [r], r.public_repository)
+      names -> where(query, [r], r.public_repository or fragment("lower(?)", r.repository) in ^names)
+    end
   end
 
   defp runs_query(account_id, opts) do
@@ -1104,7 +1171,7 @@ defmodule Tuist.Checks do
   has its trend against the equally long period before and a value per bucket.
   """
   def runs_analytics(%Account{id: account_id}, {start_at, end_at}, opts \\ []) do
-    query = account_id |> runs_query(Keyword.take(opts, [:repository, :public_only])) |> exclude(:preload)
+    query = account_id |> runs_query(Keyword.take(opts, [:repository, :private_repositories])) |> exclude(:preload)
     current = where(query, [r], r.inserted_at >= ^start_at and r.inserted_at <= ^end_at)
     previous_start = DateTime.add(start_at, -DateTime.diff(end_at, start_at))
     previous = where(query, [r], r.inserted_at >= ^previous_start and r.inserted_at < ^start_at)
@@ -1198,7 +1265,7 @@ defmodule Tuist.Checks do
 
     from(r in visible_runs(account_id, opts), distinct: true, select: r.repository)
     |> Repo.all()
-    |> Enum.concat(if(opts[:public_only], do: [], else: Repo.all(connected)))
+    |> Enum.concat(if(Keyword.get(opts, :private_repositories, :all) == :all, do: Repo.all(connected), else: []))
     |> Enum.uniq_by(&String.downcase/1)
     |> Enum.sort_by(&String.downcase/1)
   end

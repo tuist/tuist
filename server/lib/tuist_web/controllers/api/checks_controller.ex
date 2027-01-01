@@ -139,7 +139,7 @@ defmodule TuistWeb.API.ChecksController do
   def index(%{assigns: %{selected_account: account}} = conn, params) do
     {runs, cursor} =
       Checks.list_runs(account,
-        public_only: not Checks.logs_readable?(Authentication.authenticated_subject(conn), account),
+        private_repositories: Checks.private_repositories(Authentication.authenticated_subject(conn), account),
         repository: params[:repository],
         status: params[:status],
         page_size: params[:page_size],
@@ -191,7 +191,8 @@ defmodule TuistWeb.API.ChecksController do
       |> Map.take([:repository, :event, :ref, :revision, :idempotency_key])
       |> Map.put(:created_by_user_id, attributed_user_id(conn))
 
-    account |> Checks.start_requested_run(attrs) |> render_started(conn)
+    private_repositories = Checks.private_repositories(Authentication.authenticated_subject(conn), account)
+    account |> Checks.start_requested_run(attrs, private_repositories: private_repositories) |> render_started(conn)
   end
 
   operation(:show,
@@ -203,7 +204,7 @@ defmodule TuistWeb.API.ChecksController do
   )
 
   def show(%{assigns: %{selected_account: account}} = conn, %{check_run_id: run_id}) do
-    with_run(conn, run_id, &json(conn, Checks.serialize_run(&1, account)))
+    with_run(conn, run_id, :read, &json(conn, Checks.serialize_run(&1, account)))
   end
 
   operation(:cancel,
@@ -215,7 +216,7 @@ defmodule TuistWeb.API.ChecksController do
   )
 
   def cancel(%{assigns: %{selected_account: account}} = conn, %{check_run_id: run_id}) do
-    with_run(conn, run_id, fn run ->
+    with_run(conn, run_id, :update, fn run ->
       {:ok, _run} = Checks.cancel_run(run, actor: Authentication.authenticated_subject(conn))
       {:ok, run} = Checks.get_run(account, run_id)
       json(conn, Checks.serialize_run(run, account))
@@ -236,15 +237,23 @@ defmodule TuistWeb.API.ChecksController do
   )
 
   def rerun(conn, %{check_run_id: run_id}) do
-    with_run(conn, run_id, &(&1 |> Checks.rerun(Authentication.authenticated_subject(conn)) |> render_started(conn)))
+    with_run(
+      conn,
+      run_id,
+      :update,
+      &(&1 |> Checks.rerun(Authentication.authenticated_subject(conn)) |> render_started(conn))
+    )
   end
 
-  defp with_run(%{assigns: %{selected_account: account}} = conn, run_id, fun) do
-    public_only = not Checks.logs_readable?(Authentication.authenticated_subject(conn), account)
+  # Changing a run takes its repository, not only the sight of its run.
+  defp with_run(%{assigns: %{selected_account: account}} = conn, run_id, action, fun) do
+    repositories = Checks.private_repositories(Authentication.authenticated_subject(conn), account)
 
-    case Checks.get_run(account, run_id, public_only: public_only) do
-      {:ok, run} -> fun.(run)
-      {:error, :not_found} -> conn |> put_status(:not_found) |> json(%{message: "The check run was not found."})
+    with {:ok, run} <- Checks.get_run(account, run_id, private_repositories: repositories),
+         true <- action == :read or Checks.repository_permitted?(repositories, run.repository) do
+      fun.(run)
+    else
+      _ -> conn |> put_status(:not_found) |> json(%{message: "The check run was not found."})
     end
   end
 

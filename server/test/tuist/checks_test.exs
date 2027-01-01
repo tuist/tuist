@@ -926,7 +926,7 @@ defmodule Tuist.ChecksTest do
     assert stats.duration.avg_values == [100_000, 300_000, 0, 0]
 
     assert %{runs: %{count: 1, values: [1, 0, 0, 0]}, failed: %{count: 0}, duration: %{avg: 100_000}} =
-             Checks.runs_analytics(account, period, public_only: true)
+             Checks.runs_analytics(account, period, private_repositories: [])
 
     assert %{runs: %{count: 1}, failed: %{count: 1}} = Checks.runs_analytics(account, period, repository: "Acme/Other")
 
