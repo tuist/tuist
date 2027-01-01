@@ -7,7 +7,7 @@ HOME="$(eval echo "~$(id -un)")"
 root="$PWD"
 stamp="$root/$3"
 # Steps leave their work outside their outputs, so every stamp has the script's
-# checksum: a change to it runs them all again.
+# checksum: a change to this script runs them all again.
 export HOME LANG=C.UTF-8 LC_ALL=C.UTF-8 MIX_ENV=test
 export PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
 
