@@ -12,6 +12,8 @@ public struct TestableTarget: Equatable, Hashable, Codable, Sendable {
 
     /// The target name and its project path.
     public let target: TargetReference
+    /// Referenced test plans can name a native package directory rather than an Xcode project.
+    public var isPackageContainer: Bool?
     /// Skip test target from TestAction.
     public let isSkipped: Bool
 

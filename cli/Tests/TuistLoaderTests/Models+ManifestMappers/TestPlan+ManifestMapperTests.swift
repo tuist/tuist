@@ -93,6 +93,42 @@ struct TestPlanManifestMapperTests {
         )
     }
 
+    @Test(.inTemporaryDirectory) func referenced_plan_preserves_package_container_paths() async throws {
+        let temporaryDirectory = try #require(FileSystem.temporaryTestDirectory)
+        let testPlanPath = temporaryDirectory.appending(component: "TestPlan.xctestplan")
+        let manifestDirectory = temporaryDirectory.appending(component: "App")
+        let nestedPackage = manifestDirectory.appending(components: "Packages", "Feature")
+        try await fileSystem.writeText(
+            """
+            {
+              "testTargets": [
+                {"target": {
+                  "containerPath": "container:.", "identifier": "RootTests", "name": "RootTests"
+                }},
+                {"target": {
+                  "containerPath": "container:Packages/Feature", "identifier": "FeatureTests", "name": "FeatureTests"
+                }},
+                {"target": {
+                  "containerPath": "container:App.xcodeproj", "identifier": "AppTests", "name": "AppTests"
+                }}
+              ]
+            }
+            """,
+            at: testPlanPath
+        )
+
+        let plan = try await TestPlan.from(
+            path: testPlanPath,
+            isDefault: true,
+            generatorPaths: GeneratorPaths(manifestDirectory: manifestDirectory, rootDirectory: temporaryDirectory)
+        )
+
+        #expect(plan.testTargets.map(\.target.projectPath) == [manifestDirectory, nestedPackage, manifestDirectory])
+        #expect(plan.testTargets.map(\.isPackageContainer) == [true, true, nil])
+        let encoded = try JSONEncoder().encode(plan)
+        #expect(try JSONDecoder().decode(XcodeGraph.TestPlan.self, from: encoded) == plan)
+    }
+
     @Test(.inTemporaryDirectory) func generated_plan_maps_language_and_region() async throws {
         // Given
         let temporaryDirectory = try #require(FileSystem.temporaryTestDirectory)

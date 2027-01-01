@@ -100,20 +100,31 @@ extension XcodeGraph.TestPlan {
         return try XcodeGraph.TestPlan(
             path: path,
             testTargets: xcTestPlan.testTargets.map { testTarget in
-                let relativeProjectPath = projectRelativePath(from: testTarget.target.containerPath)
-                let projectPath: AbsolutePath = if relativeProjectPath.isEmpty {
+                let relativeContainerPath = projectRelativePath(from: testTarget.target.containerPath)
+                let containerPath: AbsolutePath = if relativeContainerPath.isEmpty {
                     generatorPaths.manifestDirectory
                 } else {
-                    try generatorPaths.resolve(path: .relativeToManifest(relativeProjectPath))
-                        .removingLastComponent()
+                    try generatorPaths.resolve(path: .relativeToManifest(relativeContainerPath))
                 }
-                return try TestableTarget(
+                let isPackageContainer = !relativeContainerPath.isEmpty && containerPath.extension != "xcodeproj"
+                let projectPath: AbsolutePath = if relativeContainerPath.isEmpty {
+                    generatorPaths.manifestDirectory
+                } else if isPackageContainer {
+                    containerPath
+                } else {
+                    containerPath.removingLastComponent()
+                }
+                var target = TestableTarget(
                     target: TargetReference(
                         projectPath: projectPath,
                         name: testTarget.target.name
                     ),
                     skipped: !(testTarget.enabled ?? true)
                 )
+                if isPackageContainer {
+                    target.isPackageContainer = true
+                }
+                return target
             },
             isDefault: isDefault
         )

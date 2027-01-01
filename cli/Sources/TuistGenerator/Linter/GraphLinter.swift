@@ -139,10 +139,22 @@ public struct GraphLinter: GraphLinting {
     /// at all. Both plan kinds are linted, since a generated plan's entries are not validated
     /// anywhere else either.
     private func lintSchemesTestPlanTargets(graphTraverser: GraphTraversing) -> [LintingIssue] {
-        graphTraverser.schemes().flatMap { scheme in
+        let localPackages = graphTraverser.projects.values.flatMap(\.packages)
+        let localPackagePaths = Set(localPackages.compactMap { package -> AbsolutePath? in
+            guard case let .local(path) = package else { return nil }
+            return path
+        })
+        return graphTraverser.schemes().flatMap { scheme in
             (scheme.testAction?.testPlans ?? []).flatMap { testPlan in
                 testPlan.testTargets.compactMap { testableTarget -> LintingIssue? in
                     let reference = testableTarget.target
+                    // Xcode resolves native package test targets outside Tuist's target graph.
+                    if testPlan.kind == .referenced,
+                       testableTarget.isPackageContainer == true,
+                       localPackagePaths.contains(reference.projectPath)
+                    {
+                        return nil
+                    }
                     guard graphTraverser.target(path: reference.projectPath, name: reference.name) == nil else {
                         return nil
                     }
