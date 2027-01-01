@@ -189,14 +189,6 @@ server:
       keyIds: [k2026-11]
       currentKeyId: k2026-11
       legacyKey: false
-    # Token signing key rotation, see infra/credential-rotation.md:
-    # SECRET_KEYS/tokens_previous holds the key that only verifies.
-    # The field must exist first: a missing one fails the whole sync.
-    previousTokensKey:
-      enabled: true
-      # Step (b), the swap: `tokens_previous` is now the retired key. From this
-      # time it verifies only refresh tokens.
-      accessUntil: "2026-12-29T00:00:00+00:00"
     originAppKey:
       enabled: true
     # LEGACY_BITRISE_ACCOUNTS/account_ids must exist in this env's vault
