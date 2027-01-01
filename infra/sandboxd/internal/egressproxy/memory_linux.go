@@ -24,6 +24,9 @@ const (
 	// start it and that it goes down to.
 	guardHigh = 60
 	guardLow  = 40
+	// guardSpare is how little a connection may hold for ending it to free
+	// nothing worth its loss.
+	guardSpare = 64 << 10
 )
 
 // guard runs for as long as the process. Without a limit on its cgroup there
@@ -37,23 +40,43 @@ func (s *Server) guard() {
 	if !ok {
 		return
 	}
-	read := func(name string) int64 {
-		value, err := os.ReadFile(filepath.Join("/sys/fs/cgroup", path, name))
-		if err != nil {
-			return 0
-		}
-		n, _ := strconv.ParseInt(strings.TrimSpace(string(value)), 10, 64)
-		return n
-	}
-	limit := read("memory.max")
+	dir := filepath.Join("/sys/fs/cgroup", path)
+	limit := readInt(filepath.Join(dir, "memory.max"))
 	if limit == 0 {
 		return
 	}
 	for range time.Tick(guardInterval) {
-		if used := read("memory.current"); used > limit*guardHigh/100 {
+		if used := memoryUsed(dir); used > limit*guardHigh/100 {
 			s.relieve(used - limit*guardLow/100)
 		}
 	}
+}
+
+// memoryUsed is what the cgroup in dir holds without its page cache, which
+// the kernel drops when the cgroup needs room.
+func memoryUsed(dir string) int64 {
+	stat, err := os.ReadFile(filepath.Join(dir, "memory.stat"))
+	if err != nil {
+		return 0
+	}
+	used := readInt(filepath.Join(dir, "memory.current"))
+	for line := range strings.Lines(string(stat)) {
+		name, value, _ := strings.Cut(strings.TrimSpace(line), " ")
+		if name == "active_file" || name == "inactive_file" {
+			n, _ := strconv.ParseInt(value, 10, 64)
+			used -= n
+		}
+	}
+	return used
+}
+
+func readInt(path string) int64 {
+	value, err := os.ReadFile(path)
+	if err != nil {
+		return 0
+	}
+	n, _ := strconv.ParseInt(strings.TrimSpace(string(value)), 10, 64)
+	return n
 }
 
 // relieve resets the fullest connections of the guest that holds the most
@@ -76,7 +99,7 @@ func (s *Server) relieve(excess int64) {
 		var own []held
 		total := int64(0)
 		for _, conn := range sb.openSockets() {
-			if n := queued(conn); n > 0 {
+			if n := queued(conn); n >= guardSpare {
 				own = append(own, held{conn, n})
 				total += n
 			}
