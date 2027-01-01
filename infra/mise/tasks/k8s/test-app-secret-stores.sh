@@ -384,7 +384,9 @@ for environment in ("staging", "canary", "production"):
     for name, (app, item, workflow) in mapping.items():
         identity = ["--as=integration-app", "--as-group=integration-app-deployers",
                     f"--as-group=github-actions:workflow:{workflow}.yml"]
-        own = external_secret(app, "admission-own-item", name, f"{item}/password", "")
+        # Pulse CI may only own pulse* Secrets in observability.
+        prefix = "pulse-" if app == "observability" else ""
+        own = external_secret(app, f"{prefix}admission-own-item", name, f"{item}/password", "")
         attempt = external_secret(app, "admission-token", name, "ESO_SERVICE_ACCOUNT_TOKEN/credential", "")
 
         def admission_denied():
