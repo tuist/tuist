@@ -52,6 +52,8 @@ Air 帳戶具有固定的並行上限：2 個標準 macOS 作業 (16 vCPU / 48 G
 
 當作業被認領或執行時，你可以在其 runner 上開啟 shell 或觀看其螢幕，例如檢查失敗的建置或卡住的模擬器。這兩者都需要可以附加到 runner 的角色； **Viewer** 角色則無法。
 
+Tuist 自行啟動的作業權限控管更為嚴格，類似 GitLab 中的受保護分支。<.localized_link href="/guides/features/workflows">Workflows</.localized_link> 執行或遠端建置的作業僅對啟動它的人員開放，因此若由權杖或無人介入的代理程式啟動，則不對其他任何人開放。若作業是由推送至預設分支所觸發，或接收了機密，則僅限能夠變更帳戶機密的人員才能開啟。能夠變更機密的人員可以開啟其中任何一項作業。
+
 | | 儀表板 | CLI | 平台 |
 | --- | --- | --- | --- |
 | Shell | **Terminal** 分頁 | `tuist runner ssh <job>` | macOS 和 Linux |

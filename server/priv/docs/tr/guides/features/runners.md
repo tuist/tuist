@@ -52,6 +52,8 @@ Runner'lar **Eşzamanlılık** bölümü, her saat için kabul edilen en yüksek
 
 Bir iş talep edildiğinde veya çalışırken, runner'ında bir kabuk açabilir veya ekranını izleyebilirsiniz; örneğin başarısız olan bir derlemeyi veya takılı kalmış bir simülatörü incelemek için. Her ikisi de runner'lara bağlanabilen bir rol gerektirir; **Görüntüleyici** rolü bağlanamaz.
 
+Tuist'in kendi başlattığı işler daha sıkı kısıtlanmıştır, tıpkı GitLab'daki korumalı dallar gibi. Bir <.localized_link href="/guides/features/workflows">Workflows</.localized_link> çalıştırmasının veya uzak derlemenin işi, yalnızca onu başlatan kişiye açılır; bu nedenle, bir belirteç veya bir insan tarafından değil de bir aracı tarafından başlatılan bir iş başka kimseye açılmaz. Varsayılan dala yapılan bir push'un başlattığı bir çalıştırmanın işi veya gizli anahtarları alan bir iş, yalnızca hesabın gizli anahtarlarını değiştirebilen birine açılır. Gizli anahtarları değiştirebilen kişiler bunların herhangi birini açabilir.
+
 | | Panel | CLI | Platformlar |
 | --- | --- | --- | --- |
 | Kabuk | **Terminal** iş sayfasındaki sekmesi | `tuist runner ssh <job>` | macOS ve Linux |

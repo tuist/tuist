@@ -1,8 +1,8 @@
 {
-  "hash": "49f8e6567a8c272cc3358903256bcc45d848609c11182331ca18a0b87a8f5246",
+  "hash": "9b1919cf0d84f44461204f91a9d6c3631236ca7d14f8edb09ce60879a1cae683",
   "source_path": "server/priv/docs/en/guides/features/runners.md",
   "output_path": "server/priv/docs/yue_Hant/guides/features/runners.md",
-  "output_hash": "c6d5ad0f8e522f50f63f91b0c8cfb3680ca3966a21fc3c61bf75b71f471add7d",
+  "output_hash": "d0fe67895075dec77517baf4341a692ad2b02f6ba93df6c20f80484a8754c55d",
   "hash_tree": {
     "root": {
       "kind": "translation_input",
@@ -13,10 +13,10 @@
           "kind": "source",
           "label": "server/priv/docs/en/guides/features/runners.md",
           "metadata": {
-            "content_hash": "011d6036e0772a46207a907c5598f5455b421a8b4e973c036b8fb641e745107c"
+            "content_hash": "9c63e728411b3b1de2a5a550bdd6ac6959048f197b0aa34a2a2a53c3140c00a6"
           },
           "children": [],
-          "hash": "32c5925c56e8ff525aa6e6191b373dd09970f3ec62444da16ef5c1eef029d222"
+          "hash": "88648ac6ef321f51f1ea6dd4f2e0f06c4a3044c217992dae1b6b2d9b2a3f1337"
         },
         {
           "kind": "translation_config",
@@ -48,7 +48,7 @@
           "hash": "eb75b29e524115fb504e5516154358862e80c22088a6a92a418633cb6906a48e"
         }
       ],
-      "hash": "49f8e6567a8c272cc3358903256bcc45d848609c11182331ca18a0b87a8f5246"
+      "hash": "9b1919cf0d84f44461204f91a9d6c3631236ca7d14f8edb09ce60879a1cae683"
     }
   },
   "baseline_schema_version": 1,
@@ -56,7 +56,7 @@
   "protection_state": "recorded",
   "provider": "openai-compatible",
   "server_context": null,
-  "source_commit_sha": "6ed6a4b19504c545c9a78c1004c8ba4940de9c21",
-  "translated_at": "2026-12-26T18:40:32Z",
+  "source_commit_sha": "9006f100ca8ea19f9615ef1fc9ef68a1b8f1f5e6",
+  "translated_at": "2027-01-01T18:48:18Z",
   "translation_session_id": null
 }

@@ -691,6 +691,9 @@
                 }
               }
             },
+            "workflows": {
+              "text": "İş akışları"
+            },
             "snapshots": {
               "text": "Anlık görüntüler",
               "items": {

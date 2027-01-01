@@ -1,0 +1,62 @@
+{
+  "hash": "167eae8993ccb4f9ea0152f2a8bfecb445b005ecf862369aa11732c9ea2378e0",
+  "source_path": "server/priv/docs/en/guides/features/workflows.md",
+  "output_path": "server/priv/docs/ja/guides/features/workflows.md",
+  "output_hash": "f13edfaab9ae6a43aab6002926a89e71b9cdababa55391a606579a43aa895685",
+  "hash_tree": {
+    "root": {
+      "kind": "translation_input",
+      "label": "server/priv/docs/en/guides/features/workflows.md",
+      "metadata": {},
+      "children": [
+        {
+          "kind": "source",
+          "label": "server/priv/docs/en/guides/features/workflows.md",
+          "metadata": {
+            "content_hash": "847bc327368524bc2d876c753d2d39c15f2778a9478bc58b40833d50edde4174"
+          },
+          "children": [],
+          "hash": "1360e3d27647fd5b570c54e516d6829e8dc90f1c603ccbf840beb9e06cad9e81"
+        },
+        {
+          "kind": "translation_config",
+          "label": "generation",
+          "metadata": {
+            "engine": "l10n-rust",
+            "engine_version": 1,
+            "provider": "openai-compatible",
+            "endpoint": "https://atlas.tuist.dev/inference/v1",
+            "model": "Translator",
+            "source_language": "en",
+            "language": "Japanese",
+            "locale": "ja",
+            "frontmatter_mode": "translate",
+            "retries": 2,
+            "validation": [],
+            "validator_hashes": []
+          },
+          "children": [],
+          "hash": "5ea86cc5b19f64a835bffc14af112be7324f327168700be05084a3e49096683a"
+        },
+        {
+          "kind": "context_bundle",
+          "label": "context",
+          "metadata": {
+            "content_hash": "18846aa5c40707bb63fe0d1cc0d86dd9e6d1cf20e28a646d9f2f3479d93d1054"
+          },
+          "children": [],
+          "hash": "4699feaf550f4ef08f56b60a5faaf30a436750c01bda864338a8ee0a33c89565"
+        }
+      ],
+      "hash": "167eae8993ccb4f9ea0152f2a8bfecb445b005ecf862369aa11732c9ea2378e0"
+    }
+  },
+  "baseline_schema_version": 1,
+  "model": "Translator",
+  "protection_state": "recorded",
+  "provider": "openai-compatible",
+  "server_context": null,
+  "source_commit_sha": "9006f100ca8ea19f9615ef1fc9ef68a1b8f1f5e6",
+  "translated_at": "2027-01-01T18:48:43Z",
+  "translation_session_id": null
+}

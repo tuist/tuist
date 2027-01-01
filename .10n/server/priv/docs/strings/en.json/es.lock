@@ -1,8 +1,8 @@
 {
-  "hash": "711d425afd81fadda4565b1f26bd0877d84bffe23a37a488ea58c08604904125",
+  "hash": "278639af157b783c8686f139c468e27bf607fb7661c00ef5d3d32c5639639f9a",
   "source_path": "server/priv/docs/strings/en.json",
   "output_path": "server/priv/docs/strings/es.json",
-  "output_hash": "5f3876738de793e153ce1bfcc8d9b3fdf5a8ab2f03fb6128b94969534102ea6a",
+  "output_hash": "cf49ea420d74103a38b839341569e02c0b6fde2cd97e59df8848d5a6aaebc085",
   "hash_tree": {
     "root": {
       "kind": "translation_input",
@@ -13,10 +13,10 @@
           "kind": "source",
           "label": "server/priv/docs/strings/en.json",
           "metadata": {
-            "content_hash": "a7f084f9e6b163f45f60eebfdaa4fa8e6aac63b498683d93b6344c344ed4383b"
+            "content_hash": "3cc874162b047c993ceacb3150cc1378f40d098a6ea51ac7a718211b5c9b3fdf"
           },
           "children": [],
-          "hash": "394b9993f3909be7f38cf4d3fa6bc63e897f33eac242f25a75f8111dce38865f"
+          "hash": "b819992593fe3fa5730a237d50de5d2b8690b11aebccb022171083ee71a2c353"
         },
         {
           "kind": "translation_config",
@@ -48,7 +48,7 @@
           "hash": "750c41c3bc49c8f1fc3018b6ac2ae4e9c506accba7058f4df8cce32f6b7471ca"
         }
       ],
-      "hash": "711d425afd81fadda4565b1f26bd0877d84bffe23a37a488ea58c08604904125"
+      "hash": "278639af157b783c8686f139c468e27bf607fb7661c00ef5d3d32c5639639f9a"
     }
   },
   "baseline_schema_version": 1,
@@ -56,7 +56,7 @@
   "protection_state": "recorded",
   "provider": "openai-compatible",
   "server_context": null,
-  "source_commit_sha": "35f28c7a4706a815688eb11c1dc74044b1b4242a",
-  "translated_at": "2026-12-29T16:03:40Z",
+  "source_commit_sha": "9006f100ca8ea19f9615ef1fc9ef68a1b8f1f5e6",
+  "translated_at": "2027-01-01T18:48:59Z",
   "translation_session_id": null
 }

@@ -691,6 +691,9 @@
                 }
               }
             },
+            "workflows": {
+              "text": "워크플로"
+            },
             "snapshots": {
               "text": "스냅샷",
               "items": {

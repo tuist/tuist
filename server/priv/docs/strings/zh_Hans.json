@@ -691,6 +691,9 @@
                 }
               }
             },
+            "workflows": {
+              "text": "工作流"
+            },
             "snapshots": {
               "text": "快照",
               "items": {

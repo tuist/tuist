@@ -52,6 +52,8 @@ Runners 儀表板嘅 **「並行」** 部分顯示每小時獲准使用嘅 vCPU 
 
 當 job 被認領或運行時，你可以喺佢嘅 runner 上開啟 shell 或觀看佢嘅畫面，例如檢查失敗嘅 build 或卡住嘅模擬器。兩者都需要可以附加到 runner 嘅角色； **Viewer** 角色唔得。
 
+Tuist 自行啟動嘅 Job 權限更為嚴格，猶如 GitLab 嘅受保護分支。<.localized_link href="/guides/features/workflows">Workflows</.localized_link> 執行或遠端建構嘅 Job 只會對啟動者開放，因此由 token 或 agent（無人手動啟動）觸發嘅 Job，將不會對其他任何人開放。由 push 至 default branch 觸發嘅 run 所產生嘅 Job，或接收咗 secrets 嘅 Job，只會對有權更改帳戶 secrets 嘅人員開放。有權更改 secrets 嘅人員可以查閱任何相關 Job。
+
 | | 儀表板 | CLI | 平台 |
 | --- | --- | --- | --- |
 | Shell | **終端機** 分頁喺 job 頁面 | `tuist runner ssh <job>` | macOS 同 Linux |

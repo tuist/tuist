@@ -52,6 +52,8 @@ Si los flujos de trabajo siguen en cola en el límite de seguridad, [contáctano
 
 Mientras un trabajo está reclamado o en ejecución, puedes abrir una shell en su runner o ver su pantalla, por ejemplo, para inspeccionar una compilación fallida o un simulador atascado. Ambas opciones necesitan un rol que pueda adjuntarse a los runners; el rol **Viewer** no puede.
 
+Los trabajos que inicia el propio Tuist son más restrictivos, al igual que las ramas protegidas en GitLab. El trabajo de una ejecución de <.localized_link href="/guides/features/workflows">Workflows</.localized_link> o de una compilación remota solo es accesible para la persona que lo inició, por lo que, si lo inició un token o un agente sin intervención humana, no será accesible para nadie más. El trabajo de una ejecución iniciada por un push a la rama por defecto, o uno que haya recibido secretos, solo es accesible para alguien que pueda modificar los secretos de la cuenta. Las personas que pueden modificar los secretos pueden abrir cualquiera de ellos.
+
 | | Panel | CLI | Plataformas |
 | --- | --- | --- | --- |
 | Shell | **Terminal** pestaña en la página del trabajo | `tuist runner ssh <job>` | macOS y Linux |

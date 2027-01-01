@@ -144,7 +144,7 @@ Bitrise derlemeleri bir güven politikası aracılığıyla kimlik doğrular. Bi
 3. Bitrise iş akışında, **OIDC Kimlik Belirteci Al** adımını `tuist` hedef kitlesiyle ekleyin ve `TUIST_OIDC_ACCOUNT` değerini Tuist hesap tanıtıcınıza ayarlayın.
 
 > [!IMPORTANT]
-> 31 Aralık 2026 tarihine kadar, iletişime geçtiğimiz sınırlı sayıdaki hesabın Bitrise derlemeleri, `TUIST_OIDC_ACCOUNT` değerini ayarlamadıkları sürece, Bitrise uygulama adlarıyla eşleşen GitHub depolarına bağlı projelere erişmeye devam edebilir. Diğer tüm Bitrise derlemeleri ise bir güven politikası gerektirir ve 1 Ocak 2027'den itibaren bu hesapların derlemeleri de aynı şekilde güven politikasına ihtiyaç duyacaktır.
+> 10 Ocak 2027'ye kadar, iletişime geçtiğimiz birkaç hesabın Bitrise derlemeleri, `TUIST_OIDC_ACCOUNT` ayarlanmadığında, Bitrise uygulama adlarının bağlı olduğu GitHub deposuna bağlı projelere erişmeye devam edecektir. Diğer tüm Bitrise derlemeleri bir güven politikası gerektirir ve 11 Ocak 2027'den itibaren onlar da aynı şekilde bir güven politikasına ihtiyaç duyacaktır.
 
 Diğer güven politikalarında olduğu gibi, eşleşen bir Bitrise derlemesi, önbellek yazmaları da dahil olmak üzere hesaptaki mevcut ve gelecekteki tüm projelere CI erişimi kazanır. `repository_*`, `branch` veya `workflow` taleplerine tek başına güvenmeyin, çünkü Bitrise kullanıcıları bu değerleri kendileri seçer. Uygulama çatalardan gelen pull request'leri derliyorsa, başkalarının kodlarının derlemelerinin eşleşmemesi için `from_fork` talebini de kendi derlemelerinizden birinin taşıdığı belirtecin tam değeriyle ekleyin. `TUIST_OIDC_ACCOUNT` ayarlamak için Tuist 4.215.0 veya sonrası, `tuist_ex` ya da Gradle eklentisi gerekir; bunu tüm iş akışı için ayarlayın, örneğin `bitrise.yml` dosyasında `app: envs:` altında.
 

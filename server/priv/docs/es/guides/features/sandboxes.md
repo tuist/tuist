@@ -441,7 +441,7 @@ Un Xcode puede estar disponible en más de una versión de macOS, por lo que el 
 
 ## Restringir el acceso a la red {#egress}
 
-Una sandbox de Linux accede a internet por defecto. Para limitar lo que puede alcanzar, asígnale una lista de permitidos de salida: direcciones IPv4 o CIDR, y dominios. Una lista de permitidos vacía desactiva el acceso a internet.
+Por defecto, un sandbox de Linux tiene acceso a internet. Para limitar lo que puede alcanzar, asígnale una lista de permitidos de salida: direcciones IPv4 o CIDR, y dominios. Una lista de permitidos vacía solo permite Tuist. Todo lo demás se rechaza, con [algunos límites](#egress-limits) a tener en cuenta.
 
 | Tarea | CLI | API | MCP |
 | --- | --- | --- | --- |
@@ -452,15 +452,26 @@ Una sandbox de Linux accede a internet por defecto. Para limitar lo que puede al
 
 En el panel, **Sandboxes → Red** cubre todas las sandboxes de la cuenta con una lista de permitidos, en un rango de fechas de hasta 30 días. Su **Resumen** pestaña muestra gráficos de intentos a lo largo del tiempo por resultado (bloqueado, bloquearía o permitido) sobre las [políticas](#egress-policies). Su **Destinos** pestaña enumera cada destino, 25 por página, cada uno con los intentos de cada resultado obtenido (bloqueado, bloquearía o permitido) y los sandboxes detrás de él, que puedes buscar, filtrar por resultado y ordenar. La página de un destino grafica sus propios intentos por resultado y lista los sandboxes que llegaron a él y, para un nombre, las direcciones y puertos a los que se conectaron. La **Red** pestaña en la página del propio sandbox muestra su lista de permitidos y un registro de su tráfico, del más reciente al más antiguo, que puedes buscar, filtrar por resultado y tipo, y ordenar. Una fila es una búsqueda o una conexión. Un sandbox que realiza cientos en 15 segundos agrupa sus repeticiones en una sola fila, indicando cuántas representa, como **×40**. Para cambiar la lista de permitidos, usa la CLI, la API o MCP.
 
-- **Un dominio es un nombre exacto o `*.` seguido de un dominio.** `api.github.com` permite solo ese nombre. `*.githubusercontent.com` permite `githubusercontent.com` y sus subdominios, como `raw.githubusercontent.com`. La sandbox resuelve nombres a través de su host, que solo responde con los nombres permitidos y permite a la sandbox alcanzar las direcciones que devolvió, hasta que esas respuestas expiren.
-- **Todo lo demás se rechaza.** Una conexión a otra dirección falla de inmediato, y la búsqueda de otro nombre responde que el nombre no existe, por lo que el nombre nunca sale del host.
+- **Un dominio es un nombre exacto o `*.` seguido de un dominio.** `api.github.com` permite solo ese nombre. `*.githubusercontent.com` permite `githubusercontent.com` y sus subdominios, como `raw.githubusercontent.com`. El host del sandbox comprueba qué sitio solicita cada conexión y se conecta a ese sitio él mismo, por lo que un dominio permitido no abre otros sitios que compartan su dirección. Un dominio abre HTTPS en el puerto 443 y HTTP en el puerto 80. HTTP/3 se rechaza, por lo que los clientes usan HTTPS sobre TCP en su lugar.
+- **Una dirección o CIDR permite el acceso a lo que haya allí.** Tuist no comprueba a qué sitio solicita acceso una conexión hacia él, por lo que es preferible usar un dominio cuando las direcciones alojan varios sitios.
+- **Se rechazan otros nombres y direcciones.** Una conexión a otra dirección o sitio falla de inmediato, y la resolución de otro nombre devuelve que no existe, por lo que el nombre nunca sale del host.
 - **Tuist sigue funcionando.** La sandbox siempre se comunica con el servidor de Tuist y la caché de tu cuenta, por lo que los comandos de `tuist` y la caché de Tuist funcionan independientemente de lo que diga la lista de permitidos. [URLs de puertos](#https-ports) y [SSH](#ssh) alcanzan la sandbox a través de su host, no de su red, por lo que también siguen funcionando.
-- **Un cambio se aplica de inmediato.** Una sandbox en ejecución obtiene la nueva lista de permitidos en segundos y pierde sus conexiones abiertas a destinos que ya no permite. Una sandbox pausada o archivada la obtiene al reanudarse. La lista de permitidos se mantiene a través de pausas, reanudaciones y archivados.
+- **Un cambio se aplica de inmediato.** Un sandbox en ejecución recibe la nueva lista de permitidos en cuestión de segundos y cierra sus conexiones abiertas a destinos que ya no permite. Si antes no tenía lista de permitidos, o solo estaba en modo observación, todas sus conexiones web se cierran y se reconectan. Si está en pausa o archivado, la recibe al reanudarse. La lista de permitidos se mantiene durante las pausas, reanudaciones y archivados.
 - **[Snapshots](#snapshots) la hereda.** Una sandbox creada a partir de una instantánea toma la lista de permitidos que tenía la sandbox cuando se tomó la instantánea, y una creación a partir de una instantánea no puede pasar la suya propia.
 - **Solo IPv4** Las sandboxes no tienen dirección IPv6. Una lista de permitidos admite hasta 500 entradas.
 - **Cambiar la lista de permitidos de un sandbox o leer su registro de tráfico requiere el mismo acceso que ejecutar comandos en él.** Consulta [Acceso](#security-access). La página de Network sigue mostrando a cada miembro los destinos de la cuenta y los sandboxes que llegaron a ellos.
 - **Una cuenta puede realizar hasta 60 cambios por minuto** en las listas de permitidos de sus sandboxes y en sus [políticas](#egress-policies) en total, y 50 MB de estos cambios al día, límite que solo alcanzan las listas de permitidos muy largas. Superado ese límite, un cambio devuelve un error `rate_limited` con el tiempo de espera.
 - **Las sandboxes de macOS aún no admiten una lista de permitidos.**
+
+### Lo que una lista de permitidos no detiene {#egress-limits}
+
+Tuist lee el nombre del sitio que solicita una conexión, pero no descifra lo que sigue. Esto deja algunas vías para que el código envíe datos al exterior:
+
+- **A través de un sitio permitido.** El código que accede a `github.com` puede hacer push a cualquier repositorio para el que tenga credenciales.
+- **Detrás de un sitio permitido.** Algunas redes de distribución de contenido aceptan una solicitud cifrada para uno de sus sitios a través de una conexión que solicitó otro. Muchas la rechazan, pero eso queda a su discreción.
+- **A cualquier destino en una dirección o CIDR permitida.**
+
+Mantén fuera del sandbox los secretos que el código no debería tener, sea cual sea su lista de permitidos.
 
 ### Crear la lista de permitidos en modo observación {#egress-observe}
 
@@ -611,7 +622,7 @@ Compara los cargos totales para la misma carga de trabajo, incluyendo el uso de 
 
 - Cada sandbox es su propia máquina virtual con su propio kernel. Los sandboxes no comparten sistema de archivos, memoria ni procesos entre sí ni con los trabajos de CI.
 - Los sandboxes se ejecutan en máquinas dedicadas gestionadas por Tuist, la misma flota que los <.localized_link href="/guides/features/runners">Tuist Runners</.localized_link>.
-- Un sandbox puede acceder a internet a menos que tú o la [política predeterminada](#egress-policies) le asignen una [lista de permitidos de salida](#egress), que limita una sandbox de Linux a las direcciones y dominios que indiques, o desactiva su acceso a internet. Trata lo que un agente puede acceder desde ella de la misma forma que tratarías un trabajo de CI.
+- Un sandbox puede acceder a internet a menos que tú o la [política predeterminada](#egress-policies) le asignen una [lista de permitidos de salida](#egress), que limita un sandbox de Linux a las direcciones y dominios que especifiques, o solo a Tuist. Una lista de permitidos tiene [límites](#egress-limits), por lo que trata lo que un agente puede acceder desde ella como lo harías con un trabajo de CI.
 - Las sandboxes no pueden comunicarse entre sí, ni con los hosts en los que se ejecutan, ni con los servicios internos de Tuist.
 
 ### Cifrado {#security-encryption}

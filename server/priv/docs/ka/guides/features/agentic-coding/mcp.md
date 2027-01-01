@@ -891,9 +891,21 @@ Cargo-ის კრეიტები დაჯგუფებულია ზ�
 | `list_vault_events` | ჩამონათვალი იმისა, თუ ვინ შეცვალა ანგარიშის საცავები და რომელმა დავალებებმა მიიღეს ან უარყვეს საიდუმლოება, უახლესები პირველ რიგში. ფილტრაცია `vault`-ით, `secret_name` ან `type`. | `account_handle` |
 | `create_vault` | ცარიელი საცავის შექმნა. მიერთებამდე ვერცერთი კომპონენტი მიიღებს მის საიდუმლოებებს. | `account_handle`, `vault` |
 | `delete_vault` | საცავის წაშლა მის საიდუმლოებებთან და კავშირებთან ერთად. მისი ლოგი რჩება. | `account_handle`, `vault` |
-| `disconnect_vault` | საცავიდან კავშირის მოხსნა (`feature` `remote_builds`; `project` არის იდენტიფიკატორი, ან `*` ყველასთან კავშირისთვის). | `account_handle`, `vault`, `feature`, `project` |
+| `disconnect_vault` | აიღეთ კავშირი საცავიდან. `feature` `remote_builds`-ისთვის გადაეცით `project`: handle, ან `*` ყველასთან კავშირისთვის. `workflows`-ისთვის გადაეცით `repository`: მისი `owner/name`. | `account_handle`, `vault`, `feature` |
 | `set_secret` | საცავის უკვე არსებული საიდუმლოების მნიშვნელობის შეცვლა. | `account_handle`, `vault`, `name`, `value` |
 | `delete_secret` | საიდუმლოების წაშლა საცავიდან. მისი ლოგი რჩება. | `account_handle`, `vault`, `name` |
+
+#### Workflows
+
+ეს ინსტრუმენტები ხელმისაწვდომია ანგარიშებისთვის, რომლებსაც აქვთ <.localized_link href="/guides/features/workflows">Workflows</.localized_link>. საჯარო ანგარიშის წვდომა აჩვენებს მხოლოდ იმ რეპოზიტორიების გაშვებებს, რომლებიც GitHub-მა გაშვების დაწყებისას საჯაროდ განსაზღვრა. კერძო გაშვებებს სჭირდებათ ლოგების იგივე წვდომა. წაიკითხეთ ჯობის ლოგი `list_runner_job_logs`-ით და მისი `workflow_job_id`-ით.
+
+| ხელსაწყო | "აღწერა" | სავალდებულო პარამეტრები |
+|------|-------------|---------------------|
+| `list_workflow_runs` | ანგარიშის Workflows-ის გაშვებებისა და მათი ჯობების სია, უახლესებით დაწყებული. | `account_handle` |
+| `get_workflow_run` | მიიღეთ Workflows-ის გაშვება და მისი ჯობები. | `account_handle`, `workflow_run_id` |
+| `start_workflow_run` | გაუშვით `manual` ან `schedule` მოვლენისთვის განსაზღვრული ტრიგერები დაპუშულ commit-ზე. | `account_handle`, `repository` |
+| `cancel_workflow_run` | გააუქმეთ გაშვება და მისი დაუსრულებელი დავალებები. | `account_handle`, `workflow_run_id` |
+| `rerun_workflow_run` | დაიწყეთ იგივე მოვლენის ახალი გაშვება იგივე commit-ებზე. | `account_handle`, `workflow_run_id` |
 
 #### სნეპშოტები
 

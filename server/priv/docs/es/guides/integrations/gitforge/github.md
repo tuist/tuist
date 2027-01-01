@@ -55,6 +55,13 @@ Tuist usa el evento de webhook `check_run` para gestionar las acciones de check 
 
 Las apps registradas antes de noviembre de 2026 también solicitaron **Contenido** (lectura), **Incidencias** (lectura y escritura), y los eventos `Pull request` e `Issue comment`. Tuist no los utiliza. Puedes eliminarlos en la configuración de la app en tu instancia de GitHub Enterprise Server; la eliminación de permisos surte efecto sin necesidad de reinstalar la app.
 
+#### Permisos de la app para Workflows {#github-app-workflows}
+
+<.localized_link href="/guides/features/workflows">Workflows</.localized_link> requiere más permisos que los solicitados en el flujo del manifiesto. Añádelos en la configuración de la app en tu instancia y, a continuación, acepta los nuevos permisos donde está instalada la app:
+
+- **Contenido** (`contents`), de solo lectura, para recibir pushes y clonar repositorios privados.
+- Los eventos `Push` y `Pull request`, que inician las ejecuciones.
+
 #### Rotación de credenciales {#rotating-credentials}
 
 Tuist almacena la clave privada de la app y el secreto del webhook para tu instancia. Un administrador de la organización puede reemplazar ambos desde la tarjeta de GitHub en la página de integraciones de la organización sin necesidad de reinstalar la app:

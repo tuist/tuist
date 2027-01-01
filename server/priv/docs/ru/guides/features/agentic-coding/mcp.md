@@ -891,9 +891,21 @@ CLI, REST API и MCP используют настроенную систему 
 | `list_vault_events` | Выводит список пользователей, изменявших хранилища аккаунта, и задач, получивших или не получивших секрет, в порядке убывания даты. Фильтрация по `vault`, `secret_name` или `type`. | `account_handle` |
 | `create_vault` | Создает пустое хранилище. Секреты не передаются, пока хранилище не будет подключено. | `account_handle`, `vault` |
 | `delete_vault` | Удаляет хранилище вместе с его секретами и подключениями. Журнал сохраняется. | `account_handle`, `vault` |
-| `disconnect_vault` | Удаляет подключение хранилища (`feature` `remote_builds`; `project` — это идентификатор, или `*` для подключения ко всем). | `account_handle`, `vault`, `feature`, `project` |
+| `disconnect_vault` | Получите подключение из хранилища. Для `feature` `remote_builds` передайте `project`: handle или `*` для подключения ко всем. Для `workflows` передайте `repository`: его `owner/name`. | `account_handle`, `vault`, `feature` |
 | `set_secret` | Изменяет значение секрета, который уже есть в хранилище. | `account_handle`, `vault`, `name`, `value` |
 | `delete_secret` | Удаляет секрет из хранилища. Журнал сохраняется. | `account_handle`, `vault`, `name` |
+
+#### Workflows
+
+Эти инструменты доступны для аккаунтов с <.localized_link href="/guides/features/workflows">Workflows</.localized_link>. При публичном доступе к аккаунту отображаются только запуски для репозиториев, которые GitHub определил как публичные на момент начала запуска. Для приватных запусков требуются те же права доступа, что и для просмотра логов. Логи задач можно прочитать с помощью `list_runner_job_logs` и их `workflow_job_id`.
+
+| Инструмент | Описание | Обязательные параметры |
+|------|-------------|---------------------|
+| `list_workflow_runs` | Вывести список запусков workflows для аккаунта и их задач, начиная с самых новых. | `account_handle` |
+| `get_workflow_run` | Получить запуск workflow и его задачи. | `account_handle`, `workflow_run_id` |
+| `start_workflow_run` | Запустите триггеры, объявленные для события `manual` или `schedule` на отправленном коммите. | `account_handle`, `repository` |
+| `cancel_workflow_run` | Отмените запуск и его незавершенные задачи. | `account_handle`, `workflow_run_id` |
+| `rerun_workflow_run` | Запустите новый прогон того же события на тех же коммитах. | `account_handle`, `workflow_run_id` |
 
 #### Снапшоты
 

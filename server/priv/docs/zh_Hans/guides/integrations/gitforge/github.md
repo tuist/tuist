@@ -55,6 +55,13 @@ Tuist 使用 `check_run` webhook 事件来处理包大小检查操作。清单�
 
 2026 年 11 月之前注册的应用还请求了 **内容** （只读）、 **议题** （读写）以及 `Pull request` 和 `Issue comment` 事件。Tuist 不会使用它们。你可以在 GitHub Enterprise Server 实例的应用设置中移除这些权限；移除权限无需重新安装应用即可生效。
 
+#### 工作流的 App 权限 {#github-app-workflows}
+
+<.localized_link href="/guides/features/workflows">工作流</.localized_link>所需的权限超出了清单流程的请求范围。请在你的实例上的 App 设置中添加这些权限，然后在安装该 App 的位置接受新权限：
+
+- **内容** (`contents`），只读，用于接收推送和克隆私有仓库。
+- `Push` 和 `Pull request` 事件，用于启动运行。
+
 #### 轮换凭据 {#rotating-credentials}
 
 Tuist 会存储你的实例的应用私钥和 Webhook 密钥。组织管理员可以在组织集成页面的 GitHub 卡片中替换这两者，而无需重新安装应用：

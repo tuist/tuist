@@ -52,22 +52,22 @@ msgstr "平均"
 msgid "Bad request"
 msgstr "错误请求"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:112
+#: lib/tuist_web/components/dashboard_navigation.ex:119
 #, elixir-autogen, elixir-format
 msgid "Billing"
 msgstr "账单"
 
-#: lib/tuist_web/components/app_layout_components.ex:73 lib/tuist_web/components/app_layout_components.ex:341 lib/tuist_web/components/dashboard_navigation.ex:217 lib/tuist_web/components/dashboard_search.ex:74
+#: lib/tuist_web/components/app_layout_components.ex:73 lib/tuist_web/components/app_layout_components.ex:341 lib/tuist_web/components/dashboard_navigation.ex:224 lib/tuist_web/components/dashboard_search.ex:74
 #, elixir-autogen, elixir-format
 msgid "Build Runs"
 msgstr "构建运行"
 
-#: lib/tuist_web/components/app_layout_components.ex:62 lib/tuist_web/components/app_layout_components.ex:328 lib/tuist_web/components/dashboard_navigation.ex:215 lib/tuist_web/components/dashboard_navigation.ex:383
+#: lib/tuist_web/components/app_layout_components.ex:62 lib/tuist_web/components/app_layout_components.ex:328 lib/tuist_web/components/dashboard_navigation.ex:222 lib/tuist_web/components/dashboard_navigation.ex:390
 #, elixir-autogen, elixir-format
 msgid "Builds"
 msgstr "构建"
 
-#: lib/tuist_web/components/app_layout_components.ex:500 lib/tuist_web/components/dashboard_navigation.ex:291 lib/tuist_web/components/dashboard_navigation.ex:330
+#: lib/tuist_web/components/app_layout_components.ex:500 lib/tuist_web/components/dashboard_navigation.ex:298 lib/tuist_web/components/dashboard_navigation.ex:337
 #, elixir-autogen, elixir-format
 msgid "Bundles"
 msgstr "包"
@@ -77,7 +77,7 @@ msgstr "包"
 msgid "CI"
 msgstr "CI"
 
-#: lib/tuist_web/components/app_layout_components.ex:279 lib/tuist_web/components/dashboard_navigation.ex:273
+#: lib/tuist_web/components/app_layout_components.ex:279 lib/tuist_web/components/dashboard_navigation.ex:280
 #, elixir-autogen, elixir-format
 msgid "Cache Runs"
 msgstr "缓存运行"
@@ -102,7 +102,7 @@ msgstr "邮件"
 msgid "Error"
 msgstr "错误"
 
-#: lib/tuist_web/components/app_layout_components.ex:745 lib/tuist_web/components/dashboard_navigation.ex:91
+#: lib/tuist_web/components/app_layout_components.ex:745 lib/tuist_web/components/dashboard_navigation.ex:98
 #, elixir-autogen, elixir-format
 msgid "Errors"
 msgstr "错误"
@@ -127,7 +127,7 @@ msgstr "前往控制台"
 msgid "Grafana"
 msgstr "Grafana"
 
-#: lib/tuist_web/components/app_layout_components.ex:629 lib/tuist_web/components/dashboard_navigation.ex:328
+#: lib/tuist_web/components/app_layout_components.ex:629 lib/tuist_web/components/dashboard_navigation.ex:335
 #, elixir-autogen, elixir-format
 msgid "Integrations"
 msgstr "集成"
@@ -142,7 +142,7 @@ msgstr "GitHub 应用安装无效。请重试。"
 msgid "Invalid installation request. Please try again."
 msgstr "安装请求无效。请重试。"
 
-#: lib/tuist_web/components/app_layout_components.ex:717 lib/tuist_web/components/dashboard_navigation.ex:40
+#: lib/tuist_web/components/app_layout_components.ex:717 lib/tuist_web/components/dashboard_navigation.ex:47
 #, elixir-autogen, elixir-format
 msgid "Jobs"
 msgstr "任务"
@@ -162,12 +162,12 @@ msgstr "LiveDashboard"
 msgid "Log out"
 msgstr "退出登录"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:82
+#: lib/tuist_web/components/dashboard_navigation.ex:89
 #, elixir-autogen, elixir-format
 msgid "Members"
 msgstr "成员"
 
-#: lib/tuist_web/components/app_layout_components.ex:262 lib/tuist_web/components/dashboard_navigation.ex:271 lib/tuist_web/components/dashboard_navigation.ex:384
+#: lib/tuist_web/components/app_layout_components.ex:262 lib/tuist_web/components/dashboard_navigation.ex:278 lib/tuist_web/components/dashboard_navigation.ex:391
 #, elixir-autogen, elixir-format
 msgid "Module Cache"
 msgstr "模块缓存"
@@ -212,7 +212,7 @@ msgstr "哎呀，找不到该页面"
 msgid "Operations"
 msgstr "运营"
 
-#: lib/tuist_web/components/app_layout_components.ex:32 lib/tuist_web/components/dashboard_navigation.ex:214 lib/tuist_web/live/ops_database_live.html.heex:8 lib/tuist_web/live/pulse_error_live.ex:151 lib/tuist_web/live/pulse_error_live.ex:167
+#: lib/tuist_web/components/app_layout_components.ex:32 lib/tuist_web/components/dashboard_navigation.ex:221 lib/tuist_web/live/ops_database_live.html.heex:8 lib/tuist_web/live/pulse_error_live.ex:151 lib/tuist_web/live/pulse_error_live.ex:167
 #, elixir-autogen, elixir-format
 msgid "Overview"
 msgstr "概览"
@@ -227,17 +227,17 @@ msgstr "请确保您访问的是正确的资源，并且拥有访问权限。"
 msgid "Prev"
 msgstr "上一页"
 
-#: lib/tuist_web/components/app_layout_components.ex:488 lib/tuist_web/components/dashboard_navigation.ex:290 lib/tuist_web/components/dashboard_search.ex:76 lib/tuist_web/controllers/dashboard_search_controller.ex:141
+#: lib/tuist_web/components/app_layout_components.ex:488 lib/tuist_web/components/dashboard_navigation.ex:297 lib/tuist_web/components/dashboard_search.ex:76 lib/tuist_web/controllers/dashboard_search_controller.ex:141
 #, elixir-autogen, elixir-format
 msgid "Previews"
 msgstr "Previews"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:43
+#: lib/tuist_web/components/dashboard_navigation.ex:50
 #, elixir-autogen, elixir-format
 msgid "Profiles"
 msgstr "描述文件"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:31 lib/tuist_web/components/dashboard_search.ex:72
+#: lib/tuist_web/components/dashboard_navigation.ex:32 lib/tuist_web/components/dashboard_search.ex:72
 #, elixir-autogen, elixir-format
 msgid "Projects"
 msgstr "项目"
@@ -247,12 +247,12 @@ msgstr "项目"
 msgid "Server error"
 msgstr "服务器错误"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:19 lib/tuist_web/components/dashboard_navigation.ex:121 lib/tuist_web/components/dashboard_navigation.ex:124 lib/tuist_web/components/dashboard_navigation.ex:320 lib/tuist_web/components/dashboard_navigation.ex:327
+#: lib/tuist_web/components/dashboard_navigation.ex:20 lib/tuist_web/components/dashboard_navigation.ex:128 lib/tuist_web/components/dashboard_navigation.ex:131 lib/tuist_web/components/dashboard_navigation.ex:327 lib/tuist_web/components/dashboard_navigation.ex:334
 #, elixir-autogen, elixir-format
 msgid "Settings"
 msgstr "设置"
 
-#: lib/tuist_web/components/app_layout_components.ex:512 lib/tuist_web/components/dashboard_navigation.ex:396
+#: lib/tuist_web/components/app_layout_components.ex:512 lib/tuist_web/components/dashboard_navigation.ex:403
 #, elixir-autogen, elixir-format
 msgid "Project Settings"
 msgstr "项目设置"
@@ -282,17 +282,17 @@ msgstr "存储"
 msgid "Switch to your preferred theme"
 msgstr "切换至您首选的主题"
 
-#: lib/tuist_web/components/app_layout_components.ex:127 lib/tuist_web/components/app_layout_components.ex:398 lib/tuist_web/components/dashboard_navigation.ex:227 lib/tuist_web/components/dashboard_search.ex:73
+#: lib/tuist_web/components/app_layout_components.ex:127 lib/tuist_web/components/app_layout_components.ex:398 lib/tuist_web/components/dashboard_navigation.ex:234 lib/tuist_web/components/dashboard_search.ex:73
 #, elixir-autogen, elixir-format
 msgid "Test Cases"
 msgstr "测试用例"
 
-#: lib/tuist_web/components/app_layout_components.ex:115 lib/tuist_web/components/app_layout_components.ex:383 lib/tuist_web/components/dashboard_navigation.ex:223 lib/tuist_web/components/dashboard_search.ex:75
+#: lib/tuist_web/components/app_layout_components.ex:115 lib/tuist_web/components/app_layout_components.ex:383 lib/tuist_web/components/dashboard_navigation.ex:230 lib/tuist_web/components/dashboard_search.ex:75
 #, elixir-autogen, elixir-format
 msgid "Test Runs"
 msgstr "测试运行"
 
-#: lib/tuist_web/components/app_layout_components.ex:104 lib/tuist_web/components/app_layout_components.ex:370 lib/tuist_web/components/dashboard_navigation.ex:221 lib/tuist_web/components/dashboard_navigation.ex:382
+#: lib/tuist_web/components/app_layout_components.ex:104 lib/tuist_web/components/app_layout_components.ex:370 lib/tuist_web/components/dashboard_navigation.ex:228 lib/tuist_web/components/dashboard_navigation.ex:389
 #, elixir-autogen, elixir-format
 msgid "Tests"
 msgstr "测试"
@@ -367,7 +367,7 @@ msgstr "未经授权"
 msgid "Unknown"
 msgstr "未知"
 
-#: lib/tuist_web/components/app_layout_components.ex:318 lib/tuist_web/components/dashboard_navigation.ex:264
+#: lib/tuist_web/components/app_layout_components.ex:318 lib/tuist_web/components/dashboard_navigation.ex:271
 #, elixir-autogen, elixir-format
 msgid "Xcode Cache"
 msgstr "Xcode 缓存"
@@ -407,7 +407,7 @@ msgstr "p90"
 msgid "p99"
 msgstr "p99"
 
-#: lib/tuist_web/components/app_layout_components.ex:166 lib/tuist_web/components/app_layout_components.ex:437 lib/tuist_web/components/dashboard_navigation.ex:228
+#: lib/tuist_web/components/app_layout_components.ex:166 lib/tuist_web/components/app_layout_components.ex:437 lib/tuist_web/components/dashboard_navigation.ex:235
 #, elixir-autogen, elixir-format
 msgid "Flaky Tests"
 msgstr "不稳定测试"
@@ -427,17 +427,17 @@ msgstr "联系我们"
 msgid "This is a public dashboard for the %{account_name}/%{project_name} project."
 msgstr "这是 %{account_name}/%{project_name} 项目的公开仪表盘。"
 
-#: lib/tuist_web/components/app_layout_components.ex:177 lib/tuist_web/components/app_layout_components.ex:448 lib/tuist_web/components/dashboard_navigation.ex:229
+#: lib/tuist_web/components/app_layout_components.ex:177 lib/tuist_web/components/app_layout_components.ex:448 lib/tuist_web/components/dashboard_navigation.ex:236
 #, elixir-autogen, elixir-format
 msgid "Quarantined Tests"
 msgstr "隔离测试"
 
-#: lib/tuist_web/components/app_layout_components.ex:291 lib/tuist_web/components/dashboard_navigation.ex:279
+#: lib/tuist_web/components/app_layout_components.ex:291 lib/tuist_web/components/dashboard_navigation.ex:286
 #, elixir-autogen, elixir-format
 msgid "Generations"
 msgstr "生成"
 
-#: lib/tuist_web/components/app_layout_components.ex:479 lib/tuist_web/components/dashboard_navigation.ex:266
+#: lib/tuist_web/components/app_layout_components.ex:479 lib/tuist_web/components/dashboard_navigation.ex:273
 #, elixir-autogen, elixir-format
 msgid "Gradle Cache"
 msgstr "Gradle 缓存"
@@ -447,7 +447,7 @@ msgstr "Gradle 缓存"
 msgid "Create project"
 msgstr "创建项目"
 
-#: lib/tuist_web/components/app_layout_components.ex:680 lib/tuist_web/components/dashboard_navigation.ex:106 lib/tuist_web/live/bazel_cache_live.ex:24 lib/tuist_web/live/ops_cache_live.html.heex:3
+#: lib/tuist_web/components/app_layout_components.ex:680 lib/tuist_web/components/dashboard_navigation.ex:113 lib/tuist_web/live/bazel_cache_live.ex:24 lib/tuist_web/live/ops_cache_live.html.heex:3
 #, elixir-autogen, elixir-format
 msgid "Cache"
 msgstr "缓存"
@@ -457,7 +457,7 @@ msgstr "缓存"
 msgid "The preview APK doesn't exist or has expired."
 msgstr "预览 APK 不存在或已过期。"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:88 lib/tuist_web/live/components/machine_metrics_charts.ex:85
+#: lib/tuist_web/components/dashboard_navigation.ex:95 lib/tuist_web/live/components/machine_metrics_charts.ex:85
 #, elixir-autogen, elixir-format
 msgid "Metrics"
 msgstr "指标"
@@ -472,7 +472,7 @@ msgstr "身份验证失败"
 msgid "Your identity provider denied access. Please ask your organization admin to assign you to the Tuist application."
 msgstr "你的身份提供商拒绝了访问。请联系组织管理员将你分配到 Tuist 应用。"
 
-#: lib/tuist_web/components/app_layout_components.ex:192 lib/tuist_web/components/app_layout_components.ex:459 lib/tuist_web/components/dashboard_navigation.ex:231
+#: lib/tuist_web/components/app_layout_components.ex:192 lib/tuist_web/components/app_layout_components.ex:459 lib/tuist_web/components/dashboard_navigation.ex:238
 #, elixir-autogen, elixir-format
 msgid "Shards"
 msgstr "分片"
@@ -952,7 +952,7 @@ msgstr "未创建"
 msgid "Open Source"
 msgstr "开源"
 
-#: lib/tuist_web/live/integrations_live.html.heex:79 lib/tuist_web/live/ops_account_helpers.ex:12
+#: lib/tuist_web/live/integrations_live.html.heex:80 lib/tuist_web/live/ops_account_helpers.ex:12
 #, elixir-autogen, elixir-format
 msgid "Organization"
 msgstr "组织"
@@ -1222,17 +1222,17 @@ msgstr "GitHub Enterprise Server 转换清单时返回了 HTTP %{status}。请�
 msgid "General"
 msgstr "常规"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:35
+#: lib/tuist_web/components/dashboard_navigation.ex:42
 #, elixir-autogen, elixir-format
 msgid "Runners"
 msgstr "运行器"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:100
+#: lib/tuist_web/components/dashboard_navigation.ex:107
 #, elixir-autogen, elixir-format
 msgid "Webhooks"
 msgstr "Webhooks"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:39
+#: lib/tuist_web/components/dashboard_navigation.ex:34
 #, elixir-autogen, elixir-format
 msgid "Workflows"
 msgstr "工作流"
@@ -1692,7 +1692,7 @@ msgstr "WAL 归档"
 msgid "Write lag (bytes)"
 msgstr "写入延迟（字节）"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:117
+#: lib/tuist_web/components/dashboard_navigation.ex:124
 #, elixir-autogen, elixir-format
 msgid "Usage"
 msgstr "用量"
@@ -2426,12 +2426,12 @@ msgstr "暂时不可用"
 msgid "Temporarily unavailable."
 msgstr "暂时不可用。"
 
-#: lib/tuist_web/components/app_layout_components.ex:305 lib/tuist_web/components/dashboard_navigation.ex:285
+#: lib/tuist_web/components/app_layout_components.ex:305 lib/tuist_web/components/dashboard_navigation.ex:292
 #, elixir-autogen, elixir-format
 msgid "Modules"
 msgstr "模块"
 
-#: lib/tuist_web/components/app_layout_components.ex:352 lib/tuist_web/components/dashboard_navigation.ex:249
+#: lib/tuist_web/components/app_layout_components.ex:352 lib/tuist_web/components/dashboard_navigation.ex:256
 #, elixir-autogen, elixir-format
 msgid "Tasks"
 msgstr "任务"
@@ -2462,7 +2462,7 @@ msgstr[0] "在 %{count} 天的测量中出现（已丢弃 %{bytes}）。"
 msgid "Placement proposes moving this account off its first region, %{from}, to %{to}."
 msgstr "Placement 建议将此账户从首个区域 %{from} 迁移至 %{to}。"
 
-#: lib/tuist_web/components/app_layout_components.ex:212 lib/tuist_web/components/dashboard_navigation.ex:254
+#: lib/tuist_web/components/app_layout_components.ex:212 lib/tuist_web/components/dashboard_navigation.ex:261
 #, elixir-autogen, elixir-format
 msgid "Bazel Cache"
 msgstr "Bazel 缓存"
@@ -2564,7 +2564,7 @@ msgstr "PR #%{number}"
 msgid "Your organization hasn't verified a login email domain that matches your email, so single sign-on can't create a Tuist account for you. If you were invited, sign up with the invited email address, accept the invitation, and then sign in with single sign-on to link your account."
 msgstr "你的组织尚未验证与你的电子邮件匹配的登录电子邮件域名，因此单点登录无法为你创建 Tuist 账户。如果你收到了邀请，请使用被邀请的电子邮件地址注册，接受邀请，然后使用单点登录登录以关联你的账户。"
 
-#: lib/tuist_web/components/app_layout_components.ex:143 lib/tuist_web/components/app_layout_components.ex:414 lib/tuist_web/components/dashboard_navigation.ex:237
+#: lib/tuist_web/components/app_layout_components.ex:143 lib/tuist_web/components/app_layout_components.ex:414 lib/tuist_web/components/dashboard_navigation.ex:244
 #, elixir-autogen, elixir-format
 msgid "Code Coverage"
 msgstr "代码覆盖率"
@@ -2784,7 +2784,7 @@ msgstr "过去 7 天"
 msgid "Local"
 msgstr "本地"
 
-#: lib/tuist_web/components/app_layout_components.ex:254 lib/tuist_web/components/dashboard_navigation.ex:263 lib/tuist_web/live/toolchain_cache_live.ex:189
+#: lib/tuist_web/components/app_layout_components.ex:254 lib/tuist_web/components/dashboard_navigation.ex:270 lib/tuist_web/live/toolchain_cache_live.ex:189
 #, elixir-autogen, elixir-format
 msgid "Mix Cache"
 msgstr "Mix 缓存"
@@ -2864,7 +2864,7 @@ msgstr "客户端 CAS 成功上传的字节数及本地快照复制的字节数�
 msgid "This account already has a GitHub App registered for a different GitHub host."
 msgstr "此账号已为其他 GitHub 主机注册了 GitHub App。"
 
-#: lib/tuist_web/components/app_layout_components.ex:245 lib/tuist_web/components/dashboard_navigation.ex:262 lib/tuist_web/live/toolchain_cache_live.ex:181
+#: lib/tuist_web/components/app_layout_components.ex:245 lib/tuist_web/components/dashboard_navigation.ex:269 lib/tuist_web/live/toolchain_cache_live.ex:181
 #, elixir-autogen, elixir-format
 msgid "Cargo Cache"
 msgstr "Cargo 缓存"
@@ -2954,62 +2954,62 @@ msgstr "请通过您的登录提供商验证您的电子邮件地址，然后重
 msgid "Your account changed while you were signing in. Please try again."
 msgstr "在您登录期间，您的账户发生了更改。请重试。"
 
-#: lib/tuist_web/components/app_layout_components.ex:155 lib/tuist_web/components/app_layout_components.ex:426 lib/tuist_web/components/dashboard_navigation.ex:243
+#: lib/tuist_web/components/app_layout_components.ex:155 lib/tuist_web/components/app_layout_components.ex:426 lib/tuist_web/components/dashboard_navigation.ex:250
 #, elixir-autogen, elixir-format
 msgid "Test Selection"
 msgstr "测试选择"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:89
+#: lib/tuist_web/components/dashboard_navigation.ex:96
 #, elixir-autogen, elixir-format
 msgid "Logs"
 msgstr "日志"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:90
+#: lib/tuist_web/components/dashboard_navigation.ex:97
 #, elixir-autogen, elixir-format
 msgid "Traces"
 msgstr "追踪"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:184
+#: lib/tuist_web/components/dashboard_navigation.ex:191
 #, elixir-autogen, elixir-format
 msgid "Account AI"
 msgstr "账号 AI"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:177
+#: lib/tuist_web/components/dashboard_navigation.ex:184
 #, elixir-autogen, elixir-format
 msgid "Account Authentication"
 msgstr "账号认证"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:156
+#: lib/tuist_web/components/dashboard_navigation.ex:163
 #, elixir-autogen, elixir-format
 msgid "Account Integrations"
 msgstr "账号集成"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:145
+#: lib/tuist_web/components/dashboard_navigation.ex:152
 #, elixir-autogen, elixir-format
 msgid "Account Settings"
 msgstr "账号设置"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:150
+#: lib/tuist_web/components/dashboard_navigation.ex:157
 #, elixir-autogen, elixir-format
 msgid "Account Tokens"
 msgstr "账号令牌"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:141
+#: lib/tuist_web/components/dashboard_navigation.ex:148
 #, elixir-autogen, elixir-format
 msgid "Account: %{name}"
 msgstr "账户：%{name}"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:385 lib/tuist_web/controllers/dashboard_search_controller.ex:143
+#: lib/tuist_web/components/dashboard_navigation.ex:392 lib/tuist_web/controllers/dashboard_search_controller.ex:143
 #, elixir-autogen, elixir-format
 msgid "App previews"
 msgstr "应用预览"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:386
+#: lib/tuist_web/components/dashboard_navigation.ex:393
 #, elixir-autogen, elixir-format
 msgid "App size analysis"
 msgstr "应用体积分析"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:94
+#: lib/tuist_web/components/dashboard_navigation.ex:101
 #, elixir-autogen, elixir-format
 msgid "Automations"
 msgstr "自动化"
@@ -3019,7 +3019,7 @@ msgstr "自动化"
 msgid "Back to search"
 msgstr "返回搜索"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:376
+#: lib/tuist_web/components/dashboard_navigation.ex:383
 #, elixir-autogen, elixir-format
 msgid "Build and test insights"
 msgstr "构建与测试洞察"
@@ -3029,7 +3029,7 @@ msgstr "构建与测试洞察"
 msgid "Builds and test runs appear when you search by ID or link, or with a filter like is:test-run."
 msgstr "通过 ID 或链接搜索，或使用类似 is:test-run 的过滤条件时，将显示构建和测试运行。"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:405
+#: lib/tuist_web/components/dashboard_navigation.ex:412
 #, elixir-autogen, elixir-format
 msgid "Bundle Settings"
 msgstr "Bundle 设置"
@@ -3044,32 +3044,32 @@ msgstr "关闭搜索"
 msgid "Commit SHA or prefix"
 msgstr "Commit SHA 或前缀"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:387
+#: lib/tuist_web/components/dashboard_navigation.ex:394
 #, elixir-autogen, elixir-format
 msgid "Compilation cache"
 msgstr "编译缓存"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:380
+#: lib/tuist_web/components/dashboard_navigation.ex:387
 #, elixir-autogen, elixir-format
 msgid "Configure app bundle analysis"
 msgstr "配置应用 Bundle 分析"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:379
+#: lib/tuist_web/components/dashboard_navigation.ex:386
 #, elixir-autogen, elixir-format
 msgid "Configure automated project workflows"
 msgstr "配置自动化项目工作流"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:378
+#: lib/tuist_web/components/dashboard_navigation.ex:385
 #, elixir-autogen, elixir-format
 msgid "Configure project notifications"
 msgstr "配置项目通知"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:158
+#: lib/tuist_web/components/dashboard_navigation.ex:165
 #, elixir-autogen, elixir-format
 msgid "Connect repositories and CI providers"
 msgstr "连接代码仓库和 CI 提供商"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:377
+#: lib/tuist_web/components/dashboard_navigation.ex:384
 #, elixir-autogen, elixir-format
 msgid "Connect this project to a repository"
 msgstr "将此项目连接到代码仓库"
@@ -3094,17 +3094,17 @@ msgstr "Git 分支"
 msgid "Help"
 msgstr "帮助"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:186
+#: lib/tuist_web/components/dashboard_navigation.ex:193
 #, elixir-autogen, elixir-format
 msgid "Manage AI subscriptions and routing"
 msgstr "管理 AI 订阅和路由"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:179
+#: lib/tuist_web/components/dashboard_navigation.ex:186
 #, elixir-autogen, elixir-format
 msgid "Manage SSO, SCIM and sign-in security"
 msgstr "管理 SSO、SCIM 和登录安全"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:152
+#: lib/tuist_web/components/dashboard_navigation.ex:159
 #, elixir-autogen, elixir-format
 msgid "Manage account API keys"
 msgstr "管理账户 API 密钥"
@@ -3129,7 +3129,7 @@ msgstr "未找到“%{query}”的结果"
 msgid "No results."
 msgstr "无结果。"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:329
+#: lib/tuist_web/components/dashboard_navigation.ex:336
 #, elixir-autogen, elixir-format
 msgid "Notifications"
 msgstr "通知"
@@ -3144,12 +3144,12 @@ msgstr "在…中打开 %{page}"
 msgid "Pages"
 msgstr "页面"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:397
+#: lib/tuist_web/components/dashboard_navigation.ex:404
 #, elixir-autogen, elixir-format
 msgid "Project Integrations"
 msgstr "项目集成"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:399
+#: lib/tuist_web/components/dashboard_navigation.ex:406
 #, elixir-autogen, elixir-format
 msgid "Project Notifications"
 msgstr "项目通知"
@@ -3159,7 +3159,7 @@ msgstr "项目通知"
 msgid "Project name"
 msgstr "项目名称"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:381
+#: lib/tuist_web/components/dashboard_navigation.ex:388
 #, elixir-autogen, elixir-format
 msgid "Project settings"
 msgstr "项目设置"
@@ -3244,7 +3244,7 @@ msgstr "结果类型"
 msgid "to close"
 msgstr "关闭"
 
-#: lib/tuist_web/components/app_layout_components.ex:236 lib/tuist_web/components/dashboard_navigation.ex:257 lib/tuist_web/live/remote_execution_live.ex:39
+#: lib/tuist_web/components/app_layout_components.ex:236 lib/tuist_web/components/dashboard_navigation.ex:264 lib/tuist_web/live/remote_execution_live.ex:39
 #, elixir-autogen, elixir-format
 msgid "Remote execution"
 msgstr "远程执行"
@@ -3259,7 +3259,7 @@ msgstr "此账户没有付费计划。取消试用将使其恢复使用 Air 的�
 msgid "Snapshots"
 msgstr "快照"
 
-#: lib/tuist_web/components/app_layout_components.ex:224 lib/tuist_web/components/dashboard_navigation.ex:255 lib/tuist_web/live/once_cache_live.ex:28
+#: lib/tuist_web/components/app_layout_components.ex:224 lib/tuist_web/components/dashboard_navigation.ex:262 lib/tuist_web/live/once_cache_live.ex:28
 #, elixir-autogen, elixir-format
 msgid "Struo Cache"
 msgstr "Struo 缓存"
@@ -3334,7 +3334,7 @@ msgstr "GitHub Enterprise Server 的响应未包含新应用的所有凭据，�
 msgid "Sign in with your Tuist Google Workspace account to access this page."
 msgstr "请使用你的 Tuist Google Workspace 账号登录以访问此页面。"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:75
+#: lib/tuist_web/components/dashboard_navigation.ex:82
 #, elixir-autogen, elixir-format
 msgid "Images"
 msgstr "图片"
@@ -3344,7 +3344,7 @@ msgstr "图片"
 msgid "Copy command"
 msgstr "复制命令"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:331
+#: lib/tuist_web/components/dashboard_navigation.ex:338
 #, elixir-autogen, elixir-format
 msgid "Test selection"
 msgstr "测试选择"
@@ -3359,17 +3359,17 @@ msgstr "沙盒限制独立于 CI。创建、恢复和运行 Linux 沙盒计入 L
 msgid "iOS simulator limit"
 msgstr "iOS 模拟器限制"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:332
+#: lib/tuist_web/components/dashboard_navigation.ex:339
 #, elixir-autogen, elixir-format
 msgid "Code coverage"
 msgstr "代码覆盖率"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:163
+#: lib/tuist_web/components/dashboard_navigation.ex:170
 #, elixir-autogen, elixir-format
 msgid "Account Vaults"
 msgstr "账户密钥库"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:165
+#: lib/tuist_web/components/dashboard_navigation.ex:172
 #, elixir-autogen, elixir-format
 msgid "Manage the vaults that give remote builds their secrets"
 msgstr "管理为远程构建提供密钥的密钥库"
@@ -3379,7 +3379,7 @@ msgstr "管理为远程构建提供密钥的密钥库"
 msgid "Vaults"
 msgstr "密钥库"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:170
+#: lib/tuist_web/components/dashboard_navigation.ex:177
 #, elixir-autogen, elixir-format
 msgid "Account Audit Log"
 msgstr "账户审计日志"
@@ -3389,7 +3389,7 @@ msgstr "账户审计日志"
 msgid "Audit log"
 msgstr "审计日志"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:172
+#: lib/tuist_web/components/dashboard_navigation.ex:179
 #, elixir-autogen, elixir-format
 msgid "See who changed the account's settings"
 msgstr "查看谁更改了账户设置"
@@ -3398,3 +3398,8 @@ msgstr "查看谁更改了账户设置"
 #, elixir-autogen, elixir-format
 msgid "Personal settings"
 msgstr "个人设置"
+
+#: lib/tuist_web/components/dashboard_navigation.ex:46
+#, elixir-autogen, elixir-format
+msgid "Pipelines"
+msgstr "流水线"

@@ -80,7 +80,7 @@ Build 會執行上傳者提供嘅 source，所以啟動 build 嘅人就可以讀
 
 機密值會喺 job log 中被遮罩。名稱必須以字母或底線開頭，只包含字母、數字同底線，並且唔可以 `TUIST_` 開頭，因為呢個係 Tuist 自己設定嘅。會改變 build 執行內容嘅名稱，例如 `PATH`, `BASH_ENV` 同以 `LD_` 開頭嘅名稱亦會被拒絕。每個值最大可達 32 KB，而每個 account 最多可儲存 100 個機密。
 
-GitHub Actions job 唔會接收 account 機密；佢哋會使用 GitHub 自己嘅機密。
+GitHub Actions 作業唔會接收帳戶機密，而係使用 GitHub 自身嘅機密。<.localized_link href="/guides/features/workflows#secrets">Workflows</.localized_link> 就可以從連接至其 repository 嘅 vault 取得。
 
 ### 防止機密外洩 {#secrets-reach}
 

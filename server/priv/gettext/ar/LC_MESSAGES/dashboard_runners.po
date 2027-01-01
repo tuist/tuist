@@ -32,11 +32,6 @@ msgstr "متوسط المدة"
 msgid "Avg. job duration"
 msgstr "متوسط مدة المهمة"
 
-#: lib/tuist_web/live/runner_workflows_live.html.heex:145 lib/tuist_web/live/runners_live.html.heex:176
-#, elixir-autogen, elixir-format
-msgid "Avg. workflow duration"
-msgstr "متوسط مدة سير العمل"
-
 #: lib/tuist/runners/analytics.ex:976 lib/tuist_web/live/runner_job_live.html.heex:194 lib/tuist_web/live/runner_jobs_live.ex:510 lib/tuist_web/live/runner_jobs_live.html.heex:598 lib/tuist_web/live/runner_workflow_live.ex:187 lib/tuist_web/live/runner_workflow_live.html.heex:340 lib/tuist_web/live/runners_live.html.heex:461 lib/tuist_web/live/runners_live.html.heex:637
 #, elixir-autogen, elixir-format
 msgid "Branch"
@@ -172,16 +167,6 @@ msgstr "لا توجد مهام تطابق عوامل التصفية الحالي
 msgid "No jobs yet"
 msgstr "لا توجد مهام بعد"
 
-#: lib/tuist_web/live/runner_workflow_live.html.heex:401
-#, elixir-autogen, elixir-format
-msgid "No jobs yet for this workflow"
-msgstr "لا توجد مهام بعد لمسار العمل هذا"
-
-#: lib/tuist_web/live/runner_workflows_live.html.heex:402
-#, elixir-autogen, elixir-format
-msgid "No workflows yet"
-msgstr "لا توجد مسارات عمل بعد"
-
 #: lib/tuist_web/live/runner_jobs_live.html.heex:646 lib/tuist_web/live/runner_volumes_live.html.heex:275 lib/tuist_web/live/runner_volumes_live.html.heex:579 lib/tuist_web/live/runner_workflow_live.html.heex:381 lib/tuist_web/live/runner_workflows_live.html.heex:382
 #, elixir-autogen, elixir-format
 msgid "Prev"
@@ -257,11 +242,6 @@ msgstr "الوقت الذي تستغرقه كل مهمة من البداية ح�
 msgid "Total jobs"
 msgstr "إجمالي المهام"
 
-#: lib/tuist_web/live/runner_workflows_live.html.heex:149 lib/tuist_web/live/runners_live.html.heex:180
-#, elixir-autogen, elixir-format
-msgid "Total wall-clock time from the first job start to the last job completion in a workflow run."
-msgstr "إجمالي الوقت الفعلي من بدء المهمة الأولى إلى اكتمال المهمة الأخيرة في تشغيل سير العمل."
-
 #: lib/tuist/runners/analytics.ex:936 lib/tuist/runners/analytics.ex:937 lib/tuist/runners/analytics.ex:983 lib/tuist/runners/analytics.ex:984 lib/tuist_web/components/runs/ci_context_card.ex:101 lib/tuist_web/live/runner_job_live.ex:290 lib/tuist_web/live/runner_job_live.ex:301 lib/tuist_web/live/runner_job_live.ex:305 lib/tuist_web/live/runner_job_live.ex:526 lib/tuist_web/live/runner_job_live.ex:576 lib/tuist_web/live/runner_job_live.ex:596 lib/tuist_web/live/runner_jobs_live.ex:523 lib/tuist_web/live/runner_jobs_live.ex:608 lib/tuist_web/live/runner_jobs_live.ex:612 lib/tuist_web/live/runner_jobs_live.html.heex:574 lib/tuist_web/live/runner_jobs_live.html.heex:582 lib/tuist_web/live/runner_jobs_live.html.heex:603 lib/tuist_web/live/runner_volumes_live.ex:691 lib/tuist_web/live/runner_workflow_live.ex:305 lib/tuist_web/live/runner_workflow_live.ex:306 lib/tuist_web/live/runner_workflow_live.ex:313 lib/tuist_web/live/runner_workflow_live.html.heex:345 lib/tuist_web/live/runner_workflows_live.html.heex:333 lib/tuist_web/live/runner_workflows_live.html.heex:341 lib/tuist_web/live/runners_live.ex:413 lib/tuist_web/live/runners_live.ex:743 lib/tuist_web/live/runners_live.html.heex:447 lib/tuist_web/live/runners_live.html.heex:466 lib/tuist_web/live/runners_live.html.heex:613 lib/tuist_web/live/runners_live.html.heex:621 lib/tuist_web/live/runners_live.html.heex:642
 #, elixir-autogen, elixir-format
 msgid "Unknown"
@@ -272,55 +252,20 @@ msgstr "غير معروف"
 msgid "View more"
 msgstr "عرض المزيد"
 
-#: lib/tuist/runners/analytics.ex:973 lib/tuist_web/components/runs/ci_context_card.ex:35 lib/tuist_web/live/runner_jobs_live.ex:475 lib/tuist_web/live/runner_jobs_live.ex:565 lib/tuist_web/live/runner_jobs_live.html.heex:525 lib/tuist_web/live/runner_jobs_live.html.heex:568 lib/tuist_web/live/runner_volumes_live.html.heex:530 lib/tuist_web/live/runner_workflows_live.ex:274 lib/tuist_web/live/runner_workflows_live.html.heex:292 lib/tuist_web/live/runner_workflows_live.html.heex:327 lib/tuist_web/live/runners_live.html.heex:444 lib/tuist_web/live/runners_live.html.heex:610
-#, elixir-autogen, elixir-format
-msgid "Workflow"
-msgstr "سير العمل"
-
-#: lib/tuist_web/live/runner_workflow_live.html.heex:48
-#, elixir-autogen, elixir-format
-msgid "Workflow jobs enqueued in the last 30 days."
-msgstr "مهام سير العمل المُدرجة في قائمة الانتظار خلال آخر 30 يومًا."
-
-#: lib/tuist_web/live/runners_live.html.heex:105
-#, elixir-autogen, elixir-format
-msgid "Workflow jobs received from GitHub in the selected window."
-msgstr "مهام سير العمل المستلمة من GitHub في النافذة المحددة."
-
-#: lib/tuist_web/live/runner_workflow_live.ex:36 lib/tuist_web/live/runner_workflow_live.html.heex:3 lib/tuist_web/live/runner_workflows_live.ex:32 lib/tuist_web/live/runner_workflows_live.html.heex:268
-#, elixir-autogen, elixir-format
-msgid "Workflows"
-msgstr "سيرات العمل"
-
 #: lib/tuist_web/live/runner_jobs_live.html.heex:195 lib/tuist_web/live/runner_workflow_live.html.heex:125 lib/tuist_web/live/runners_live.html.heex:126
 #, elixir-autogen, elixir-format
 msgid "p50 job duration"
 msgstr "مدة المهمة p50"
-
-#: lib/tuist_web/live/runner_workflows_live.html.heex:144 lib/tuist_web/live/runners_live.html.heex:175
-#, elixir-autogen, elixir-format
-msgid "p50 workflow duration"
-msgstr "مدة سير العمل p50"
 
 #: lib/tuist_web/live/runner_jobs_live.html.heex:194 lib/tuist_web/live/runner_workflow_live.html.heex:124 lib/tuist_web/live/runners_live.html.heex:125
 #, elixir-autogen, elixir-format
 msgid "p90 job duration"
 msgstr "مدة المهمة p90"
 
-#: lib/tuist_web/live/runner_workflows_live.html.heex:143 lib/tuist_web/live/runners_live.html.heex:174
-#, elixir-autogen, elixir-format
-msgid "p90 workflow duration"
-msgstr "مدة سير العمل p90"
-
 #: lib/tuist_web/live/runner_jobs_live.html.heex:193 lib/tuist_web/live/runner_workflow_live.html.heex:123 lib/tuist_web/live/runners_live.html.heex:124
 #, elixir-autogen, elixir-format
 msgid "p99 job duration"
 msgstr "مدة المهمة p99"
-
-#: lib/tuist_web/live/runner_workflows_live.html.heex:142 lib/tuist_web/live/runners_live.html.heex:173
-#, elixir-autogen, elixir-format
-msgid "p99 workflow duration"
-msgstr "مدة سير العمل p99"
 
 #: lib/tuist_web/live/runner_jobs_live.ex:257 lib/tuist_web/live/runner_workflow_live.html.heex:56 lib/tuist_web/live/runner_workflow_live.html.heex:75 lib/tuist_web/live/runner_workflow_live.html.heex:117 lib/tuist_web/live/runner_workflow_live.html.heex:162 lib/tuist_web/live/runner_workflows_live.ex:283 lib/tuist_web/live/runners_live.ex:436
 #, elixir-autogen, elixir-format
@@ -372,11 +317,6 @@ msgstr "وقت الانتظار في الطابور p90"
 msgid "p99 queue time"
 msgstr "وقت الانتظار في الطابور p99"
 
-#: lib/tuist_web/live/runner_workflows_live.html.heex:105
-#, elixir-autogen, elixir-format
-msgid "Distinct workflow runs invoked in the last 30 days."
-msgstr "عمليات تشغيل سير العمل الفريدة التي تم استدعاؤها في آخر 30 يومًا."
-
 #: lib/tuist_web/live/runner_workflows_live.html.heex:118 lib/tuist_web/live/runner_workflows_live.html.heex:237
 #, elixir-autogen, elixir-format
 msgid "Failed runs"
@@ -386,16 +326,6 @@ msgstr "عمليات التشغيل الفاشلة"
 #, elixir-autogen, elixir-format
 msgid "Runs"
 msgstr "عمليات التشغيل"
-
-#: lib/tuist_web/live/runner_workflows_live.html.heex:102
-#, elixir-autogen, elixir-format
-msgid "Workflow runs"
-msgstr "عمليات تشغيل سير العمل"
-
-#: lib/tuist_web/live/runner_workflows_live.html.heex:121
-#, elixir-autogen, elixir-format
-msgid "Workflow runs with at least one job that completed with conclusion=failure."
-msgstr "عمليات تشغيل سير العمل التي تحتوي على مهمة واحدة على الأقل اكتملت بـ conclusion=failure."
 
 #: lib/tuist_web/live/runner_jobs_live.ex:548 lib/tuist_web/live/runner_jobs_live.ex:562 lib/tuist_web/live/runner_jobs_live.html.heex:10 lib/tuist_web/live/runner_jobs_live.html.heex:36 lib/tuist_web/live/runner_workflows_live.ex:229 lib/tuist_web/live/runner_workflows_live.ex:242 lib/tuist_web/live/runner_workflows_live.html.heex:10 lib/tuist_web/live/runner_workflows_live.html.heex:36 lib/tuist_web/live/runners_live.ex:376 lib/tuist_web/live/runners_live.ex:397 lib/tuist_web/live/runners_live.html.heex:10 lib/tuist_web/live/runners_live.html.heex:36
 #, elixir-autogen, elixir-format
@@ -412,11 +342,6 @@ msgstr "المستودع:"
 msgid "Search..."
 msgstr "بحث..."
 
-#: lib/tuist_web/live/runner_workflows_live.html.heex:404
-#, elixir-autogen, elixir-format
-msgid "No workflows match the current search"
-msgstr "لا توجد مسارات عمل مطابقة للبحث الحالي"
-
 #: lib/tuist_web/live/runner_workflows_live.html.heex:279
 #, elixir-autogen, elixir-format
 msgid "Search by name..."
@@ -427,25 +352,10 @@ msgstr "البحث بالاسم..."
 msgid "Sort by:"
 msgstr "الترتيب حسب:"
 
-#: lib/tuist_web/live/runners_live.html.heex:357
-#, elixir-autogen, elixir-format
-msgid "Recent workflows"
-msgstr "مسارات العمل الأخيرة"
-
-#: lib/tuist_web/live/runners_live.html.heex:421
-#, elixir-autogen, elixir-format
-msgid "Workflow run"
-msgstr "تشغيل مسار العمل"
-
 #: lib/tuist_web/live/runner_jobs_live.html.heex:278
 #, elixir-autogen, elixir-format
 msgid "Total compute time consumed by completed jobs in the window."
 msgstr "إجمالي وقت الحوسبة المستهلك للمهام المكتملة في النطاق الزمني."
-
-#: lib/tuist_web/live/runner_jobs_live.html.heex:105
-#, elixir-autogen, elixir-format
-msgid "Workflow jobs received in the window, broken down by outcome."
-msgstr "مهام مسار العمل المستلمة في النطاق الزمني، مقسمة حسب النتيجة."
 
 #: lib/tuist_web/live/runner_jobs_live.ex:658
 #, elixir-autogen, elixir-format
@@ -1067,11 +977,6 @@ msgstr "أقصى استخدام للذاكرة"
 msgid "Every recent job was skipped or cancelled"
 msgstr "تم تخطي أو إلغاء جميع المهام الحديثة"
 
-#: lib/tuist_web/live/runners_live.html.heex:487
-#, elixir-autogen, elixir-format
-msgid "Every recent workflow run was skipped or cancelled"
-msgstr "تم تخطي أو إلغاء جميع عمليات تشغيل سير العمل الحديثة"
-
 #: lib/tuist_web/live/runner_job_live.html.heex:76
 #, elixir-autogen, elixir-format
 msgid "Buildkite"
@@ -1142,7 +1047,7 @@ msgstr "جاهز"
 msgid "Volume"
 msgstr "وحدة التخزين"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:41 lib/tuist_web/live/runner_job_live.ex:186 lib/tuist_web/live/runner_volumes_live.ex:31 lib/tuist_web/live/runner_volumes_live.ex:575 lib/tuist_web/live/runner_volumes_live.html.heex:7 lib/tuist_web/live/runner_volumes_live.html.heex:32 lib/tuist_web/live/runner_volumes_live.html.heex:44 lib/tuist_web/live/runner_volumes_live.html.heex:78 lib/tuist_web/live/runner_volumes_live.html.heex:163
+#: lib/tuist_web/components/dashboard_navigation.ex:48 lib/tuist_web/live/runner_job_live.ex:186 lib/tuist_web/live/runner_volumes_live.ex:31 lib/tuist_web/live/runner_volumes_live.ex:575 lib/tuist_web/live/runner_volumes_live.html.heex:7 lib/tuist_web/live/runner_volumes_live.html.heex:32 lib/tuist_web/live/runner_volumes_live.html.heex:44 lib/tuist_web/live/runner_volumes_live.html.heex:78 lib/tuist_web/live/runner_volumes_live.html.heex:163
 #, elixir-autogen, elixir-format
 msgid "Volumes"
 msgstr "وحدات التخزين"
@@ -1665,11 +1570,6 @@ msgstr "جميع عوامل التصفية قيد الاستخدام"
 msgid "Enter branch"
 msgstr "أدخل الفرع"
 
-#: lib/tuist_web/live/runner_jobs_live.ex:476
-#, elixir-autogen, elixir-format
-msgid "Enter workflow"
-msgstr "أدخل سير العمل"
-
 #: lib/tuist_web/live/runner_volumes_live.ex:527
 #, elixir-autogen, elixir-format
 msgid "Gradle cache (%{name})"
@@ -1699,3 +1599,103 @@ msgstr "Ubuntu"
 #, elixir-autogen, elixir-format
 msgid "Every successful job from the repository saves its changes, including pull requests and merge queue jobs. Forks never save."
 msgstr "كل مهمة ناجحة من المستودع تحفظ تغييراتها، بما في ذلك طلبات السحب ومهام قائمة الدمج. أما النسخ المتفرعة فلا تحفظ أي تغييرات."
+
+#: lib/tuist_web/live/runner_workflows_live.html.heex:145 lib/tuist_web/live/runners_live.html.heex:176
+#, elixir-autogen, elixir-format
+msgid "Avg. pipeline duration"
+msgstr "متوسط مدة خط الأنابيب"
+
+#: lib/tuist_web/live/runner_workflows_live.html.heex:105
+#, elixir-autogen, elixir-format
+msgid "Distinct pipeline runs invoked in the last 30 days."
+msgstr "عمليات تشغيل خط الأنابيب الفريدة المستدعاة خلال آخر 30 يومًا."
+
+#: lib/tuist_web/live/runner_jobs_live.ex:476
+#, elixir-autogen, elixir-format
+msgid "Enter pipeline"
+msgstr "الدخول إلى خط الأنابيب"
+
+#: lib/tuist_web/live/runners_live.html.heex:487
+#, elixir-autogen, elixir-format
+msgid "Every recent pipeline run was skipped or cancelled"
+msgstr "تم تخطي أو إلغاء جميع عمليات تشغيل خط الأنابيب الأخيرة"
+
+#: lib/tuist_web/live/runner_workflow_live.html.heex:401
+#, elixir-autogen, elixir-format
+msgid "No jobs yet for this pipeline"
+msgstr "لا توجد مهام لخط الأنابيب هذا بعد"
+
+#: lib/tuist_web/live/runner_workflows_live.html.heex:404
+#, elixir-autogen, elixir-format
+msgid "No pipelines match the current search"
+msgstr "لا توجد خطوط أنابيب تطابق البحث الحالي"
+
+#: lib/tuist_web/live/runner_workflows_live.html.heex:402
+#, elixir-autogen, elixir-format
+msgid "No pipelines yet"
+msgstr "لا توجد خطوط أنابيب بعد"
+
+#: lib/tuist/runners/analytics.ex:973 lib/tuist_web/components/runs/ci_context_card.ex:35 lib/tuist_web/live/runner_jobs_live.ex:475 lib/tuist_web/live/runner_jobs_live.ex:565 lib/tuist_web/live/runner_jobs_live.html.heex:525 lib/tuist_web/live/runner_jobs_live.html.heex:568 lib/tuist_web/live/runner_volumes_live.html.heex:530 lib/tuist_web/live/runner_workflows_live.ex:274 lib/tuist_web/live/runner_workflows_live.html.heex:292 lib/tuist_web/live/runner_workflows_live.html.heex:327 lib/tuist_web/live/runners_live.html.heex:444 lib/tuist_web/live/runners_live.html.heex:610
+#, elixir-autogen, elixir-format
+msgid "Pipeline"
+msgstr "خط الأنابيب"
+
+#: lib/tuist_web/live/runner_workflow_live.html.heex:48
+#, elixir-autogen, elixir-format
+msgid "Pipeline jobs enqueued in the last 30 days."
+msgstr "مهام خط الأنابيب المُدرجة في قائمة الانتظار خلال آخر 30 يومًا."
+
+#: lib/tuist_web/live/runners_live.html.heex:105
+#, elixir-autogen, elixir-format
+msgid "Pipeline jobs received from GitHub in the selected window."
+msgstr "وظائف خط الأنابيب المستلمة من GitHub في النافذة الزمنية المحددة."
+
+#: lib/tuist_web/live/runner_jobs_live.html.heex:105
+#, elixir-autogen, elixir-format
+msgid "Pipeline jobs received in the window, broken down by outcome."
+msgstr "وظائف خط الأنابيب المستلمة في النافذة الزمنية، مفصلة حسب النتيجة."
+
+#: lib/tuist_web/live/runners_live.html.heex:421
+#, elixir-autogen, elixir-format
+msgid "Pipeline run"
+msgstr "تشغيل خط الأنابيب"
+
+#: lib/tuist_web/live/runner_workflows_live.html.heex:102
+#, elixir-autogen, elixir-format
+msgid "Pipeline runs"
+msgstr "عمليات تشغيل خط الأنابيب"
+
+#: lib/tuist_web/live/runner_workflows_live.html.heex:121
+#, elixir-autogen, elixir-format
+msgid "Pipeline runs with at least one job that completed with conclusion=failure."
+msgstr "عمليات تشغيل خط الأنابيب التي تحتوي على وظيفة واحدة على الأقل اكتملت بـ conclusion=failure."
+
+#: lib/tuist_web/live/runner_workflow_live.ex:36 lib/tuist_web/live/runner_workflow_live.html.heex:3 lib/tuist_web/live/runner_workflows_live.ex:32 lib/tuist_web/live/runner_workflows_live.html.heex:268
+#, elixir-autogen, elixir-format
+msgid "Pipelines"
+msgstr "خطوط الأنابيب"
+
+#: lib/tuist_web/live/runners_live.html.heex:357
+#, elixir-autogen, elixir-format
+msgid "Recent pipelines"
+msgstr "خطوط الأنابيب الحديثة"
+
+#: lib/tuist_web/live/runner_workflows_live.html.heex:149 lib/tuist_web/live/runners_live.html.heex:180
+#, elixir-autogen, elixir-format
+msgid "Total wall-clock time from the first job start to the last job completion in a pipeline run."
+msgstr "إجمالي الوقت الفعلي من بدء أول وظيفة إلى اكتمال آخر وظيفة في تشغيل خط الأنابيب."
+
+#: lib/tuist_web/live/runner_workflows_live.html.heex:144 lib/tuist_web/live/runners_live.html.heex:175
+#, elixir-autogen, elixir-format
+msgid "p50 pipeline duration"
+msgstr "مدة خط الأنابيب p50"
+
+#: lib/tuist_web/live/runner_workflows_live.html.heex:143 lib/tuist_web/live/runners_live.html.heex:174
+#, elixir-autogen, elixir-format
+msgid "p90 pipeline duration"
+msgstr "مدة خط الأنابيب p90"
+
+#: lib/tuist_web/live/runner_workflows_live.html.heex:142 lib/tuist_web/live/runners_live.html.heex:173
+#, elixir-autogen, elixir-format
+msgid "p99 pipeline duration"
+msgstr "مدة خط الأنابيب p99"

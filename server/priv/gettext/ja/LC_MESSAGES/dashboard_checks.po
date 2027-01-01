@@ -1,0 +1,609 @@
+#  This file is a PO Template file.
+#
+#  "msgid"s here are often extracted from source code.
+#  Add new messages manually only if they're dynamic
+#  messages that can't be statically extracted.
+#
+#  Run "mix gettext.extract" to bring this file up to
+#  date. Leave "msgstr"s empty as changing them here has no
+#  effect: edit them in PO (.po) files instead.
+msgid ""
+msgstr ""
+"Language: ja\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+
+#: lib/tuist_web/components/check_targets.ex:121 lib/tuist_web/live/checks_live.ex:556
+#, elixir-autogen, elixir-format
+msgid "All filters in use"
+msgstr "すべてのフィルターを使用中"
+
+#: lib/tuist_web/live/check_run_live.ex:395
+#, elixir-autogen, elixir-format
+msgid "Cancel run"
+msgstr "実行をキャンセル"
+
+#: lib/tuist_web/live/checks_live.ex:304
+#, elixir-autogen, elixir-format
+msgid "Cancelled"
+msgstr "キャンセル済み"
+
+#: lib/tuist_web/components/check_targets.ex:130 lib/tuist_web/live/checks_live.ex:578
+#, elixir-autogen, elixir-format
+msgid "Clear filters"
+msgstr "フィルターをクリア"
+
+#: lib/tuist_web/live/checks_live.ex:608
+#, elixir-autogen, elixir-format
+msgid "Commit"
+msgstr "コミット"
+
+#: lib/tuist_web/live/checks_live.ex:330
+#, elixir-autogen, elixir-format
+msgid "Connect GitHub"
+msgstr "GitHubと連携"
+
+#: lib/tuist_web/components/check_targets.ex:160 lib/tuist_web/live/check_run_live.ex:437 lib/tuist_web/live/checks_live.ex:224 lib/tuist_web/live/checks_live.ex:613
+#, elixir-autogen, elixir-format
+msgid "Duration"
+msgstr "所要時間"
+
+#: lib/tuist_web/live/check_run_live.ex:441 lib/tuist_web/live/checks_live.ex:183 lib/tuist_web/live/checks_live.ex:605
+#, elixir-autogen, elixir-format
+msgid "Event"
+msgstr "イベント"
+
+#: lib/tuist_web/components/check_graph.ex:186 lib/tuist_web/live/checks_live.ex:303
+#, elixir-autogen, elixir-format
+msgid "Failed"
+msgstr "失敗"
+
+#: lib/tuist_web/components/check_targets.ex:120 lib/tuist_web/live/checks_live.ex:555
+#, elixir-autogen, elixir-format
+msgid "Filter"
+msgstr "フィルター"
+
+#: lib/tuist_web/live/checks_live.ex:296
+#, elixir-autogen, elixir-format
+msgid "Manual"
+msgstr "手動"
+
+#: lib/tuist_web/components/check_targets.ex:178 lib/tuist_web/live/checks_live.ex:639
+#, elixir-autogen, elixir-format
+msgid "Next"
+msgstr "次へ"
+
+#: lib/tuist_web/live/check_run_live.ex:338
+#, elixir-autogen, elixir-format
+msgid "No trigger starts on this event."
+msgstr "このイベントで開始されるトリガーはありません。"
+
+#: lib/tuist_web/components/check_graph.ex:185 lib/tuist_web/live/checks_live.ex:302
+#, elixir-autogen, elixir-format
+msgid "Passed"
+msgstr "成功"
+
+#: lib/tuist_web/live/check_run_live.ex:474 lib/tuist_web/live/checks_live.ex:299
+#, elixir-autogen, elixir-format
+msgid "Planning"
+msgstr "プランニング"
+
+#: lib/tuist_web/components/check_targets.ex:170 lib/tuist_web/live/checks_live.ex:631
+#, elixir-autogen, elixir-format
+msgid "Prev"
+msgstr "前へ"
+
+#: lib/tuist_web/live/checks_live.ex:294
+#, elixir-autogen, elixir-format
+msgid "Pull request"
+msgstr "プルリクエスト"
+
+#: lib/tuist_web/live/checks_live.ex:289
+#, elixir-autogen, elixir-format
+msgid "Pull request #%{number}"
+msgstr "プルリクエスト #%{number}"
+
+#: lib/tuist_web/live/checks_live.ex:293
+#, elixir-autogen, elixir-format
+msgid "Push"
+msgstr "プッシュ"
+
+#: lib/tuist_web/components/check_graph.ex:182 lib/tuist_web/live/checks_live.ex:300
+#, elixir-autogen, elixir-format
+msgid "Queued"
+msgstr "キューイング中"
+
+#: lib/tuist_web/live/check_run_live.ex:460 lib/tuist_web/live/checks_live.ex:223 lib/tuist_web/live/checks_live.ex:593
+#, elixir-autogen, elixir-format
+msgid "Repository"
+msgstr "リポジトリ"
+
+#: lib/tuist_web/live/check_run_live.ex:385
+#, elixir-autogen, elixir-format
+msgid "Rerun"
+msgstr "再実行"
+
+#: lib/tuist_web/live/checks_live.ex:588
+#, elixir-autogen, elixir-format
+msgid "Run"
+msgstr "実行"
+
+#: lib/tuist_web/components/check_graph.ex:183 lib/tuist_web/live/checks_live.ex:301
+#, elixir-autogen, elixir-format
+msgid "Running"
+msgstr "実行中"
+
+#: lib/tuist_web/live/checks_live.ex:295
+#, elixir-autogen, elixir-format
+msgid "Schedule"
+msgstr "スケジュール"
+
+#: lib/tuist_web/live/checks_live.ex:546
+#, elixir-autogen, elixir-format
+msgid "Search by branch, commit, or PR..."
+msgstr "ブランチ、コミット、PRで検索..."
+
+#: lib/tuist_web/live/checks_live.ex:305
+#, elixir-autogen, elixir-format
+msgid "Skipped"
+msgstr "スキップ"
+
+#: lib/tuist_web/live/checks_live.ex:563
+#, elixir-autogen, elixir-format
+msgid "Sort by:"
+msgstr "並べ替え:"
+
+#: lib/tuist_web/live/check_run_live.ex:445 lib/tuist_web/live/checks_live.ex:222 lib/tuist_web/live/checks_live.ex:621
+#, elixir-autogen, elixir-format
+msgid "Started"
+msgstr "開始"
+
+#: lib/tuist_web/live/check_run_live.ex:490
+#, elixir-autogen, elixir-format
+msgid "Started by"
+msgstr "実行者"
+
+#: lib/tuist_web/components/check_targets.ex:30 lib/tuist_web/components/check_targets.ex:154 lib/tuist_web/live/check_run_live.ex:428 lib/tuist_web/live/checks_live.ex:177 lib/tuist_web/live/checks_live.ex:599
+#, elixir-autogen, elixir-format
+msgid "Status"
+msgstr "ステータス"
+
+#: lib/tuist_web/live/check_run_live.ex:468
+#, elixir-autogen, elixir-format
+msgid "Triggers read from"
+msgstr "トリガーの読み取り元"
+
+#: lib/tuist_web/live/check_run_live.ex:478
+#, elixir-autogen, elixir-format
+msgid "View log"
+msgstr "ログを表示"
+
+#: lib/tuist_web/live/checks_live.ex:411
+#, elixir-autogen, elixir-format
+msgid "Analytics"
+msgstr "アナリティクス"
+
+#: lib/tuist_web/live/checks_live.ex:340 lib/tuist_web/live/checks_live.ex:352
+#, elixir-autogen, elixir-format
+msgid "Any"
+msgstr "すべて"
+
+#: lib/tuist_web/live/checks_live.ex:397
+#, elixir-autogen, elixir-format
+msgid "Apply"
+msgstr "適用"
+
+#: lib/tuist_web/live/checks_live.ex:259
+#, elixir-autogen, elixir-format
+msgid "Avg. duration"
+msgstr "平均所要時間"
+
+#: lib/tuist_web/live/checks_live.ex:388
+#, elixir-autogen, elixir-format
+msgid "Custom"
+msgstr "カスタム"
+
+#: lib/tuist_web/live/checks_live.ex:432 lib/tuist_web/live/checks_live.ex:515
+#, elixir-autogen, elixir-format
+msgid "Failed runs"
+msgstr "失敗した実行"
+
+#: lib/tuist_web/live/checks_live.ex:385
+#, elixir-autogen, elixir-format
+msgid "Last 12 months"
+msgstr "過去12ヶ月"
+
+#: lib/tuist_web/live/checks_live.ex:370
+#, elixir-autogen, elixir-format
+msgid "Last 24 hours"
+msgstr "過去24時間"
+
+#: lib/tuist_web/live/checks_live.ex:380
+#, elixir-autogen, elixir-format
+msgid "Last 30 days"
+msgstr "過去30日間"
+
+#: lib/tuist_web/live/checks_live.ex:375
+#, elixir-autogen, elixir-format
+msgid "Last 7 days"
+msgstr "過去7日間"
+
+#: lib/tuist_web/live/checks_live.ex:341
+#, elixir-autogen, elixir-format
+msgid "Repository:"
+msgstr "リポジトリ:"
+
+#: lib/tuist_web/live/checks_live.ex:418 lib/tuist_web/live/checks_live.ex:496
+#, elixir-autogen, elixir-format
+msgid "Runs"
+msgstr "実行"
+
+#: lib/tuist_web/live/checks_live.ex:419
+#, elixir-autogen, elixir-format
+msgid "Runs started in the selected period."
+msgstr "選択期間内に開始された実行。"
+
+#: lib/tuist_web/live/checks_live.ex:346
+#, elixir-autogen, elixir-format
+msgid "Search..."
+msgstr "検索..."
+
+#: lib/tuist_web/live/checks_live.ex:258
+#, elixir-autogen, elixir-format
+msgid "p50 duration"
+msgstr "p50 所要時間"
+
+#: lib/tuist_web/live/checks_live.ex:257
+#, elixir-autogen, elixir-format
+msgid "p90 duration"
+msgstr "p90 所要時間"
+
+#: lib/tuist_web/live/checks_live.ex:256
+#, elixir-autogen, elixir-format
+msgid "p99 duration"
+msgstr "p99 所要時間"
+
+#: lib/tuist_web/live/checks_live.ex:252
+#, elixir-autogen, elixir-format
+msgid "since last month"
+msgstr "先月から"
+
+#: lib/tuist_web/live/checks_live.ex:254
+#, elixir-autogen, elixir-format
+msgid "since last period"
+msgstr "前回から"
+
+#: lib/tuist_web/live/checks_live.ex:251
+#, elixir-autogen, elixir-format
+msgid "since last week"
+msgstr "先週から"
+
+#: lib/tuist_web/live/checks_live.ex:253
+#, elixir-autogen, elixir-format
+msgid "since last year"
+msgstr "昨年以降"
+
+#: lib/tuist_web/live/checks_live.ex:250
+#, elixir-autogen, elixir-format
+msgid "since yesterday"
+msgstr "昨日以降"
+
+#: lib/tuist_web/live/check_run_live.ex:464
+#, elixir-autogen, elixir-format
+msgid "Commit SHA"
+msgstr "コミットSHA"
+
+#: lib/tuist_web/live/check_run_live.ex:423
+#, elixir-autogen, elixir-format
+msgid "Details"
+msgstr "詳細"
+
+#: lib/tuist_web/live/checks_live.ex:651
+#, elixir-autogen, elixir-format
+msgid "No runs match the current search or filters"
+msgstr "現在の検索またはフィルターに一致する実行はありません"
+
+#: lib/tuist_web/live/checks_live.ex:652
+#, elixir-autogen, elixir-format
+msgid "No runs yet"
+msgstr "まだ実行がありません"
+
+#: lib/tuist_web/live/check_run_live.ex:484
+#, elixir-autogen, elixir-format
+msgid "None"
+msgstr "なし"
+
+#: lib/tuist_web/components/check_graph.ex:184
+#, elixir-autogen, elixir-format
+msgid "Cached"
+msgstr "キャッシュ済み"
+
+#: lib/tuist_web/components/check_graph.ex:187
+#, elixir-autogen, elixir-format
+msgid "Didn't finish"
+msgstr "未完了"
+
+#: lib/tuist_web/live/check_run_live.ex:518
+#, elixir-autogen, elixir-format
+msgid "Graph"
+msgstr "グラフ"
+
+#: lib/tuist_web/components/check_graph.ex:78
+#, elixir-autogen, elixir-format
+msgid "Target graph"
+msgstr "ターゲットグラフ"
+
+#: lib/tuist_web/components/check_graph.ex:248
+#, elixir-autogen, elixir-format
+msgid "%{count} target"
+msgid_plural "%{count} targets"
+msgstr[0] "%{count} ターゲット"
+
+#: lib/tuist_web/components/check_graph.ex:245
+#, elixir-autogen, elixir-format
+msgid "%{done} of %{total} targets"
+msgstr "%{total} ターゲット中 %{done} 完了"
+
+#: lib/tuist_web/components/check_graph.ex:241
+#, elixir-autogen, elixir-format
+msgid "%{failed} of %{total} failed"
+msgstr "%{total} 件中 %{failed} 件失敗"
+
+#: lib/tuist_web/components/check_targets.ex:151
+#, elixir-autogen, elixir-format
+msgid "Kind"
+msgstr "種類"
+
+#: lib/tuist_web/components/check_targets.ex:165
+#, elixir-autogen, elixir-format
+msgid "No targets match the current search or filters"
+msgstr "現在の検索条件やフィルターに一致するターゲットはありません"
+
+#: lib/tuist_web/components/check_graph.ex:196
+#, elixir-autogen, elixir-format
+msgid "Other targets"
+msgstr "その他のターゲット"
+
+#: lib/tuist_web/components/check_targets.ex:111
+#, elixir-autogen, elixir-format
+msgid "Search targets..."
+msgstr "ターゲットを検索..."
+
+#: lib/tuist_web/components/check_targets.ex:140
+#, elixir-autogen, elixir-format
+msgid "Target"
+msgstr "ターゲット"
+
+#: lib/tuist_web/components/check_graph.ex:133
+#, elixir-autogen, elixir-format
+msgid "This graph is too large to draw whole. The table lists every target."
+msgstr "このグラフは大きすぎるため全体を描画できません。テーブルにすべてのターゲットを記載しています。"
+
+#: lib/tuist_web/live/check_run_live.ex:378
+#, elixir-autogen, elixir-format
+msgid "View pull request"
+msgstr "プルリクエストを表示"
+
+#: lib/tuist_web/components/check_log.ex:200
+#, elixir-autogen, elixir-format
+msgid "%{count} line"
+msgid_plural "%{count} lines"
+msgstr[0] "%{count}行"
+
+#: lib/tuist_web/components/check_log.ex:105
+#, elixir-autogen, elixir-format
+msgid "%{count} more"
+msgid_plural "%{count} more"
+msgstr[0] "他 %{count} 行"
+
+#: lib/tuist_web/components/check_timeline.ex:91
+#, elixir-autogen, elixir-format
+msgid "%{count} target hasn't run."
+msgid_plural "%{count} targets haven't run."
+msgstr[0] "%{count} 個のターゲットが未実行です。"
+
+#: lib/tuist_web/components/check_log.ex:203
+#, elixir-autogen, elixir-format
+msgid "%{matches} of %{total} lines"
+msgstr "%{total} 行中 %{matches} 行"
+
+#: lib/tuist_web/components/check_log.ex:308
+#, elixir-autogen, elixir-format
+msgid "It didn't run, because %{target} failed."
+msgstr "%{target} が失敗したため、実行されませんでした。"
+
+#: lib/tuist_web/components/check_log.ex:278
+#, elixir-autogen, elixir-format
+msgid "Its result came from the cache, so it didn't run this time."
+msgstr "結果はキャッシュから取得されたため、今回は実行されませんでした。"
+
+#: lib/tuist_web/components/check_log.ex:160
+#, elixir-autogen, elixir-format
+msgid "Log"
+msgstr "ログ"
+
+#: lib/tuist_web/components/check_log.ex:84
+#, elixir-autogen, elixir-format
+msgid "Log of %{target}"
+msgstr "%{target} のログ"
+
+#: lib/tuist_web/components/check_log.ex:254
+#, elixir-autogen, elixir-format
+msgid "No lines match."
+msgstr "一致する行がありません。"
+
+#: lib/tuist_web/components/check_log.ex:139
+#, elixir-autogen, elixir-format
+msgid "Search log..."
+msgstr "ログを検索..."
+
+#: lib/tuist_web/components/check_log.ex:220
+#, elixir-autogen, elixir-format
+msgid "Showing the last %{count} line."
+msgid_plural "Showing the last %{count} lines."
+msgstr[0] "最後の %{count} 行を表示しています。"
+
+#: lib/tuist_web/components/check_timeline.ex:40
+#, elixir-autogen, elixir-format
+msgid "Target timeline"
+msgstr "ターゲットタイムライン"
+
+#: lib/tuist_web/live/check_run_live.ex:500 lib/tuist_web/live/check_run_live.ex:511
+#, elixir-autogen, elixir-format
+msgid "Targets"
+msgstr "ターゲット"
+
+#: lib/tuist_web/components/check_log.ex:248
+#, elixir-autogen, elixir-format
+msgid "The log couldn't be loaded. Close it and open it again to retry."
+msgstr "ログを読み込めませんでした。閉じて再度開いてください。"
+
+#: lib/tuist_web/components/check_log.ex:318
+#, elixir-autogen, elixir-format
+msgid "The log is gone. Tuist keeps logs for 90 days."
+msgstr "ログが見つかりません。Tuistではログを90日間保持します。"
+
+#: lib/tuist_web/live/check_run_live.ex:523
+#, elixir-autogen, elixir-format
+msgid "Timeline"
+msgstr "タイムライン"
+
+#: lib/tuist_web/components/check_log.ex:291
+#, elixir-autogen, elixir-format
+msgid "Waiting for %{target} and %{count} more."
+msgid_plural "Waiting for %{target} and %{count} more."
+msgstr[0] "%{target} と他 %{count} 件を待機中"
+
+#: lib/tuist_web/components/check_log.ex:288
+#, elixir-autogen, elixir-format
+msgid "Waiting for %{target}."
+msgstr "%{target}を待機中"
+
+#: lib/tuist_web/components/check_log.ex:285
+#, elixir-autogen, elixir-format
+msgid "Waiting for a free CPU."
+msgstr "CPUの空きを待機中"
+
+#: lib/tuist_web/components/check_log.ex:251
+#, elixir-autogen, elixir-format
+msgid "Only members of the organization can read logs."
+msgstr "組織のメンバーのみがログを閲覧できます。"
+
+#: lib/tuist_web/components/check_log.ex:327
+#, elixir-autogen, elixir-format
+msgid "No output was recorded for this target."
+msgstr "このターゲットの出力は記録されていません。"
+
+#: lib/tuist_web/components/check_log.ex:324
+#, elixir-autogen, elixir-format
+msgid "No output was recorded for this target. It may be in the log of %{target}."
+msgstr "このターゲットの出力は記録されていません。%{target}のログにある可能性があります。"
+
+#: lib/tuist_web/components/check_log.ex:315
+#, elixir-autogen, elixir-format
+msgid "No output yet."
+msgstr "まだ出力がありません。"
+
+#: lib/tuist_web/components/check_targets.ex:41
+#, elixir-autogen, elixir-format
+msgid "Group"
+msgstr "グループ"
+
+#: lib/tuist_web/components/check_log.ex:101
+#, elixir-autogen, elixir-format
+msgid "Needed by"
+msgstr "必要とされる"
+
+#: lib/tuist_web/components/check_graph.ex:200
+#, elixir-autogen, elixir-format
+msgid "Affected tests"
+msgstr "影響を受けるテスト"
+
+#: lib/tuist_web/components/check_log.ex:194
+#, elixir-autogen, elixir-format
+msgid "Full log"
+msgstr "完全なログ"
+
+#: lib/tuist_web/components/check_log.ex:195
+#, elixir-autogen, elixir-format
+msgid "Full log of %{command}"
+msgstr "%{command} の完全なログ"
+
+#: lib/tuist_web/components/check_log.ex:305
+#, elixir-autogen, elixir-format
+msgid "It didn't run, because its machine stopped first."
+msgstr "マシンが先に停止したため、実行されませんでした。"
+
+#: lib/tuist_web/components/check_log.ex:275
+#, elixir-autogen, elixir-format
+msgid "Its machine failed outside of this target. The full log says why."
+msgstr "このターゲットの外でマシンが失敗しました。完全なログに理由が記載されています。"
+
+#: lib/tuist_web/components/check_log.ex:260
+#, elixir-autogen, elixir-format
+msgid "Its machine is getting the repository and its tools ready."
+msgstr "マシンがリポジトリとツールを準備しています。"
+
+#: lib/tuist_web/components/check_graph.ex:253
+#, elixir-autogen, elixir-format
+msgid "Preparing its machine"
+msgstr "マシンを準備中"
+
+#: lib/tuist_web/live/checks_live.ex:434
+#, elixir-autogen, elixir-format
+msgid "Runs with a target that failed, or that Tuist couldn't plan or start."
+msgstr "失敗したターゲット、またはTuistが計画または開始できなかったターゲットでの実行"
+
+#: lib/tuist_web/live/check_run_live.ex:336
+#, elixir-autogen, elixir-format
+msgid "Struo is finding what this event starts."
+msgstr "Struoがこのイベントで開始する内容を特定しています。"
+
+#: lib/tuist_web/live/check_run_live.ex:339
+#, elixir-autogen, elixir-format
+msgid "The run ended before it started anything."
+msgstr "何も開始する前に実行が終了しました。"
+
+#: lib/tuist_web/components/check_log.ex:214
+#, elixir-autogen, elixir-format
+msgid "This log is long, so only its end is shown and searched. The full log has all of it."
+msgstr "このログは長いため、末尾のみが表示および検索されます。完全なログにはすべてが含まれています。"
+
+#: lib/tuist_web/components/check_log.ex:268
+#, elixir-autogen, elixir-format
+msgid "This repository isn't connected to a Tuist project, so only the full log has its output."
+msgstr "このリポジトリはTuistプロジェクトに接続されていないため、完全なログにのみその出力が含まれます。"
+
+#: lib/tuist_web/components/check_log.ex:211
+#, elixir-autogen, elixir-format
+msgid "This target printed too much to keep. The full log has the rest."
+msgstr "このターゲットの出力が多すぎるため、すべてを保持できません。残りは完全なログを参照してください。"
+
+#: lib/tuist_web/live/checks_live.ex:453
+#, elixir-autogen, elixir-format
+msgid "Time from the event to the end of the last target, for runs that passed or failed."
+msgstr "イベントから最終ターゲットの終了までの時間（実行が成功または失敗した場合）"
+
+#: lib/tuist_web/components/check_graph.ex:260
+#, elixir-autogen, elixir-format
+msgid "Waiting for a Linux machine"
+msgstr "Linuxマシンを待機中"
+
+#: lib/tuist_web/components/check_graph.ex:259
+#, elixir-autogen, elixir-format
+msgid "Waiting for a Mac"
+msgstr "Macを待機中"
+
+#: lib/tuist_web/components/check_log.ex:191
+#, elixir-autogen, elixir-format
+msgid "%{system} · Started by %{triggers}"
+msgstr "%{system} · %{triggers} により開始"
+
+#: lib/tuist_web/live/checks_live.ex:323
+#, elixir-autogen, elixir-format
+msgid "Install Tuist's GitHub App to run workflows for your repositories."
+msgstr "リポジトリのワークフローを実行するには、TuistのGitHub Appをインストールしてください。"
+
+#: lib/tuist_web/live/check_run_live.ex:72 lib/tuist_web/live/check_run_live.ex:351 lib/tuist_web/live/checks_live.ex:47 lib/tuist_web/live/checks_live.ex:538
+#, elixir-autogen, elixir-format
+msgid "Workflows"
+msgstr "ワークフロー"

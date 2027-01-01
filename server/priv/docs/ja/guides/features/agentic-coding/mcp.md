@@ -891,9 +891,21 @@ Cargoクレートは、正確に記録されたクレートルート、名前、
 | `list_vault_events` | アカウントのボールトを変更したユーザーと、シークレットを受け取ったまたは拒否されたジョブを新しい順に一覧表示します。`vault` でフィルタリングできます。, `secret_name` または `type`. | `account_handle` |
 | `create_vault` | 空のボールトを作成します。接続されるまで、そのシークレットは何も受け取りません。 | `account_handle`, `vault` |
 | `delete_vault` | ボールトをそのシークレットと接続ごと削除します。ログは残ります。 | `account_handle`, `vault` |
-| `disconnect_vault` | ボールトから接続を削除します（`feature` `remote_builds`; `project` はハンドル、またはすべてへの接続の場合は `*` です）。 | `account_handle`, `vault`, `feature`, `project` |
+| `disconnect_vault` | Vaultから接続を取得します。`feature` `remote_builds` の場合は `project` にハンドルを、すべての接続を取得する場合は `*` を渡します。`workflows` の場合は `repository` に `owner/name` を渡します。. | `account_handle`, `vault`, `feature` |
 | `set_secret` | ボールトがすでに持っているシークレットの値を変更します。 | `account_handle`, `vault`, `name`, `value` |
 | `delete_secret` | ボールトからシークレットを削除します。ログは残ります。 | `account_handle`, `vault`, `name` |
+
+#### ワークフロー
+
+これらのツールは、<.localized_link href="/guides/features/workflows">Workflows</.localized_link>が利用可能なアカウントでご利用いただけます。パブリックアカウントのアクセス権では、実行開始時にGitHubがパブリックと識別したリポジトリの実行のみが表示されます。プライベートな実行の閲覧には、ログと同じアクセス権が必要です。ジョブのログは、`list_runner_job_logs` と `workflow_job_id` を使用して確認できます。.
+
+| ツール | 説明 | 必須パラメータ |
+|------|-------------|---------------------|
+| `list_workflow_runs` | アカウントのワークフロー実行とそのジョブを、新しい順に一覧表示します。 | `account_handle` |
+| `get_workflow_run` | ワークフロー実行とそのジョブを取得します。 | `account_handle`, `workflow_run_id` |
+| `start_workflow_run` | プッシュされたコミットに対して、`manual`または`schedule`イベントで宣言されたトリガーを実行します。 | `account_handle`, `repository` |
+| `cancel_workflow_run` | 実行と未完了のジョブをキャンセルします。 | `account_handle`, `workflow_run_id` |
+| `rerun_workflow_run` | 同じコミットに対して、同じイベントの新しい実行を開始します。 | `account_handle`, `workflow_run_id` |
 
 #### スナップショット
 

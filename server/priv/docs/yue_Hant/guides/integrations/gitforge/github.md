@@ -55,6 +55,13 @@ Tuist 使用 `check_run` webhook 事件來處理 bundle-size 檢查動作。mani
 
 2026 年 11 月前註冊嘅 App 亦曾要求 **目錄** （讀取）、 **Issues** （讀寫），以及 `Pull request` 同 `Issue comment` 事件。Tuist 並冇使用呢啲權限。你可以喺 GitHub Enterprise Server 實例嘅 App 設定入面移除佢哋；移除權限會即時生效，唔使重新安裝 App。
 
+#### Workflows 應用程式權限 {#github-app-workflows}
+
+<.localized_link href="/guides/features/workflows">Workflows</.localized_link> 需要嘅權限比 manifest flow 請求嘅更多。請喺你 instance 嘅 App 設定入面加入呢啲權限，然後喺安裝 App 嘅地方接受新權限：
+
+- **目錄** (`contents`)，唯讀，用於接收推送及複製私人儲存庫。
+- `Push` 同 `Pull request` 事件，會啟動執行。
+
 #### 輪換憑證 {#rotating-credentials}
 
 Tuist 會儲存你實例嘅 App 私密金鑰同 webhook 秘密。組織管理員可以喺組織整合頁面嘅 GitHub 卡片入面替換兩者，而唔使重新安裝 App：

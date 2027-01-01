@@ -691,6 +691,9 @@
                 }
               }
             },
+            "workflows": {
+              "text": "Рабочие процессы"
+            },
             "snapshots": {
               "text": "Снапшоты",
               "items": {

@@ -55,6 +55,13 @@ Tuistは`check_run` webhookイベントを使用してバンドルサイズチ�
 
 2026年11月より前に登録されたアプリは、以下の権限も要求していました **Contents** （読み取り）、 **Issues** （読み取りと書き込み）、および `Pull request` と `Issue comment` イベント。Tuistはこれらを使用しません。GitHub Enterprise Serverインスタンスのアプリ設定からこれらを削除できます。権限の削除は、アプリを再インストールしなくても有効になります。
 
+#### Workflowsのアプリ権限 {#github-app-workflows}
+
+<.localized_link href="/guides/features/workflows">Workflows</.localized_link>には、マニフェストフローの要求を超える追加の権限が必要です。インスタンスのアプリ設定でこれらを追加し、その後、アプリがインストールされている場所で新しい権限を承認してください：
+
+- **Contents** (`contents`）、読み取り専用、プッシュの受信とプライベートリポジトリのクローン用。
+- 実行を開始する`Push`および`Pull request`イベント。
+
 #### 認証情報のローテーション {#rotating-credentials}
 
 Tuistは、インスタンス用のアプリのプライベートキーとWebhookシークレットを保存します。組織の管理者は、アプリを再インストールすることなく、組織の統合ページにあるGitHubカードから両方を置き換えることができます。

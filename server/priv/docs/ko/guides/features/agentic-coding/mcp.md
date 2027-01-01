@@ -891,9 +891,21 @@ Cargo 크레이트는 정확히 기록된 크레이트 루트, 이름 및 종류
 | `list_vault_events` | 계정의 볼트를 변경한 사용자와 시크릿을 수신하거나 거부당한 작업을 최신순으로 조회합니다. `vault`로 필터링, `secret_name` 또는 `type`. | `account_handle` |
 | `create_vault` | 빈 볼트를 생성합니다. 연결되기 전까지는 어떤 것도 시크릿을 수신하지 않습니다. | `account_handle`, `vault` |
 | `delete_vault` | 시크릿 및 연결과 함께 볼트를 삭제합니다. 로그는 유지됩니다. | `account_handle`, `vault` |
-| `disconnect_vault` | 볼트에서 연결을 제거합니다(`feature` `remote_builds`; `project`는 핸들이거나 모든 연결을 대상으로 하는 `*`입니다) | `account_handle`, `vault`, `feature`, `project` |
+| `disconnect_vault` | 볼트에서 연결을 가져옵니다. `feature` `remote_builds`의 경우 `project`로 핸들 또는 전체 연결을 의미하는 `*`를 전달합니다. `workflows`의 경우 `repository`로 `owner/name`을 전달합니다.. | `account_handle`, `vault`, `feature` |
 | `set_secret` | 볼트에 이미 존재하는 시크릿의 값을 변경합니다. | `account_handle`, `vault`, `name`, `value` |
 | `delete_secret` | 볼트에서 시크릿을 삭제합니다. 로그는 유지됩니다. | `account_handle`, `vault`, `name` |
+
+#### 워크플로
+
+이 도구는 <.localized_link href="/guides/features/workflows">워크플로</.localized_link>가 포함된 계정에서 사용할 수 있습니다. 공개 계정 접근 권한은 실행 시작 시 GitHub에서 공개 저장소로 식별한 항목의 실행 내역만 표시합니다. 비공개 실행 내역은 로그와 동일한 접근 권한이 필요합니다. `list_runner_job_logs`와 해당 `workflow_job_id`를 사용하여 작업 로그를 확인하세요..
+
+| 도구 | 설명 | 필수 매개변수 |
+|------|-------------|---------------------|
+| `list_workflow_runs` | 계정의 워크플로 실행 및 해당 작업을 최신순으로 나열합니다. | `account_handle` |
+| `get_workflow_run` | 워크플로 실행 및 해당 작업을 가져옵니다. | `account_handle`, `workflow_run_id` |
+| `start_workflow_run` | 푸시된 커밋에서 `manual` 또는 `schedule` 이벤트에 선언된 트리거를 실행합니다. | `account_handle`, `repository` |
+| `cancel_workflow_run` | 실행 및 완료되지 않은 작업을 취소합니다. | `account_handle`, `workflow_run_id` |
+| `rerun_workflow_run` | 동일한 커밋에서 동일한 이벤트의 새 실행을 시작합니다. | `account_handle`, `workflow_run_id` |
 
 #### 스냅샷
 

@@ -891,9 +891,21 @@ Estas herramientas requieren administración de la cuenta, o el scope `account:s
 | `list_vault_events` | Lista quién cambió las bóvedas de la cuenta y qué trabajos recibieron o tuvieron rechazado un secreto, del más nuevo al más antiguo. Filtra por `vault`, `secret_name` o `type`. | `account_handle` |
 | `create_vault` | Crea una bóveda vacía. Nada recibe sus secretos hasta que se conecta. | `account_handle`, `vault` |
 | `delete_vault` | Elimina una bóveda con sus secretos y conexiones. Su registro permanece. | `account_handle`, `vault` |
-| `disconnect_vault` | Elimina una conexión de una bóveda (`feature` `remote_builds`; `project` es un identificador, o `*` para la conexión a todos). | `account_handle`, `vault`, `feature`, `project` |
+| `disconnect_vault` | Toma una conexión de un vault. Para `feature` `remote_builds`, pasa `project`: un handle, o `*` para la conexión a todos. Para `workflows`, pasa `repository`: su `owner/name`. | `account_handle`, `vault`, `feature` |
 | `set_secret` | Cambia el valor de un secreto que la bóveda ya tiene. | `account_handle`, `vault`, `name`, `value` |
 | `delete_secret` | Elimina un secreto de una bóveda. Su registro permanece. | `account_handle`, `vault`, `name` |
+
+#### Workflows
+
+Estas herramientas están disponibles para cuentas con <.localized_link href="/guides/features/workflows">Workflows</.localized_link>. El acceso de cuenta pública solo muestra ejecuciones para repositorios que GitHub identificó como públicos cuando inició la ejecución. Las ejecuciones privadas requieren el mismo acceso que los logs. Lee el log de un job con `list_runner_job_logs` y su `workflow_job_id`.
+
+| Herramienta | Descripción | Parámetros obligatorios |
+|------|-------------|---------------------|
+| `list_workflow_runs` | Lista las ejecuciones de workflow de una cuenta y sus jobs, de más reciente a más antiguo. | `account_handle` |
+| `get_workflow_run` | Obtén una ejecución de workflow y sus jobs. | `account_handle`, `workflow_run_id` |
+| `start_workflow_run` | Ejecuta los triggers declarados para el evento `manual` o `schedule` en un commit enviado. | `account_handle`, `repository` |
+| `cancel_workflow_run` | Cancela una ejecución y sus jobs no finalizados. | `account_handle`, `workflow_run_id` |
+| `rerun_workflow_run` | Inicia una nueva ejecución del mismo evento en los mismos commits. | `account_handle`, `workflow_run_id` |
 
 #### Snapshots
 

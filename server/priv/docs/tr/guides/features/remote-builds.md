@@ -80,7 +80,7 @@ Bir derleme, çağrıcısının yüklediği kaynağı çalıştırır, bu yüzde
 
 Gizli değerler işin günlüğünde maskelenir. Bir ad bir harf veya alt çizgi ile başlar, yalnızca harf, rakam ve alt çizgi içerir ve Tuist'in kendisinin ayarladığı `TUIST_` ile başlayamaz. Bir derlemenin çalıştırdığını değiştirebilen adlar, örneğin `PATH`, `BASH_ENV` ve `LD_` ile başlayanlar da reddedilir. Bir değer en fazla 32 KB tutabilir ve bir hesap en fazla 100 gizli anahtar barındırabilir.
 
-GitHub Actions işleri hesap gizli anahtarlarını almaz; GitHub'ın kendi gizli anahtarlarını kullanır.
+GitHub Actions işleri hesap sırlarını almaz; GitHub'ın kendi sırlarını kullanır. <.localized_link href="/guides/features/workflows#secrets">İş akışları</.localized_link> ise depolarına bağlı kasalardan alabilir.
 
 ### Gizli anahtarları güvende tutun {#secrets-reach}
 

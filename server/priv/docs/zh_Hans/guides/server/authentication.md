@@ -144,7 +144,7 @@ Bitrise 构建通过信任策略进行身份验证。Bitrise 身份令牌命名�
 3. 在 Bitrise 工作流中，添加 **获取 OIDC 身份令牌** 步骤，受众为 `tuist`，并将 `TUIST_OIDC_ACCOUNT` 设置为你的 Tuist 账户句柄。
 
 > [!IMPORTANT]
-> 在 2026 年 12 月 31 日之前，我们已联系的少数账户的 Bitrise 构建在未设置 `TUIST_OIDC_ACCOUNT` 时，仍可访问其 Bitrise 应用名称对应的 GitHub 仓库所关联的项目。其他所有 Bitrise 构建都需要信任策略，而自 2027 年 1 月 1 日起，上述账户的构建也不例外。
+> 截至 2027 年 1 月 10 日，我们已联系的少数账户在未设置 `TUIST_OIDC_ACCOUNT` 的情况下，其 Bitrise 构建仍可访问由其 Bitrise 应用名称对应的 GitHub 仓库所连接的项目。其余所有 Bitrise 构建均需配置信任策略，而自 2027 年 1 月 11 日起，这些账户的构建也将适用此要求。
 
 与其他信任策略一样，匹配的 Bitrise 构建将获得对账户中所有当前和未来项目的 CI 访问权限，包括缓存写入。不要依赖 `repository_*`, `branch` 或 `workflow` 声明，因为 Bitrise 用户可以选择它们的值。如果应用构建来自 fork 的拉取请求，还需添加 `from_fork` 声明，并使用你自己的某个构建的令牌所携带的确切值，这样其他人代码的构建就不会匹配。设置 `TUIST_OIDC_ACCOUNT` 需要 Tuist 4.215.0 或更高版本、`tuist_ex` 或 Gradle 插件；为整个工作流设置它，例如在 `bitrise.yml` 中的 `app: envs:` 下。.
 

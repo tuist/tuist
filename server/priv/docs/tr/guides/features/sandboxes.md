@@ -441,7 +441,7 @@ Bir Xcode birden fazla macOS sürümünde sunulabilir, bu nedenle yalnızca Xcod
 
 ## Ağ erişimini kısıtla {#egress}
 
-Bir Linux sandbox'ı varsayılan olarak internete erişebilir. Erişebileceği kaynakları sınırlamak için ona bir çıkış izin listesi verin: IPv4 adresleri veya CIDR'ler ve etki alanları. Boş bir izin listesi internet erişimini kapatır.
+Bir Linux sandbox varsayılan olarak internete erişebilir. Erişebileceği kaynakları sınırlamak için ona bir çıkış izin listesi tanımlayın: IPv4 adresleri veya CIDR'ler ve etki alanları. Boş bir izin listesi yalnızca Tuist'e izin verir. Bunun dışındaki her şey reddedilir, ancak bilinmesi gereken [birkaç kısıtlama](#egress-limits) var.
 
 | Görev | CLI | API | MCP |
 | --- | --- | --- | --- |
@@ -452,15 +452,26 @@ Bir Linux sandbox'ı varsayılan olarak internete erişebilir. Erişebileceği k
 
 Panoda, **Sandboxes → Network** izin listesi olan hesabın tüm sandbox'larını kapsar, 30 güne kadar bir tarih aralığında. Bunun **Genel Bakış** sekmesi, hesabın [politikalarının](#egress-policies)üzerindeki zaman içindeki denemeleri sonuca göre (engellendi, engelleyecekti veya izin verildi) grafiklerle gösterir. Bunun **Hedefler** sekme, sayfada 25 tane olacak şekilde her hedefi listeler; her hedef, aldığı her sonucun (engellendi, engellenecek veya izin verildi) denemelerini ve arkasındaki sandbox'ları gösterir; bunları arayabilir, sonuca göre filtreleyebilir ve sıralayabilirsiniz. Bir hedefin sayfası, kendi denemelerini sonuca göre grafiklendirir, ona ulaşan sandbox'ları ve bir isim söz konusu olduğunda bağlandıkları adresleri ve portları listeler. **Ağ** sekmesi, bir sandbox'ın kendi sayfasında izin listesini ve trafiğinin en yeniden eskiye doğru sıralanmış bir günlüğünü gösterir; bunu arayabilir, sonuca ve türe göre filtreleyebilir ve sıralayabilirsiniz. Bir satır bir arama veya bir bağlantıyı temsil eder. 15 saniye içinde yüzlerce istek yapan bir sandbox için tekrarlar tek bir satırda toplanır ve kaç tane sayıldığı şöyle belirtilir: **×40**. İzin listesini değiştirmek için CLI, API veya MCP kullanın.
 
-- **Bir etki alanı tam bir ad veya `*.` ile başlayan bir etki alanıdır.** `api.github.com` yalnızca bu ada izin verir. `*.githubusercontent.com`, `githubusercontent.com` ve `raw.githubusercontent.com` gibi alt etki alanlarına izin verir. Sandbox, adları ana bilgisayarı üzerinden çözer; ana bilgisayar yalnızca izin verilen adları yanıtlar ve bu yanıtların süresi dolana kadar sandbox'ın yanıtladığı adreslere erişmesine izin verir.
-- **Diğer her şey reddedilir.** Başka bir adrese bağlantı anında başarısız olur ve başka bir ad arandığında adın mevcut olmadığı yanıtı verilir, böylece ad ana bilgisayardan hiç çıkmaz.
+- **Bir etki alanı tam bir ad veya `*.` ile başlayan bir etki alanıdır.** `api.github.com` yalnızca bu ada izin verir. `*.githubusercontent.com`, `githubusercontent.com` ve `raw.githubusercontent.com` gibi alt etki alanlarına izin verir. Sandbox'ın ana makinesi, her bağlantının hangi siteyi istediğini kontrol eder ve doğrudan o siteye bağlanır; bu nedenle izin verilen bir etki alanı, aynı adresi paylaşan diğer sitelere erişim açmaz. Bir etki alanı 443 portunda HTTPS ve 80 portunda HTTP'ye izin verir. HTTP/3 reddedilir, bu nedenle istemciler bunun yerine TCP üzerinden HTTPS kullanır.
+- **Bir adres veya CIDR, o adreste ne varsa erişime açar.** Tuist, kendisine yapılan bir bağlantının hangi siteyi istediğini kontrol etmez, bu nedenle adresler birden fazla siteye hizmet veriyorsa bir etki alanını tercih edin.
+- **Diğer adlar ve adresler reddedilir.** Başka bir adrese veya siteye yapılan bağlantı anında başarısız olur; başka bir adın DNS sorgusu ise adın mevcut olmadığı yanıtını döndürür, böylece sorgu ana makineden hiç çıkmaz.
 - **Tuist çalışmaya devam eder.** Sandbox her zaman Tuist sunucusuna ve hesabınızın önbelleğine erişir, bu nedenle izin listesi ne derse desin `tuist` komutları ve Tuist önbelleği çalışır. [Port URL'leri](#https-ports) ve [SSH](#ssh) sandbox'a kendi ağı üzerinden değil, ana bilgisayarı üzerinden erişir, bu yüzden çalışmaya devam ederler.
-- **Bir değişiklik anında uygulanır.** Çalışan bir sandbox, yeni izin listesini saniyeler içinde alır ve artık izin vermediği hedeflere olan açık bağlantılarını kaybeder. Duraklatılmış veya arşivlenmiş bir sandbox, devam ettiğinde bunu alır. İzin listesi duraklatmalar, devam ettirmeler ve arşivlemeler boyunca korunur.
+- **Bir değişiklik anında uygulanır.** Çalışan bir sandbox, yeni izin listesini saniyeler içinde alır ve artık izin verilmeyen hedeflere olan açık bağlantılarını kaybeder. Daha önce bir izin listesi yoksa veya yalnızca gözlem modundaysa, tüm web bağlantıları kapanır ve yeniden bağlanır. Duraklatılmış veya arşivlenmiş bir sandbox, devam ettiğinde bunu alır. İzin listesi duraklatmalar, devam ettirmeler ve arşivlemeler boyunca korunur.
 - **[Anlık Görüntüler](#snapshots) onu devralır.** Bir snapshot'tan oluşturulan sandbox, snapshot alındığında sandbox'ın sahip olduğu izin listesini alır ve bir snapshot'tan oluşturma kendi izin listesini iletemez.
 - **Yalnızca IPv4.** Sandbox'ların IPv6 adresi yoktur. Bir izin listesi en fazla 500 giriş alabilir.
 - **Bir sandbox'ın izin listesini değiştirmek veya trafik günlüğünü okumak, içinde komut çalıştırmakla aynı erişim yetkisini gerektirir.** Bakınız [Erişim](#security-access). Ağ sayfası hala her üyeye hesabın hedeflerini ve onlara ulaşan sandbox'ları gösterir.
 - **Bir hesap dakikada en fazla 60 değişiklik yapabilir** kendi sandbox'larının izin listelerinde ve [politikalarının](#egress-policies) birlikte ve bunların günde 50 MB'ı, ki buna yalnızca çok uzun izin listeleri ulaşır. Bunun ötesinde, bir değişiklik beklenmesi gereken süre ile birlikte bir `rate_limited` hatası alır.
 - **macOS sandbox'ları henüz izin listesi kabul etmiyor.**
+
+### İzin listesinin engelleyemediği durumlar {#egress-limits}
+
+Tuist, bir bağlantının istediği sitenin adını okur, ancak ardından gelen verinin şifresini çözmez. Bu durum, kodun verileri dışarı göndermesi için bazı yollar bırakır:
+
+- **İzin verilen bir site üzerinden.** `github.com` adresine erişebilen kod, kimlik bilgilerine sahip olduğu herhangi bir depoya push yapabilir.
+- **İzin verilen bir sitenin arkasında.** Bazı içerik dağıtım ağları, başka bir siteyi isteyen bir bağlantı üzerinden kendi sitelerinden biri için şifrelenmiş bir istek gönderebilir. Çoğu bunu reddeder, ancak bu durum ağın politikasına bağlıdır.
+- **İzin verilen bir adresteki veya CIDR'deki her şeye.**
+
+İzin listesi ne olursa olsun, kodun sahip olmaması gereken gizli bilgileri sandbox dışında tutun.
 
 ### İzin listesini gözlem modunda oluşturun {#egress-observe}
 
@@ -611,7 +622,7 @@ Her senaryoyu tekrarlayın ve örneklem sayısını, medyanı ve gözlemlenen en
 
 - Her sandbox, kendi çekirdeğine sahip bağımsız bir sanal makinedir. Sandbox'lar birbirleriyle veya CI işleriyle dosya sistemi, bellek veya işlem paylaşmaz.
 - Sandbox'lar, Tuist tarafından yönetilen ve <.localized_link href="/guides/features/runners">Tuist Runners</.localized_link> ile aynı filoya ait olan özel makinelerde çalışır..
-- Bir sandbox, siz veya hesabınızın [varsayılan politikası](#egress-policies) ona bir [çıkış izin listesini](#egress)vermezseniz internete erişebilir. Bu, bir Linux sandbox'ını belirttiğiniz adres ve etki alanlarıyla sınırlar veya internet erişimini kapatır. Bir ajanın buradan erişebileceklerine, bir CI işine davrandığınız gibi davranın.
+- Bir sandbox, siz veya hesabınızın [varsayılan politikası](#egress-policies) ona bir [çıkış izin listesini](#egress), bu da bir Linux sandbox'ı belirttiğiniz adres ve etki alanlarıyla veya yalnızca Tuist ile sınırlar. Bir izin listesinin [kısıtlamaları](#egress-limits)olduğundan, bir agent'ın buradan erişebileceklerine tıpkı bir CI işinde olduğu gibi yaklaşın.
 - Sandbox'lar birbirine, çalıştıkları ana bilgisayarlara veya Tuist'in dahili hizmetlerine erişemez.
 
 ### Şifreleme {#security-encryption}

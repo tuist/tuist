@@ -891,9 +891,21 @@ Cargo crate 按精确记录的 crate 根目录、名称和类型进行分组。�
 | `list_vault_events` | 列出更改过账户密钥库的人员，以及哪些作业接收或被拒绝了密钥，按最新时间排序。可通过 `vault` 过滤, `secret_name` 或 `type`. | `account_handle` |
 | `create_vault` | 创建一个空密钥库。在连接之前，不会有任何对象接收其密钥。 | `account_handle`, `vault` |
 | `delete_vault` | 删除密钥库及其密钥和连接。其日志将保留。 | `account_handle`, `vault` |
-| `disconnect_vault` | 从密钥库中移除连接（`feature` `remote_builds`; `project` 为项目标识，或为 `*` 表示连接到所有项目）。 | `account_handle`, `vault`, `feature`, `project` |
+| `disconnect_vault` | 从 Vault 获取连接。对于 `feature` `remote_builds`，传递 `project`：一个 handle，或 `*` 表示连接所有项目。对于 `workflows`，传递 `repository`：其 `owner/name`. | `account_handle`, `vault`, `feature` |
 | `set_secret` | 更改密钥库中已有密钥的值。 | `account_handle`, `vault`, `name`, `value` |
 | `delete_secret` | 从密钥库中删除密钥。其日志将保留。 | `account_handle`, `vault`, `name` |
+
+#### 工作流
+
+这些工具适用于开通了 <.localized_link href="/guides/features/workflows">Workflows</.localized_link> 的账户。公开账户的访问权限仅显示在运行开始时被 GitHub 识别为公开仓库的运行记录。私有运行记录需要与日志相同的访问权限。使用 `list_runner_job_logs` 及其 `workflow_job_id` 读取作业日志.
+
+| 工具 | 描述 | 必填参数 |
+|------|-------------|---------------------|
+| `list_workflow_runs` | 列出账户的工作流运行记录及其作业，按最新时间排序。 | `account_handle` |
+| `get_workflow_run` | 获取工作流运行记录及其作业。 | `account_handle`, `workflow_run_id` |
+| `start_workflow_run` | 在推送的提交上运行针对 `manual` 或 `schedule` 事件声明的触发器。 | `account_handle`, `repository` |
+| `cancel_workflow_run` | 取消一次运行及其未完成的任务。 | `account_handle`, `workflow_run_id` |
+| `rerun_workflow_run` | 在相同的提交上启动同一事件的新运行。 | `account_handle`, `workflow_run_id` |
 
 #### 快照
 

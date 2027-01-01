@@ -55,6 +55,13 @@ Tuist, paket boyutu kontrol eylemlerini işlemek için `check_run` webhook olay�
 
 Kasım 2026'dan önce kaydedilen Uygulamalar ayrıca şunları da talep etti **İçindekiler** (okuma), **Issues** (okuma ve yazma) ve `Pull request` ile `Issue comment` olayları. Tuist bunları kullanmaz. Bunları GitHub Enterprise Server örneğinizdeki Uygulama ayarlarından kaldırabilirsiniz; izinlerin kaldırılması Uygulamayı yeniden kurmanıza gerek kalmadan etkili olur.
 
+#### Workflows için Uygulama İzinleri {#github-app-workflows}
+
+<.localized_link href="/guides/features/workflows">Workflows</.localized_link>, manifest akışının talep ettiğinden daha fazla izin gerektirir. Bu izinleri örneğinizdeki Uygulama ayarlarından ekleyin, ardından Uygulamanın yüklü olduğu konumda yeni izinleri kabul edin:
+
+- **İçindekiler** (`contents`), push'ları almak ve özel depoları klonlamak için salt okunur.
+- Çalıştırmaları başlatan `Push` ve `Pull request` olayları.
+
 #### Kimlik bilgilerini döndürme {#rotating-credentials}
 
 Tuist, örneğiniz için Uygulamanın özel anahtarını ve webhook gizli anahtarını saklar. Bir kuruluş yöneticisi, Uygulamayı yeniden kurmaya gerek kalmadan kuruluşun entegrasyonlar sayfasındaki GitHub kartından her ikisini de değiştirebilir:

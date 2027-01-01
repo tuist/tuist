@@ -80,7 +80,7 @@ Vault 在连接之前不会生效。你可以再次运行命令将其连接到�
 
 密钥值在作业日志中会被掩码处理。名称必须以字母或下划线开头，仅包含字母、数字和下划线，且不能以 Tuist 自身设置的 `TUIST_` 开头。可能会改变构建运行方式的名称（如 `PATH`）, 、`BASH_ENV` 以及以 `LD_` 开头的名称也会被拒绝。每个值的最大容量为 32 KB，每个账户最多可存储 100 个密钥。
 
-GitHub Actions 作业不会接收账户密钥；它们使用 GitHub 自身的密钥。
+GitHub Actions 作业不会接收账户密钥，而是使用 GitHub 自身的密钥。而<.localized_link href="/guides/features/workflows#secrets">工作流</.localized_link>可以从关联到其仓库的密钥库中获取。
 
 ### 防止密钥被越权访问 {#secrets-reach}
 

@@ -691,6 +691,9 @@
                 }
               }
             },
+            "workflows": {
+              "text": "Flujos de trabajo"
+            },
             "snapshots": {
               "text": "Snapshots",
               "items": {

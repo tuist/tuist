@@ -80,7 +80,7 @@ tuist secret delete GITHUB_TOKEN --vault ios --yes
 
 機密值會在工作日誌中被遮蔽。名稱必須以字母或底線開頭，僅包含字母、數字和底線，且不能以 Tuist 自行設定的 `TUIST_` 開頭。會改變建置執行內容的名稱（例如 `PATH`）, `BASH_ENV` 以及以 `LD_` 開頭的名稱也會被拒絕。一個值最多可容納 32 KB，一個帳號最多可容納 100 個機密。
 
-GitHub Actions 工作不會接收帳號機密；它們會使用 GitHub 自己的機密。
+GitHub Actions 作業不會接收帳戶機密，而是使用 GitHub 本身的機密。而 <.localized_link href="/guides/features/workflows#secrets">工作流程</.localized_link> 則可從連線至其儲存庫的密鑰庫中取得。
 
 ### 確保機密安全 {#secrets-reach}
 

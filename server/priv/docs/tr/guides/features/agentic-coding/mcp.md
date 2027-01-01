@@ -891,9 +891,21 @@ Bu araçlar hesap yönetimi veya listelemek için `account:secrets:read` ve değ
 | `list_vault_events` | Hesabın vault'larını kimin değiştirdiğini ve hangi işlerin bir sırrı aldığını veya reddettiğini listele, en yeni ilk. `vault` ile filtrele, `secret_name` veya `type`. | `account_handle` |
 | `create_vault` | Boş bir vault oluştur. Bağlanana kadar hiçbir şey sırlarını almaz. | `account_handle`, `vault` |
 | `delete_vault` | Bir vault'u sırları ve bağlantılarıyla birlikte sil. Günlüğü kalır. | `account_handle`, `vault` |
-| `disconnect_vault` | Bir vault'tan bir bağlantıyı kaldır (`feature` `remote_builds`; `project` bir tanıtıcıdır veya tümüne bağlantı için `*` olur). | `account_handle`, `vault`, `feature`, `project` |
+| `disconnect_vault` | Bir kasadan bağlantı alın. `feature` `remote_builds` için `project`: bir tanıtıcı veya tümüne bağlantı için `*` iletin. `workflows` için `repository`: `owner/name` değerini iletin.. | `account_handle`, `vault`, `feature` |
 | `set_secret` | Vault'un zaten sahip olduğu bir sırrın değerini değiştir. | `account_handle`, `vault`, `name`, `value` |
 | `delete_secret` | Bir vault'tan bir sırrı sil. Günlüğü kalır. | `account_handle`, `vault`, `name` |
+
+#### İş Akışları
+
+Bu araçlar <.localized_link href="/guides/features/workflows">İş Akışları</.localized_link> özelliğine sahip hesaplar için kullanılabilir. Herkese açık hesap erişimi, yalnızca çalıştırma başladığında GitHub tarafından herkese açık olarak tanımlanan depoların çalıştırmalarını gösterir. Özel çalıştırmalar, günlüklerle aynı erişimi gerektirir. Bir işin günlüğünü `list_runner_job_logs` ve `workflow_job_id` ile okuyun..
+
+| Araç | Açıklama | Gerekli parametreler |
+|------|-------------|---------------------|
+| `list_workflow_runs` | Bir hesabın iş akışı çalıştırmalarını ve işlerini en yeniden eskiye doğru listeleyin. | `account_handle` |
+| `get_workflow_run` | Bir iş akışı çalıştırmasını ve işlerini alın. | `account_handle`, `workflow_run_id` |
+| `start_workflow_run` | Push edilen bir commit için `manual` veya `schedule` olayında tanımlanan tetikleyicileri çalıştır. | `account_handle`, `repository` |
+| `cancel_workflow_run` | Bir çalıştırmayı ve tamamlanmamış işlerini iptal et. | `account_handle`, `workflow_run_id` |
+| `rerun_workflow_run` | Aynı commit'lerde aynı olay için yeni bir çalıştırma başlat. | `account_handle`, `workflow_run_id` |
 
 #### Anlık Görüntüler
 

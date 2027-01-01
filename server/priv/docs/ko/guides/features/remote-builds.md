@@ -80,7 +80,7 @@ tuist secret delete GITHUB_TOKEN --vault ios --yes
 
 비밀 값은 작업 로그에 마스킹됩니다. 이름은 문자 또는 밑줄로 시작해야 하며, 문자, 숫자, 밑줄만 포함할 수 있고, Tuist 자체에서 설정하는 `TUIST_`로 시작할 수 없습니다. `PATH`와 같이 빌드 실행 내용을 변경할 수 있는 이름은, `BASH_ENV` 및 `LD_`로 시작하는 이름도 거부됩니다. 값은 최대 32KB까지 저장할 수 있으며, 계정당 최대 100개의 비밀을 저장할 수 있습니다.
 
-GitHub Actions 작업은 계정 비밀을 수신하지 않으며, GitHub 자체의 비밀을 사용합니다.
+GitHub Actions 작업은 계정 시크릿을 전달받지 않으며, 대신 GitHub 자체의 시크릿을 사용합니다. 반면 <.localized_link href="/guides/features/workflows#secrets">Workflows</.localized_link>는 해당 저장소에 연결된 볼트에서 시크릿을 사용할 수 있습니다.
 
 ### 비밀을 안전하게 보호하세요 {#secrets-reach}
 

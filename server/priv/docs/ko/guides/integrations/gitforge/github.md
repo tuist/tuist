@@ -55,6 +55,13 @@ Tuist는 `check_run` 웹훅 이벤트를 사용하여 번들 크기 검사 작�
 
 2026년 11월 이전에 등록된 앱은 다음 권한도 요청했습니다 **목차** (읽기), **이슈** (읽기 및 쓰기), `Pull request` 및 `Issue comment` 이벤트입니다. Tuist는 이를 사용하지 않습니다. GitHub Enterprise Server 인스턴스의 앱 설정에서 이를 제거할 수 있습니다. 권한을 제거하면 앱을 다시 설치하지 않아도 즉시 적용됩니다.
 
+#### Workflows를 위한 앱 권한 {#github-app-workflows}
+
+<.localized_link href="/guides/features/workflows">Workflows</.localized_link>는 매니페스트 플로우가 요청하는 것 이상의 권한이 필요합니다. 인스턴스의 앱 설정에서 해당 권한을 추가한 후, 앱을 설치한 곳에서 새 권한을 승인하세요:
+
+- **목차** (`contents`), 읽기 전용, 푸시를 수신하고 비공개 리포지토리를 복제하기 위해.
+- 실행을 시작하는 `Push` 및 `Pull request` 이벤트.
+
 #### 자격 증명 순환 {#rotating-credentials}
 
 Tuist는 인스턴스의 앱 개인 키와 웹훅 시크릿을 저장합니다. 조직 관리자는 앱을 다시 설치하지 않고도 조직의 통합 페이지에 있는 GitHub 카드에서 두 항목을 모두 교체할 수 있습니다.

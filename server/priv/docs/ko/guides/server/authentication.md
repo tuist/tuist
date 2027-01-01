@@ -144,7 +144,7 @@ Bitrise 빌드는 신뢰 정책을 통해 인증됩니다. Bitrise ID 토큰이 
 3. Bitrise 워크플로에서 **Get OIDC Identity Token** 단계를 대상 `tuist`로 추가하고, `TUIST_OIDC_ACCOUNT`를 Tuist 계정 핸들로 설정하세요.
 
 > [!중요]
-> 2026년 12월 31일까지, 별도 안내를 받은 소수 계정의 Bitrise 빌드는 `TUIST_OIDC_ACCOUNT`를 설정하지 않아도 Bitrise 앱 이름의 GitHub 저장소와 연결된 프로젝트에 계속 접근할 수 있습니다. 그 외 모든 Bitrise 빌드에는 신뢰 정책이 필요하며, 2027년 1월 1일부터는 해당 계정의 빌드에도 동일하게 적용됩니다.
+> 2027년 1월 10일까지는 연락을 드린 소수 계정의 Bitrise 빌드가 `TUIST_OIDC_ACCOUNT`를 설정하지 않아도 해당 Bitrise 앱 이름으로 연결된 GitHub 저장소의 프로젝트에 계속 액세스할 수 있습니다. 그 외의 모든 Bitrise 빌드에는 신뢰 정책이 필요하며, 2027년 1월 11일부터는 해당 계정의 빌드에도 동일하게 적용됩니다.
 
 다른 신뢰 정책과 마찬가지로, 일치하는 Bitrise 빌드는 캐시 쓰기를 포함하여 계정의 모든 현재 및 향후 프로젝트에 대한 CI 액세스 권한을 얻습니다. `repository_*`에만, `branch` 또는 `workflow` 클레임만으로는 부족합니다. Bitrise 사용자가 해당 값을 선택하기 때문입니다. 앱이 포크의 PR을 빌드하는 경우, 자체 빌드의 토큰이 가지는 정확한 값으로 `from_fork` 클레임도 추가하여 다른 사용자의 코드 빌드가 일치하지 않도록 하세요. `TUIST_OIDC_ACCOUNT`를 설정하려면 Tuist 4.215.0 이상, `tuist_ex` 또는 Gradle 플러그인이 필요합니다. `bitrise.yml`의 `app: envs:` 아래 등 전체 워크플로에 대해 설정하세요..
 

@@ -891,9 +891,21 @@ Cargo crate 會按準確記錄嘅 crate 根目錄、名稱同類型進行分組�
 | `list_vault_events` | 列出邊個更改咗帳戶嘅保險庫，以及邊啲作業接收或拒絕咗機密，由最新開始排列。可透過 `vault` 篩選, `secret_name` 或 `type`. | `account_handle` |
 | `create_vault` | 建立空白保險庫。喺連接之前，冇任何嘢會接收佢嘅機密。 | `account_handle`, `vault` |
 | `delete_vault` | 刪除保險庫及其機密同連接。佢嘅記錄會保留。 | `account_handle`, `vault` |
-| `disconnect_vault` | 從保險庫移除連接（`feature` `remote_builds`; `project` 係 handle，或者用 `*` 表示連接所有項目）。 | `account_handle`, `vault`, `feature`, `project` |
+| `disconnect_vault` | 從 vault 取得連接。對於 `feature` `remote_builds`，請傳入 `project`：一個 handle，或者用 `*` 連接所有項目。對於 `workflows`，請傳入 `repository`：佢嘅 `owner/name`。. | `account_handle`, `vault`, `feature` |
 | `set_secret` | 更改保險庫已有嘅機密值。 | `account_handle`, `vault`, `name`, `value` |
 | `delete_secret` | 從保險庫刪除機密。佢嘅記錄會保留。 | `account_handle`, `vault`, `name` |
+
+#### 工作流程
+
+呢啲工具只限開通 <.localized_link href="/guides/features/workflows">Workflows</.localized_link> 嘅帳戶使用。公開帳戶存取權限只會顯示喺執行開始時被 GitHub 識別為公開嘅 repo 執行記錄。私人執行記錄需要同日誌一樣嘅存取權限。你可以用 `list_runner_job_logs` 同埋對應嘅 `workflow_job_id` 嚟讀取 job 嘅日誌。.
+
+| 工具 | 描述 | 必填參數 |
+|------|-------------|---------------------|
+| `list_workflow_runs` | 列出帳戶嘅 workflow 執行記錄同埋相關 job，按最新時間排序。 | `account_handle` |
+| `get_workflow_run` | 取得 workflow 執行記錄同埋相關 job。 | `account_handle`, `workflow_run_id` |
+| `start_workflow_run` | 喺推送嘅 commit 上，執行為 `manual` 或 `schedule` 事件宣告嘅 triggers。 | `account_handle`, `repository` |
+| `cancel_workflow_run` | 取消 run 同埋佢未完成嘅 jobs。 | `account_handle`, `workflow_run_id` |
+| `rerun_workflow_run` | 喺相同嘅 commits 開始同一事件嘅新 run。 | `account_handle`, `workflow_run_id` |
 
 #### 快照
 

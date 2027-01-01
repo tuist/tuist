@@ -144,7 +144,7 @@ Bitrise 建置透過信任政策進行驗證。Bitrise 身分權杖所命名的�
 3. 在 Bitrise 工作流程中，新增 **取得 OIDC 身分權杖** 步驟，受眾設為 `tuist`，並將 `TUIST_OIDC_ACCOUNT` 設定為你的 Tuist 帳號代號。
 
 > [!IMPORTANT]
-> 截至 2026 年 12 月 31 日，我們已聯絡的少數帳戶所執行的 Bitrise 建置，在未設定 `TUIST_OIDC_ACCOUNT` 的情況下，仍可存取與其 Bitrise 應用程式名稱相對應的 GitHub 儲存庫所連接的專案。其他所有 Bitrise 建置皆需要信任政策，而自 2027 年 1 月 1 日起，這些帳戶的建置也將需要信任政策。
+> 直到 2027 年 1 月 10 日，我們已聯繫的少數帳戶在未設定 `TUIST_OIDC_ACCOUNT` 的情況下，其 Bitrise 建置仍可存取與其 Bitrise 應用程式名稱對應之 GitHub 儲存庫所連接的專案。所有其他 Bitrise 建置皆需要信任政策，而自 2027 年 1 月 11 日起，這些帳戶的建置也必須設定信任政策。
 
 與其他信任政策一樣，相符的 Bitrise 建置可獲得該帳號中所有現有和未來專案的 CI 存取權，包括快取寫入。不要依賴 `repository_*`, `branch` 或 `workflow` 宣告，因為 Bitrise 使用者會選擇其值。如果應用程式建置來自 fork 的拉取請求，還請新增 `from_fork` 宣告，並使用你自己其中一個建置的權杖所攜帶的確切值，這樣其他人的程式碼建置就不會相符。設定 `TUIST_OIDC_ACCOUNT` 需要 Tuist 4.215.0 或更新版本、`tuist_ex` 或 Gradle 外掛程式；請為整個工作流程設定，例如在 `bitrise.yml` 的 `app: envs:` 下.
 

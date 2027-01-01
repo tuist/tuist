@@ -80,7 +80,7 @@ Una compilación ejecuta el código que sube quien la inicia, por lo que quien l
 
 Los valores de los secretos se ocultan en el registro de la tarea. Un nombre empieza con una letra o guion bajo, contiene solo letras, dígitos y guiones bajos, y no puede empezar con `TUIST_`, que establece Tuist. Los nombres que pueden cambiar lo que ejecuta una compilación, como `PATH`, `BASH_ENV` y los que empiezan con `LD_` también se rechazan. Un valor ocupa hasta 32 KB y una cuenta puede tener hasta 100 secretos.
 
-Las tareas de GitHub Actions no reciben los secretos de la cuenta; usan los propios de GitHub.
+Los jobs de GitHub Actions no reciben los secretos de la cuenta; usan los propios de GitHub. Los <.localized_link href="/guides/features/workflows#secrets">workflows</.localized_link> sí pueden, desde las bóvedas conectadas a su repositorio.
 
 ### Mantén los secretos fuera de alcance {#secrets-reach}
 

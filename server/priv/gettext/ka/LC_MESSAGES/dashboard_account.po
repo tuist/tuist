@@ -82,7 +82,7 @@ msgstr "ბილინგი"
 msgid "Billing email"
 msgstr "ბილინგის ელ. ფოსტა"
 
-#: lib/tuist_web/live/account_settings_live.ex:293 lib/tuist_web/live/account_settings_live.ex:413 lib/tuist_web/live/account_settings_live.ex:500 lib/tuist_web/live/account_settings_live.html.heex:92 lib/tuist_web/live/account_settings_live.html.heex:182 lib/tuist_web/live/account_token_live.html.heex:49 lib/tuist_web/live/account_tokens_live.html.heex:250 lib/tuist_web/live/authentication_settings_live.html.heex:1044 lib/tuist_web/live/cache_live.ex:381 lib/tuist_web/live/cache_live.ex:446 lib/tuist_web/live/create_organization_live.ex:84 lib/tuist_web/live/create_organization_live.ex:90 lib/tuist_web/live/images_live.html.heex:249 lib/tuist_web/live/images_live.html.heex:312 lib/tuist_web/live/images_live.html.heex:828 lib/tuist_web/live/members_live.ex:211 lib/tuist_web/live/members_live.ex:259 lib/tuist_web/live/members_live.ex:522 lib/tuist_web/live/organization_ai_settings_live.html.heex:465 lib/tuist_web/live/organization_ai_settings_live.html.heex:563 lib/tuist_web/live/organization_ai_settings_live.html.heex:677 lib/tuist_web/live/organization_ai_settings_live.html.heex:782 lib/tuist_web/live/user_settings_live.html.heex:390 lib/tuist_web/live/vault_live.ex:191 lib/tuist_web/live/vault_live.ex:274 lib/tuist_web/live/vault_live.ex:403 lib/tuist_web/live/vault_live.ex:535 lib/tuist_web/live/vaults_live.ex:157 lib/tuist_web/live/webhook_live.html.heex:339 lib/tuist_web/live/webhooks_live.html.heex:111
+#: lib/tuist_web/live/account_settings_live.ex:293 lib/tuist_web/live/account_settings_live.ex:413 lib/tuist_web/live/account_settings_live.ex:500 lib/tuist_web/live/account_settings_live.html.heex:92 lib/tuist_web/live/account_settings_live.html.heex:182 lib/tuist_web/live/account_token_live.html.heex:49 lib/tuist_web/live/account_tokens_live.html.heex:250 lib/tuist_web/live/authentication_settings_live.html.heex:1044 lib/tuist_web/live/cache_live.ex:381 lib/tuist_web/live/cache_live.ex:446 lib/tuist_web/live/create_organization_live.ex:84 lib/tuist_web/live/create_organization_live.ex:90 lib/tuist_web/live/images_live.html.heex:249 lib/tuist_web/live/images_live.html.heex:312 lib/tuist_web/live/images_live.html.heex:828 lib/tuist_web/live/members_live.ex:211 lib/tuist_web/live/members_live.ex:259 lib/tuist_web/live/members_live.ex:522 lib/tuist_web/live/organization_ai_settings_live.html.heex:465 lib/tuist_web/live/organization_ai_settings_live.html.heex:563 lib/tuist_web/live/organization_ai_settings_live.html.heex:677 lib/tuist_web/live/organization_ai_settings_live.html.heex:782 lib/tuist_web/live/user_settings_live.html.heex:390 lib/tuist_web/live/vault_live.ex:235 lib/tuist_web/live/vault_live.ex:318 lib/tuist_web/live/vault_live.ex:483 lib/tuist_web/live/vault_live.ex:613 lib/tuist_web/live/vaults_live.ex:156 lib/tuist_web/live/webhook_live.html.heex:339 lib/tuist_web/live/webhooks_live.html.heex:111
 #, elixir-autogen, elixir-format
 msgid "Cancel"
 msgstr "გაუქმება"
@@ -177,7 +177,7 @@ msgstr "ინდივიდუალური პირობები: მო
 msgid "Decline"
 msgstr "უარის თქმა"
 
-#: lib/tuist_web/live/account_settings_live.ex:474 lib/tuist_web/live/account_settings_live.ex:508 lib/tuist_web/live/account_settings_live.ex:520 lib/tuist_web/live/account_settings_live.html.heex:190 lib/tuist_web/live/user_settings_live.html.heex:398 lib/tuist_web/live/vault_live.ex:171 lib/tuist_web/live/vault_live.ex:199 lib/tuist_web/live/vault_live.ex:317
+#: lib/tuist_web/live/account_settings_live.ex:474 lib/tuist_web/live/account_settings_live.ex:508 lib/tuist_web/live/account_settings_live.ex:520 lib/tuist_web/live/account_settings_live.html.heex:190 lib/tuist_web/live/user_settings_live.html.heex:398 lib/tuist_web/live/vault_live.ex:215 lib/tuist_web/live/vault_live.ex:243 lib/tuist_web/live/vault_live.ex:361
 #, elixir-autogen, elixir-format
 msgid "Delete"
 msgstr "წაშლა"
@@ -432,7 +432,7 @@ msgstr "წევრები"
 msgid "Most Popular"
 msgstr "ყველაზე პოპულარული"
 
-#: lib/tuist_web/components/workload_identities.html.heex:86 lib/tuist_web/live/account_token_live.html.heex:74 lib/tuist_web/live/account_tokens_live.html.heex:277 lib/tuist_web/live/authentication_settings_live.html.heex:1064 lib/tuist_web/live/cache_live.ex:359 lib/tuist_web/live/cache_live.ex:400 lib/tuist_web/live/create_organization_live.ex:66 lib/tuist_web/live/images_live.ex:604 lib/tuist_web/live/images_live.html.heex:757 lib/tuist_web/live/images_live.html.heex:895 lib/tuist_web/live/organization_ai_settings_live.html.heex:72 lib/tuist_web/live/organization_ai_settings_live.html.heex:158 lib/tuist_web/live/organization_ai_settings_live.html.heex:425 lib/tuist_web/live/organization_ai_settings_live.html.heex:518 lib/tuist_web/live/vault_live.ex:248 lib/tuist_web/live/vault_live.ex:294 lib/tuist_web/live/vaults_live.ex:140 lib/tuist_web/live/vaults_live.ex:183 lib/tuist_web/live/webhook_endpoint_form.ex:67 lib/tuist_web/live/webhooks_live.html.heex:134
+#: lib/tuist_web/components/workload_identities.html.heex:86 lib/tuist_web/live/account_token_live.html.heex:74 lib/tuist_web/live/account_tokens_live.html.heex:277 lib/tuist_web/live/authentication_settings_live.html.heex:1064 lib/tuist_web/live/cache_live.ex:359 lib/tuist_web/live/cache_live.ex:400 lib/tuist_web/live/create_organization_live.ex:66 lib/tuist_web/live/images_live.ex:604 lib/tuist_web/live/images_live.html.heex:757 lib/tuist_web/live/images_live.html.heex:895 lib/tuist_web/live/organization_ai_settings_live.html.heex:72 lib/tuist_web/live/organization_ai_settings_live.html.heex:158 lib/tuist_web/live/organization_ai_settings_live.html.heex:425 lib/tuist_web/live/organization_ai_settings_live.html.heex:518 lib/tuist_web/live/vault_live.ex:292 lib/tuist_web/live/vault_live.ex:338 lib/tuist_web/live/vaults_live.ex:139 lib/tuist_web/live/vaults_live.ex:182 lib/tuist_web/live/webhook_endpoint_form.ex:67 lib/tuist_web/live/webhooks_live.html.heex:134
 #, elixir-autogen, elixir-format
 msgid "Name"
 msgstr "სახელი"
@@ -592,7 +592,7 @@ msgstr "მოწვევის გაუქმება"
 msgid "Role"
 msgstr "როლი"
 
-#: lib/tuist_web/live/members_live.ex:219 lib/tuist_web/live/organization_ai_settings_live.html.heex:252 lib/tuist_web/live/organization_ai_settings_live.html.heex:476 lib/tuist_web/live/organization_ai_settings_live.html.heex:574 lib/tuist_web/live/organization_ai_settings_live.html.heex:688 lib/tuist_web/live/sandbox_settings_live.html.heex:57 lib/tuist_web/live/vault_live.ex:543
+#: lib/tuist_web/live/members_live.ex:219 lib/tuist_web/live/organization_ai_settings_live.html.heex:252 lib/tuist_web/live/organization_ai_settings_live.html.heex:476 lib/tuist_web/live/organization_ai_settings_live.html.heex:574 lib/tuist_web/live/organization_ai_settings_live.html.heex:688 lib/tuist_web/live/sandbox_settings_live.html.heex:57 lib/tuist_web/live/vault_live.ex:621
 #, elixir-autogen, elixir-format
 msgid "Save"
 msgstr "შენახვა"
@@ -612,7 +612,7 @@ msgstr "რეგიონის არჩევა"
 msgid "Self-host your instance of Tuist"
 msgstr "Tuist-ის ინსტანსის საკუთარ სერვერზე განთავსება"
 
-#: lib/tuist_web/live/account_settings_live.ex:48 lib/tuist_web/live/account_settings_live.html.heex:3 lib/tuist_web/live/account_tokens_live.html.heex:3 lib/tuist_web/live/audit_log_live.ex:139 lib/tuist_web/live/authentication_settings_live.html.heex:3 lib/tuist_web/live/integrations_live.html.heex:2 lib/tuist_web/live/organization_ai_settings_live.html.heex:2 lib/tuist_web/live/sandbox_settings_live.html.heex:3 lib/tuist_web/live/vaults_live.ex:95
+#: lib/tuist_web/live/account_settings_live.ex:48 lib/tuist_web/live/account_settings_live.html.heex:3 lib/tuist_web/live/account_tokens_live.html.heex:3 lib/tuist_web/live/audit_log_live.ex:142 lib/tuist_web/live/authentication_settings_live.html.heex:3 lib/tuist_web/live/integrations_live.html.heex:2 lib/tuist_web/live/organization_ai_settings_live.html.heex:2 lib/tuist_web/live/sandbox_settings_live.html.heex:3 lib/tuist_web/live/vaults_live.ex:94
 #, elixir-autogen, elixir-format
 msgid "Settings"
 msgstr "პარამეტრები"
@@ -767,7 +767,7 @@ msgstr "გამოყენებაზე დამოკიდებულ�
 msgid "Use all Tuist features as long as you stay open source."
 msgstr "ისარგებლეთ Tuist-ის ყველა ფუნქციით, სანამ ღია წყაროს პროექტი რჩებით."
 
-#: lib/tuist_web/live/audit_log_live.ex:126 lib/tuist_web/live/authentication_settings_live.html.heex:856 lib/tuist_web/live/members_live.ex:181 lib/tuist_web/live/members_live.ex:899
+#: lib/tuist_web/live/audit_log_live.ex:129 lib/tuist_web/live/authentication_settings_live.html.heex:856 lib/tuist_web/live/members_live.ex:181 lib/tuist_web/live/members_live.ex:899
 #, elixir-autogen, elixir-format
 msgid "User"
 msgstr "მომხმარებელი"
@@ -787,7 +787,7 @@ msgstr "Slack-ისა და ელ. ფოსტის საშუალე�
 msgid "Via shared Slack channel"
 msgstr "გაზიარებული Slack არხის საშუალებით"
 
-#: lib/tuist_web/components/workload_identities.ex:319 lib/tuist_web/live/account_settings_live.ex:28 lib/tuist_web/live/account_settings_live.ex:59 lib/tuist_web/live/account_settings_live.ex:213 lib/tuist_web/live/account_token_live.ex:19 lib/tuist_web/live/account_tokens_live.ex:28 lib/tuist_web/live/audit_log_live.ex:26 lib/tuist_web/live/authentication_settings_live.ex:94 lib/tuist_web/live/billing_live.ex:20 lib/tuist_web/live/cache_live.ex:19 lib/tuist_web/live/images_live.ex:408 lib/tuist_web/live/members_live.ex:20 lib/tuist_web/live/sandbox_settings_live.ex:61 lib/tuist_web/live/user_permissions_live.ex:40 lib/tuist_web/live/vault_live.ex:120 lib/tuist_web/live/vaults_live.ex:20 lib/tuist_web/live/vaults_live.ex:70 lib/tuist_web/live/webhook_event_live.ex:22 lib/tuist_web/live/webhook_live.ex:26 lib/tuist_web/live/webhooks_live.ex:15
+#: lib/tuist_web/components/workload_identities.ex:319 lib/tuist_web/live/account_settings_live.ex:28 lib/tuist_web/live/account_settings_live.ex:59 lib/tuist_web/live/account_settings_live.ex:213 lib/tuist_web/live/account_token_live.ex:19 lib/tuist_web/live/account_tokens_live.ex:28 lib/tuist_web/live/audit_log_live.ex:26 lib/tuist_web/live/authentication_settings_live.ex:94 lib/tuist_web/live/billing_live.ex:20 lib/tuist_web/live/cache_live.ex:19 lib/tuist_web/live/images_live.ex:408 lib/tuist_web/live/members_live.ex:20 lib/tuist_web/live/sandbox_settings_live.ex:61 lib/tuist_web/live/user_permissions_live.ex:40 lib/tuist_web/live/vault_live.ex:134 lib/tuist_web/live/vaults_live.ex:20 lib/tuist_web/live/vaults_live.ex:70 lib/tuist_web/live/webhook_event_live.ex:22 lib/tuist_web/live/webhook_live.ex:26 lib/tuist_web/live/webhooks_live.ex:15
 #, elixir-autogen, elixir-format
 msgid "You are not authorized to perform this action."
 msgstr "თქვენ არ გაქვთ ამ მოქმედების შესრულების უფლება."
@@ -1092,7 +1092,7 @@ msgstr "ტოკენის კოპირება"
 msgid "Created"
 msgstr "შექმნილია"
 
-#: lib/tuist_web/components/vault_components.ex:200 lib/tuist_web/live/accept_invitation_live.ex:245
+#: lib/tuist_web/components/vault_components.ex:202 lib/tuist_web/live/accept_invitation_live.ex:245
 #, elixir-autogen, elixir-format
 msgid "Dashboard"
 msgstr "დაფა"
@@ -1137,7 +1137,7 @@ msgstr "მოსაწვევი უარყოფილია"
 msgid "Issue one bearer token per IdP. Revoke a token if it leaks or is no longer needed."
 msgstr "გადასცით ერთი bearer ტოკენი თითოეულ IdP-ს. გააუქმეთ ტოკენი, თუ ის გაჟონა ან აღარ არის საჭირო."
 
-#: lib/tuist_web/live/account_token_live.html.heex:88 lib/tuist_web/live/account_tokens_live.html.heex:283 lib/tuist_web/live/authentication_settings_live.html.heex:1070 lib/tuist_web/live/images_live.html.heex:407 lib/tuist_web/live/vault_live.ex:297 lib/tuist_web/live/vaults_live.ex:192
+#: lib/tuist_web/live/account_token_live.html.heex:88 lib/tuist_web/live/account_tokens_live.html.heex:283 lib/tuist_web/live/authentication_settings_live.html.heex:1070 lib/tuist_web/live/images_live.html.heex:407 lib/tuist_web/live/vault_live.ex:341 lib/tuist_web/live/vaults_live.ex:191
 #, elixir-autogen, elixir-format
 msgid "Last used"
 msgstr "ბოლო გამოყენება"
@@ -1152,7 +1152,7 @@ msgstr "მიეცით თქვენს IdP-ს (Okta, Azure AD/Entra, Jum
 msgid "Name this token so you can identify it later (for example: \"Okta\")."
 msgstr "დაარქვით ამ ტოკენს სახელი, რომ მოგვიანებით მისი იდენტიფიცირება შეძლოთ (მაგალითად: \"Okta\")."
 
-#: lib/tuist_web/components/vault_components.ex:174 lib/tuist_web/live/account_token_helpers.ex:82 lib/tuist_web/live/account_token_helpers.ex:86 lib/tuist_web/live/authentication_settings_live.html.heex:1074 lib/tuist_web/live/images_live.html.heex:411
+#: lib/tuist_web/components/vault_components.ex:176 lib/tuist_web/live/account_token_helpers.ex:82 lib/tuist_web/live/account_token_helpers.ex:86 lib/tuist_web/live/authentication_settings_live.html.heex:1074 lib/tuist_web/live/images_live.html.heex:411
 #, elixir-autogen, elixir-format
 msgid "Never"
 msgstr "არასდროს"
@@ -1318,7 +1318,7 @@ msgstr "ბოლო წერტილის რედაქტირება"
 msgid "Endpoints"
 msgstr "ბოლო წერტილები"
 
-#: lib/tuist_web/components/vault_components.ex:70 lib/tuist_web/components/vault_components.ex:112 lib/tuist_web/live/audit_log_live.ex:58 lib/tuist_web/live/audit_log_live.ex:174 lib/tuist_web/live/webhook_live.ex:278 lib/tuist_web/live/webhook_live.html.heex:267
+#: lib/tuist_web/components/vault_components.ex:70 lib/tuist_web/components/vault_components.ex:112 lib/tuist_web/live/audit_log_live.ex:58 lib/tuist_web/live/audit_log_live.ex:177 lib/tuist_web/live/webhook_live.ex:278 lib/tuist_web/live/webhook_live.html.heex:267
 #, elixir-autogen, elixir-format
 msgid "Event"
 msgstr "მოვლენა"
@@ -1343,7 +1343,7 @@ msgstr "მოვლენები"
 msgid "Events to listen for"
 msgstr "მოსასმენი მოვლენები"
 
-#: lib/tuist_web/components/vault_components.ex:94 lib/tuist_web/live/audit_log_live.ex:160 lib/tuist_web/live/images_live.html.heex:582 lib/tuist_web/live/images_live.html.heex:862 lib/tuist_web/live/webhook_live.html.heex:242
+#: lib/tuist_web/components/vault_components.ex:94 lib/tuist_web/live/audit_log_live.ex:163 lib/tuist_web/live/images_live.html.heex:582 lib/tuist_web/live/images_live.html.heex:862 lib/tuist_web/live/webhook_live.html.heex:242
 #, elixir-autogen, elixir-format
 msgid "Filter"
 msgstr "ფილტრი"
@@ -1678,7 +1678,7 @@ msgstr "მოწმობის გაუქმება"
 msgid "Run your own cache nodes. Generate a credential they authenticate with, and they register themselves so the CLI can reach them directly."
 msgstr "გაუშვით საკუთარი ქეშის კვანძები. შექმენით ავტორიზაციის მოწმობა, რათა მათ თავად დარეგისტრირდნენ და CLI-მა პირდაპირ იქონიოს მათთან წვდომა."
 
-#: lib/tuist_web/components/vault_components.ex:122 lib/tuist_web/live/audit_log_live.ex:92 lib/tuist_web/live/cache_live.ex:406
+#: lib/tuist_web/components/vault_components.ex:122 lib/tuist_web/live/audit_log_live.ex:94 lib/tuist_web/live/cache_live.ex:406
 #, elixir-autogen, elixir-format
 msgid "Secret"
 msgstr "საიდუმლო"
@@ -1938,7 +1938,7 @@ msgstr "Previews-ის წაკითხვა"
 msgid "Previews write"
 msgstr "Previews-ის ჩაწერა"
 
-#: lib/tuist_web/components/vault_components.ex:125 lib/tuist_web/live/account_token_helpers.ex:28 lib/tuist_web/live/account_token_live.html.heex:157 lib/tuist_web/live/vault_live.ex:379 lib/tuist_web/live/vault_live.ex:423
+#: lib/tuist_web/live/account_token_helpers.ex:28 lib/tuist_web/live/account_token_live.html.heex:157 lib/tuist_web/live/vault_live.ex:464
 #, elixir-autogen, elixir-format
 msgid "Project"
 msgstr "პროექტი"
@@ -2063,7 +2063,7 @@ msgstr "შექმენით შეზღუდული წვდომი�
 msgid "Token"
 msgstr "ტოკენი"
 
-#: lib/tuist_web/live/account_token_live.html.heex:14 lib/tuist_web/live/audit_log_live.ex:128
+#: lib/tuist_web/live/account_token_live.html.heex:14 lib/tuist_web/live/audit_log_live.ex:131
 #, elixir-autogen, elixir-format
 msgid "Account token"
 msgstr "ანგარიშის ტოკენი"
@@ -3476,12 +3476,12 @@ msgstr "გაშვებული სენდბოქსები თით�
 msgid "Cap how many sandboxes each member can run at once. Paused sandboxes don't count."
 msgstr "დააწესეთ ლიმიტი, თუ რამდენი სენდბოქსის ერთდროულად გაშვება შეუძლია თითოეულ წევრს. შეჩერებული სენდბოქსები არ ითვლება."
 
-#: lib/tuist_web/components/vault_components.ex:104 lib/tuist_web/live/audit_log_live.ex:170 lib/tuist_web/live/images_live.html.heex:605 lib/tuist_web/live/images_live.html.heex:885 lib/tuist_web/live/webhook_live.html.heex:252
+#: lib/tuist_web/components/vault_components.ex:104 lib/tuist_web/live/audit_log_live.ex:173 lib/tuist_web/live/images_live.html.heex:605 lib/tuist_web/live/images_live.html.heex:885 lib/tuist_web/live/webhook_live.html.heex:252
 #, elixir-autogen, elixir-format
 msgid "Clear filters"
 msgstr "ფილტრების გასუფთავება"
 
-#: lib/tuist_web/components/vault_components.ex:95 lib/tuist_web/live/audit_log_live.ex:161 lib/tuist_web/live/images_live.html.heex:583 lib/tuist_web/live/images_live.html.heex:863 lib/tuist_web/live/webhook_live.html.heex:243
+#: lib/tuist_web/components/vault_components.ex:95 lib/tuist_web/live/audit_log_live.ex:164 lib/tuist_web/live/images_live.html.heex:583 lib/tuist_web/live/images_live.html.heex:863 lib/tuist_web/live/webhook_live.html.heex:243
 #, elixir-autogen, elixir-format
 msgid "All filters in use"
 msgstr "ყველა ფილტრი გამოყენებულია"
@@ -3756,7 +3756,7 @@ msgstr "ახალი წყაროს ბილდი ეშვება �
 msgid "Update source"
 msgstr "წყაროს განახლება"
 
-#: lib/tuist_web/live/audit_log_live.ex:80 lib/tuist_web/live/images_live.ex:606 lib/tuist_web/live/images_live.html.heex:914 lib/tuist_web/live/vault_live.ex:300
+#: lib/tuist_web/live/audit_log_live.ex:80 lib/tuist_web/live/images_live.ex:606 lib/tuist_web/live/images_live.html.heex:914 lib/tuist_web/live/vault_live.ex:344
 #, elixir-autogen, elixir-format
 msgid "Updated"
 msgstr "განახლდა"
@@ -3963,7 +3963,7 @@ msgstr "რატომ ვერ მოხერხდა"
 msgid "%{kind} %{id}"
 msgstr "%{kind} %{id}"
 
-#: lib/tuist_web/live/audit_log_live.ex:96 lib/tuist_web/live/images_live.html.heex:76
+#: lib/tuist_web/live/audit_log_live.ex:98 lib/tuist_web/live/images_live.html.heex:76
 #, elixir-autogen, elixir-format
 msgid "Image"
 msgstr "გამოსახულება"
@@ -4308,52 +4308,52 @@ msgstr "მინიმუმ ერთი ზუსტი ცნობა, რ�
 msgid "None. This policy admits no agent until it's replaced by one with a claim."
 msgstr "არცერთი. ეს პოლიტიკა არ დაუშვებს არცერთ აგენტს, სანამ ის არ შეიცვლება ცნობის მქონე პოლიტიკით."
 
-#: lib/tuist_web/live/vaults_live.ex:85
+#: lib/tuist_web/live/vaults_live.ex:84
 #, elixir-autogen, elixir-format
 msgid "%{access} and %{count} more"
 msgstr "%{access} და კიდევ %{count}"
 
-#: lib/tuist_web/live/vault_live.ex:475 lib/tuist_web/live/vaults_live.ex:213
+#: lib/tuist_web/live/vault_live.ex:553 lib/tuist_web/live/vaults_live.ex:212
 #, elixir-autogen, elixir-format
 msgid "Activity"
 msgstr "აქტივობა"
 
-#: lib/tuist_web/live/vault_live.ex:217 lib/tuist_web/live/vault_live.ex:223 lib/tuist_web/live/vault_live.ex:282
+#: lib/tuist_web/live/vault_live.ex:261 lib/tuist_web/live/vault_live.ex:267 lib/tuist_web/live/vault_live.ex:326
 #, elixir-autogen, elixir-format
 msgid "Add secret"
 msgstr "საიდუმლოს დამატება"
 
-#: lib/tuist_web/components/vault_components.ex:208 lib/tuist_web/live/vault_live.ex:387
+#: lib/tuist_web/components/vault_components.ex:210 lib/tuist_web/live/vault_live.ex:472
 #, elixir-autogen, elixir-format
 msgid "All projects"
 msgstr "ყველა პროექტი"
 
-#: lib/tuist_web/components/vault_components.ex:133 lib/tuist_web/live/audit_log_live.ex:187
+#: lib/tuist_web/components/vault_components.ex:135 lib/tuist_web/live/audit_log_live.ex:190
 #, elixir-autogen, elixir-format
 msgid "By"
 msgstr "ავტორი"
 
-#: lib/tuist_web/live/vault_live.ex:309 lib/tuist_web/live/vault_live.ex:497
+#: lib/tuist_web/live/vault_live.ex:353 lib/tuist_web/live/vault_live.ex:575
 #, elixir-autogen, elixir-format
 msgid "Change value"
 msgstr "მნიშვნელობის შეცვლა"
 
-#: lib/tuist_web/live/vault_live.ex:47 lib/tuist_web/live/vaults_live.ex:73
+#: lib/tuist_web/live/vault_live.ex:57 lib/tuist_web/live/vaults_live.ex:73
 #, elixir-autogen, elixir-format
 msgid "Enter a name."
 msgstr "შეიყვანეთ სახელი."
 
-#: lib/tuist_web/live/vault_live.ex:48 lib/tuist_web/live/vault_live.ex:61
+#: lib/tuist_web/live/vault_live.ex:58 lib/tuist_web/live/vault_live.ex:71
 #, elixir-autogen, elixir-format
 msgid "Enter a value."
 msgstr "შეიყვანეთ მნიშვნელობა."
 
-#: lib/tuist_web/live/vault_live.ex:258
+#: lib/tuist_web/live/vault_live.ex:302
 #, elixir-autogen, elixir-format
 msgid "It won't be shown again."
 msgstr "ის აღარ გამოჩნდება."
 
-#: lib/tuist_web/live/vault_live.ex:520
+#: lib/tuist_web/live/vault_live.ex:598
 #, elixir-autogen, elixir-format
 msgid "Jobs that are still queued receive it too."
 msgstr "რიგში მყოფი ჯობები მას ასევე მიიღებენ."
@@ -4363,17 +4363,17 @@ msgstr "რიგში მყოფი ჯობები მას ასე�
 msgid "Manage secrets"
 msgstr "საიდუმლოების მართვა"
 
-#: lib/tuist_web/live/vault_live.ex:519
+#: lib/tuist_web/live/vault_live.ex:597
 #, elixir-autogen, elixir-format
 msgid "New value"
 msgstr "ახალი მნიშვნელობა"
 
-#: lib/tuist_web/components/vault_components.ex:150 lib/tuist_web/live/audit_log_live.ex:202
+#: lib/tuist_web/components/vault_components.ex:152 lib/tuist_web/live/audit_log_live.ex:205
 #, elixir-autogen, elixir-format
 msgid "No activity yet"
 msgstr "ჯერ აქტივობა არ არის"
 
-#: lib/tuist_web/live/vault_live.ex:335
+#: lib/tuist_web/live/vault_live.ex:379
 #, elixir-autogen, elixir-format
 msgid "No secrets yet"
 msgstr "ჯერ სექრეთები არ არის"
@@ -4388,22 +4388,22 @@ msgstr "არაფერი"
 msgid "Open a shell or screen into running jobs. Jobs that received the account's secrets also need Manage secrets."
 msgstr "გახსენით shell ან screen გაშვებული დავალებებისთვის. დავალებებს, რომლებმაც მიიღეს ანგარიშის სექრეთები, ასევე სჭირდებათ სექრეთების მართვის წვდომა."
 
-#: lib/tuist_web/components/vault_components.ex:190
+#: lib/tuist_web/components/vault_components.ex:192
 #, elixir-autogen, elixir-format
 msgid "Received"
 msgstr "მიღებული"
 
-#: lib/tuist_web/components/vault_components.ex:191
+#: lib/tuist_web/components/vault_components.ex:193
 #, elixir-autogen, elixir-format
 msgid "Refused"
 msgstr "უარყოფილი"
 
-#: lib/tuist_web/components/vault_components.ex:211
+#: lib/tuist_web/components/vault_components.ex:213
 #, elixir-autogen, elixir-format
 msgid "Remote builds"
 msgstr "დისტანციური ბილდები"
 
-#: lib/tuist_web/live/vault_live.ex:213 lib/tuist_web/live/vaults_live.ex:189
+#: lib/tuist_web/live/vault_live.ex:257 lib/tuist_web/live/vaults_live.ex:188
 #, elixir-autogen, elixir-format
 msgid "Secrets"
 msgstr "სექრეთები"
@@ -4418,27 +4418,27 @@ msgstr "სექრეთების წაკითხვა"
 msgid "Secrets write"
 msgstr "სექრეთების ჩაწერა"
 
-#: lib/tuist_web/live/vault_live.ex:73 lib/tuist_web/live/vault_live.ex:383
+#: lib/tuist_web/live/vault_live.ex:87 lib/tuist_web/live/vault_live.ex:468
 #, elixir-autogen, elixir-format
 msgid "Select a project"
 msgstr "პროექტის არჩევა"
 
-#: lib/tuist_web/live/vault_live.ex:249
+#: lib/tuist_web/live/vault_live.ex:293
 #, elixir-autogen, elixir-format
 msgid "The environment variable jobs see."
 msgstr "გარემოს ცვლადი, რომელსაც დავალებები ხედავენ."
 
-#: lib/tuist_web/components/vault_components.ex:141 lib/tuist_web/live/audit_log_live.ex:193
+#: lib/tuist_web/components/vault_components.ex:143 lib/tuist_web/live/audit_log_live.ex:196
 #, elixir-autogen, elixir-format
 msgid "Time"
 msgstr "დრო"
 
-#: lib/tuist_web/live/vault_live.ex:257
+#: lib/tuist_web/live/vault_live.ex:301
 #, elixir-autogen, elixir-format
 msgid "Value"
 msgstr "მნიშვნელობა"
 
-#: lib/tuist_web/components/vault_components.ex:188
+#: lib/tuist_web/components/vault_components.ex:190
 #, elixir-autogen, elixir-format
 msgid "Value changed"
 msgstr "მნიშვნელობა შეიცვალა"
@@ -4448,12 +4448,12 @@ msgstr "მნიშვნელობა შეიცვალა"
 msgid "View secrets"
 msgstr "საიდუმლოებების ნახვა"
 
-#: lib/tuist_web/live/vault_live.ex:337
+#: lib/tuist_web/live/vault_live.ex:381
 #, elixir-autogen, elixir-format
 msgid "Add a credential your builds need, such as a registry token."
 msgstr "დაამატეთ თქვენი ბილდებისთვის საჭირო ავტორიზაციის დეტალები, მაგალითად, რეესტრის ტოკენი."
 
-#: lib/tuist_web/live/vault_live.ex:496
+#: lib/tuist_web/live/vault_live.ex:574
 #, elixir-autogen, elixir-format
 msgid "Change the value of %{name}"
 msgstr "შეცვალეთ %{name}-ის მნიშვნელობა"
@@ -4463,92 +4463,77 @@ msgstr "შეცვალეთ %{name}-ის მნიშვნელობ�
 msgid "Change vaults and their secrets, choose what receives them, and reach into jobs that did."
 msgstr "შეცვალეთ საცავები და მათი საიდუმლოებები, აირჩიეთ, რა მიიღებს მათ, და შეამოწმეთ დავალებები, რომლებმაც ისინი მიიღეს."
 
-#: lib/tuist_web/components/vault_components.ex:152
+#: lib/tuist_web/components/vault_components.ex:154
 #, elixir-autogen, elixir-format
 msgid "Changes to vaults and the jobs that receive their secrets show up here."
 msgstr "ცვლილებები საცავებსა და დავალებებში, რომლებიც იღებენ მათ საიდუმლოებებს, აქ გამოჩნდება."
 
-#: lib/tuist_web/live/vaults_live.ex:215
+#: lib/tuist_web/live/vaults_live.ex:214
 #, elixir-autogen, elixir-format
 msgid "Changes to vaults and the jobs that received or were refused a secret, newest first."
 msgstr "ცვლილებები საცავებსა და დავალებებში, რომლებმაც მიიღეს ან უარყვეს საიდუმლოება, უახლესი პირველ რიგში."
 
-#: lib/tuist_web/live/vault_live.ex:362 lib/tuist_web/live/vault_live.ex:411
+#: lib/tuist_web/live/vault_live.ex:406 lib/tuist_web/live/vault_live.ex:491
 #, elixir-autogen, elixir-format
 msgid "Connect"
 msgstr "დაკავშირება"
 
-#: lib/tuist_web/live/vault_live.ex:462
-#, elixir-autogen, elixir-format
-msgid "Connect the vault to the projects whose remote builds need its secrets."
-msgstr "დააკავშირეთ საცავი პროექტებთან, რომელთა დისტანციურ ბილდებსაც მისი საიდუმლოებები სჭირდება."
-
-#: lib/tuist_web/live/vault_live.ex:356
-#, elixir-autogen, elixir-format
-msgid "Connect to remote builds"
-msgstr "დაკავშირება დისტანციურ ბილდებთან"
-
-#: lib/tuist_web/components/vault_components.ex:185 lib/tuist_web/live/audit_log_live.ex:82
+#: lib/tuist_web/components/vault_components.ex:187 lib/tuist_web/live/audit_log_live.ex:82
 #, elixir-autogen, elixir-format
 msgid "Connected"
 msgstr "დაკავშირებული"
 
-#: lib/tuist_web/live/vault_live.ex:350 lib/tuist_web/live/vaults_live.ex:186
+#: lib/tuist_web/live/vault_live.ex:394 lib/tuist_web/live/vaults_live.ex:185
 #, elixir-autogen, elixir-format
 msgid "Connected to"
 msgstr "დაკავშირებულია"
 
-#: lib/tuist_web/live/vaults_live.ex:199
+#: lib/tuist_web/live/vaults_live.ex:198
 #, elixir-autogen, elixir-format
 msgid "Create one for the credentials your builds need, such as a registry token."
 msgstr "შექმენით საცავი თქვენი ბილდებისთვის საჭირო ავტორიზაციის დეტალებისთვის, როგორიცაა რეესტრის ტოკენი."
 
-#: lib/tuist_web/live/vaults_live.ex:116 lib/tuist_web/live/vaults_live.ex:122 lib/tuist_web/live/vaults_live.ex:165
+#: lib/tuist_web/live/vaults_live.ex:115 lib/tuist_web/live/vaults_live.ex:121 lib/tuist_web/live/vaults_live.ex:164
 #, elixir-autogen, elixir-format
 msgid "Create vault"
 msgstr "საცავის შექმნა"
 
-#: lib/tuist_web/live/vault_live.ex:179
+#: lib/tuist_web/live/vault_live.ex:223
 #, elixir-autogen, elixir-format
 msgid "Delete %{name} and all of its secrets? Jobs that need them will fail. Its activity stays in the account's log."
 msgstr "წაიშალოს %{name} და მისი ყველა საიდუმლოება? დავალებები, რომლებსაც ისინი სჭირდებათ, ვერ შესრულდება. მისი აქტივობის ისტორია ანგარიშის ჟურნალში შენარჩუნდება."
 
-#: lib/tuist_web/live/vault_live.ex:322
+#: lib/tuist_web/live/vault_live.ex:366
 #, elixir-autogen, elixir-format
 msgid "Delete %{name}? Jobs that need it will fail."
 msgstr "წაიშალოს %{name}? დავალებები, რომლებსაც ის სჭირდებათ, ვერ შესრულდება."
 
-#: lib/tuist_web/live/vault_live.ex:164
+#: lib/tuist_web/live/vault_live.ex:208
 #, elixir-autogen, elixir-format
 msgid "Delete vault?"
 msgstr "წაიშალოს საცავი?"
 
-#: lib/tuist_web/live/vault_live.ex:440
+#: lib/tuist_web/live/vault_live.ex:518
 #, elixir-autogen, elixir-format
 msgid "Disconnect"
 msgstr "კავშირის გათიშვა"
 
-#: lib/tuist_web/live/vault_live.ex:446
+#: lib/tuist_web/live/vault_live.ex:524
 #, elixir-autogen, elixir-format
 msgid "Disconnect? Jobs that need its secrets will fail."
 msgstr "გათიშვა? სამუშაოები, რომლებსაც მისი საიდუმლოებები ესაჭიროებათ, ვერ შესრულდება."
 
-#: lib/tuist_web/components/vault_components.ex:186 lib/tuist_web/live/audit_log_live.ex:83
+#: lib/tuist_web/components/vault_components.ex:188 lib/tuist_web/live/audit_log_live.ex:83
 #, elixir-autogen, elixir-format
 msgid "Disconnected"
 msgstr "გათიშულია"
 
-#: lib/tuist_web/live/vaults_live.ex:107
-#, elixir-autogen, elixir-format
-msgid "Groups of secrets that your remote builds receive as environment variables. Nothing receives a vault's secrets until you connect it."
-msgstr "საიდუმლოებების ჯგუფები, რომლებსაც თქვენი დაშორებული ბილდები იღებს გარემოს ცვლადების სახით. საცავის საიდუმლოებებს არაფერი იღებს მისი მიერთებამდე."
-
-#: lib/tuist_web/live/vault_live.ex:391
+#: lib/tuist_web/live/vault_live.ex:173
 #, elixir-autogen, elixir-format
 msgid "Its remote builds receive every secret in this vault, but only when someone signed in who can manage secrets starts them."
 msgstr "მისი დაშორებული ბილდები იღებს ამ საცავში არსებულ ყველა საიდუმლოებას, მაგრამ მხოლოდ მაშინ, როცა მათ ვინმე ავტორიზებული მომხმარებელი გაუშვებს, რომელსაც საიდუმლოებების მართვის უფლება აქვს."
 
-#: lib/tuist_web/live/vaults_live.ex:142
+#: lib/tuist_web/live/vaults_live.ex:141
 #, elixir-autogen, elixir-format
 msgid "Letters, digits, hyphens and underscores."
 msgstr "ასოები, ციფრები, ჰიფენები და ქვედა ხაზები."
@@ -4558,37 +4543,37 @@ msgstr "ასოები, ციფრები, ჰიფენები დ�
 msgid "List vaults, their secrets, what receives them and their activity, never the values."
 msgstr "საცავების, მათი საიდუმლოებების, მათი მიმღებებისა და აქტივობის სია, მაგრამ არა მნიშვნელობების."
 
-#: lib/tuist_web/live/vaults_live.ex:197
+#: lib/tuist_web/live/vaults_live.ex:196
 #, elixir-autogen, elixir-format
 msgid "No vaults yet"
 msgstr "საცავები ჯერ არ არის"
 
-#: lib/tuist_web/live/vault_live.ex:460
+#: lib/tuist_web/live/vault_live.ex:538
 #, elixir-autogen, elixir-format
 msgid "Not connected"
 msgstr "არ არის მიერთებული"
 
-#: lib/tuist_web/live/vault_live.ex:135
+#: lib/tuist_web/live/vault_live.ex:150
 #, elixir-autogen, elixir-format
 msgid "Nothing receives it until you connect the vault."
 msgstr "არაფერი იღებს მას საცავის მიერთებამდე."
 
-#: lib/tuist_web/live/vault_live.ex:426
+#: lib/tuist_web/live/vault_live.ex:423 lib/tuist_web/live/vault_live.ex:506
 #, elixir-autogen, elixir-format
 msgid "Received by"
 msgstr "მიმღები"
 
-#: lib/tuist_web/live/vault_live.ex:139
+#: lib/tuist_web/live/vault_live.ex:160
 #, elixir-autogen, elixir-format
 msgid "Remote builds of these projects will receive it: %{projects}."
 msgstr "ამ პროექტების დაშორებული ბილდები მიიღებს მას: %{projects}."
 
-#: lib/tuist_web/components/vault_components.ex:187
+#: lib/tuist_web/components/vault_components.ex:189
 #, elixir-autogen, elixir-format
 msgid "Secret added"
 msgstr "სეკრეტი დამატებულია"
 
-#: lib/tuist_web/components/vault_components.ex:189
+#: lib/tuist_web/components/vault_components.ex:191
 #, elixir-autogen, elixir-format
 msgid "Secret deleted"
 msgstr "სეკრეტი წაიშალა"
@@ -4598,32 +4583,32 @@ msgstr "სეკრეტი წაიშალა"
 msgid "See the vaults, their secrets' names, what receives them and their activity, never the values."
 msgstr "იხილეთ საცავები, სეკრეტების სახელები, მიმღებები და აქტივობა, მაგრამ არა უშუალოდ მნიშვნელობები."
 
-#: lib/tuist_web/live/vault_live.ex:430
+#: lib/tuist_web/live/vault_live.ex:169
 #, elixir-autogen, elixir-format
 msgid "Started by someone who can manage secrets"
 msgstr "დაიწყო პირმა, რომელსაც სეკრეტების მართვა შეუძლია"
 
-#: lib/tuist_web/components/vault_components.ex:119 lib/tuist_web/live/audit_log_live.ex:91 lib/tuist_web/live/vault_live.ex:158
+#: lib/tuist_web/components/vault_components.ex:119 lib/tuist_web/live/audit_log_live.ex:93 lib/tuist_web/live/vault_live.ex:202
 #, elixir-autogen, elixir-format
 msgid "Vault"
 msgstr "საცავი"
 
-#: lib/tuist_web/components/vault_components.ex:183
+#: lib/tuist_web/components/vault_components.ex:185
 #, elixir-autogen, elixir-format
 msgid "Vault created"
 msgstr "საცავი შეიქმნა"
 
-#: lib/tuist_web/components/vault_components.ex:184
+#: lib/tuist_web/components/vault_components.ex:186
 #, elixir-autogen, elixir-format
 msgid "Vault deleted"
 msgstr "საცავი წაიშალა"
 
-#: lib/tuist_web/live/vault_live.ex:30
+#: lib/tuist_web/live/vault_live.ex:34
 #, elixir-autogen, elixir-format
 msgid "Vault not found."
 msgstr "საცავი ვერ მოიძებნა."
 
-#: lib/tuist_web/live/vault_live.ex:21 lib/tuist_web/live/vault_live.ex:150 lib/tuist_web/live/vaults_live.ex:30 lib/tuist_web/live/vaults_live.ex:105
+#: lib/tuist_web/live/vault_live.ex:23 lib/tuist_web/live/vault_live.ex:194 lib/tuist_web/live/vaults_live.ex:30 lib/tuist_web/live/vaults_live.ex:104
 #, elixir-autogen, elixir-format
 msgid "Vaults"
 msgstr "საცავები"
@@ -4633,12 +4618,12 @@ msgstr "საცავები"
 msgid "Create, disconnect and delete vaults, and change or delete their secrets. Only someone signed in can add a secret or connect a vault."
 msgstr "შექმენით, გათიშეთ და წაშალეთ საცავები, შეცვალეთ ან წაშალეთ მათი სეკრეტები. სეკრეტის დამატება ან საცავის მიერთება მხოლოდ ავტორიზებულ მომხმარებელს შეუძლია."
 
-#: lib/tuist_web/components/vault_components.ex:160 lib/tuist_web/live/audit_log_live.ex:209
+#: lib/tuist_web/components/vault_components.ex:162 lib/tuist_web/live/audit_log_live.ex:212
 #, elixir-autogen, elixir-format
 msgid "No events found"
 msgstr "მოვლენები ვერ მოიძებნა"
 
-#: lib/tuist_web/components/vault_components.ex:161 lib/tuist_web/live/audit_log_live.ex:210
+#: lib/tuist_web/components/vault_components.ex:163 lib/tuist_web/live/audit_log_live.ex:213
 #, elixir-autogen, elixir-format
 msgid "Try changing or clearing your filters."
 msgstr "სცადეთ ფილტრების შეცვლა ან გასუფთავება."
@@ -4673,22 +4658,22 @@ msgstr "ვიღაცამ სცადა თქვენს Tuist ანგ
 msgid "unknown"
 msgstr "უცნობი"
 
-#: lib/tuist_web/live/audit_log_live.ex:130
+#: lib/tuist_web/live/audit_log_live.ex:133
 #, elixir-autogen, elixir-format
 msgid "Agent"
 msgstr "აგენტი"
 
-#: lib/tuist_web/live/audit_log_live.ex:95
+#: lib/tuist_web/live/audit_log_live.ex:97
 #, elixir-autogen, elixir-format
 msgid "Amp workspace"
 msgstr "Amp-ის სამუშაო სივრცე"
 
-#: lib/tuist_web/live/audit_log_live.ex:18 lib/tuist_web/live/audit_log_live.ex:148
+#: lib/tuist_web/live/audit_log_live.ex:18 lib/tuist_web/live/audit_log_live.ex:151
 #, elixir-autogen, elixir-format
 msgid "Audit log"
 msgstr "აუდიტის ჟურნალი"
 
-#: lib/tuist_web/live/audit_log_live.ex:131
+#: lib/tuist_web/live/audit_log_live.ex:134
 #, elixir-autogen, elixir-format
 msgid "Automatic"
 msgstr "ავტომატური"
@@ -4698,12 +4683,12 @@ msgstr "ავტომატური"
 msgid "Build requested"
 msgstr "მოთხოვნილია ბილდი"
 
-#: lib/tuist_web/live/audit_log_live.ex:204
+#: lib/tuist_web/live/audit_log_live.ex:207
 #, elixir-autogen, elixir-format
 msgid "Changes to the account's settings show up here."
 msgstr "ანგარიშის პარამეტრებში ცვლილებები აქ გამოჩნდება."
 
-#: lib/tuist_web/live/audit_log_live.ex:129
+#: lib/tuist_web/live/audit_log_live.ex:132
 #, elixir-autogen, elixir-format
 msgid "Connected app"
 msgstr "დაკავშირებული აპი"
@@ -4713,27 +4698,27 @@ msgstr "დაკავშირებული აპი"
 msgid "Deleted"
 msgstr "წაშლილი"
 
-#: lib/tuist_web/live/audit_log_live.ex:120
+#: lib/tuist_web/live/audit_log_live.ex:123
 #, elixir-autogen, elixir-format
 msgid "Deleted project"
 msgstr "წაშლილი პროექტი"
 
-#: lib/tuist_web/live/audit_log_live.ex:119
+#: lib/tuist_web/live/audit_log_live.ex:122
 #, elixir-autogen, elixir-format
 msgid "Deleted user"
 msgstr "წაშლილი მომხმარებელი"
 
-#: lib/tuist_web/live/audit_log_live.ex:127
+#: lib/tuist_web/live/audit_log_live.ex:130
 #, elixir-autogen, elixir-format
 msgid "Project token"
 msgstr "პროექტის ტოკენი"
 
-#: lib/tuist_web/live/audit_log_live.ex:59 lib/tuist_web/live/audit_log_live.ex:181
+#: lib/tuist_web/live/audit_log_live.ex:59 lib/tuist_web/live/audit_log_live.ex:184
 #, elixir-autogen, elixir-format
 msgid "Resource"
 msgstr "რესურსი"
 
-#: lib/tuist_web/live/audit_log_live.ex:107
+#: lib/tuist_web/live/audit_log_live.ex:110
 #, elixir-autogen, elixir-format
 msgid "Secret in %{vault}"
 msgstr "სეკრეტი %{vault}-ში"
@@ -4743,17 +4728,17 @@ msgstr "სეკრეტი %{vault}-ში"
 msgid "See who changed the account's vaults, webhooks, trust policies, images and connections."
 msgstr "ნახეთ, ვინ შეცვალა ანგარიშის საცავები, webhook-ები, ნდობის პოლიტიკები, იმიჯები და კავშირები."
 
-#: lib/tuist_web/live/audit_log_live.ex:94
+#: lib/tuist_web/live/audit_log_live.ex:96
 #, elixir-autogen, elixir-format
 msgid "Trust policy"
 msgstr "ნდობის პოლიტიკა"
 
-#: lib/tuist_web/live/audit_log_live.ex:110
+#: lib/tuist_web/live/audit_log_live.ex:113
 #, elixir-autogen, elixir-format
 msgid "Vault, all projects"
 msgstr "საცავი, ყველა პროექტი"
 
-#: lib/tuist_web/live/audit_log_live.ex:113
+#: lib/tuist_web/live/audit_log_live.ex:116
 #, elixir-autogen, elixir-format
 msgid "Vault, project %{project}"
 msgstr "საცავი, პროექტი %{project}"
@@ -4763,12 +4748,12 @@ msgstr "საცავი, პროექტი %{project}"
 msgid "View audit log"
 msgstr "აუდიტის ჟურნალის ნახვა"
 
-#: lib/tuist_web/live/audit_log_live.ex:93
+#: lib/tuist_web/live/audit_log_live.ex:95
 #, elixir-autogen, elixir-format
 msgid "Webhook"
 msgstr "Webhook"
 
-#: lib/tuist_web/live/audit_log_live.ex:150
+#: lib/tuist_web/live/audit_log_live.ex:153
 #, elixir-autogen, elixir-format
 msgid "Who changed the account's vaults, webhooks, trust policies, images and Amp connections, newest first."
 msgstr "ვინ შეცვალა ანგარიშის საცავები, webhook-ები, ნდობის პოლიტიკები, იმიჯები და Amp-ის კავშირები, ჯერ უახლესი."
@@ -4828,7 +4813,82 @@ msgstr "პირადი პარამეტრები"
 msgid "Security"
 msgstr "უსაფრთხოება"
 
+#: lib/tuist_web/live/vault_live.ex:540
+#, elixir-autogen, elixir-format
+msgid "Connect the vault to the jobs that need its secrets."
+msgstr "დააკავშირეთ Vault იმ ჯობებთან, რომლებსაც მისი საიდუმლოებები სჭირდებათ."
+
+#: lib/tuist_web/live/vault_live.ex:400
+#, elixir-autogen, elixir-format
+msgid "Connect vault"
+msgstr "Vault-ის დაკავშირება"
+
+#: lib/tuist_web/components/vault_components.ex:125 lib/tuist_web/live/vault_live.ex:503
+#, elixir-autogen, elixir-format
+msgid "Connection"
+msgstr "კავშირი"
+
+#: lib/tuist_web/live/vaults_live.ex:106
+#, elixir-autogen, elixir-format
+msgid "Groups of secrets that your jobs on Tuist receive as environment variables. Nothing receives a vault's secrets until you connect it."
+msgstr "საიდუმლოებების ჯგუფები, რომლებსაც თქვენი ჯობები Tuist-ში იღებენ გარემოს ცვლადების სახით. არაფერი იღებს Vault-ის საიდუმლოებებს მანამ, სანამ მას არ დააკავშირებთ."
+
+#: lib/tuist_web/live/vault_live.ex:442
+#, elixir-autogen, elixir-format
+msgid "Loading repositories"
+msgstr "რეპოზიტორიების ჩატვირთვა"
+
+#: lib/tuist_web/live/vault_live.ex:450
+#, elixir-autogen, elixir-format
+msgid "No repositories found. Install Tuist's GitHub App under Settings > Integrations."
+msgstr "რეპოზიტორიები ვერ მოიძებნა. დააინსტალირეთ Tuist-ის GitHub App Settings > Integrations-ში."
+
+#: lib/tuist_web/live/vault_live.ex:436
+#, elixir-autogen, elixir-format
+msgid "Repository"
+msgstr "რეპოზიტორი"
+
+#: lib/tuist_web/live/vault_live.ex:86 lib/tuist_web/live/vault_live.ex:443
+#, elixir-autogen, elixir-format
+msgid "Select a repository"
+msgstr "აირჩიეთ რეპოზიტორი"
+
+#: lib/tuist_web/live/vault_live.ex:170
+#, elixir-autogen, elixir-format
+msgid "Started by a push to the default branch"
+msgstr "გაეშვა ნაგულისხმევ შტოში push-ის შედეგად"
+
 #: lib/tuist_web/live/account_settings_live.html.heex:42
 #, elixir-autogen, elixir-format
 msgid "Renaming this organization also changes your username."
 msgstr "ამ ორგანიზაციის სახელის შეცვლა ასევე ცვლის თქვენს მომხმარებლის სახელს."
+
+#: lib/tuist_web/live/audit_log_live.ex:87
+#, elixir-autogen, elixir-format
+msgid "Cancelled"
+msgstr "გაუქმებული"
+
+#: lib/tuist_web/live/audit_log_live.ex:86
+#, elixir-autogen, elixir-format
+msgid "Rerun"
+msgstr "ხელახლა გაშვება"
+
+#: lib/tuist_web/live/vault_live.ex:180
+#, elixir-autogen, elixir-format
+msgid "Its workflows receive every secret in this vault, but only when a push to the default branch starts them. Anyone who can push to that branch can read them, so protect it. Workflows of pull requests never receive any."
+msgstr "მისი სამუშაო პროცესები იღებს ამ საცავში არსებულ ყველა საიდუმლოს, მაგრამ მხოლოდ მაშინ, როცა მათ ნაგულისხმევ ფილიალში push იწყებს. ყველას, ვისაც ამ ფილიალში push-ის გაკეთება შეუძლია, შეუძლია მათი წაკითხვა, ამიტომ დაიცავით ის. Pull request-ების სამუშაო პროცესები მათ არასდროს არ იღებს."
+
+#: lib/tuist_web/live/audit_log_live.ex:99
+#, elixir-autogen, elixir-format
+msgid "Workflow run"
+msgstr "სამუშაო პროცესის გაშვება"
+
+#: lib/tuist_web/components/vault_components.ex:214
+#, elixir-autogen, elixir-format
+msgid "Workflows"
+msgstr "სამუშაო პროცესები"
+
+#: lib/tuist_web/live/vault_live.ex:164
+#, elixir-autogen, elixir-format
+msgid "Workflows of these repositories will receive it: %{repositories}."
+msgstr "ამ რეპოზიტორიების სამუშაო პროცესები მიიღებენ მას: %{repositories}."

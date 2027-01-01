@@ -12,27 +12,27 @@ msgstr ""
 "Language: yue_Hant\n"
 "Plural-Forms: nplurals=1; plural=0;\n"
 
-#: lib/tuist_web/live/integrations_live.html.heex:487 lib/tuist_web/live/integrations_live.html.heex:655 lib/tuist_web/live/integrations_live.html.heex:1147
+#: lib/tuist_web/live/integrations_live.html.heex:497 lib/tuist_web/live/integrations_live.html.heex:665 lib/tuist_web/live/integrations_live.html.heex:1157
 #, elixir-autogen, elixir-format
 msgid "Add new project connection"
 msgstr "新增專案連接"
 
-#: lib/tuist_web/components/amp_integration.ex:267 lib/tuist_web/components/amp_integration.ex:308 lib/tuist_web/components/amp_workspaces.ex:217 lib/tuist_web/components/claude_integration.ex:647 lib/tuist_web/components/devin_integration.ex:232 lib/tuist_web/components/devin_integration.ex:265 lib/tuist_web/components/gemini_integration.ex:460 lib/tuist_web/live/integrations_live.html.heex:193 lib/tuist_web/live/integrations_live.html.heex:308 lib/tuist_web/live/integrations_live.html.heex:377 lib/tuist_web/live/integrations_live.html.heex:558 lib/tuist_web/live/integrations_live.html.heex:751 lib/tuist_web/live/integrations_live.html.heex:1083 lib/tuist_web/live/integrations_live.html.heex:1213
+#: lib/tuist_web/components/amp_integration.ex:267 lib/tuist_web/components/amp_integration.ex:308 lib/tuist_web/components/amp_workspaces.ex:217 lib/tuist_web/components/claude_integration.ex:647 lib/tuist_web/components/devin_integration.ex:232 lib/tuist_web/components/devin_integration.ex:265 lib/tuist_web/components/gemini_integration.ex:460 lib/tuist_web/live/integrations_live.html.heex:203 lib/tuist_web/live/integrations_live.html.heex:318 lib/tuist_web/live/integrations_live.html.heex:387 lib/tuist_web/live/integrations_live.html.heex:568 lib/tuist_web/live/integrations_live.html.heex:761 lib/tuist_web/live/integrations_live.html.heex:1093 lib/tuist_web/live/integrations_live.html.heex:1223
 #, elixir-autogen, elixir-format
 msgid "Cancel"
 msgstr "取消"
 
-#: lib/tuist_web/live/integrations_live.html.heex:510 lib/tuist_web/live/integrations_live.html.heex:712 lib/tuist_web/live/integrations_live.html.heex:1171
+#: lib/tuist_web/live/integrations_live.html.heex:520 lib/tuist_web/live/integrations_live.html.heex:722 lib/tuist_web/live/integrations_live.html.heex:1181
 #, elixir-autogen, elixir-format
 msgid "Choose Tuist project"
 msgstr "選擇 Tuist 專案"
 
-#: lib/tuist_web/live/integrations_live.html.heex:537 lib/tuist_web/live/integrations_live.html.heex:733 lib/tuist_web/live/integrations_live.html.heex:1195
+#: lib/tuist_web/live/integrations_live.html.heex:547 lib/tuist_web/live/integrations_live.html.heex:743 lib/tuist_web/live/integrations_live.html.heex:1205
 #, elixir-autogen, elixir-format
 msgid "Choose a repository"
 msgstr "選擇儲存庫"
 
-#: lib/tuist_web/live/integrations_live.html.heex:480 lib/tuist_web/live/integrations_live.html.heex:642 lib/tuist_web/live/integrations_live.html.heex:1134
+#: lib/tuist_web/live/integrations_live.html.heex:490 lib/tuist_web/live/integrations_live.html.heex:652 lib/tuist_web/live/integrations_live.html.heex:1144
 #, elixir-autogen, elixir-format
 msgid "Choose repository to connect to"
 msgstr "選擇要連接的儲存庫"
@@ -42,17 +42,17 @@ msgstr "選擇要連接的儲存庫"
 msgid "Connect any of your GitHub repositories to a project"
 msgstr "將你的任何 GitHub 儲存庫連接到專案"
 
-#: lib/tuist_web/live/integrations_live.ex:971
+#: lib/tuist_web/live/integrations_live.ex:985
 #, elixir-autogen, elixir-format
 msgid "Connected %{time_ago}"
 msgstr "已連接 %{time_ago}"
 
-#: lib/tuist_web/live/integrations_live.ex:973
+#: lib/tuist_web/live/integrations_live.ex:987
 #, elixir-autogen, elixir-format
 msgid "Connected %{time_ago} by %{name}"
 msgstr "已於 %{time_ago} 由 %{name} 連接"
 
-#: lib/tuist_web/live/integrations_live.html.heex:565 lib/tuist_web/live/integrations_live.html.heex:758 lib/tuist_web/live/integrations_live.html.heex:1220
+#: lib/tuist_web/live/integrations_live.html.heex:575 lib/tuist_web/live/integrations_live.html.heex:768 lib/tuist_web/live/integrations_live.html.heex:1230
 #, elixir-autogen, elixir-format
 msgid "Create Connection"
 msgstr "建立連接"
@@ -62,52 +62,52 @@ msgstr "建立連接"
 msgid "GitHub"
 msgstr "GitHub"
 
-#: lib/tuist_web/live/integrations_live.html.heex:426
+#: lib/tuist_web/live/integrations_live.html.heex:436
 #, elixir-autogen, elixir-format
 msgid "Install GitHub App"
 msgstr "安裝 GitHub App"
 
-#: lib/tuist_web/live/integrations_live.ex:97
+#: lib/tuist_web/live/integrations_live.ex:98
 #, elixir-autogen, elixir-format
 msgid "Integrations"
 msgstr "整合"
 
-#: lib/tuist_web/live/integrations_live.ex:827 lib/tuist_web/live/integrations_live.html.heex:1253
+#: lib/tuist_web/live/integrations_live.ex:841 lib/tuist_web/live/integrations_live.html.heex:1263
 #, elixir-autogen, elixir-format
 msgid "Manage"
 msgstr "管理"
 
-#: lib/tuist_web/live/integrations_live.html.heex:441 lib/tuist_web/live/integrations_live.html.heex:631 lib/tuist_web/live/integrations_live.html.heex:1123
+#: lib/tuist_web/live/integrations_live.html.heex:451 lib/tuist_web/live/integrations_live.html.heex:641 lib/tuist_web/live/integrations_live.html.heex:1133
 #, elixir-autogen, elixir-format
 msgid "Manage integration"
 msgstr "管理整合"
 
-#: lib/tuist_web/live/integrations_live.ex:830 lib/tuist_web/live/integrations_live.html.heex:1256
+#: lib/tuist_web/live/integrations_live.ex:844 lib/tuist_web/live/integrations_live.html.heex:1266
 #, elixir-autogen, elixir-format
 msgid "Remove connection"
 msgstr "移除連線"
 
-#: lib/tuist_web/live/integrations_live.ex:31 lib/tuist_web/live/integrations_live.ex:545 lib/tuist_web/live/integrations_live.ex:1457
+#: lib/tuist_web/live/integrations_live.ex:31 lib/tuist_web/live/integrations_live.ex:559 lib/tuist_web/live/integrations_live.ex:1475
 #, elixir-autogen, elixir-format
 msgid "You are not authorized to perform this action."
 msgstr "你無權執行此操作。"
 
-#: lib/tuist_web/live/integrations_live.html.heex:475
+#: lib/tuist_web/live/integrations_live.html.heex:485
 #, elixir-autogen, elixir-format
 msgid "Your access to repositories depends on your GitHub and Tuist integration setup."
 msgstr "你對儲存庫的存取權限取決於你的 GitHub 和 Tuist 整合設定。"
 
-#: lib/tuist_web/live/integrations_live.ex:557 lib/tuist_web/live/integrations_live.ex:1031 lib/tuist_web/live/integrations_live.ex:1052
+#: lib/tuist_web/live/integrations_live.ex:571 lib/tuist_web/live/integrations_live.ex:1045 lib/tuist_web/live/integrations_live.ex:1070
 #, elixir-autogen, elixir-format
 msgid "Invalid URL"
 msgstr "網址無效"
 
-#: lib/tuist_web/live/integrations_live.ex:1067
+#: lib/tuist_web/live/integrations_live.ex:1085
 #, elixir-autogen, elixir-format
 msgid "Invalid organization"
 msgstr "組織無效"
 
-#: lib/tuist_web/live/integrations_live.html.heex:50 lib/tuist_web/live/integrations_live.html.heex:101
+#: lib/tuist_web/live/integrations_live.html.heex:50 lib/tuist_web/live/integrations_live.html.heex:102
 #, elixir-autogen, elixir-format
 msgid "Server URL"
 msgstr "伺服器網址"
@@ -132,152 +132,152 @@ msgstr "正在重新導向至 GitHub Enterprise Server"
 msgid "Redirecting to GitHub Enterprise Server to register the Tuist app…"
 msgstr "正在重新導向至 GitHub Enterprise Server 以註冊 Tuist 應用程式…"
 
-#: lib/tuist_web/live/integrations_live.ex:1018
+#: lib/tuist_web/live/integrations_live.ex:1032
 #, elixir-autogen, elixir-format
 msgid "Required"
 msgstr "必填"
 
-#: lib/tuist_web/live/integrations_live.ex:1007 lib/tuist_web/live/integrations_live.ex:1039
+#: lib/tuist_web/live/integrations_live.ex:1021 lib/tuist_web/live/integrations_live.ex:1053
 #, elixir-autogen, elixir-format
 msgid "Use a GitHub Enterprise Server URL"
 msgstr "使用 GitHub Enterprise Server URL"
 
-#: lib/tuist_web/live/integrations_live.html.heex:403
+#: lib/tuist_web/live/integrations_live.html.heex:413
 #, elixir-autogen, elixir-format
 msgid "No github.com App is configured"
 msgstr "未設定 github.com App"
 
-#: lib/tuist_web/live/integrations_live.html.heex:413
+#: lib/tuist_web/live/integrations_live.html.heex:423
 #, elixir-autogen, elixir-format
 msgid "Read the setup guide"
 msgstr "閱讀設定指南"
 
-#: lib/tuist_web/live/integrations_live.html.heex:405
+#: lib/tuist_web/live/integrations_live.html.heex:415
 #, elixir-autogen, elixir-format
 msgid "This Tuist server needs its own GitHub App on github.com before it can install one. Register the App, then set TUIST_GITHUB_APP_NAME, TUIST_GITHUB_APP_CLIENT_ID, TUIST_GITHUB_APP_CLIENT_SECRET, and TUIST_GITHUB_APP_PRIVATE_KEY_BASE64 and restart the server."
 msgstr "此 Tuist 伺服器需要先在 github.com 上擁有自己的 GitHub App 才能安裝。請註冊該 App，然後設定 TUIST_GITHUB_APP_NAME、TUIST_GITHUB_APP_CLIENT_ID、TUIST_GITHUB_APP_CLIENT_SECRET 同 TUIST_GITHUB_APP_PRIVATE_KEY_BASE64，並重新啟動伺服器。"
 
-#: lib/tuist_web/live/integrations_live.ex:1106
+#: lib/tuist_web/live/integrations_live.ex:1124
 #, elixir-autogen, elixir-format
 msgid "Buildkite"
 msgstr "Buildkite"
 
-#: lib/tuist_web/live/integrations_live.html.heex:1002 lib/tuist_web/live/integrations_live.html.heex:1067
+#: lib/tuist_web/live/integrations_live.html.heex:1012 lib/tuist_web/live/integrations_live.html.heex:1077
 #, elixir-autogen, elixir-format
 msgid "Cluster agent token"
 msgstr "Cluster agent 權杖"
 
-#: lib/tuist_web/components/amp_integration.ex:143 lib/tuist_web/components/amp_integration.ex:274 lib/tuist_web/components/amp_workspaces.ex:224 lib/tuist_web/components/claude_integration.ex:373 lib/tuist_web/components/claude_integration.ex:654 lib/tuist_web/components/devin_integration.ex:144 lib/tuist_web/components/devin_integration.ex:239 lib/tuist_web/components/gemini_integration.ex:270 lib/tuist_web/components/gemini_integration.ex:467 lib/tuist_web/live/integrations_live.html.heex:815 lib/tuist_web/live/integrations_live.html.heex:867 lib/tuist_web/live/integrations_live.html.heex:1038 lib/tuist_web/live/integrations_live.html.heex:1091 lib/tuist_web/live/integrations_live.html.heex:1310 lib/tuist_web/live/integrations_live.html.heex:1358
+#: lib/tuist_web/components/amp_integration.ex:143 lib/tuist_web/components/amp_integration.ex:274 lib/tuist_web/components/amp_workspaces.ex:224 lib/tuist_web/components/claude_integration.ex:373 lib/tuist_web/components/claude_integration.ex:654 lib/tuist_web/components/devin_integration.ex:144 lib/tuist_web/components/devin_integration.ex:239 lib/tuist_web/components/gemini_integration.ex:270 lib/tuist_web/components/gemini_integration.ex:467 lib/tuist_web/live/integrations_live.html.heex:825 lib/tuist_web/live/integrations_live.html.heex:877 lib/tuist_web/live/integrations_live.html.heex:1048 lib/tuist_web/live/integrations_live.html.heex:1101 lib/tuist_web/live/integrations_live.html.heex:1320 lib/tuist_web/live/integrations_live.html.heex:1368
 #, elixir-autogen, elixir-format
 msgid "Connect"
 msgstr "連接"
 
-#: lib/tuist_web/live/integrations_live.html.heex:1026
+#: lib/tuist_web/live/integrations_live.html.heex:1036
 #, elixir-autogen, elixir-format
 msgid "Connect Buildkite"
 msgstr "連接 Buildkite"
 
-#: lib/tuist_web/live/integrations_live.html.heex:1028
+#: lib/tuist_web/live/integrations_live.html.heex:1038
 #, elixir-autogen, elixir-format
 msgid "Create an agent token under your cluster's Agent Tokens in Buildkite. Jobs are picked up from self-hosted queues named after your runner profiles."
 msgstr "喺 Buildkite 嘅 cluster Agent Tokens 下建立 agent token。Job 會由以你 runner profile 命名嘅 self-hosted queue 中提取。"
 
-#: lib/tuist_web/components/amp_integration.ex:135 lib/tuist_web/components/amp_integration.ex:283 lib/tuist_web/components/amp_integration.ex:315 lib/tuist_web/components/amp_workspaces.ex:136 lib/tuist_web/components/devin_integration.ex:135 lib/tuist_web/components/devin_integration.ex:272 lib/tuist_web/components/gemini_integration.ex:316 lib/tuist_web/live/integrations_live.html.heex:793 lib/tuist_web/live/integrations_live.html.heex:967 lib/tuist_web/live/integrations_live.html.heex:1286
+#: lib/tuist_web/components/amp_integration.ex:135 lib/tuist_web/components/amp_integration.ex:283 lib/tuist_web/components/amp_integration.ex:315 lib/tuist_web/components/amp_workspaces.ex:136 lib/tuist_web/components/devin_integration.ex:135 lib/tuist_web/components/devin_integration.ex:272 lib/tuist_web/components/gemini_integration.ex:316 lib/tuist_web/live/integrations_live.html.heex:803 lib/tuist_web/live/integrations_live.html.heex:977 lib/tuist_web/live/integrations_live.html.heex:1296
 #, elixir-autogen, elixir-format
 msgid "Disconnect"
 msgstr "中斷連接"
 
-#: lib/tuist_web/live/integrations_live.html.heex:1056
+#: lib/tuist_web/live/integrations_live.html.heex:1066
 #, elixir-autogen, elixir-format
 msgid "Organization slug"
 msgstr "機構 slug"
 
-#: lib/tuist_web/live/integrations_live.ex:1108
+#: lib/tuist_web/live/integrations_live.ex:1126
 #, elixir-autogen, elixir-format
 msgid "Run Buildkite jobs on Tuist runners. Tuist watches the self-hosted queues in your cluster and runs what it finds there."
 msgstr "喺 Tuist runners 上執行 Buildkite jobs。Tuist 會監察你 cluster 內嘅 self-hosted queues，並執行當中嘅 jobs。"
 
-#: lib/tuist_web/components/amp_integration.ex:258 lib/tuist_web/components/devin_integration.ex:227 lib/tuist_web/live/integrations_live.html.heex:1070
+#: lib/tuist_web/components/amp_integration.ex:258 lib/tuist_web/components/devin_integration.ex:227 lib/tuist_web/live/integrations_live.html.heex:1080
 #, elixir-autogen, elixir-format
 msgid "Stored encrypted and never shown again."
 msgstr "已加密儲存，並唔會再次顯示。"
 
-#: lib/tuist_web/live/integrations_live.html.heex:992
+#: lib/tuist_web/live/integrations_live.html.heex:1002
 #, elixir-autogen, elixir-format
 msgid "Organization"
 msgstr "機構"
 
-#: lib/tuist_web/live/integrations_live.ex:488
+#: lib/tuist_web/live/integrations_live.ex:489
 #, elixir-autogen, elixir-format
 msgid "Buildkite connection saved."
 msgstr "Buildkite 連接已儲存。"
 
-#: lib/tuist_web/components/amp_integration.ex:183 lib/tuist_web/live/integrations_live.html.heex:945 lib/tuist_web/live/integrations_live.html.heex:1011
+#: lib/tuist_web/components/amp_integration.ex:183 lib/tuist_web/live/integrations_live.html.heex:955 lib/tuist_web/live/integrations_live.html.heex:1021
 #, elixir-autogen, elixir-format
 msgid "Save changes"
 msgstr "儲存變更"
 
-#: lib/tuist_web/live/integrations_live.html.heex:803
+#: lib/tuist_web/live/integrations_live.html.heex:813
 #, elixir-autogen, elixir-format
 msgid "Connect GitLab CI"
 msgstr "連接 GitLab CI"
 
-#: lib/tuist_web/live/integrations_live.html.heex:900
+#: lib/tuist_web/live/integrations_live.html.heex:910
 #, elixir-autogen, elixir-format
 msgid "Disconnecting: waiting for GitLab to settle queued assignments."
 msgstr "正在中斷連接：等待 GitLab 處理排程中嘅 assignments。"
 
-#: lib/tuist_web/live/integrations_live.html.heex:783
+#: lib/tuist_web/live/integrations_live.html.heex:793
 #, elixir-autogen, elixir-format
 msgid "GitLab CI"
 msgstr "GitLab CI"
 
-#: lib/tuist_web/live/integrations_live.html.heex:833 lib/tuist_web/live/integrations_live.html.heex:912
+#: lib/tuist_web/live/integrations_live.html.heex:843 lib/tuist_web/live/integrations_live.html.heex:922
 #, elixir-autogen, elixir-format
 msgid "GitLab URL"
 msgstr "GitLab URL"
 
-#: lib/tuist_web/live/integrations_live.html.heex:843 lib/tuist_web/live/integrations_live.html.heex:922
+#: lib/tuist_web/live/integrations_live.html.heex:853 lib/tuist_web/live/integrations_live.html.heex:932
 #, elixir-autogen, elixir-format
 msgid "Runner authentication token"
 msgstr "Runner 驗證 token"
 
-#: lib/tuist_web/live/integrations_live.ex:268
+#: lib/tuist_web/live/integrations_live.ex:269
 #, elixir-autogen, elixir-format
 msgid "Check the GitLab URL and runner authentication token."
 msgstr "請檢查 GitLab URL 同 Runner 驗證 token。"
 
-#: lib/tuist_web/live/integrations_live.html.heex:805
+#: lib/tuist_web/live/integrations_live.html.heex:815
 #, elixir-autogen, elixir-format
 msgid "Create a GitLab runner with your Tuist profile tags, disable untagged jobs, and paste its token here. Select the machine in your pipeline with tags such as [tuist-macos]."
 msgstr "建立一個帶有 Tuist profile tags 嘅 GitLab runner，停用未加 tag 嘅 jobs，然後將 token 貼喺呢度。喺 pipeline 中選擇帶有例如 [tuist-macos] 等 tags 嘅機器。"
 
-#: lib/tuist_web/live/integrations_live.html.heex:784
+#: lib/tuist_web/live/integrations_live.html.heex:794
 #, elixir-autogen, elixir-format
 msgid "Run GitLab CI jobs on Tuist runners. Choose a machine for each job using pipeline tags."
 msgstr "喺 Tuist runners 上執行 GitLab CI jobs。使用 pipeline tags 為每個 job 選擇機器。"
 
-#: lib/tuist_web/live/integrations_live.ex:736
+#: lib/tuist_web/live/integrations_live.ex:750
 #, elixir-autogen, elixir-format
 msgid "The selected repository is not accessible to this account's GitHub App installation."
 msgstr "此帳戶安裝嘅 GitHub App 無法存取所選嘅 repository。"
 
-#: lib/tuist_web/live/integrations_live.ex:729
+#: lib/tuist_web/live/integrations_live.ex:743
 #, elixir-autogen, elixir-format
 msgid "The project connection could not be created."
 msgstr "無法建立 project 連線。"
 
-#: lib/tuist_web/live/integrations_live.ex:554
+#: lib/tuist_web/live/integrations_live.ex:568
 #, elixir-autogen, elixir-format
 msgid "GitHub API URL updated."
 msgstr "GitHub API URL 已更新。"
 
-#: lib/tuist_web/live/integrations_live.ex:561 lib/tuist_web/live/integrations_live.ex:1481
+#: lib/tuist_web/live/integrations_live.ex:575 lib/tuist_web/live/integrations_live.ex:1499
 #, elixir-autogen, elixir-format
 msgid "GitHub Enterprise integration not found."
 msgstr "找不到 GitHub Enterprise 整合。"
 
-#: lib/tuist_web/live/integrations_live.html.heex:122
+#: lib/tuist_web/live/integrations_live.html.heex:132
 #, elixir-autogen, elixir-format
 msgid "Save API URL"
 msgstr "儲存 API URL"
@@ -287,7 +287,7 @@ msgstr "儲存 API URL"
 msgid "The GitHub URL your browser can access."
 msgstr "你嘅瀏覽器可以存取嘅 GitHub URL。"
 
-#: lib/tuist_web/live/integrations_live.html.heex:63 lib/tuist_web/live/integrations_live.html.heex:109
+#: lib/tuist_web/live/integrations_live.html.heex:64 lib/tuist_web/live/integrations_live.html.heex:110
 #, elixir-autogen, elixir-format
 msgid "API URL"
 msgstr "API URL"
@@ -297,77 +297,77 @@ msgstr "API URL"
 msgid "GitHub Enterprise Server"
 msgstr "GitHub Enterprise Server"
 
-#: lib/tuist_web/live/integrations_live.html.heex:66 lib/tuist_web/live/integrations_live.html.heex:112
+#: lib/tuist_web/live/integrations_live.html.heex:67 lib/tuist_web/live/integrations_live.html.heex:115
 #, elixir-autogen, elixir-format
 msgid "The REST API base URL Tuist servers can access, including /api/v3. Leave empty to use the Server URL followed by /api/v3."
 msgstr "Tuist 伺服器可存取嘅 REST API 基礎 URL，包括 /api/v3。留空則使用伺服器 URL 並加上 /api/v3。"
 
-#: lib/tuist_web/live/integrations_live.ex:237
+#: lib/tuist_web/live/integrations_live.ex:238
 #, elixir-autogen, elixir-format
 msgid "Could not connect this Origin repository. Check the installation's access and choose an unconnected project."
 msgstr "無法連接此 Origin 儲存庫。請檢查安裝嘅存取權限，並選擇未連接嘅專案。"
 
-#: lib/tuist_web/live/integrations_live.html.heex:606
+#: lib/tuist_web/live/integrations_live.html.heex:616
 #, elixir-autogen, elixir-format
 msgid "Origin app not configured"
 msgstr "未設定 Origin 應用程式"
 
-#: lib/tuist_web/live/integrations_live.html.heex:608
+#: lib/tuist_web/live/integrations_live.html.heex:618
 #, elixir-autogen, elixir-format
 msgid "Register an Origin app, then configure TUIST_ORIGIN_APP_ID and TUIST_ORIGIN_APP_PRIVATE_KEY on this Tuist server to enable installation."
 msgstr "請註冊 Origin 應用程式，然後在此 Tuist 伺服器設定 TUIST_ORIGIN_APP_ID 同 TUIST_ORIGIN_APP_PRIVATE_KEY 以啟用安裝。"
 
-#: lib/tuist_web/live/integrations_live.html.heex:644
+#: lib/tuist_web/live/integrations_live.html.heex:654
 #, elixir-autogen, elixir-format
 msgid "Choose a native Origin repository available to your connected account. GitHub mirrors use the GitHub integration."
 msgstr "請選擇你已連接帳戶可用的原生 Origin 儲存庫。GitHub 鏡像請使用 GitHub 整合。"
 
-#: lib/tuist_web/live/integrations_live.ex:859
+#: lib/tuist_web/live/integrations_live.ex:873
 #, elixir-autogen, elixir-format
 msgid "Could not load Origin repositories"
 msgstr "無法載入 Origin 儲存庫"
 
-#: lib/tuist_web/live/integrations_live.ex:852
+#: lib/tuist_web/live/integrations_live.ex:866
 #, elixir-autogen, elixir-format
 msgid "Loading repositories..."
 msgstr "正在載入儲存庫..."
 
-#: lib/tuist_web/live/integrations_live.html.heex:678
+#: lib/tuist_web/live/integrations_live.html.heex:688
 #, elixir-autogen, elixir-format
 msgid "Manage the integration to grant access to a native repository, then retry loading repositories."
 msgstr "請管理整合以授予原生儲存庫嘅存取權限，然後重試載入儲存庫。"
 
-#: lib/tuist_web/live/integrations_live.html.heex:676
+#: lib/tuist_web/live/integrations_live.html.heex:686
 #, elixir-autogen, elixir-format
 msgid "No native Origin repositories available"
 msgstr "沒有可用的原生 Origin 儲存庫"
 
-#: lib/tuist_web/live/integrations_live.ex:924
+#: lib/tuist_web/live/integrations_live.ex:938
 #, elixir-autogen, elixir-format
 msgid "Origin account"
 msgstr "Origin 帳戶"
 
-#: lib/tuist_web/live/integrations_live.ex:869 lib/tuist_web/live/integrations_live.html.heex:686 lib/tuist_web/live/integrations_live.html.heex:1160
+#: lib/tuist_web/live/integrations_live.ex:883 lib/tuist_web/live/integrations_live.html.heex:696 lib/tuist_web/live/integrations_live.html.heex:1170
 #, elixir-autogen, elixir-format
 msgid "Retry"
 msgstr "重試"
 
-#: lib/tuist_web/live/integrations_live.ex:861
+#: lib/tuist_web/live/integrations_live.ex:875
 #, elixir-autogen, elixir-format
 msgid "Try again or manage the integration to check its repository access."
 msgstr "再試一次，或管理整合以檢查儲存庫存取權限。"
 
-#: lib/tuist_web/live/integrations_live.html.heex:594
+#: lib/tuist_web/live/integrations_live.html.heex:604
 #, elixir-autogen, elixir-format
 msgid "Connect any of your Origin repositories to a project"
 msgstr "將你任何一個 Origin 儲存庫連接至專案"
 
-#: lib/tuist_web/live/integrations_live.html.heex:621
+#: lib/tuist_web/live/integrations_live.html.heex:631
 #, elixir-autogen, elixir-format
 msgid "Install Origin App"
 msgstr "安裝 Origin App"
 
-#: lib/tuist_web/live/integrations_live.html.heex:854 lib/tuist_web/live/integrations_live.html.heex:931
+#: lib/tuist_web/live/integrations_live.html.heex:864 lib/tuist_web/live/integrations_live.html.heex:941
 #, elixir-autogen, elixir-format
 msgid "API access token"
 msgstr "API 存取權杖"
@@ -417,202 +417,202 @@ msgstr "Tuist 無法準備或停止提供者。正在自動重試。"
 msgid "This stops new work and pauses this integration’s running Orbs. Saved disks remain until you delete them. The token stored in Tuist will be removed."
 msgstr "呢個會停止新工作並暫停呢個整合正在運行嘅 Orbs。已儲存嘅磁碟會保留，直到你刪除佢哋。儲存喺 Tuist 嘅權杖會被移除。"
 
-#: lib/tuist_web/live/integrations_live.html.heex:1349 lib/tuist_web/live/integrations_live.html.heex:1465
+#: lib/tuist_web/live/integrations_live.html.heex:1359 lib/tuist_web/live/integrations_live.html.heex:1475
 #, elixir-autogen, elixir-format
 msgid "API token"
 msgstr "API 權杖"
 
-#: lib/tuist_web/live/integrations_live.ex:1171 lib/tuist_web/live/integrations_live.ex:1184 lib/tuist_web/live/integrations_live.html.heex:1400
+#: lib/tuist_web/live/integrations_live.ex:1189 lib/tuist_web/live/integrations_live.ex:1202 lib/tuist_web/live/integrations_live.html.heex:1410
 #, elixir-autogen, elixir-format
 msgid "Add pool"
 msgstr "新增集區"
 
-#: lib/tuist_web/live/integrations_live.html.heex:1272
+#: lib/tuist_web/live/integrations_live.html.heex:1282
 #, elixir-autogen, elixir-format
 msgid "Bitrise"
 msgstr "Bitrise"
 
-#: lib/tuist_web/live/integrations_live.html.heex:1298
+#: lib/tuist_web/live/integrations_live.html.heex:1308
 #, elixir-autogen, elixir-format
 msgid "Connect Bitrise"
 msgstr "連接 Bitrise"
 
-#: lib/tuist_web/live/integrations_live.ex:1248
+#: lib/tuist_web/live/integrations_live.ex:1266
 #, elixir-autogen, elixir-format
 msgid "Pool token"
 msgstr "集區權杖"
 
-#: lib/tuist_web/live/integrations_live.html.heex:1390
+#: lib/tuist_web/live/integrations_live.html.heex:1400
 #, elixir-autogen, elixir-format
 msgid "Runner pools"
 msgstr "Runner 集區"
 
-#: lib/tuist_web/live/integrations_live.ex:1216
+#: lib/tuist_web/live/integrations_live.ex:1234
 #, elixir-autogen, elixir-format
 msgid "Stack ID"
 msgstr "Stack ID"
 
-#: lib/tuist_web/live/integrations_live.html.heex:1391
+#: lib/tuist_web/live/integrations_live.html.heex:1401
 #, elixir-autogen, elixir-format
 msgid "A build runs on Tuist when its workflow selects the pool's stack under Stacks & Machines in Bitrise."
 msgstr "當工作流程喺 Bitrise 嘅「Stacks & Machines」入面選擇集區嘅 Stack 時，Build 就會喺 Tuist 上執行。"
 
-#: lib/tuist_web/live/integrations_live.ex:334
+#: lib/tuist_web/live/integrations_live.ex:335
 #, elixir-autogen, elixir-format
 msgid "Bitrise API token updated."
 msgstr "Bitrise API 權杖已更新。"
 
-#: lib/tuist_web/live/integrations_live.ex:1307
+#: lib/tuist_web/live/integrations_live.ex:1325
 #, elixir-autogen, elixir-format
 msgid "Bitrise rejected this API token."
 msgstr "Bitrise 拒絕咗呢個 API token。"
 
-#: lib/tuist_web/live/integrations_live.ex:1250
+#: lib/tuist_web/live/integrations_live.ex:1268
 #, elixir-autogen, elixir-format
 msgid "Bitrise shows a pool's token once, when you create the pool. If you didn't save it, create the pool again."
 msgstr "Bitrise 只喺建立 pool 嘅時候顯示一次 token。如果你冇儲存，請重新建立 pool。"
 
-#: lib/tuist_web/live/integrations_live.ex:380
+#: lib/tuist_web/live/integrations_live.ex:381
 #, elixir-autogen, elixir-format
 msgid "Choose a runner pool and paste its pool token."
 msgstr "選擇一個 runner pool 並貼上佢嘅 pool token。"
 
-#: lib/tuist_web/live/integrations_live.ex:375
+#: lib/tuist_web/live/integrations_live.ex:376
 #, elixir-autogen, elixir-format
 msgid "Choose one of your Tuist profiles."
 msgstr "選擇你其中一個 Tuist profile。"
 
-#: lib/tuist_web/live/integrations_live.html.heex:1277
+#: lib/tuist_web/live/integrations_live.html.heex:1287
 #, elixir-autogen, elixir-format
 msgid "Connected to %{workspace}. Pair each runner pool with a Tuist profile to run its builds on Tuist runners."
 msgstr "已連線到 %{workspace}。將每個 runner pool 同一個 Tuist profile 配對，以便喺 Tuist runners 上執行佢嘅 build。"
 
-#: lib/tuist_web/live/integrations_live.html.heex:1300
+#: lib/tuist_web/live/integrations_live.html.heex:1310
 #, elixir-autogen, elixir-format
 msgid "In Bitrise, open Workspace settings, then Security, and create a workspace API token with the Viewer role and Tester/QA access to Bitrise CI. Tuist only uses it to read your builds."
 msgstr "喺 Bitrise 入面，開啟 Workspace 設定，然後進入 Security，建立一個具備 Viewer 角色及 Tester/QA 存取權限嘅 workspace API token。Tuist 只會用佢嚟讀取你嘅 build。"
 
-#: lib/tuist_web/live/integrations_live.html.heex:1444
+#: lib/tuist_web/live/integrations_live.html.heex:1454
 #, elixir-autogen, elixir-format
 msgid "Loading runner pools from Bitrise…"
 msgstr "正在從 Bitrise 載入 runner pools…"
 
-#: lib/tuist_web/live/integrations_live.ex:1131
+#: lib/tuist_web/live/integrations_live.ex:1149
 #, elixir-autogen, elixir-format
 msgid "Reload pools"
 msgstr "重新載入 pools"
 
-#: lib/tuist_web/live/integrations_live.html.heex:1273
+#: lib/tuist_web/live/integrations_live.html.heex:1283
 #, elixir-autogen, elixir-format
 msgid "Run builds of your self-hosted Bitrise runner pools on Tuist runners. Your workflows stay on Bitrise; only the machines change."
 msgstr "喺 Tuist runners 上執行你自託管 Bitrise runner pools 嘅 build。你嘅 workflow 會保留喺 Bitrise，只有機器會改變。"
 
-#: lib/tuist_web/live/integrations_live.ex:1201 lib/tuist_web/live/integrations_live.ex:1205
+#: lib/tuist_web/live/integrations_live.ex:1219 lib/tuist_web/live/integrations_live.ex:1223
 #, elixir-autogen, elixir-format
 msgid "Runner pool"
 msgstr "Runner pool"
 
-#: lib/tuist_web/live/integrations_live.ex:1310
+#: lib/tuist_web/live/integrations_live.ex:1328
 #, elixir-autogen, elixir-format
 msgid "This API token can't see any Bitrise workspace."
 msgstr "呢個 API token 睇唔到任何 Bitrise workspace。"
 
-#: lib/tuist_web/live/integrations_live.ex:1314
+#: lib/tuist_web/live/integrations_live.ex:1332
 #, elixir-autogen, elixir-format
 msgid "This API token can't see the connected workspace. Disconnect first to switch workspaces."
 msgstr "呢個 API token 睇唔到已連接嘅工作區。請先中斷連接先可以切換工作區。"
 
-#: lib/tuist_web/live/integrations_live.html.heex:1330
+#: lib/tuist_web/live/integrations_live.html.heex:1340
 #, elixir-autogen, elixir-format
 msgid "This token can see several workspaces. Choose the one whose runner pools Tuist should serve."
 msgstr "呢個 token 可以睇到多個工作區。請選擇 Tuist 應該為其提供 runner pools 嘅工作區。"
 
-#: lib/tuist_web/live/integrations_live.ex:1124
+#: lib/tuist_web/live/integrations_live.ex:1142
 #, elixir-autogen, elixir-format
 msgid "This workspace has no self-hosted runner pools yet. Create one in Bitrise under Workspace settings, then Infrastructure."
 msgstr "呢個工作區暫時未有任何 self-hosted runner pools。請喺 Bitrise 嘅 Workspace settings，然後 Infrastructure 入面建立一個。"
 
-#: lib/tuist_web/live/integrations_live.ex:1218
+#: lib/tuist_web/live/integrations_live.ex:1236
 #, elixir-autogen, elixir-format
 msgid "Tuist couldn't load your runner pools from Bitrise. Enter the pool's stack ID, which starts with agent-pool-."
 msgstr "Tuist 無法從 Bitrise 載入你嘅 runner pools。請輸入 pool 嘅 stack ID，必須以 agent-pool- 開頭。"
 
-#: lib/tuist_web/live/integrations_live.ex:1320
+#: lib/tuist_web/live/integrations_live.ex:1338
 #, elixir-autogen, elixir-format
 msgid "Tuist couldn't reach Bitrise. Try again in a moment."
 msgstr "Tuist 無法連接 Bitrise。請稍後再試。"
 
-#: lib/tuist_web/live/integrations_live.ex:1229 lib/tuist_web/live/integrations_live.ex:1237
+#: lib/tuist_web/live/integrations_live.ex:1247 lib/tuist_web/live/integrations_live.ex:1255
 #, elixir-autogen, elixir-format
 msgid "Tuist profile"
 msgstr "Tuist profile"
 
-#: lib/tuist_web/live/integrations_live.html.heex:1328
+#: lib/tuist_web/live/integrations_live.html.heex:1338
 #, elixir-autogen, elixir-format
 msgid "Workspace"
 msgstr "工作區"
 
-#: lib/tuist_web/live/integrations_live.html.heex:1467
+#: lib/tuist_web/live/integrations_live.html.heex:1477
 #, elixir-autogen, elixir-format
 msgid "Paste a new token to replace the stored one. It must belong to the same workspace."
 msgstr "貼上新 token 以取代已儲存嘅 token。佢必須屬於同一個工作區。"
 
-#: lib/tuist_web/live/integrations_live.html.heex:1480
+#: lib/tuist_web/live/integrations_live.html.heex:1490
 #, elixir-autogen, elixir-format
 msgid "Update token"
 msgstr "更新 token"
 
-#: lib/tuist_web/live/integrations_live.ex:1231
+#: lib/tuist_web/live/integrations_live.ex:1249
 #, elixir-autogen, elixir-format
 msgid "The machine this pool's builds run on."
 msgstr "呢個 pool 嘅 build 運行所用嘅機器。"
 
-#: lib/tuist_web/live/integrations_live.ex:1159
+#: lib/tuist_web/live/integrations_live.ex:1177
 #, elixir-autogen, elixir-format
 msgid "Add a runner pool"
 msgstr "新增 runner pool"
 
-#: lib/tuist_web/live/integrations_live.ex:1143 lib/tuist_web/live/integrations_live.html.heex:1449
+#: lib/tuist_web/live/integrations_live.ex:1161 lib/tuist_web/live/integrations_live.html.heex:1459
 #, elixir-autogen, elixir-format
 msgid "No runner pools are paired yet."
 msgstr "暫時未有任何已配對嘅 runner pools。"
 
-#: lib/tuist_web/live/integrations_live.ex:1161
+#: lib/tuist_web/live/integrations_live.ex:1179
 #, elixir-autogen, elixir-format
 msgid "Pair a Bitrise runner pool with the Tuist profile its builds should run on."
 msgstr "將 Bitrise runner 池與執行其組建的 Tuist 設定檔配對。"
 
-#: lib/tuist_web/live/integrations_live.html.heex:1434
+#: lib/tuist_web/live/integrations_live.html.heex:1444
 #, elixir-autogen, elixir-format
 msgid "Remove pool"
 msgstr "移除池"
 
-#: lib/tuist_web/live/integrations_live.ex:147
+#: lib/tuist_web/live/integrations_live.ex:148
 #, elixir-autogen, elixir-format
 msgid "Could not connect the Entire repository."
 msgstr "無法連接 Entire 儲存庫。"
 
-#: lib/tuist_web/live/integrations_live.html.heex:1158
+#: lib/tuist_web/live/integrations_live.html.heex:1168
 #, elixir-autogen, elixir-format
 msgid "Could not load Entire repositories."
 msgstr "無法載入 Entire 儲存庫。"
 
-#: lib/tuist_web/live/integrations_live.html.heex:1117
+#: lib/tuist_web/live/integrations_live.html.heex:1127
 #, elixir-autogen, elixir-format
 msgid "Install Entire plugin"
 msgstr "安裝 Entire 外掛程式"
 
-#: lib/tuist_web/live/integrations_live.html.heex:1107
+#: lib/tuist_web/live/integrations_live.html.heex:1117
 #, elixir-autogen, elixir-format
 msgid "Keep build, test, bundle, and preview insights up to date on your Trails."
 msgstr "讓你的 Trails 上的組建、測試、套件與預覽分析保持最新。"
 
-#: lib/tuist_web/live/integrations_live.html.heex:1155
+#: lib/tuist_web/live/integrations_live.html.heex:1165
 #, elixir-autogen, elixir-format
 msgid "Loading Entire repositories…"
 msgstr "正在載入 Entire 儲存庫…"
 
-#: lib/tuist_web/live/integrations_live.html.heex:1136
+#: lib/tuist_web/live/integrations_live.html.heex:1146
 #, elixir-autogen, elixir-format
 msgid "Your access to repositories depends on your Entire and Tuist integration setup."
 msgstr "你對儲存庫的存取權取決於你的 Entire 和 Tuist 整合設定。"
@@ -647,7 +647,7 @@ msgstr "呢個 Amp 工作區已連接。"
 msgid "Workspace %{id}"
 msgstr "工作區 %{id}"
 
-#: lib/tuist_web/live/integrations_live.html.heex:1490
+#: lib/tuist_web/live/integrations_live.html.heex:1500
 #, elixir-autogen, elixir-format
 msgid "Connect your Amp workspaces to Tuist."
 msgstr "將你嘅 Amp 工作區連接到 Tuist。"
@@ -917,7 +917,7 @@ msgstr "Claude Console 入面嘅 Settings → Workspaces。使用運行呢個環
 msgid "Shown when Connect workload finishes, and on the federation rule's page in Workload identity."
 msgstr "喺 Connect workload 完成時顯示，並喺 Workload identity 嘅 federation rule 頁面顯示。"
 
-#: lib/tuist_web/live/integrations_live.html.heex:856 lib/tuist_web/live/integrations_live.html.heex:933
+#: lib/tuist_web/live/integrations_live.html.heex:866 lib/tuist_web/live/integrations_live.html.heex:943
 #, elixir-autogen, elixir-format
 msgid "Lets merge request pipelines save cache volumes (read_api scope), and sandbox prebuilds read and clone your projects (read_api and read_repository scopes)."
 msgstr "允許合併請求 pipeline 儲存快取磁區 (read_api scope)，並允許沙盒預建置讀取同複製你嘅專案 (read_api 同 read_repository scopes)。"
@@ -1057,182 +1057,182 @@ msgstr "此 token 屬於另一個 Devin 帳戶。請先中斷 Devin，再連接�
 msgid "Tuist stops running sessions from the tuist-macos and tuist-linux outposts and deletes the sandboxes of running sessions. The token stored in Tuist is removed."
 msgstr "Tuist 會停止 tuist-macos 同 tuist-linux outposts 嘅執行中 session，並刪除執行中 session 嘅 sandbox。儲存喺 Tuist 嘅 token 會被移除。"
 
-#: lib/tuist_web/live/integrations_live.html.heex:332
+#: lib/tuist_web/live/integrations_live.html.heex:342
 #, elixir-autogen, elixir-format
 msgid "Accepted until %{expiry} UTC"
 msgstr "接受至 %{expiry} UTC"
 
-#: lib/tuist_web/live/integrations_live.html.heex:287
+#: lib/tuist_web/live/integrations_live.html.heex:297
 #, elixir-autogen, elixir-format
 msgid "By default, the old secret remains valid for one hour so deliveries already in progress can finish."
 msgstr "預設情況下，舊 secret 會繼續有效一個小時，讓進行中嘅傳送可以完成。"
 
-#: lib/tuist_web/live/integrations_live.html.heex:465
+#: lib/tuist_web/live/integrations_live.html.heex:475
 #, elixir-autogen, elixir-format
 msgid "Choose which GitHub repositories are connected to your Tuist projects."
 msgstr "選擇邊啲 GitHub repository 連接至你嘅 Tuist 專案。"
 
-#: lib/tuist_web/live/integrations_live.ex:632
+#: lib/tuist_web/live/integrations_live.ex:646
 #, elixir-autogen, elixir-format
 msgid "Could not update webhook credentials. Refresh the page and try again."
 msgstr "無法更新 webhook 憑證。請重新整理頁面並再試一次。"
 
-#: lib/tuist_web/live/integrations_live.html.heex:234
+#: lib/tuist_web/live/integrations_live.html.heex:244
 #, elixir-autogen, elixir-format
 msgid "Couldn't confirm the secret update"
 msgstr "無法確認 secret 更新"
 
-#: lib/tuist_web/live/integrations_live.html.heex:152
+#: lib/tuist_web/live/integrations_live.html.heex:162
 #, elixir-autogen, elixir-format
 msgid "Generate a new private key in your GitHub App's settings. Keep the old key active until Tuist accepts the replacement."
 msgstr "喺 GitHub App 設定入面產生新私鑰。喺 Tuist 接受替換前，請保持舊金鑰有效。"
 
-#: lib/tuist_web/live/integrations_live.ex:1478
+#: lib/tuist_web/live/integrations_live.ex:1496
 #, elixir-autogen, elixir-format
 msgid "GitHub did not accept this key for the App."
 msgstr "GitHub 未有接受此 App 金鑰。"
 
-#: lib/tuist_web/live/integrations_live.html.heex:177
+#: lib/tuist_web/live/integrations_live.html.heex:187
 #, elixir-autogen, elixir-format
 msgid "New private key"
 msgstr "新私鑰"
 
-#: lib/tuist_web/live/integrations_live.ex:1472
+#: lib/tuist_web/live/integrations_live.ex:1490
 #, elixir-autogen, elixir-format
 msgid "Paste the complete PEM file, including its BEGIN and END lines."
 msgstr "貼上完整嘅 PEM 檔案，包括 BEGIN 同 END 行。"
 
-#: lib/tuist_web/live/integrations_live.html.heex:330
+#: lib/tuist_web/live/integrations_live.html.heex:340
 #, elixir-autogen, elixir-format
 msgid "Previous secret"
 msgstr "上一個密鑰"
 
-#: lib/tuist_web/live/integrations_live.ex:609
+#: lib/tuist_web/live/integrations_live.ex:623
 #, elixir-autogen, elixir-format
 msgid "Previous webhook secret revoked."
 msgstr "已撤銷上一個 Webhook 密鑰。"
 
-#: lib/tuist_web/live/integrations_live.html.heex:140
+#: lib/tuist_web/live/integrations_live.html.heex:150
 #, elixir-autogen, elixir-format
 msgid "Private key"
 msgstr "私鑰"
 
-#: lib/tuist_web/live/integrations_live.ex:583
+#: lib/tuist_web/live/integrations_live.ex:597
 #, elixir-autogen, elixir-format
 msgid "Private key updated. You can now delete the old key in the App's settings on GitHub."
 msgstr "私鑰已更新。你現在可以前往 GitHub 的 App 設定刪除舊私鑰。"
 
-#: lib/tuist_web/live/integrations_live.html.heex:462
+#: lib/tuist_web/live/integrations_live.html.heex:472
 #, elixir-autogen, elixir-format
 msgid "Project connections"
 msgstr "專案連線"
 
-#: lib/tuist_web/live/integrations_live.html.heex:150 lib/tuist_web/live/integrations_live.html.heex:202
+#: lib/tuist_web/live/integrations_live.html.heex:160 lib/tuist_web/live/integrations_live.html.heex:212
 #, elixir-autogen, elixir-format
 msgid "Replace private key"
 msgstr "取代私鑰"
 
-#: lib/tuist_web/live/integrations_live.html.heex:161
+#: lib/tuist_web/live/integrations_live.html.heex:171
 #, elixir-autogen, elixir-format
 msgid "Replace private key…"
 msgstr "取代私鑰…"
 
-#: lib/tuist_web/live/integrations_live.html.heex:252
+#: lib/tuist_web/live/integrations_live.html.heex:262
 #, elixir-autogen, elixir-format
 msgid "Retry update"
 msgstr "重試更新"
 
-#: lib/tuist_web/live/integrations_live.html.heex:386
+#: lib/tuist_web/live/integrations_live.html.heex:396
 #, elixir-autogen, elixir-format
 msgid "Revoke previous secret"
 msgstr "撤銷上一個密鑰"
 
-#: lib/tuist_web/live/integrations_live.html.heex:371
+#: lib/tuist_web/live/integrations_live.html.heex:381
 #, elixir-autogen, elixir-format
 msgid "Revoke previous secret…"
 msgstr "撤銷上一個密鑰…"
 
-#: lib/tuist_web/live/integrations_live.html.heex:295
+#: lib/tuist_web/live/integrations_live.html.heex:305
 #, elixir-autogen, elixir-format
 msgid "Revoke the old secret immediately"
 msgstr "立即撤銷舊密鑰"
 
-#: lib/tuist_web/live/integrations_live.html.heex:357
+#: lib/tuist_web/live/integrations_live.html.heex:367
 #, elixir-autogen, elixir-format
 msgid "Revoke the previous secret?"
 msgstr "撤銷上一個密鑰？"
 
-#: lib/tuist_web/live/integrations_live.html.heex:346
+#: lib/tuist_web/live/integrations_live.html.heex:356
 #, elixir-autogen, elixir-format
 msgid "Revoke…"
 msgstr "撤銷…"
 
-#: lib/tuist_web/live/integrations_live.html.heex:317
+#: lib/tuist_web/live/integrations_live.html.heex:327
 #, elixir-autogen, elixir-format
 msgid "Rotate secret"
 msgstr "輪換密鑰"
 
-#: lib/tuist_web/live/integrations_live.html.heex:262
+#: lib/tuist_web/live/integrations_live.html.heex:272
 #, elixir-autogen, elixir-format
 msgid "Rotate webhook secret?"
 msgstr "輪換 Webhook 密鑰？"
 
-#: lib/tuist_web/live/integrations_live.html.heex:273
+#: lib/tuist_web/live/integrations_live.html.heex:283
 #, elixir-autogen, elixir-format
 msgid "Rotate webhook secret…"
 msgstr "輪換 Webhook 密鑰…"
 
-#: lib/tuist_web/live/integrations_live.html.heex:243
+#: lib/tuist_web/live/integrations_live.html.heex:253
 #, elixir-autogen, elixir-format
 msgid "The old secret is no longer accepted. Deliveries may fail until the update succeeds."
 msgstr "舊密鑰不再被接受。更新成功前，傳送可能會失敗。"
 
-#: lib/tuist_web/live/integrations_live.html.heex:236
+#: lib/tuist_web/live/integrations_live.html.heex:246
 #, elixir-autogen, elixir-format
 msgid "The replacement is saved, but GitHub hasn't confirmed it. Retry to finish updating GitHub."
 msgstr "替代密鑰已儲存，但 GitHub 尚未確認。請重試以完成更新 GitHub。"
 
-#: lib/tuist_web/live/integrations_live.ex:1475
+#: lib/tuist_web/live/integrations_live.ex:1493
 #, elixir-autogen, elixir-format
 msgid "This key belongs to a different GitHub App."
 msgstr "此密鑰屬於另一個 GitHub App。"
 
-#: lib/tuist_web/live/integrations_live.ex:1485
+#: lib/tuist_web/live/integrations_live.ex:1503
 #, elixir-autogen, elixir-format
 msgid "Tuist could not reach your GitHub API URL to check the key. The current key was kept."
 msgstr "Tuist 無法連線到你的 GitHub API URL 以檢查密鑰。已保留目前的密鑰。"
 
-#: lib/tuist_web/live/integrations_live.html.heex:264
+#: lib/tuist_web/live/integrations_live.html.heex:274
 #, elixir-autogen, elixir-format
 msgid "Tuist will generate a replacement and apply it to your GitHub App. No reinstall is needed."
 msgstr "Tuist 會產生替代密鑰並套用至你的 GitHub App。無需重新安裝。"
 
-#: lib/tuist_web/live/integrations_live.html.heex:359
+#: lib/tuist_web/live/integrations_live.html.heex:369
 #, elixir-autogen, elixir-format
 msgid "Tuist will stop accepting deliveries signed with the previous secret immediately. This cannot be undone and may interrupt webhook delivery."
 msgstr "Tuist 會立即停止接受以舊密鑰簽署的傳送。此操作無法復原，且可能會中斷 Webhook 傳送。"
 
-#: lib/tuist_web/live/integrations_live.html.heex:296
+#: lib/tuist_web/live/integrations_live.html.heex:306
 #, elixir-autogen, elixir-format
 msgid "Use this if the secret may be compromised. Webhook deliveries may be interrupted until GitHub applies the replacement."
 msgstr "如果密鑰可能已外洩，請使用此功能。在 GitHub 套用替代密鑰前，Webhook 傳送可能會中斷。"
 
-#: lib/tuist_web/live/integrations_live.html.heex:142
+#: lib/tuist_web/live/integrations_live.html.heex:152
 #, elixir-autogen, elixir-format
 msgid "Used to authenticate Tuist with your GitHub App."
 msgstr "用嚟驗證 Tuist 同你嘅 GitHub App。"
 
-#: lib/tuist_web/live/integrations_live.html.heex:222
+#: lib/tuist_web/live/integrations_live.html.heex:232
 #, elixir-autogen, elixir-format
 msgid "Used to verify that webhook deliveries come from GitHub."
 msgstr "用嚟驗證 webhook 傳遞係嚟自 GitHub。"
 
-#: lib/tuist_web/live/integrations_live.html.heex:217
+#: lib/tuist_web/live/integrations_live.html.heex:227
 #, elixir-autogen, elixir-format
 msgid "Webhook secret"
 msgstr "Webhook 密鑰"
 
-#: lib/tuist_web/live/integrations_live.ex:610
+#: lib/tuist_web/live/integrations_live.ex:624
 #, elixir-autogen, elixir-format
 msgid "Webhook secret rotated."
 msgstr "Webhook 密鑰已更換。"
@@ -1296,3 +1296,8 @@ msgstr "新的 Linux 工作階段會遵循你選擇的網絡政策。它們始�
 #, elixir-autogen, elixir-format
 msgid "New Linux sessions follow the network policy you pick. They always reach Google's Gemini API."
 msgstr "新的 Linux 工作階段會遵循你選擇的網絡政策。它們始終可以連接 Google 的 Gemini API。"
+
+#: lib/tuist_web/live/integrations_live.html.heex:120
+#, elixir-autogen, elixir-format
+msgid "Only admins can change the API URL, because Tuist sends the GitHub App's credentials to it."
+msgstr "只有管理員可以更改 API URL，因為 Tuist 會將 GitHub App 的憑證傳送到該處。"

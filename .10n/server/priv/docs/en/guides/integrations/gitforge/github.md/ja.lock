@@ -1,8 +1,8 @@
 {
-  "hash": "f3cfc6cb5636ce79aa302a0aadd5d762f830c35a5737e966440c9d526adb6977",
+  "hash": "a1872fbef5290ded333185609250e09281d4a718dfbb42800e2b547f6ce276f5",
   "source_path": "server/priv/docs/en/guides/integrations/gitforge/github.md",
   "output_path": "server/priv/docs/ja/guides/integrations/gitforge/github.md",
-  "output_hash": "f730d704ff005d6949403d5516ea59f343be3736779a759b1c2d4acbe8fc1b1a",
+  "output_hash": "0a1a0d8757fde583b8ec9f65ddbf35ee061456838696b5acc4797b08b286ac6d",
   "hash_tree": {
     "root": {
       "kind": "translation_input",
@@ -13,10 +13,10 @@
           "kind": "source",
           "label": "server/priv/docs/en/guides/integrations/gitforge/github.md",
           "metadata": {
-            "content_hash": "e40adc95eca552b2ad06e358909009156163e8d4f45c79f876cea06a36e7b062"
+            "content_hash": "c0394c497eac9e2739260f840f7cf5ec61d18ca9198274d6f56814770f9bb974"
           },
           "children": [],
-          "hash": "595e346d7685794b35ac5198e387631807105ff10eceb5a01e9e680aed1e1305"
+          "hash": "a59c404e83013d1f0d7958d420bb9289331e98743713839e792b8f4274be7051"
         },
         {
           "kind": "translation_config",
@@ -48,7 +48,7 @@
           "hash": "4699feaf550f4ef08f56b60a5faaf30a436750c01bda864338a8ee0a33c89565"
         }
       ],
-      "hash": "f3cfc6cb5636ce79aa302a0aadd5d762f830c35a5737e966440c9d526adb6977"
+      "hash": "a1872fbef5290ded333185609250e09281d4a718dfbb42800e2b547f6ce276f5"
     }
   },
   "baseline_schema_version": 1,
@@ -56,7 +56,7 @@
   "protection_state": "recorded",
   "provider": "openai-compatible",
   "server_context": null,
-  "source_commit_sha": "6ed6a4b19504c545c9a78c1004c8ba4940de9c21",
-  "translated_at": "2026-12-26T18:45:39Z",
+  "source_commit_sha": "9006f100ca8ea19f9615ef1fc9ef68a1b8f1f5e6",
+  "translated_at": "2027-01-01T18:48:52Z",
   "translation_session_id": null
 }

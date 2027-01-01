@@ -1,0 +1,621 @@
+#  This file is a PO Template file.
+#
+#  "msgid"s here are often extracted from source code.
+#  Add new messages manually only if they're dynamic
+#  messages that can't be statically extracted.
+#
+#  Run "mix gettext.extract" to bring this file up to
+#  date. Leave "msgstr"s empty as changing them here has no
+#  effect: edit them in PO (.po) files instead.
+msgid ""
+msgstr ""
+"Language: pl\n"
+"Plural-Forms: nplurals=3; plural=(n==1 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);\n"
+
+#: lib/tuist_web/components/check_targets.ex:121 lib/tuist_web/live/checks_live.ex:556
+#, elixir-autogen, elixir-format
+msgid "All filters in use"
+msgstr "Wszystkie filtry w użyciu"
+
+#: lib/tuist_web/live/check_run_live.ex:395
+#, elixir-autogen, elixir-format
+msgid "Cancel run"
+msgstr "Anuluj uruchomienie"
+
+#: lib/tuist_web/live/checks_live.ex:304
+#, elixir-autogen, elixir-format
+msgid "Cancelled"
+msgstr "Anulowano"
+
+#: lib/tuist_web/components/check_targets.ex:130 lib/tuist_web/live/checks_live.ex:578
+#, elixir-autogen, elixir-format
+msgid "Clear filters"
+msgstr "Wyczyść filtry"
+
+#: lib/tuist_web/live/checks_live.ex:608
+#, elixir-autogen, elixir-format
+msgid "Commit"
+msgstr "Commit"
+
+#: lib/tuist_web/live/checks_live.ex:330
+#, elixir-autogen, elixir-format
+msgid "Connect GitHub"
+msgstr "Połącz z GitHub"
+
+#: lib/tuist_web/components/check_targets.ex:160 lib/tuist_web/live/check_run_live.ex:437 lib/tuist_web/live/checks_live.ex:224 lib/tuist_web/live/checks_live.ex:613
+#, elixir-autogen, elixir-format
+msgid "Duration"
+msgstr "Czas trwania"
+
+#: lib/tuist_web/live/check_run_live.ex:441 lib/tuist_web/live/checks_live.ex:183 lib/tuist_web/live/checks_live.ex:605
+#, elixir-autogen, elixir-format
+msgid "Event"
+msgstr "Zdarzenie"
+
+#: lib/tuist_web/components/check_graph.ex:186 lib/tuist_web/live/checks_live.ex:303
+#, elixir-autogen, elixir-format
+msgid "Failed"
+msgstr "Nieudane"
+
+#: lib/tuist_web/components/check_targets.ex:120 lib/tuist_web/live/checks_live.ex:555
+#, elixir-autogen, elixir-format
+msgid "Filter"
+msgstr "Filtr"
+
+#: lib/tuist_web/live/checks_live.ex:296
+#, elixir-autogen, elixir-format
+msgid "Manual"
+msgstr "Ręczne"
+
+#: lib/tuist_web/components/check_targets.ex:178 lib/tuist_web/live/checks_live.ex:639
+#, elixir-autogen, elixir-format
+msgid "Next"
+msgstr "Następne"
+
+#: lib/tuist_web/live/check_run_live.ex:338
+#, elixir-autogen, elixir-format
+msgid "No trigger starts on this event."
+msgstr "Brak wyzwalaczy dla tego zdarzenia."
+
+#: lib/tuist_web/components/check_graph.ex:185 lib/tuist_web/live/checks_live.ex:302
+#, elixir-autogen, elixir-format
+msgid "Passed"
+msgstr "Zaliczone"
+
+#: lib/tuist_web/live/check_run_live.ex:474 lib/tuist_web/live/checks_live.ex:299
+#, elixir-autogen, elixir-format
+msgid "Planning"
+msgstr "Planowanie"
+
+#: lib/tuist_web/components/check_targets.ex:170 lib/tuist_web/live/checks_live.ex:631
+#, elixir-autogen, elixir-format
+msgid "Prev"
+msgstr "Poprzednie"
+
+#: lib/tuist_web/live/checks_live.ex:294
+#, elixir-autogen, elixir-format
+msgid "Pull request"
+msgstr "Pull request"
+
+#: lib/tuist_web/live/checks_live.ex:289
+#, elixir-autogen, elixir-format
+msgid "Pull request #%{number}"
+msgstr "Pull request #%{number}"
+
+#: lib/tuist_web/live/checks_live.ex:293
+#, elixir-autogen, elixir-format
+msgid "Push"
+msgstr "Push"
+
+#: lib/tuist_web/components/check_graph.ex:182 lib/tuist_web/live/checks_live.ex:300
+#, elixir-autogen, elixir-format
+msgid "Queued"
+msgstr "W kolejce"
+
+#: lib/tuist_web/live/check_run_live.ex:460 lib/tuist_web/live/checks_live.ex:223 lib/tuist_web/live/checks_live.ex:593
+#, elixir-autogen, elixir-format
+msgid "Repository"
+msgstr "Repozytorium"
+
+#: lib/tuist_web/live/check_run_live.ex:385
+#, elixir-autogen, elixir-format
+msgid "Rerun"
+msgstr "Uruchom ponownie"
+
+#: lib/tuist_web/live/checks_live.ex:588
+#, elixir-autogen, elixir-format
+msgid "Run"
+msgstr "Uruchomienie"
+
+#: lib/tuist_web/components/check_graph.ex:183 lib/tuist_web/live/checks_live.ex:301
+#, elixir-autogen, elixir-format
+msgid "Running"
+msgstr "Uruchamianie"
+
+#: lib/tuist_web/live/checks_live.ex:295
+#, elixir-autogen, elixir-format
+msgid "Schedule"
+msgstr "Harmonogram"
+
+#: lib/tuist_web/live/checks_live.ex:546
+#, elixir-autogen, elixir-format
+msgid "Search by branch, commit, or PR..."
+msgstr "Szukaj według gałęzi, commita lub PR..."
+
+#: lib/tuist_web/live/checks_live.ex:305
+#, elixir-autogen, elixir-format
+msgid "Skipped"
+msgstr "Pominięte"
+
+#: lib/tuist_web/live/checks_live.ex:563
+#, elixir-autogen, elixir-format
+msgid "Sort by:"
+msgstr "Sortuj według:"
+
+#: lib/tuist_web/live/check_run_live.ex:445 lib/tuist_web/live/checks_live.ex:222 lib/tuist_web/live/checks_live.ex:621
+#, elixir-autogen, elixir-format
+msgid "Started"
+msgstr "Rozpoczęto"
+
+#: lib/tuist_web/live/check_run_live.ex:490
+#, elixir-autogen, elixir-format
+msgid "Started by"
+msgstr "Rozpoczęte przez"
+
+#: lib/tuist_web/components/check_targets.ex:30 lib/tuist_web/components/check_targets.ex:154 lib/tuist_web/live/check_run_live.ex:428 lib/tuist_web/live/checks_live.ex:177 lib/tuist_web/live/checks_live.ex:599
+#, elixir-autogen, elixir-format
+msgid "Status"
+msgstr "Status"
+
+#: lib/tuist_web/live/check_run_live.ex:468
+#, elixir-autogen, elixir-format
+msgid "Triggers read from"
+msgstr "Wyzwalacze odczytywane z"
+
+#: lib/tuist_web/live/check_run_live.ex:478
+#, elixir-autogen, elixir-format
+msgid "View log"
+msgstr "Wyświetl log"
+
+#: lib/tuist_web/live/checks_live.ex:411
+#, elixir-autogen, elixir-format
+msgid "Analytics"
+msgstr "Analityka"
+
+#: lib/tuist_web/live/checks_live.ex:340 lib/tuist_web/live/checks_live.ex:352
+#, elixir-autogen, elixir-format
+msgid "Any"
+msgstr "Dowolny"
+
+#: lib/tuist_web/live/checks_live.ex:397
+#, elixir-autogen, elixir-format
+msgid "Apply"
+msgstr "Zastosuj"
+
+#: lib/tuist_web/live/checks_live.ex:259
+#, elixir-autogen, elixir-format
+msgid "Avg. duration"
+msgstr "Śr. czas trwania"
+
+#: lib/tuist_web/live/checks_live.ex:388
+#, elixir-autogen, elixir-format
+msgid "Custom"
+msgstr "Niestandardowy"
+
+#: lib/tuist_web/live/checks_live.ex:432 lib/tuist_web/live/checks_live.ex:515
+#, elixir-autogen, elixir-format
+msgid "Failed runs"
+msgstr "Nieudane uruchomienia"
+
+#: lib/tuist_web/live/checks_live.ex:385
+#, elixir-autogen, elixir-format
+msgid "Last 12 months"
+msgstr "Ostatnie 12 miesięcy"
+
+#: lib/tuist_web/live/checks_live.ex:370
+#, elixir-autogen, elixir-format
+msgid "Last 24 hours"
+msgstr "Ostatnie 24 godziny"
+
+#: lib/tuist_web/live/checks_live.ex:380
+#, elixir-autogen, elixir-format
+msgid "Last 30 days"
+msgstr "Ostatnie 30 dni"
+
+#: lib/tuist_web/live/checks_live.ex:375
+#, elixir-autogen, elixir-format
+msgid "Last 7 days"
+msgstr "Ostatnie 7 dni"
+
+#: lib/tuist_web/live/checks_live.ex:341
+#, elixir-autogen, elixir-format
+msgid "Repository:"
+msgstr "Repozytorium:"
+
+#: lib/tuist_web/live/checks_live.ex:418 lib/tuist_web/live/checks_live.ex:496
+#, elixir-autogen, elixir-format
+msgid "Runs"
+msgstr "Uruchomienia"
+
+#: lib/tuist_web/live/checks_live.ex:419
+#, elixir-autogen, elixir-format
+msgid "Runs started in the selected period."
+msgstr "Uruchomienia rozpoczęte w wybranym okresie."
+
+#: lib/tuist_web/live/checks_live.ex:346
+#, elixir-autogen, elixir-format
+msgid "Search..."
+msgstr "Szukaj..."
+
+#: lib/tuist_web/live/checks_live.ex:258
+#, elixir-autogen, elixir-format
+msgid "p50 duration"
+msgstr "czas trwania p50"
+
+#: lib/tuist_web/live/checks_live.ex:257
+#, elixir-autogen, elixir-format
+msgid "p90 duration"
+msgstr "czas trwania p90"
+
+#: lib/tuist_web/live/checks_live.ex:256
+#, elixir-autogen, elixir-format
+msgid "p99 duration"
+msgstr "czas trwania p99"
+
+#: lib/tuist_web/live/checks_live.ex:252
+#, elixir-autogen, elixir-format
+msgid "since last month"
+msgstr "od ostatniego miesiąca"
+
+#: lib/tuist_web/live/checks_live.ex:254
+#, elixir-autogen, elixir-format
+msgid "since last period"
+msgstr "od ostatniego okresu"
+
+#: lib/tuist_web/live/checks_live.ex:251
+#, elixir-autogen, elixir-format
+msgid "since last week"
+msgstr "od ostatniego tygodnia"
+
+#: lib/tuist_web/live/checks_live.ex:253
+#, elixir-autogen, elixir-format
+msgid "since last year"
+msgstr "od zeszłego roku"
+
+#: lib/tuist_web/live/checks_live.ex:250
+#, elixir-autogen, elixir-format
+msgid "since yesterday"
+msgstr "od wczoraj"
+
+#: lib/tuist_web/live/check_run_live.ex:464
+#, elixir-autogen, elixir-format
+msgid "Commit SHA"
+msgstr "SHA commitu"
+
+#: lib/tuist_web/live/check_run_live.ex:423
+#, elixir-autogen, elixir-format
+msgid "Details"
+msgstr "Szczegóły"
+
+#: lib/tuist_web/live/checks_live.ex:651
+#, elixir-autogen, elixir-format
+msgid "No runs match the current search or filters"
+msgstr "Brak uruchomień pasujących do bieżącego wyszukiwania lub filtrów"
+
+#: lib/tuist_web/live/checks_live.ex:652
+#, elixir-autogen, elixir-format
+msgid "No runs yet"
+msgstr "Brak uruchomień"
+
+#: lib/tuist_web/live/check_run_live.ex:484
+#, elixir-autogen, elixir-format
+msgid "None"
+msgstr "Brak"
+
+#: lib/tuist_web/components/check_graph.ex:184
+#, elixir-autogen, elixir-format
+msgid "Cached"
+msgstr "Zbuforowane"
+
+#: lib/tuist_web/components/check_graph.ex:187
+#, elixir-autogen, elixir-format
+msgid "Didn't finish"
+msgstr "Nie ukończono"
+
+#: lib/tuist_web/live/check_run_live.ex:518
+#, elixir-autogen, elixir-format
+msgid "Graph"
+msgstr "Wykres"
+
+#: lib/tuist_web/components/check_graph.ex:78
+#, elixir-autogen, elixir-format
+msgid "Target graph"
+msgstr "Graf targetów"
+
+#: lib/tuist_web/components/check_graph.ex:248
+#, elixir-autogen, elixir-format
+msgid "%{count} target"
+msgid_plural "%{count} targets"
+msgstr[0] "%{count} target"
+msgstr[1] "%{count} targety"
+msgstr[2] "%{count} targetów"
+
+#: lib/tuist_web/components/check_graph.ex:245
+#, elixir-autogen, elixir-format
+msgid "%{done} of %{total} targets"
+msgstr "%{done} z %{total} targetów"
+
+#: lib/tuist_web/components/check_graph.ex:241
+#, elixir-autogen, elixir-format
+msgid "%{failed} of %{total} failed"
+msgstr "%{failed} z %{total} nieudanych"
+
+#: lib/tuist_web/components/check_targets.ex:151
+#, elixir-autogen, elixir-format
+msgid "Kind"
+msgstr "Typ"
+
+#: lib/tuist_web/components/check_targets.ex:165
+#, elixir-autogen, elixir-format
+msgid "No targets match the current search or filters"
+msgstr "Żadne targety nie pasują do bieżącego wyszukiwania ani filtrów"
+
+#: lib/tuist_web/components/check_graph.ex:196
+#, elixir-autogen, elixir-format
+msgid "Other targets"
+msgstr "Inne targety"
+
+#: lib/tuist_web/components/check_targets.ex:111
+#, elixir-autogen, elixir-format
+msgid "Search targets..."
+msgstr "Szukaj targetów..."
+
+#: lib/tuist_web/components/check_targets.ex:140
+#, elixir-autogen, elixir-format
+msgid "Target"
+msgstr "Target"
+
+#: lib/tuist_web/components/check_graph.ex:133
+#, elixir-autogen, elixir-format
+msgid "This graph is too large to draw whole. The table lists every target."
+msgstr "Ten graf jest zbyt duży, aby wyświetlić go w całości. Tabela zawiera wszystkie targety."
+
+#: lib/tuist_web/live/check_run_live.ex:378
+#, elixir-autogen, elixir-format
+msgid "View pull request"
+msgstr "Zobacz pull request"
+
+#: lib/tuist_web/components/check_log.ex:200
+#, elixir-autogen, elixir-format
+msgid "%{count} line"
+msgid_plural "%{count} lines"
+msgstr[0] "%{count} linia"
+msgstr[1] "%{count} linie"
+msgstr[2] "%{count} linii"
+
+#: lib/tuist_web/components/check_log.ex:105
+#, elixir-autogen, elixir-format
+msgid "%{count} more"
+msgid_plural "%{count} more"
+msgstr[0] "%{count} więcej"
+msgstr[1] "%{count} więcej"
+msgstr[2] "%{count} więcej"
+
+#: lib/tuist_web/components/check_timeline.ex:91
+#, elixir-autogen, elixir-format
+msgid "%{count} target hasn't run."
+msgid_plural "%{count} targets haven't run."
+msgstr[0] "%{count} target nie został uruchomiony."
+msgstr[1] "%{count} targety nie zostały uruchomione."
+msgstr[2] "%{count} targetów nie zostało uruchomionych."
+
+#: lib/tuist_web/components/check_log.ex:203
+#, elixir-autogen, elixir-format
+msgid "%{matches} of %{total} lines"
+msgstr "%{matches} z %{total} linii"
+
+#: lib/tuist_web/components/check_log.ex:308
+#, elixir-autogen, elixir-format
+msgid "It didn't run, because %{target} failed."
+msgstr "Nie uruchomił się, ponieważ %{target} zakończył się niepowodzeniem."
+
+#: lib/tuist_web/components/check_log.ex:278
+#, elixir-autogen, elixir-format
+msgid "Its result came from the cache, so it didn't run this time."
+msgstr "Jego wynik pochodzi z pamięci podręcznej, więc tym razem nie został uruchomiony."
+
+#: lib/tuist_web/components/check_log.ex:160
+#, elixir-autogen, elixir-format
+msgid "Log"
+msgstr "Log"
+
+#: lib/tuist_web/components/check_log.ex:84
+#, elixir-autogen, elixir-format
+msgid "Log of %{target}"
+msgstr "Log %{target}"
+
+#: lib/tuist_web/components/check_log.ex:254
+#, elixir-autogen, elixir-format
+msgid "No lines match."
+msgstr "Brak pasujących linii."
+
+#: lib/tuist_web/components/check_log.ex:139
+#, elixir-autogen, elixir-format
+msgid "Search log..."
+msgstr "Szukaj w logu..."
+
+#: lib/tuist_web/components/check_log.ex:220
+#, elixir-autogen, elixir-format
+msgid "Showing the last %{count} line."
+msgid_plural "Showing the last %{count} lines."
+msgstr[0] "Wyświetlanie ostatniej %{count} linii."
+msgstr[1] "Wyświetlanie ostatnich %{count} linii."
+msgstr[2] "Wyświetlanie ostatnich %{count} linii."
+
+#: lib/tuist_web/components/check_timeline.ex:40
+#, elixir-autogen, elixir-format
+msgid "Target timeline"
+msgstr "Oś czasu celu"
+
+#: lib/tuist_web/live/check_run_live.ex:500 lib/tuist_web/live/check_run_live.ex:511
+#, elixir-autogen, elixir-format
+msgid "Targets"
+msgstr "Cele"
+
+#: lib/tuist_web/components/check_log.ex:248
+#, elixir-autogen, elixir-format
+msgid "The log couldn't be loaded. Close it and open it again to retry."
+msgstr "Nie udało się załadować dziennika. Zamknij go i otwórz ponownie, aby spróbować ponownie."
+
+#: lib/tuist_web/components/check_log.ex:318
+#, elixir-autogen, elixir-format
+msgid "The log is gone. Tuist keeps logs for 90 days."
+msgstr "Dziennik został usunięty. Tuist przechowuje dzienniki przez 90 dni."
+
+#: lib/tuist_web/live/check_run_live.ex:523
+#, elixir-autogen, elixir-format
+msgid "Timeline"
+msgstr "Oś czasu"
+
+#: lib/tuist_web/components/check_log.ex:291
+#, elixir-autogen, elixir-format
+msgid "Waiting for %{target} and %{count} more."
+msgid_plural "Waiting for %{target} and %{count} more."
+msgstr[0] "Oczekiwanie na %{target} i jeszcze %{count}."
+msgstr[1] "Oczekiwanie na %{target} i jeszcze %{count}."
+msgstr[2] "Oczekiwanie na %{target} i jeszcze %{count}."
+
+#: lib/tuist_web/components/check_log.ex:288
+#, elixir-autogen, elixir-format
+msgid "Waiting for %{target}."
+msgstr "Oczekiwanie na %{target}."
+
+#: lib/tuist_web/components/check_log.ex:285
+#, elixir-autogen, elixir-format
+msgid "Waiting for a free CPU."
+msgstr "Oczekiwanie na wolny procesor."
+
+#: lib/tuist_web/components/check_log.ex:251
+#, elixir-autogen, elixir-format
+msgid "Only members of the organization can read logs."
+msgstr "Tylko członkowie organizacji mogą czytać dzienniki."
+
+#: lib/tuist_web/components/check_log.ex:327
+#, elixir-autogen, elixir-format
+msgid "No output was recorded for this target."
+msgstr "Nie zarejestrowano żadnych danych wyjściowych dla tego celu."
+
+#: lib/tuist_web/components/check_log.ex:324
+#, elixir-autogen, elixir-format
+msgid "No output was recorded for this target. It may be in the log of %{target}."
+msgstr "Nie zarejestrowano danych wyjściowych dla tego celu. Mogą się one znajdować w logu %{target}."
+
+#: lib/tuist_web/components/check_log.ex:315
+#, elixir-autogen, elixir-format
+msgid "No output yet."
+msgstr "Brak danych wyjściowych."
+
+#: lib/tuist_web/components/check_targets.ex:41
+#, elixir-autogen, elixir-format
+msgid "Group"
+msgstr "Grupa"
+
+#: lib/tuist_web/components/check_log.ex:101
+#, elixir-autogen, elixir-format
+msgid "Needed by"
+msgstr "Wymagane przez"
+
+#: lib/tuist_web/components/check_graph.ex:200
+#, elixir-autogen, elixir-format
+msgid "Affected tests"
+msgstr "Dotknięte testy"
+
+#: lib/tuist_web/components/check_log.ex:194
+#, elixir-autogen, elixir-format
+msgid "Full log"
+msgstr "Pełny log"
+
+#: lib/tuist_web/components/check_log.ex:195
+#, elixir-autogen, elixir-format
+msgid "Full log of %{command}"
+msgstr "Pełny log polecenia %{command}"
+
+#: lib/tuist_web/components/check_log.ex:305
+#, elixir-autogen, elixir-format
+msgid "It didn't run, because its machine stopped first."
+msgstr "Nie uruchomił się, ponieważ maszyna została wcześniej zatrzymana."
+
+#: lib/tuist_web/components/check_log.ex:275
+#, elixir-autogen, elixir-format
+msgid "Its machine failed outside of this target. The full log says why."
+msgstr "Maszyna uległa awarii poza tym celem. Pełny log wyjaśnia dlaczego."
+
+#: lib/tuist_web/components/check_log.ex:260
+#, elixir-autogen, elixir-format
+msgid "Its machine is getting the repository and its tools ready."
+msgstr "Maszyna przygotowuje repozytorium i narzędzia."
+
+#: lib/tuist_web/components/check_graph.ex:253
+#, elixir-autogen, elixir-format
+msgid "Preparing its machine"
+msgstr "Przygotowywanie maszyny"
+
+#: lib/tuist_web/live/checks_live.ex:434
+#, elixir-autogen, elixir-format
+msgid "Runs with a target that failed, or that Tuist couldn't plan or start."
+msgstr "Uruchomienia z celem, który uległ awarii lub którego Tuist nie mógł zaplanować ani uruchomić."
+
+#: lib/tuist_web/live/check_run_live.ex:336
+#, elixir-autogen, elixir-format
+msgid "Struo is finding what this event starts."
+msgstr "Struo ustala, co inicjuje to zdarzenie."
+
+#: lib/tuist_web/live/check_run_live.ex:339
+#, elixir-autogen, elixir-format
+msgid "The run ended before it started anything."
+msgstr "Uruchomienie zakończyło się, zanim zdążyło cokolwiek uruchomić."
+
+#: lib/tuist_web/components/check_log.ex:214
+#, elixir-autogen, elixir-format
+msgid "This log is long, so only its end is shown and searched. The full log has all of it."
+msgstr "Ten log jest długi, więc wyświetlany i przeszukiwany jest tylko jego koniec. Pełny log zawiera całość."
+
+#: lib/tuist_web/components/check_log.ex:268
+#, elixir-autogen, elixir-format
+msgid "This repository isn't connected to a Tuist project, so only the full log has its output."
+msgstr "To repozytorium nie jest połączone z projektem Tuist, dlatego tylko pełny log zawiera jego dane wyjściowe."
+
+#: lib/tuist_web/components/check_log.ex:211
+#, elixir-autogen, elixir-format
+msgid "This target printed too much to keep. The full log has the rest."
+msgstr "Ten target wygenerował zbyt dużo danych, aby je zachować. Pełny log zawiera resztę."
+
+#: lib/tuist_web/live/checks_live.ex:453
+#, elixir-autogen, elixir-format
+msgid "Time from the event to the end of the last target, for runs that passed or failed."
+msgstr "Czas od zdarzenia do zakończenia ostatniego targetu dla uruchomień zakończonych powodzeniem lub niepowodzeniem."
+
+#: lib/tuist_web/components/check_graph.ex:260
+#, elixir-autogen, elixir-format
+msgid "Waiting for a Linux machine"
+msgstr "Oczekiwanie na maszynę Linux"
+
+#: lib/tuist_web/components/check_graph.ex:259
+#, elixir-autogen, elixir-format
+msgid "Waiting for a Mac"
+msgstr "Oczekiwanie na komputer Mac"
+
+#: lib/tuist_web/components/check_log.ex:191
+#, elixir-autogen, elixir-format
+msgid "%{system} · Started by %{triggers}"
+msgstr "%{system} · Uruchomione przez %{triggers}"
+
+#: lib/tuist_web/live/checks_live.ex:323
+#, elixir-autogen, elixir-format
+msgid "Install Tuist's GitHub App to run workflows for your repositories."
+msgstr "Zainstaluj aplikację GitHub Tuist, aby uruchamiać przepływy pracy dla swoich repozytoriów."
+
+#: lib/tuist_web/live/check_run_live.ex:72 lib/tuist_web/live/check_run_live.ex:351 lib/tuist_web/live/checks_live.ex:47 lib/tuist_web/live/checks_live.ex:538
+#, elixir-autogen, elixir-format
+msgid "Workflows"
+msgstr "Przepływy pracy"
