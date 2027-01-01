@@ -584,22 +584,53 @@ connection's first byte. Keep one thread per sandbox in its netns with sockets
 ready (`inside`): a `setns` or a thread handoff per connection cost ten times
 that.
 
-`vmm egress-proxy` runs it as a child of vmm in its own cgroup leaf, so
-connections survive a daemon restart, a proxy crash takes no VM along, and its
-memory (`MaxMemory`, socket buffers included) cannot OOM the container. Near
-that limit it resets the fullest connections of the guest holding the most
-unread data (`guard`): a guest that stops reading many downloads loses its own.
-One guest gets 1024 connections. The daemon sends policies over
-`/run/vmm/egress.sock`, with the netns as SCM_RIGHTS, and again when the proxy
-restarted; until then the redirects refuse the guests' web connections. A vmm
-without the proxy (its image is pinned, `vmm.image.tag`) makes the daemon run
-it itself, enforcing the same but ending those connections when it restarts.
+Every restricted sandbox has a proxy process of its own (`cmd/egress-proxy`,
+about 3 MiB when idle), which the daemon starts when it gets a policy and
+kills when its netns goes (`egressproxy.Client`). It sits in a cgroup leaf of
+its own, `egress-proxies/<netns>` beside the VMs', limited with its sockets'
+buffers, so what a guest makes its proxy hold ends that guest's connections
+alone: the daemon starts another within a second. All proxies together are held
+to `MaxMemory`, under the server's 512 MiB reserve, and each to an equal share of
+it, at most `MaxProxyMemory` (`hostinfo.ProxyCgroups`). One that holds more when
+its share shrinks gets three seconds to come down. Keep the shares adding up
+to less than the whole: where several share a limit, the kernel may end any of
+them. Past some twenty proxies each still gets 16 MiB, so they no longer do, and
+near the limit the daemon ends the one holding the most (`Relieve`).
+
+As its memory fills, a proxy gives all its connections smaller buffers, which
+slows a faster end down to the slower one, and then resets those that hold unread
+data and have not moved for a second, or any that hold some when that is not
+enough (`guard`). They get their buffers back once it holds little. One guest
+gets at most 1024 connections, and no new ones while those it has fill its share
+(a waiting one takes about 65 KiB). The proxy warns of both (`a guest asks too much of its egress proxy`).
+
+A proxy outlives the daemon: it is in vmm's cgroup rather than the container's,
+keeps none of the container's output open, and waits ten minutes for the next
+daemon, which finds it by its socket (`/run/vmm/egress/<netns>.sock`), passes
+it the resolvers and policy again, and the netns as SCM_RIGHTS. So a new proxy
+reaches a running sandbox only when it next resumes. Raise `version` when that
+cannot wait or the daemon no longer speaks to the old one; that ends the
+guests' web connections once. The proxy is the daemon's and never vmm's, whose
+image is pinned and moves only with its VMs.
+
+Never roll back in place to a daemon from before these proxies. One that carries
+the connections itself cannot listen beside them, so restricted sandboxes boot
+cold. One from before the web proxy (`aa3f024826`) leaves them enforcing the
+policy they had for ten minutes, whatever it changes to, and nothing serves
+ports 80 and 443 after that. Apply the older DaemonSet and delete each Pod, which
+pauses its sandboxes, rather than run the updater, once its
+`sandboxd_handover_blocked` is zero for `lazy_disks` and `memory_loading`: a
+sandbox still loading cannot pause. Do not pin a vmm image that
+runs a proxy of its own either (`vmm egress-proxy`, built between `aa3f024826`
+and this).
 
 `TestEgressEndToEnd` runs all of it between network namespaces, as root (see
 its `newEgressWorld`).
 
 **Traffic log.** The proxy records the connections it carries with the site
-they asked for (`Drain` adds them). The filter counts every lookup with its verdict
+they asked for, without one when it is no host name. The daemon collects them
+every second, so a proxy that ends takes at most that much along, and `Drain`
+adds them. The filter counts every lookup with its verdict
 (`allowed`, `denied`, `observed`), and the chains log the first packet of
 each new connection with `NFLOG` group 37 (prefix = verdict, 64 bytes copied,
 at most 20 a second per rule): the daemon reads each restricted netns's group
@@ -1262,6 +1293,7 @@ agent so the manager runs end to end without KVM).
 | `CACHE_DRIVE_IN_TEMPLATE` | `false` | Experimental, needs `CACHE_IMAGE_DIR`. Shape snapshots carry an empty 1 MiB `cache` drive (`cache_drive` in their metadata), and every template create puts one in its jail. A template create with `cache_image` clones the image there instead and `PATCH /drives/cache` makes the guest see its size, so it restores from memory (about 166 ms) instead of cold booting (about 1.2 s). The guest's `configure` drops its `/dev/vdc` buffers before mounting, since the guest may hold the placeholder's blocks, and leaves the blank placeholder unmounted. Startup removes shapes built the other way. Archives with memory record `cache_placeholder`, and a warm restore recreates the placeholder; daemons older than that field cannot warm restore such archives, so enable it only after every node runs a daemon that reads it. `validation/validate-cache-snapshot.sh` measures it. |
 | `EMBEDDED_EXECUTOR` | `false` | Remote execution only. Template snapshots boot with `sbx.embedded_executor=1`, so the guest agent runs each action in its own process (`infra/sandbox-image/remote-execution.md`). Shape snapshots record `embedded_executor`, and startup removes shapes built the other way. An agent in this mode serves one action, so never set it on a daemon whose sandboxes live on. |
 | `POD_INTERFACE` | default route | Pod egress device for the slot-range MASQUERADE. |
+| `EGRESS_PROXY_BIN` | `/usr/local/bin/egress-proxy` | The web proxy the daemon runs for each restricted sandbox (see "Egress"). |
 | `EGRESS_DNS_PORT` | `10053` | Pod port of the DNS filter restricted sandboxes resolve through (see "Egress"). |
 | `DAEMON_ONLY_TCP_PORTS` | | Comma-separated TCP ports the daemon reaches through the pod and the guests may not, on any address: forwarded guest traffic to them is dropped. The chart lists the server Pods' target port (unless `guestServerAccess`) and the in-rack archive store's port when `sandboxes.networkPolicy.archiveStoreEgress` is on. `DAEMON_ONLY_TCP_PORT`, the single port an older chart sets, is still read. |
 | `TEMPLATE_IMAGE_REPOSITORY`, `INSTALLABLE_TEMPLATES` | | The only repository `install_template` pulls from (`host/path`), and the templates installed on demand as `<name>:<tag suffix>:<rootfs GiB>` entries, e.g. `ci:-ci:16` (`sandboxes.ciTemplate.onDemand`). Either empty refuses installs. `template-digests` beside `SANDBOXD_CONFIG` pins their images to the digests the deploy verified (`<tag><suffix> sha256:…` lines, reread without a restart, remembered in `DATA_DIR/template-staging/template-digests`); a tag it never named is pulled by tag. The default template is never installed this way. |

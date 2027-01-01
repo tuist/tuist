@@ -67,33 +67,55 @@ func (l *Log) Record(ns string, r protocol.EgressRecord, addr netip.Addr) {
 	if l.now != nil {
 		now = l.now()
 	}
-	key := logKey{ns: ns, kind: r.Kind, host: r.Host, addr: addr, port: r.Port, protocol: r.Protocol, verdict: r.Verdict}
+	r.Count, r.FirstSeenMs, r.LastSeenMs = 1, now.UnixMilli(), now.UnixMilli()
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.add(ns, r, addr)
+}
+
+// Merge adds what another Log drained, under the same bounds.
+func (l *Log) Merge(byNS map[string][]protocol.EgressRecord, dropped map[string]int64) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for ns, records := range byNS {
+		for _, r := range records {
+			addr, _ := netip.ParseAddr(r.Addr)
+			l.add(ns, r, addr)
+		}
+	}
+	for ns, n := range dropped {
+		l.init()
+		l.dropped[ns] += n
+	}
+}
+
+func (l *Log) init() {
 	if l.latest == nil {
 		l.latest = map[logKey]*protocol.EgressRecord{}
 		l.held = map[string]int{}
 		l.dropped = map[string]int64{}
 	}
+}
+
+func (l *Log) add(ns string, r protocol.EgressRecord, addr netip.Addr) {
+	l.init()
+	key := logKey{ns: ns, kind: r.Kind, host: r.Host, addr: addr, port: r.Port, protocol: r.Protocol, verdict: r.Verdict}
 	if rec, ok := l.latest[key]; ok {
 		full := len(l.records) >= MaxLogSingles || l.held[ns] >= MaxSandboxLogSingles
 		// Never two records of one destination in the same millisecond, which
 		// a reader could not tell apart.
-		sameLookup := r.Kind == protocol.EgressDNS && now.UnixMilli()-rec.FirstSeenMs < lookupWindow.Milliseconds()
-		if full || sameLookup || rec.LastSeenMs >= now.UnixMilli() {
-			rec.Count++
-			rec.LastSeenMs = max(rec.LastSeenMs, now.UnixMilli())
+		sameLookup := r.Kind == protocol.EgressDNS && r.FirstSeenMs-rec.FirstSeenMs < lookupWindow.Milliseconds()
+		if full || sameLookup || rec.LastSeenMs >= r.FirstSeenMs {
+			rec.Count += r.Count
+			rec.LastSeenMs = max(rec.LastSeenMs, r.LastSeenMs)
 			return
 		}
 	}
 	if len(l.records) >= MaxLogRecords || l.held[ns] >= MaxSandboxLogRecords {
-		l.dropped[ns]++
+		l.dropped[ns] += r.Count
 		return
 	}
 	l.held[ns]++
-	r.Count = 1
-	r.FirstSeenMs = now.UnixMilli()
-	r.LastSeenMs = r.FirstSeenMs
 	if addr.IsValid() {
 		r.Addr = addr.String()
 	}

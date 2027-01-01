@@ -72,7 +72,11 @@ func ExecInputRunner(ctx context.Context, input []byte, name string, args ...str
 // was refused.
 func (m *Manager) SetEgress(ctx context.Context, ns string, slot int, policy *protocol.Egress, resolved map[netip.Addr]string) error {
 	if policy == nil {
-		return nil
+		if m.WebProxy == nil {
+			return nil
+		}
+		// It may have been lifted from connections that are still proxied.
+		return m.WebProxy.Set(ns, nil)
 	}
 	if m.DNSFilter == nil || m.WebProxy == nil {
 		return ErrEgressUnsupported

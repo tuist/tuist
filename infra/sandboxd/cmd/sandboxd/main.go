@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"slices"
@@ -308,16 +309,23 @@ func main() {
 	traffic := &egress.Log{}
 	dnsFilter := &egress.Filter{Upstream: dns, Rules: netManager, Log: logger, Traffic: traffic}
 	netManager.DNSFilter = dnsFilter
-	// Their web connections go through the proxy vmm runs beside the VMs.
-	proxySocket := ""
-	if vmmSocket != "" {
-		proxySocket = filepath.Join(filepath.Dir(vmmSocket), egressproxy.SocketName)
-	}
-	proxy, err := egressproxy.Connect(ctx, proxySocket, dns, logger)
+	// Their web connections go through a proxy each, beside the VMs, whose
+	// volume and cgroup outlive a restart of this container.
+	proxyBin, err := exec.LookPath(envOr("EGRESS_PROXY_BIN", "/usr/local/bin/egress-proxy"))
 	if err != nil {
 		logger.Error("egress proxy", "error", err)
 		os.Exit(1)
 	}
+	proxyDir := filepath.Join(os.TempDir(), "sandboxd-egress")
+	if vmmSocket != "" {
+		proxyDir = filepath.Join(filepath.Dir(vmmSocket), "egress")
+	}
+	proxyCgroups, err := vmCgroups.Proxies(egressproxy.MaxMemory, egressproxy.MaxProxyMemory)
+	if err != nil {
+		logger.Warn("nothing limits the egress proxies' memory", "error", err)
+	}
+	proxy := &egressproxy.Client{Dir: proxyDir, Command: []string{proxyBin}, Cgroups: proxyCgroups, Upstream: dns, Log: logger}
+	go proxy.Relieve()
 	netManager.WebProxy = proxy
 	traffic.Proxy = proxy.Drain
 	netManager.Traffic = traffic
@@ -557,6 +565,7 @@ func main() {
 		logger.Error("recovering sandboxes", "error", err)
 		os.Exit(1)
 	}
+	proxy.Sweep()
 	if cacheImages != nil {
 		manager.ExpireCacheImages()
 		go func() {
@@ -884,6 +893,8 @@ func main() {
 	} else {
 		logger.Info("shutting down: pausing idle sandboxes", "timeout", shutdownTimeout)
 	}
+	// What the proxies record after the last log is the next daemon's to send.
+	proxy.Leave()
 	// Stop taking commands first: the server connection closes and its
 	// in-flight lifecycle ops finish on their own detached contexts.
 	<-serverDone

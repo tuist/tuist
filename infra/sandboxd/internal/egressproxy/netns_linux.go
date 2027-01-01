@@ -19,10 +19,7 @@ const dialTimeout = 30 * time.Second
 // the namespace it was created in, so one thread lives there and keeps some
 // ready: switching a thread there and back, or waiting for one, would be most
 // of what a new connection costs.
-type inside struct {
-	ready chan opened
-	quit  chan struct{}
-}
+type inside struct{ ready chan opened }
 
 type opened struct {
 	fd  int
@@ -33,7 +30,7 @@ type opened struct {
 const readySockets = 64
 
 func enter(target *os.File) (*inside, error) {
-	in := &inside{ready: make(chan opened, readySockets), quit: make(chan struct{})}
+	in := &inside{ready: make(chan opened, readySockets)}
 	entered := make(chan error, 1)
 	go func() {
 		// Never unlocked, so the thread ends with this goroutine.
@@ -46,23 +43,7 @@ func enter(target *os.File) (*inside, error) {
 		tune()
 		for {
 			fd, err := unix.Socket(unix.AF_INET, unix.SOCK_STREAM|unix.SOCK_CLOEXEC|unix.SOCK_NONBLOCK, 0)
-			select {
-			case in.ready <- opened{fd, err}:
-			case <-in.quit:
-				if err == nil {
-					_ = unix.Close(fd)
-				}
-				for {
-					select {
-					case o := <-in.ready:
-						if o.err == nil {
-							_ = unix.Close(o.fd)
-						}
-					default:
-						return
-					}
-				}
-			}
+			in.ready <- opened{fd, err}
 		}
 	}()
 	if err := <-entered; err != nil {
@@ -81,15 +62,9 @@ func tune() {
 }
 
 func (in *inside) socket() (int, error) {
-	select {
-	case o := <-in.ready:
-		return o.fd, o.err
-	case <-in.quit:
-		return -1, net.ErrClosed
-	}
+	o := <-in.ready
+	return o.fd, o.err
 }
-
-func (in *inside) leave() { close(in.quit) }
 
 func (in *inside) listen(addr netip.AddrPort) (*net.TCPListener, error) {
 	fd, err := in.socket()

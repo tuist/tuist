@@ -425,6 +425,40 @@ func TestLogKeepsEachAttemptUntilAGuestIsBusy(t *testing.T) {
 	}
 }
 
+func TestLogMergesWhatAnotherDrained(t *testing.T) {
+	at := time.UnixMilli(1_800_000_000_000)
+	proxy, l := &Log{now: func() time.Time { return at }}, &Log{}
+	connect := func(host string) {
+		proxy.Record("sbx-a", protocol.EgressRecord{Kind: protocol.EgressConnection, Host: host, Port: 443, Protocol: "tcp", Verdict: protocol.EgressAllowed}, netip.MustParseAddr("203.0.113.7"))
+	}
+	// A busy guest, collected every 100 connections.
+	for i := range 3000 {
+		at = at.Add(time.Millisecond)
+		connect("a.test")
+		if i%100 == 99 {
+			l.Merge(proxy.Drain())
+		}
+	}
+	connect("b.test")
+	records, _ := proxy.Drain()
+	l.Merge(records, map[string]int64{"sbx-a": 2, "sbx-b": 1})
+	byNS, dropped := l.Drain()
+	total := int64(0)
+	for _, r := range byNS["sbx-a"] {
+		total += r.Count
+	}
+	got := byNS["sbx-a"]
+	if len(got) != MaxSandboxLogSingles+1 || total != 3001 || got[len(got)-1].Host != "b.test" || got[0].Addr != "203.0.113.7" {
+		t.Errorf("%d records of %d connections, the last %+v", len(got), total, got[len(got)-1])
+	}
+	if last := got[len(got)-2].LastSeenMs; last != at.UnixMilli() {
+		t.Errorf("the summed record ends at %d, want %d", last, at.UnixMilli())
+	}
+	if dropped["sbx-a"] != 2 || dropped["sbx-b"] != 1 {
+		t.Errorf("dropped %v", dropped)
+	}
+}
+
 func TestLogBoundsItsRecords(t *testing.T) {
 	l := &Log{}
 	lookup := func(ns string, i int) {

@@ -1,175 +1,161 @@
 package egressproxy
 
 import (
-	"context"
-	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/tuist/tuist/infra/sandboxd/internal/egress"
+	"github.com/tuist/tuist/infra/sandboxd/internal/hostinfo"
 	"github.com/tuist/tuist/infra/sandboxd/pkg/protocol"
 )
 
 const (
-	// controlTimeout bounds one exchange with the proxy.
-	controlTimeout = 10 * time.Second
-	netnsDir       = "/var/run/netns"
+	// relieveInterval is how often the proxies' memory together is checked.
+	relieveInterval = 50 * time.Millisecond
+	// relieveRest lets the kernel free an ended proxy's memory before another
+	// is judged by what is left.
+	relieveRest = 500 * time.Millisecond
+	// drainTimeout bounds a Drain that finds a proxy hanging. What it still
+	// holds comes with a later one.
+	drainTimeout = time.Second
 )
 
-// Client is the daemon's side: it tells the proxy each restricted
-// sandbox's policy, and again after the proxy restarted.
+// Client is the daemon's side: it runs a proxy for each restricted sandbox,
+// starts it again when it ends, and finds those an earlier daemon started.
 type Client struct {
-	Socket   string
+	// Dir holds the proxies' sockets, where the next daemon looks for them.
+	Dir string
+	// Command runs cmd/egress-proxy.
+	Command []string
+	// Cgroups holds the proxies. Without it nothing limits their memory, and
+	// they end with the daemon's container.
+	Cgroups  *hostinfo.ProxyCgroups
 	Upstream []string
 	Log      *slog.Logger
 
-	mu   sync.Mutex
-	conn *net.UnixConn
-	want map[string]*protocol.Egress
+	// records are those collected since the last Drain.
+	records egress.Log
+	// leaving is set once the proxies keep their records for the next daemon.
+	leaving atomic.Bool
+
+	mu      sync.Mutex
+	proxies map[string]*proxy
 }
 
-// Connect greets the proxy, so a failure means there is none.
-func (c *Client) Connect() error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.connect()
-}
-
-// Watch keeps the connection up until ctx ends: a proxy that restarted knows
-// no sandbox, and refuses every guest's web connections until told.
-func (c *Client) Watch(ctx context.Context) {
-	ticker := time.NewTicker(time.Second)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			c.mu.Lock()
-			if _, err := c.call(request{Op: opPing}, nil); err != nil {
-				c.Log.Warn("the egress proxy does not answer", "error", err)
-			}
-			c.mu.Unlock()
-		}
-	}
-}
-
-// Set gives the guest in ns policy, nil to let everything through.
+// Set gives the guest in ns policy, nil to let everything through. That
+// starts no proxy, and only finds the one a guest restricted before has.
 func (c *Client) Set(ns string, policy *protocol.Egress) error {
+	if policy == nil && !c.has(ns) {
+		return nil
+	}
+	for {
+		p, created := c.proxy(ns)
+		err, removed := p.update(policy, created)
+		if removed {
+			continue // By a Remove that got to it first.
+		}
+		if err != nil {
+			return fmt.Errorf("egress proxy: %w", err)
+		}
+		return nil
+	}
+}
+
+func (c *Client) has(ns string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if err := c.set(ns, policy); err != nil {
-		return fmt.Errorf("egress proxy: %w", err)
+	if _, ok := c.proxies[ns]; ok {
+		return true
 	}
-	if c.want == nil {
-		c.want = map[string]*protocol.Egress{}
-	}
-	c.want[ns] = policy
-	return nil
+	_, err := os.Stat(c.socket(ns))
+	return err == nil
 }
 
-func (c *Client) set(ns string, policy *protocol.Egress) error {
-	netns, err := os.Open(filepath.Join(netnsDir, ns))
-	if err != nil {
-		return err
+func (c *Client) socket(ns string) string { return filepath.Join(c.Dir, ns+".sock") }
+
+func (c *Client) proxy(ns string) (p *proxy, created bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if p, ok := c.proxies[ns]; ok {
+		return p, false
 	}
-	defer netns.Close()
-	_, err = c.call(request{Op: opSet, NS: ns, Policy: policy}, netns)
-	return err
+	if c.proxies == nil {
+		c.proxies = map[string]*proxy{}
+	}
+	p = &proxy{client: c, ns: ns, done: make(chan struct{})}
+	c.proxies[ns] = p
+	return p, true
 }
 
-// Remove ends the connections of the guest in ns and forgets it.
+func (c *Client) forget(ns string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.proxies, ns)
+}
+
+// Remove ends the proxy of the guest in ns, if any, and its connections with
+// it, also one of an earlier daemon that nothing claimed.
 func (c *Client) Remove(ns string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if _, ok := c.want[ns]; !ok {
-		return
-	}
-	delete(c.want, ns)
-	if _, err := c.call(request{Op: opRemove, NS: ns}, nil); err != nil {
-		c.Log.Warn("removing a sandbox from the egress proxy failed", "ns", ns, "error", err)
+	if c.has(ns) {
+		p, _ := c.proxy(ns)
+		p.remove()
 	}
 }
 
-// Drain takes the proxy's records of the guests' connections (egress.Log).
+// Leave has the proxies keep what they record from now on for the next daemon.
+// Only Drain still takes it.
+func (c *Client) Leave() { c.leaving.Store(true) }
+
+// Drain takes the proxies' records of the guests' connections (egress.Log).
 func (c *Client) Drain() (map[string][]protocol.EgressRecord, map[string]int64) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	r, err := c.call(request{Op: opDrain}, nil)
-	if err != nil {
-		return nil, nil
+	var collecting sync.WaitGroup
+	for _, p := range c.proxies {
+		collecting.Go(p.collect)
 	}
-	return r.Records, r.Dropped
+	c.mu.Unlock()
+	collected := make(chan struct{})
+	go func() { collecting.Wait(); close(collected) }()
+	select {
+	case <-collected:
+	case <-time.After(drainTimeout):
+		c.Log.Warn("an egress proxy does not answer; its records come later")
+	}
+	return c.records.Drain()
 }
 
-// errRefused is the proxy's own answer: the connection works.
-var errRefused = errors.New("refused")
-
-// call sends req, on a new connection when the last one broke.
-func (c *Client) call(req request, file *os.File) (reply, error) {
-	if c.conn != nil {
-		r, err := c.exchange(req, file)
-		if err == nil || errors.Is(err, errRefused) {
-			return r, err
+// Sweep ends the proxies of an earlier daemon that no sandbox claimed. Call it
+// once all it kept were given their policy.
+func (c *Client) Sweep() {
+	sockets, _ := filepath.Glob(c.socket("*"))
+	for _, socket := range sockets {
+		ns := strings.TrimSuffix(filepath.Base(socket), ".sock")
+		c.mu.Lock()
+		_, claimed := c.proxies[ns]
+		c.mu.Unlock()
+		if !claimed {
+			c.Remove(ns)
 		}
 	}
-	if err := c.connect(); err != nil {
-		return reply{}, err
-	}
-	return c.exchange(req, file)
 }
 
-func (c *Client) connect() error {
-	c.disconnect()
-	conn, err := net.DialTimeout("unix", c.Socket, controlTimeout)
-	if err != nil {
-		return err
-	}
-	c.conn = conn.(*net.UnixConn)
-	if _, err := c.exchange(request{Op: opHello, Upstream: c.Upstream}, nil); err != nil {
-		return err
-	}
-	for ns, policy := range c.want {
-		netns, err := os.Open(filepath.Join(netnsDir, ns))
-		if err != nil {
-			continue // Being torn down.
+// Relieve ends the proxy that holds the most whenever all of them together
+// come near what they may hold, before the kernel picks one. It never returns.
+func (c *Client) Relieve() {
+	for {
+		time.Sleep(relieveInterval)
+		if err := c.Cgroups.Settle(); err != nil {
+			c.Log.Warn("sharing the egress proxies' memory failed", "error", err)
 		}
-		_, err = c.exchange(request{Op: opSet, NS: ns, Policy: policy}, netns)
-		_ = netns.Close()
-		if err != nil {
-			c.Log.Error("giving the egress proxy a sandbox again failed", "ns", ns, "error", err)
-			if !errors.Is(err, errRefused) {
-				return err
-			}
+		if ns, held := c.Cgroups.Relieve(); ns != "" {
+			c.Log.Warn("the egress proxies ran short of memory; ended the one holding the most", "ns", ns, "bytes", held)
+			time.Sleep(relieveRest)
 		}
 	}
-	return nil
-}
-
-func (c *Client) disconnect() {
-	if c.conn != nil {
-		_ = c.conn.Close()
-		c.conn = nil
-	}
-}
-
-func (c *Client) exchange(req request, file *os.File) (reply, error) {
-	_ = c.conn.SetDeadline(time.Now().Add(controlTimeout))
-	var r reply
-	err := writeMessage(c.conn, req, file)
-	if err == nil {
-		_, err = readMessage(c.conn, &r)
-	}
-	if err != nil {
-		c.disconnect()
-		return reply{}, err
-	}
-	if r.Error != "" {
-		return reply{}, fmt.Errorf("%w: %s", errRefused, r.Error)
-	}
-	return r, nil
 }

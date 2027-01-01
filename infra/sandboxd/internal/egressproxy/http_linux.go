@@ -25,10 +25,17 @@ type connInfoKey struct{}
 
 // connInfo is a guest's HTTP connection. Its requests come one at a time.
 type connInfo struct {
+	// switched is the connection to the site of a request it answered by
+	// leaving HTTP.
+	switched io.Closer
 	guestDst netip.Addr
 	// recorded are the sites already in the log for this connection.
 	recorded map[string]bool
 }
+
+// maxRecordedSites bounds connInfo.recorded. A connection that asks for more
+// has those past it logged at every request.
+const maxRecordedSites = 32
 
 // trackedConn runs done once when it closes.
 type trackedConn struct {
@@ -41,39 +48,12 @@ func (c *trackedConn) Close() error {
 	return c.TCPConn.Close()
 }
 
-// connQueue is a listener of connections accepted elsewhere.
-type connQueue struct {
-	conns  chan net.Conn
-	closed chan struct{}
-	once   sync.Once
-}
+// connQueue is a listener of connections accepted elsewhere. It never closes.
+type connQueue struct{ conns chan net.Conn }
 
-func (q *connQueue) push(conn net.Conn) {
-	select {
-	case q.conns <- conn:
-	case <-q.closed:
-		_ = conn.Close()
-	}
-}
-
-func (q *connQueue) Accept() (net.Conn, error) {
-	select {
-	case conn := <-q.conns:
-		return conn, nil
-	case <-q.closed:
-		return nil, net.ErrClosed
-	}
-}
-
-func (q *connQueue) Close() error {
-	q.once.Do(func() { close(q.closed) })
-	return nil
-}
-
-// drain closes the queue, which push then closes connections against.
-func (q *connQueue) drain() { _ = q.Close() }
-
-func (q *connQueue) Addr() net.Addr { return &net.TCPAddr{} }
+func (q *connQueue) Accept() (net.Conn, error) { return <-q.conns, nil }
+func (q *connQueue) Close() error              { return nil }
+func (q *connQueue) Addr() net.Addr            { return &net.TCPAddr{} }
 
 // copyBuffers serve bodies in larger pieces than the default 32 KiB.
 type copyBuffers struct{ pool sync.Pool }
@@ -83,7 +63,7 @@ func (b *copyBuffers) Put(p []byte) { b.pool.Put(&p) }
 
 var buffers = &copyBuffers{pool: sync.Pool{New: func() any { p := make([]byte, 128<<10); return &p }}}
 
-func newHTTPServer(sb *sandbox) (*http.Server, *connQueue) {
+func newHTTPServer(sb *sandbox) *http.Server {
 	transport := &http.Transport{
 		DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
 			host, _, err := net.SplitHostPort(addr)
@@ -105,6 +85,8 @@ func newHTTPServer(sb *sandbox) (*http.Server, *connQueue) {
 		IdleConnTimeout:     30 * time.Second,
 		ReadBufferSize:      64 << 10,
 		WriteBufferSize:     64 << 10,
+		// The default is 10 MiB.
+		MaxResponseHeaderBytes: maxHello,
 	}
 	proxy := &httputil.ReverseProxy{
 		Transport:     transport,
@@ -126,13 +108,19 @@ func newHTTPServer(sb *sandbox) (*http.Server, *connQueue) {
 				r.Out.Header["User-Agent"] = nil
 			}
 		},
+		ModifyResponse: func(res *http.Response) error {
+			if res.StatusCode == http.StatusSwitchingProtocols {
+				res.Request.Context().Value(connInfoKey{}).(*connInfo).switched = res.Body
+			}
+			return nil
+		},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
-			sb.log().Debug("a guest's request failed", "error", err)
+			sb.log.Debug("a guest's request failed", "error", err)
 			// As a direct connection that failed would.
 			panic(http.ErrAbortHandler)
 		},
 	}
-	server := &http.Server{
+	return &http.Server{
 		ReadHeaderTimeout: sniffTimeout,
 		IdleTimeout:       5 * time.Minute,
 		MaxHeaderBytes:    maxHello,
@@ -146,8 +134,6 @@ func newHTTPServer(sb *sandbox) (*http.Server, *connQueue) {
 		},
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { sb.serveHTTP(w, r, proxy) }),
 	}
-	server.RegisterOnShutdown(transport.CloseIdleConnections)
-	return server, &connQueue{conns: make(chan net.Conn), closed: make(chan struct{})}
 }
 
 func (sb *sandbox) serveHTTP(w http.ResponseWriter, r *http.Request, proxy http.Handler) {
@@ -161,11 +147,20 @@ func (sb *sandbox) serveHTTP(w http.ResponseWriter, r *http.Request, proxy http.
 		return
 	}
 	defer sb.drop(f)
+	// The proxy leaves it open when the site switched unasked.
+	defer func() {
+		if info.switched != nil {
+			_ = info.switched.Close()
+			info.switched = nil
+		}
+	}()
 	// The guest's own address is not where this goes, so no CIDR allows it.
 	allowed := sb.decide(f, site, netip.Addr{})
 	observe := sb.observes()
-	if !info.recorded[site] && len(info.recorded) < MaxConnections {
-		info.recorded[site] = true
+	if !info.recorded[site] {
+		if len(info.recorded) < maxRecordedSites {
+			info.recorded[site] = true
+		}
 		sb.record(site, info.guestDst, 80, allowed, observe)
 	}
 	if site == "" || r.Method == http.MethodConnect || !allowed && !observe {
@@ -188,13 +183,25 @@ func siteOf(r *http.Request) string {
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
 	}
-	return egress.CanonicalName(host)
+	return siteName(host)
+}
+
+// siteName is name as a site's, or none: longer, or with other characters, it
+// names no host, and the log would keep it. The copy keeps nothing else of
+// the message it was in.
+func siteName(name string) string {
+	name = egress.CanonicalName(name)
+	if len(name) > 253 || strings.ContainsFunc(name, func(c rune) bool {
+		return !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || strings.ContainsRune("-_.:[]", c))
+	}) {
+		return ""
+	}
+	return strings.Clone(name)
 }
 
 // sniffHTTP reads a request's head and returns the site it asks for with
 // every byte read.
-func sniffHTTP(conn net.Conn) (site string, first []byte, err error) {
-	rec := &recorder{Conn: conn}
+func sniffHTTP(rec *recorder) (site string, first []byte, err error) {
 	// Not HTTP at all: no request line starts with anything but a letter.
 	buf := make([]byte, 16<<10)
 	for !bytes.Contains(rec.read, []byte("\r\n\r\n")) {
