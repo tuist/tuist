@@ -757,7 +757,14 @@ func (t *TartRuntime) Save(ctx context.Context, r *Record) error {
 	if err := t.checkDisk(ctx, r); err != nil {
 		return err
 	}
-	if r.State != "paused" {
+	// A guest that has not answered for guestLostAfter is not asked: the
+	// checkpoint keeps whatever it runs, frozen, and its unflushed writes in
+	// memory, so the sandbox is not archived but still resumes here.
+	if r.State != "paused" && r.guestLost() {
+		r.DisksSynced = false
+		r.GuestlessCheckpoint = true
+		slog.Warn("checkpointing a macOS sandbox without its guest", "sandbox_id", r.SandboxID, "failing_since", r.FailingSince)
+	} else if r.State != "paused" {
 		if busy, err := t.Busy(ctx, r); err != nil {
 			return err
 		} else if busy {
@@ -815,6 +822,44 @@ func (t *TartRuntime) fence(ctx context.Context, r *Record) error {
 	}
 	return nil
 }
+
+// Stop ends the VM's process and waits for it to exit. The VM and its disk
+// stay; a suspended checkpoint, if any, does not survive Tart's stop.
+func (t *TartRuntime) Stop(ctx context.Context, r *Record) error {
+	c := t.client(r)
+	vm, err := c.Get(ctx, r.VMName())
+	if err != nil || vm == nil {
+		return err
+	}
+	return stopVM(ctx, c, r.VMName())
+}
+
+func stopVM(ctx context.Context, c *tart.Client, name string) error {
+	running, err := c.IsRunning(ctx, name)
+	if err != nil {
+		return err
+	}
+	if running {
+		if err = c.Stop(ctx, name, time.Second); err != nil {
+			return err
+		}
+	}
+	for {
+		running, err = c.IsRunning(ctx, name)
+		if err != nil {
+			return err
+		}
+		if !running {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+}
+
 func (t *TartRuntime) Delete(ctx context.Context, r *Record) error {
 	c := t.client(r)
 	vm, err := c.Get(ctx, r.VMName())
@@ -822,28 +867,8 @@ func (t *TartRuntime) Delete(ctx context.Context, r *Record) error {
 		return err
 	}
 	if vm != nil {
-		running, err := c.IsRunning(ctx, r.VMName())
-		if err != nil {
+		if err = stopVM(ctx, c, r.VMName()); err != nil {
 			return err
-		}
-		if running {
-			if err = c.Stop(ctx, r.VMName(), time.Second); err != nil {
-				return err
-			}
-		}
-		for {
-			running, err = c.IsRunning(ctx, r.VMName())
-			if err != nil {
-				return err
-			}
-			if !running {
-				break
-			}
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-time.After(50 * time.Millisecond):
-			}
 		}
 		if err = c.Delete(ctx, r.VMName()); err != nil {
 			return err

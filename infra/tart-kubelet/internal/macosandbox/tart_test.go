@@ -176,3 +176,45 @@ exit 1
 		t.Fatalf("error = %q", message)
 	}
 }
+
+// Save asks the guest whether it is busy and has it flush its disks, unless
+// the guest counts as lost: then it goes straight to the runtime's pause.
+func TestSaveSkipsALostGuest(t *testing.T) {
+	size := filesystemSize
+	filesystemSize = func(string) (uint64, uint64, error) { return 1 << 40, 1 << 39, nil }
+	t.Cleanup(func() { filesystemSize = size })
+	dir := t.TempDir()
+	calls := filepath.Join(dir, "calls")
+	binary := filepath.Join(dir, "tart")
+	script := "#!/bin/sh\necho \"$1\" >>" + calls + "\ncase \"$1\" in list) echo '[]' ;; exec) cat >/dev/null; exit 1 ;; esac\n"
+	if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runtime := &TartRuntime{Client: &tart.Client{Binary: binary, HomeDir: dir}}
+	record := &Record{State: "running", DisksSynced: true}
+	record.SandboxID = "lost-guest"
+	record.Template = "macos"
+	if err := os.MkdirAll(runtime.directory(record), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	save := func() (string, bool) {
+		t.Helper()
+		_ = os.Remove(calls)
+		_ = os.Remove(filepath.Join(runtime.directory(record), "sandbox-request.json"))
+		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+		defer cancel()
+		if err := runtime.Save(ctx, record); err == nil {
+			t.Fatal("save succeeded without a runtime reply")
+		}
+		logged, _ := os.ReadFile(calls)
+		_, err := os.Stat(filepath.Join(runtime.directory(record), "sandbox-request.json"))
+		return string(logged), err == nil
+	}
+	if logged, paused := save(); !strings.Contains(logged, "exec") || paused {
+		t.Fatalf("an answering guest was not asked first: calls=%q paused=%t", logged, paused)
+	}
+	record.FailingSince = time.Now().Add(-guestLostAfter)
+	if logged, paused := save(); strings.Contains(logged, "exec") || !paused || record.DisksSynced {
+		t.Fatalf("a lost guest was asked: calls=%q paused=%t synced=%t", logged, paused, record.DisksSynced)
+	}
+}

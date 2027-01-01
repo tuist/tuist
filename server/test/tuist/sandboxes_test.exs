@@ -2004,6 +2004,40 @@ defmodule Tuist.SandboxesTest do
                Repo.reload!(sandbox)
     end
 
+    test "frees the slot of an errored Mac its host checkpointed or stopped" do
+      # A host checkpoints a VM whose guest stopped answering, or stops one
+      # it cannot recover, instead of holding its slot (tart-kubelet's
+      # `stopFailingAfter`); the row must follow.
+      errored = fn ->
+        sandbox_fixture(
+          state: :error,
+          error_message: "guest returned no completion proof",
+          node_name: "mac-a",
+          node_uid: "mac-a-1",
+          platform: :darwin,
+          resident: true,
+          last_active_at: DateTime.utc_now()
+        )
+      end
+
+      checkpointed = errored.()
+      stopped = errored.()
+
+      Sandboxes.reconcile_node_report("mac-a", %{
+        "generation" => "mac-a-1",
+        "platform" => "darwin",
+        "sandboxes" => [
+          %{"id" => checkpointed.id, "state" => "paused", "resident" => false},
+          %{"id" => stopped.id, "state" => "error", "resident" => false, "error" => "stopped after failing"}
+        ]
+      })
+
+      assert %Sandbox{state: :paused, resident: false, error_message: nil, paused_at: %DateTime{}} =
+               Repo.reload!(checkpointed)
+
+      assert %Sandbox{state: :error, resident: false, node_name: "mac-a"} = Repo.reload!(stopped)
+    end
+
     test "puts a restore whose node lost the lazy disks it was loading back to archived, even once errored" do
       restore = fn opts ->
         [

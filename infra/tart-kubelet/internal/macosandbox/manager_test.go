@@ -21,12 +21,16 @@ import (
 )
 
 type fakeRuntime struct {
-	states                   map[string]string
-	memory                   map[string]string
-	busy                     bool
-	worker                   WorkerStatus
-	workerEnv                map[string]string
-	saveErr, errorRecovery   error
+	states                 map[string]string
+	memory                 map[string]string
+	busy                   bool
+	worker                 WorkerStatus
+	workerEnv              map[string]string
+	saveErr, errorRecovery error
+	// guestErr fails every guest call, as a guest whose agent stopped
+	// answering does, until the sandbox's guest counts as lost.
+	guestErr                 error
+	stops                    int
 	createErr                error
 	saveStarted, saveRelease chan struct{}
 	shutdowns                int
@@ -95,7 +99,8 @@ func (f *fakeRuntime) Resume(_ context.Context, r *Record) error {
 		return errors.New("not paused")
 	}
 	f.states[r.SandboxID] = "running"
-	return nil
+	// The VM came back, but its guest does not answer the readiness ping.
+	return f.guestErr
 }
 func (f *fakeRuntime) Pause(_ context.Context, r *Record, force bool) error {
 	if f.busy && !force {
@@ -117,13 +122,26 @@ func (f *fakeRuntime) Save(ctx context.Context, r *Record) error {
 	if f.saveErr != nil {
 		return f.saveErr
 	}
-	if f.busy && r.State == "running" {
+	guestLost := r.State == "running" && r.guestLost()
+	if f.guestErr != nil && r.State == "running" && !guestLost {
+		return f.guestErr
+	}
+	if f.busy && r.State == "running" && !guestLost {
 		return errGuestBusy
 	}
 	if r.State == "running" {
-		r.DisksSynced = !f.unflushed
+		r.DisksSynced = !f.unflushed && !guestLost
+		r.GuestlessCheckpoint = guestLost
 	}
 	f.states[r.SandboxID] = "evicted"
+	return nil
+}
+
+// A stopped VM keeps its disk, and no process or checkpoint.
+func (f *fakeRuntime) Stop(_ context.Context, r *Record) error {
+	f.stops++
+	f.states[r.SandboxID] = "stopped"
+	delete(f.memory, r.SandboxID)
 	return nil
 }
 
@@ -146,6 +164,9 @@ func (f *fakeRuntime) Delete(_ context.Context, r *Record) error {
 }
 func (f *fakeRuntime) Recover(ctx context.Context, r *Record) error {
 	f.recovers++
+	if f.states[r.SandboxID] == "stopped" {
+		return fmt.Errorf("sandbox process lost without a checkpoint; %w", ErrVMLost)
+	}
 	if f.guest != nil {
 		return f.guest(ctx)
 	}
@@ -159,6 +180,14 @@ func (f *fakeRuntime) Recover(ctx context.Context, r *Record) error {
 	r.State = state
 	r.Resident = true
 	if state == "evicted" {
+		r.State = "paused"
+		r.Resident = false
+	}
+	// TartRuntime finishes an interrupted eviction of a running VM.
+	if state == "running" && r.Operation == "evict" {
+		if err := f.Save(ctx, r); err != nil {
+			return err
+		}
 		r.State = "paused"
 		r.Resident = false
 	}
@@ -219,6 +248,9 @@ func (f *fakeRuntime) DiskSnapshots() ([]protocol.DiskSnapshotInfo, error) {
 	return out, nil
 }
 func (f *fakeRuntime) Worker(ctx context.Context, r *Record, action string, env map[string]string) (WorkerStatus, error) {
+	if f.guestErr != nil {
+		return WorkerStatus{}, f.guestErr
+	}
 	if action == "status" && f.guest != nil {
 		return WorkerStatus{}, f.guest(ctx)
 	}
@@ -663,6 +695,174 @@ func TestIdleEvictionSparesWorkAndRetainsFailedFence(t *testing.T) {
 	}
 	if err := m.Resume(ctx, a.SandboxID); !errors.Is(err, ErrCapacity) {
 		t.Fatalf("resume admitted while CI holds the grant: %v", err)
+	}
+}
+
+// A guest whose agent stopped answering fails every idle eviction's busy
+// check. Its VM kept its reservation for days (7708a317, 2026-12-29); once
+// the guest counts as lost the eviction checkpoints without it, keeping the
+// sandbox's memory and disk, and gives the reservation back.
+func TestLostGuestIsCheckpointedWithoutItAndReleasesItsSlot(t *testing.T) {
+	m, r, c, a := harness(t)
+	m.Grace = time.Nanosecond
+	ctx := context.Background()
+	if err := m.Create(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	r.guestErr = errors.New("guest returned no completion proof")
+	for range 2 {
+		if err := m.Reconcile(ctx); err == nil {
+			t.Fatal("eviction succeeded without an answering guest")
+		}
+	}
+	if info := m.Snapshot()[0]; !c.held[a.SandboxID] || !info.Resident || info.State != "error" {
+		t.Fatalf("a failed eviction released the slot: held=%t %+v", c.held[a.SandboxID], info)
+	}
+	m.records[a.SandboxID].FailingSince = time.Now().Add(-guestLostAfter + time.Minute)
+	if err := m.Reconcile(ctx); err == nil || !c.held[a.SandboxID] {
+		t.Fatalf("the guest was given up early: err=%v held=%t", err, c.held[a.SandboxID])
+	}
+	m.records[a.SandboxID].FailingSince = time.Now().Add(-guestLostAfter)
+	if err := m.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	info := m.Snapshot()[0]
+	if c.held[a.SandboxID] || info.Resident || info.State != "paused" {
+		t.Fatalf("the checkpointed sandbox kept its slot: held=%t %+v", c.held[a.SandboxID], info)
+	}
+	if r.memory[a.SandboxID] == "" || r.stops != 0 || m.disksSynced(a.SandboxID) {
+		t.Fatalf("checkpoint lost memory or claimed flushed disks: memory=%q stops=%d", r.memory[a.SandboxID], r.stops)
+	}
+	if m.records[a.SandboxID].FailingSince != (time.Time{}) {
+		t.Fatal("a successful checkpoint kept the failure clock")
+	}
+	// A wake restores the dead guest. Rather than run it, and hold the slot,
+	// until the next guest-less checkpoint, the host stops it, keeping its
+	// disk, and later wakes are refused without taking the slot.
+	if err := m.Resume(ctx, a.SandboxID); err == nil {
+		t.Fatal("resumed a guest that does not answer")
+	}
+	info = m.Snapshot()[0]
+	if c.held[a.SandboxID] || info.Resident || info.State != "error" || r.stops != 1 || r.states[a.SandboxID] != "stopped" {
+		t.Fatalf("failed resume kept the slot: held=%t stops=%d %+v", c.held[a.SandboxID], r.stops, info)
+	}
+	if err := m.Resume(ctx, a.SandboxID); err == nil || c.held[a.SandboxID] {
+		t.Fatalf("a stopped sandbox took its slot back: err=%v held=%t", err, c.held[a.SandboxID])
+	}
+	if err := m.Reconcile(ctx); err != nil || c.held[a.SandboxID] || m.Snapshot()[0].State != "error" {
+		t.Fatalf("reconcile revived the stopped sandbox: err=%v", err)
+	}
+}
+
+// A guest that answers again after a guest-less checkpoint resumes normally.
+func TestGuestlessCheckpointResumesWhenTheGuestAnswers(t *testing.T) {
+	m, r, c, a := harness(t)
+	m.Grace = time.Nanosecond
+	ctx := context.Background()
+	if err := m.Create(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	r.guestErr = errors.New("guest returned no completion proof")
+	if err := m.Reconcile(ctx); err == nil {
+		t.Fatal("eviction succeeded without an answering guest")
+	}
+	m.records[a.SandboxID].FailingSince = time.Now().Add(-guestLostAfter)
+	if err := m.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.guestErr = nil
+	if err := m.Resume(ctx, a.SandboxID); err != nil {
+		t.Fatal(err)
+	}
+	if info := m.Snapshot()[0]; !c.held[a.SandboxID] || info.State != "running" || r.stops != 0 || m.records[a.SandboxID].GuestlessCheckpoint {
+		t.Fatalf("resume: held=%t stops=%d %+v", c.held[a.SandboxID], r.stops, info)
+	}
+}
+
+// A VM whose runtime cannot be recovered at all is stopped after
+// stopFailingAfter: it keeps its disk for the server's delete and stops
+// holding its slot.
+func TestUnrecoverableVMIsStoppedKeepingItsDisk(t *testing.T) {
+	m, r, c, a := harness(t)
+	ctx := context.Background()
+	if err := m.Create(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	rec := m.records[a.SandboxID]
+	rec.State, rec.Operation = "error", "pause"
+	r.errorRecovery = errors.New("runtime rejected transition")
+	if err := m.Reconcile(ctx); err == nil {
+		t.Fatal("recovery succeeded")
+	}
+	if rec.FailingSince.IsZero() {
+		t.Fatal("a failed recovery did not start the failure clock")
+	}
+	rec.FailingSince = time.Now().Add(-stopFailingAfter + time.Minute)
+	if err := m.Reconcile(ctx); err == nil || r.stops != 0 || !c.held[a.SandboxID] {
+		t.Fatalf("stopped early: err=%v stops=%d held=%t", err, r.stops, c.held[a.SandboxID])
+	}
+	rec.FailingSince = time.Now().Add(-stopFailingAfter)
+	if err := m.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	info := m.Snapshot()[0]
+	if r.stops != 1 || c.held[a.SandboxID] || info.Resident || info.State != "error" || r.states[a.SandboxID] != "stopped" {
+		t.Fatalf("stop: stops=%d held=%t state=%q %+v", r.stops, c.held[a.SandboxID], r.states[a.SandboxID], info)
+	}
+	recovers := r.recovers
+	if err := m.Reconcile(ctx); err != nil || r.recovers != recovers || r.stops != 1 {
+		t.Fatalf("a stopped sandbox was retried: err=%v", err)
+	}
+	// A restart finds it lost and keeps it released until the server deletes it.
+	restarted := &Manager{Root: m.Root, NodeUID: m.NodeUID, Runtime: r, Capacity: c}
+	if err := restarted.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if c.held[a.SandboxID] || restarted.Snapshot()[0].State != "error" {
+		t.Fatal("a restart took the stopped sandbox's slot back")
+	}
+	if err := restarted.Delete(ctx, a.SandboxID); err != nil || len(restarted.Snapshot()) != 0 {
+		t.Fatalf("delete: %v", err)
+	}
+}
+
+// A worker's guest that stops answering is never evicted or paused, so only
+// its failing status checks can bound how long it holds its slot. An answer
+// before stopFailingAfter restarts the clock.
+func TestFrozenWorkerGuestIsStoppedKeepingItsDisk(t *testing.T) {
+	m, r, c, a := harness(t)
+	ctx := context.Background()
+	if err := m.Create(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Worker(ctx, a.SandboxID, "start", map[string]string{"ANTHROPIC_WORK_ID": "work-1"}); err != nil {
+		t.Fatal(err)
+	}
+	rec := m.records[a.SandboxID]
+	r.guestErr = errors.New("guest returned no completion proof")
+	if err := m.Reconcile(ctx); err == nil || rec.FailingSince.IsZero() {
+		t.Fatalf("a failed worker status did not start the failure clock: err=%v", err)
+	}
+	r.guestErr = nil
+	if err := m.Reconcile(ctx); err != nil || !rec.FailingSince.IsZero() {
+		t.Fatalf("an answering guest kept the failure clock: err=%v since=%v", err, rec.FailingSince)
+	}
+	r.guestErr = errors.New("guest returned no completion proof")
+	_ = m.Reconcile(ctx)
+	rec.FailingSince = time.Now().Add(-stopFailingAfter + time.Minute)
+	if err := m.Reconcile(ctx); err == nil || r.stops != 0 || !c.held[a.SandboxID] {
+		t.Fatalf("stopped early: err=%v stops=%d held=%t", err, r.stops, c.held[a.SandboxID])
+	}
+	rec.FailingSince = time.Now().Add(-stopFailingAfter)
+	if err := m.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	info := m.Snapshot()[0]
+	if r.stops != 1 || c.held[a.SandboxID] || info.Resident || info.State != "error" || r.states[a.SandboxID] != "stopped" {
+		t.Fatalf("stop: stops=%d held=%t state=%q %+v", r.stops, c.held[a.SandboxID], r.states[a.SandboxID], info)
+	}
+	if err := m.Reconcile(ctx); err != nil || r.stops != 1 {
+		t.Fatalf("a stopped worker sandbox was retried: err=%v", err)
 	}
 }
 
