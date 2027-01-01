@@ -526,10 +526,12 @@ spec:
   validationActions: ["Deny"]
 ---
 # The `onepassword` ClusterSecretStore reads the whole environment vault,
-# including `kubeconfig: tuist-<env>`, and still serves the namespaces the
-# scoped deployers write to (their per-app vaults are not created yet; see
-# "Before commit 4" in infra/k8s/ci-deployers.md). An ExternalSecret is a
-# request to that store, so these deployers may only name the 1Password items
+# including its own `ESO_SERVICE_ACCOUNT_TOKEN`, and still serves some
+# namespaces the scoped deployers write to (see "Before commit 4" in
+# infra/k8s/ci-deployers.md). This policy does not check `secretStoreRef`, so
+# it also holds a deployer that names that store instead of its app's own.
+# An ExternalSecret is a request to a store, so these deployers may only name
+# the 1Password items
 # their own charts use, by exact item name, through `data[].remoteRef` or
 # `dataFrom[].extract`: no `find`, no generator or store override. The lists
 # match the live ExternalSecrets of 2026-12-02 and the per-app vault table.
@@ -580,6 +582,8 @@ spec:
       expression: "has(object.spec.data) ? object.spec.data : []"
     - name: dataFrom
       expression: "has(object.spec.dataFrom) ? object.spec.dataFrom : []"
+    - name: templated
+      expression: "has(object.spec.target) && has(object.spec.target.template)"
   validations:
     - expression: >-
         variables.data.all(d, !has(d.sourceRef) && has(d.remoteRef) &&
@@ -593,6 +597,26 @@ spec:
       messageExpression: >-
         'CI may only extract these 1Password items in ' + request.namespace + ', without find, generators or other stores: ' +
         variables.items.join(', ')
+    # ESO, not the deployer, writes the target Secret, so the policies that
+    # check what a deployer writes (tuist-ci-observability-pulse-objects) do
+    # not see it. A token-typed template gets a token for any ServiceAccount
+    # its annotation names, and `templateFrom` copies other Secrets in the
+    # namespace through the controller.
+    - expression: >-
+        !variables.templated || !has(object.spec.target.template.type) ||
+          object.spec.target.template.type != 'kubernetes.io/service-account-token'
+      message: CI may not render an ExternalSecret into a ServiceAccount token Secret.
+    - expression: >-
+        !variables.templated || !has(object.spec.target.template.templateFrom) ||
+          object.spec.target.template.templateFrom.all(t, !has(t.secret) && !has(t.configMap))
+      message: CI may not template an ExternalSecret from a Secret or ConfigMap.
+    # Pulse CI may create Secrets in observability but not read them, so its
+    # ExternalSecrets may only own Secrets named like the objects it may change.
+    - expression: >-
+        request.namespace != 'observability' || !has(object.spec.target) ||
+          ((!has(object.spec.target.name) || object.spec.target.name.matches('^pulse([-.]|$)')) &&
+           (!has(object.spec.target.creationPolicy) || object.spec.target.creationPolicy == 'Owner'))
+      message: Pulse CI ExternalSecrets may only own new pulse* Secrets (creationPolicy Owner).
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

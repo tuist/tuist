@@ -11,7 +11,7 @@ cluster-admin.
 | --- | --- |
 | Each deploy job read `kubeconfig: tuist-<env>`, an x509 cluster-admin certificate that cannot be revoked without rotating the cluster CA, from the `tuist-k8s-<env>` vault. | Deploy jobs present the job's GitHub OIDC token (valid for minutes). The admin kubeconfig moves to `tuist-k8s-<env>-admin`, which only people read. |
 | The same 1Password service account backed the in-cluster `onepassword` ClusterSecretStore and CI. | The ESO token stays in the cluster and its own vault, which it syncs itself from ([Rotate an ESO token](../credential-rotation.md#rotate-an-eso-token)). GitHub holds no copy. |
-| The ClusterSecretStore served every namespace. | It serves an explicit namespace list (`mgmt/bootstrap/onepassword-secretstore.yaml`, `mgmt/external-secrets.yaml`). Luft uses its own [store](onboarding.md#luft-production-vault). Until commit 4 the list still includes `observability`, `slack`, `typesense`, `mdm` and `tuist-ops`. The `tuist-ci-externalsecret-items` admission policy holds scoped deployers to their own items. |
+| The ClusterSecretStore served every namespace. | It serves an explicit namespace list (`mgmt/bootstrap/onepassword-secretstore.yaml`, `mgmt/external-secrets.yaml`). Luft uses its own [store](onboarding.md#luft-production-vault). The list still includes `observability` until nothing there reads the shared store. The list only takes effect once someone re-applies the store by hand ("Namespace conditions on the stores"). The `tuist-ci-externalsecret-items` admission policy holds scoped deployers to their own items. |
 | `github-actions-deployer` ServiceAccounts with long-lived token Secrets, bound to cluster-admin (workload clusters and Atlas). | No ServiceAccount. RBAC binds each workflow file; only workflows that own cluster-scoped objects keep cluster-admin. |
 | `ATLAS_OP_SERVICE_ACCOUNT_TOKEN`, Atlas's ESO service account, was a repository secret for the inbox worker deploy. | The inbox worker reads one item from its own `atlas-inbox-worker` vault with its own service account, held by the `production` environment. |
 
@@ -313,7 +313,8 @@ and observability are the ones in the repository) and
 `kubectl apply -f infra/k8s/mgmt/external-secrets.yaml`. On Atlas, re-apply the
 store from `atlas/onboarding.md` §4.
 
-Apply it from commit 1's tree now; commit 4 shortens the list again.
+Apply the current file, after the check above; it no longer lists the
+namespaces that moved to their own stores.
 
 ### Commit 2: trust on canary, production and Atlas
 
@@ -458,5 +459,6 @@ Revert commit 3: the workflows read the kubeconfig from 1Password again
 (restore the `OP_SERVICE_ACCOUNT_TOKEN` environment secret and the vault item
 first if 'Retire' or 'Revoke' already ran). Commits 1 and 2 are inert without
 commit 3; reverting either rolls the affected control planes again. Revert
-commit 4 and re-apply commit 1's ClusterSecretStore together: the charts
-return to the env-wide store, which must list their namespaces again.
+commit 4 together with adding `slack`, `typesense`, `mdm` and `tuist-ops` back to the
+current store file and re-applying it: the charts return to the env-wide
+store, which must list their namespaces again.

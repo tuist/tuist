@@ -445,6 +445,22 @@ check "slack-deployment: ExternalSecret with a generator" no "$(admits slack-dep
 check "slack-deployment: ExternalSecret of an item sharing its prefix" no "$(admits slack-deployment "$work/prefix.json")"
 check "pulse-deployment: ExternalSecret of its own item" yes "$(admits pulse-deployment "$work/pulse-own.json")"
 check "pulse-deployment: ExternalSecret of the admin kubeconfig" no "$(admits pulse-deployment "$work/pulse-vault.json")"
+pulse_data='"data":[{"secretKey":"a","remoteRef":{"key":"PULSE_TOKEN/password"}}]'
+pulse_es() { es "$1" observability pulse-credentials "{$store,$pulse_data,\"target\":$2}"; }
+pulse_es pulse-target.json '{"name":"pulse-credentials","creationPolicy":"Owner","template":{"engineVersion":"v2"}}'
+pulse_es pulse-sa-token.json '{"name":"pulse-credentials","template":{"type":"kubernetes.io/service-account-token","metadata":{"annotations":{"kubernetes.io/service-account.name":"k8s-monitoring-alloy-operator"}}}}'
+pulse_es pulse-template-secret.json '{"name":"pulse-credentials","template":{"templateFrom":[{"secret":{"name":"k8s-monitoring-alloy","items":[{"key":"x"}]}}]}}'
+pulse_es pulse-template-configmap.json '{"name":"pulse-credentials","template":{"templateFrom":[{"configMap":{"name":"k8s-monitoring-alloy","items":[{"key":"x"}]}}]}}'
+pulse_es pulse-other-target.json '{"name":"k8s-monitoring-alloy","creationPolicy":"Owner"}'
+pulse_es pulse-merge.json '{"name":"pulse-credentials","creationPolicy":"Merge"}'
+es slack-sa-token.json slack slack-runtime "{$store,\"data\":[{\"secretKey\":\"a\",\"remoteRef\":{\"key\":\"SLACK_INVITATION_APP/admin-password\"}}],\"target\":{\"template\":{\"type\":\"kubernetes.io/service-account-token\"}}}"
+check "pulse-deployment: ExternalSecret owning its own pulse Secret" yes "$(admits pulse-deployment "$work/pulse-target.json")"
+check "pulse-deployment: ExternalSecret rendering a ServiceAccount token" no "$(admits pulse-deployment "$work/pulse-sa-token.json")"
+check "pulse-deployment: ExternalSecret templated from another Secret" no "$(admits pulse-deployment "$work/pulse-template-secret.json")"
+check "pulse-deployment: ExternalSecret templated from a ConfigMap" no "$(admits pulse-deployment "$work/pulse-template-configmap.json")"
+check "pulse-deployment: ExternalSecret writing a non-pulse Secret" no "$(admits pulse-deployment "$work/pulse-other-target.json")"
+check "pulse-deployment: ExternalSecret merging into an existing Secret" no "$(admits pulse-deployment "$work/pulse-merge.json")"
+check "slack-deployment: ExternalSecret rendering a ServiceAccount token" no "$(admits slack-deployment "$work/slack-sa-token.json")"
 check "vm-registry-deployment: ExternalSecret of its own item" yes "$(admits vm-registry-deployment "$work/vmreg-own.json")"
 check "vm-registry-deployment: ExternalSecret of the admin kubeconfig" no "$(admits vm-registry-deployment "$work/vmreg-vault.json")"
 es symptoms-own.json symptoms-staging symptoms-backup "{$store,\"dataFrom\":[{\"extract\":{\"key\":\"SYMPTOMS_PG_BACKUP\"}}]}"
@@ -456,15 +472,20 @@ check "luft-git-deployment: ExternalSecret of its own item" yes "$(admits luft-g
 es luft-token.json luft luft-token '{"secretStoreRef":{"kind":"ClusterSecretStore","name":"onepassword-luft"},"data":[{"secretKey":"a","remoteRef":{"key":"ESO_SERVICE_ACCOUNT_TOKEN/credential"}}]}'
 check "luft-git-deployment: ExternalSecret of its store's token" no "$(admits luft-git-deployment "$work/luft-token.json")"
 check "luft-server-deployment: ExternalSecret of its store's token" no "$(admits luft-server-deployment "$work/luft-token.json")"
-for app in slack typesense mdm tuist-ops; do
+for pair in slack:slack typesense:typesense mdm:mdm tuist-ops:tuist-ops observability:pulse; do
+  app="${pair%%:*}" deployer="${pair##*:}-deployment"
   for kind in data dataFrom; do
     if [[ "$kind" == data ]]; then
       spec='"data":[{"secretKey":"token","remoteRef":{"key":"ESO_SERVICE_ACCOUNT_TOKEN/credential"}}]'
     else
       spec='"dataFrom":[{"extract":{"key":"ESO_SERVICE_ACCOUNT_TOKEN"}}]'
     fi
-    es app-token.json "$app" token "{\"secretStoreRef\":{\"kind\":\"ClusterSecretStore\",\"name\":\"onepassword-$app\"},$spec}"
-    check "$app-deployment: cannot sync its vault token via $kind" no "$(admits "$app-deployment" "$work/app-token.json")"
+    # Both the app's own store and the env-wide one hold an ESO token under this name.
+    for target in "onepassword-$app" onepassword; do
+      # pulse-* so the observability name policy does not deny it first.
+      es app-token.json "$app" "${pair##*:}-token" "{\"secretStoreRef\":{\"kind\":\"ClusterSecretStore\",\"name\":\"$target\"},$spec}"
+      check "$deployer: cannot sync the $target token via $kind" no "$(admits "$deployer" "$work/app-token.json")"
+    done
   done
 done
 check "noora-storybook-deployment: any ExternalSecret" no "$(admits noora-storybook-deployment "$work/noora.json")"
