@@ -531,6 +531,205 @@ defmodule Tuist.Runners.ImageRolloutsTest do
       assert %ImageRolloutLine{watch_status: :cleared} = watch(rollout)
     end
 
+    @linux_pool "tuist-tuist-runner-pool-linux-2vcpu-8gb"
+    @linux_baseline "ghcr.io/tuist/tuist-linux-runner@sha256:" <> String.duplicate("d", 64)
+    @linux_target "ghcr.io/tuist/tuist-linux-runner@sha256:" <> String.duplicate("e", 64)
+
+    defp promoted_linux do
+      {:ok, rollout} =
+        ImageRollouts.start_rollout(
+          "0.51.6",
+          [
+            %{
+              line: "linux.2vcpu-8gb",
+              candidate_pool: @linux_pool <> "-candidate",
+              baseline_image: @linux_baseline,
+              target_image: @linux_target
+            }
+          ],
+          platform: :linux
+        )
+
+      set_lines(rollout, staged_at: ago(7200), probe_status: :passed, promoted_at: ago(3600), watch_status: :watching)
+      set(rollout, status: :completed, completed_at: ago(3600))
+    end
+
+    # `jobs` finished jobs of `account` on `image` in `pool`, `failures` of them failed.
+    defp ran_many(account, image, failures, jobs, seconds_ago, pool \\ @linux_pool) do
+      started = DateTime.add(DateTime.utc_now(), -seconds_ago, :second)
+      at = DateTime.truncate(started, :second)
+      ids = for _ <- 1..jobs//1, do: System.unique_integer([:positive])
+
+      ids
+      |> Enum.with_index()
+      |> Enum.chunk_every(1000)
+      |> Enum.each(fn chunk ->
+        Repo.insert_all(
+          WorkflowJob,
+          for {id, i} <- chunk do
+            %{
+              workflow_job_id: id,
+              account_id: account.id,
+              fleet_name: pool,
+              status: "completed",
+              conclusion: if(i < failures, do: "failure", else: "success"),
+              platform: "linux",
+              enqueued_at: started,
+              inserted_at: at,
+              updated_at: at
+            }
+          end
+        )
+
+        Repo.insert_all(
+          RunnerSession,
+          for {id, _i} <- chunk do
+            %{
+              account_id: account.id,
+              workflow_job_id: id,
+              executed_workflow_job_id: id,
+              fleet_name: pool,
+              pod_name: "#{pool}-runner-#{id}",
+              image: image,
+              started_at: started,
+              inserted_at: at,
+              updated_at: at
+            }
+          end
+        )
+      end)
+    end
+
+    # 2026-12-31, production's Linux watch of 0.51.6, with the week before
+    # scaled down ten times: {failures, jobs} since promotion and on the
+    # baseline, per account. Pooled, the control fails 1.2% of jobs, led by
+    # an account that ran 4,461 baseline jobs and 27 since; account by
+    # account the same jobs were expected to fail about 2.4%, and 25 in 954 did.
+    test "a line failing at its accounts' own rates stays, however the week before's jobs split" do
+      rollout = promoted_linux()
+
+      for {{cf, cj}, {kf, kj}} <- [
+            {{11, 98}, {1, 50}},
+            {{10, 356}, {12, 378}},
+            {{3, 294}, {19, 1057}},
+            {{1, 27}, {30, 4461}},
+            {{0, 9}, {0, 6}},
+            {{0, 31}, {0, 11}},
+            {{0, 66}, {5, 167}},
+            {{0, 1}, {0, 2}},
+            {{0, 72}, {13, 382}}
+          ] do
+        account = account_fixture()
+        ran_many(account, @linux_baseline, kf, kj, 3 * 86_400)
+        ran_many(account, @linux_target, cf, cj, 600)
+      end
+
+      reject(&LineImages.promote/2)
+
+      ImageRollouts.sync()
+
+      assert %ImageRolloutLine{watch_status: :watching} = watch(rollout)
+    end
+
+    test "a Linux line failing far above its accounts' own rates goes back to its baseline", %{tuist: tuist} do
+      rollout = promoted_linux()
+      ran_many(tuist, @linux_baseline, 9, 100, 3 * 86_400)
+      ran_many(tuist, @linux_target, 20, 60, 600)
+      stub(ImageStaging, :baseline_cached?, fn :linux, _line -> true end)
+      expect(LineImages, :promote, fn "linux.2vcpu-8gb", @linux_baseline -> :ok end)
+
+      ImageRollouts.sync()
+
+      assert %ImageRolloutLine{watch_status: :reverted} = watch(rollout)
+    end
+
+    test "a Linux line is judged on its own pool, not the other shapes on the same image", %{tuist: tuist} do
+      rollout = promoted_linux()
+      other_shape = "tuist-tuist-runner-pool-linux-4vcpu-16gb"
+      ran_many(tuist, @linux_baseline, 9, 100, 3 * 86_400)
+      ran_many(tuist, @linux_target, 6, 60, 600)
+      ran_many(tuist, @linux_baseline, 1, 100, 3 * 86_400, other_shape)
+      ran_many(tuist, @linux_target, 30, 60, 600, other_shape)
+      reject(&LineImages.promote/2)
+
+      ImageRollouts.sync()
+
+      assert %ImageRolloutLine{watch_status: :watching} = watch(rollout)
+    end
+
+    test "a Linux regression on one shape withdraws the image from the quiet shapes too", %{tuist: tuist} do
+      rollout = promoted_linux()
+      quiet = "tuist-tuist-runner-pool-linux-16vcpu-64gb"
+
+      {:ok, _quiet_line} =
+        %{
+          line: "linux.16vcpu-64gb",
+          candidate_pool: quiet <> "-candidate",
+          baseline_image: @linux_baseline,
+          target_image: @linux_target,
+          runner_image_rollout_id: rollout.id
+        }
+        |> ImageRolloutLine.create_changeset()
+        |> Repo.insert()
+
+      set_lines(rollout, staged_at: ago(7200), probe_status: :passed, promoted_at: ago(3600), watch_status: :watching)
+      ran_many(tuist, @linux_baseline, 2, 100, 3 * 86_400)
+      ran_many(tuist, @linux_target, 20, 60, 600)
+      # Too few jobs on its own to judge.
+      ran_many(tuist, @linux_baseline, 1, 100, 3 * 86_400, quiet)
+      ran_many(tuist, @linux_target, 10, 10, 600, quiet)
+      stub(ImageStaging, :baseline_cached?, fn :linux, _line -> true end)
+      expect(LineImages, :promote, 2, fn _line, @linux_baseline -> :ok end)
+
+      ImageRollouts.sync()
+
+      assert rollout |> ImageRollouts.lines() |> Enum.map(& &1.watch_status) == [:reverted, :reverted]
+    end
+
+    test "two regressed Linux shapes on one image are each withdrawn once", %{tuist: tuist} do
+      rollout = promoted_linux()
+      other = "tuist-tuist-runner-pool-linux-16vcpu-64gb"
+
+      {:ok, _other_line} =
+        %{
+          line: "linux.16vcpu-64gb",
+          candidate_pool: other <> "-candidate",
+          baseline_image: @linux_baseline,
+          target_image: @linux_target,
+          runner_image_rollout_id: rollout.id
+        }
+        |> ImageRolloutLine.create_changeset()
+        |> Repo.insert()
+
+      set_lines(rollout, staged_at: ago(7200), probe_status: :passed, promoted_at: ago(3600), watch_status: :watching)
+
+      for pool <- [@linux_pool, other] do
+        ran_many(tuist, @linux_baseline, 2, 100, 3 * 86_400, pool)
+        ran_many(tuist, @linux_target, 20, 60, 600, pool)
+      end
+
+      stub(ImageStaging, :baseline_cached?, fn :linux, _line -> true end)
+      expect(LineImages, :promote, 2, fn _line, @linux_baseline -> :ok end)
+
+      ImageRollouts.sync()
+
+      assert rollout |> actions() |> Enum.count(&(&1 == "line_reverted")) == 2
+    end
+
+    test "a Linux line failing on accounts new to it still goes back to its baseline", %{tuist: tuist} do
+      rollout = promoted_linux()
+      newcomer = account_fixture()
+      ran_many(tuist, @linux_baseline, 2, 100, 3 * 86_400)
+      ran_many(tuist, @linux_target, 1, 100, 600)
+      ran_many(newcomer, @linux_target, 50, 50, 600)
+      stub(ImageStaging, :baseline_cached?, fn :linux, _line -> true end)
+      expect(LineImages, :promote, fn "linux.2vcpu-8gb", @linux_baseline -> :ok end)
+
+      ImageRollouts.sync()
+
+      assert %ImageRolloutLine{watch_status: :reverted} = watch(rollout)
+    end
+
     test "a promotion starts the watch" do
       rollout = 3 |> running_wave() |> set(wave_healthy_since: ago(5 * 60))
 

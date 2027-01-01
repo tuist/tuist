@@ -44,6 +44,11 @@ defmodule Tuist.Runners.ImageRollouts.Notifier do
   defp line(%{line: line}) when is_binary(line), do: ", #{line}"
   defp line(_metadata), do: ""
 
+  defp outcomes(%{candidate: %{jobs: cj, failures: cf}, control: %{jobs: kj, failures: kf, expected_rate: rate}}),
+    do:
+      " (#{cf}/#{cj} jobs failed on it against #{kf}/#{kj} the week before; " <>
+        "the same accounts' own rates expected #{Float.round(rate * 100, 1)}%)"
+
   defp outcomes(%{candidate: %{jobs: cj, failures: cf}, control: %{jobs: kj, failures: kf}}),
     do: " (#{cf}/#{cj} jobs failed on it against #{kf}/#{kj} the week before)"
 

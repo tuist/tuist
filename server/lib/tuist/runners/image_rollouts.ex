@@ -703,14 +703,16 @@ defmodule Tuist.Runners.ImageRollouts do
   # Fewer candidate jobs than the failure floor cannot regress.
   defp comparable?(%{candidate: %{jobs: cj}, control: %{jobs: kj}}), do: cj >= @min_failures and kj >= @min_control_jobs
 
-  defp regressed?(cj, cf, kj, kf, significance),
-    do: cf >= @min_failures and binomial_tail(cj, cf, (kf + 1) / (kj + 2)) < significance
+  defp regressed?(cj, cf, kj, kf, significance), do: regressed_at?(cj, cf, (kf + 1) / (kj + 2), significance)
+
+  defp regressed_at?(cj, cf, rate, significance), do: cf >= @min_failures and binomial_tail(cj, cf, rate) < significance
 
   @doc false
   # The post-promotion watch's verdict: the promotion gate's test at the
-  # watch's level, once 20 jobs ran on the target.
-  def watch_regressed?(%{candidate: %{jobs: cj, failures: cf}, control: %{jobs: kj, failures: kf}}),
-    do: cj >= @watch_min_jobs and kj >= @min_control_jobs and regressed?(cj, cf, kj, kf, @watch_significance)
+  # watch's level, once 20 jobs ran on the target, against the rate the
+  # same accounts failed at on the baseline (`ImageCandidates.promoted_outcomes/6`).
+  def watch_regressed?(%{candidate: %{jobs: cj, failures: cf}, control: %{jobs: kj, expected_rate: rate}}),
+    do: cj >= @watch_min_jobs and kj >= @min_control_jobs and regressed_at?(cj, cf, rate, @watch_significance)
 
   # P(X >= f) for X ~ Binomial(n, p): one minus the terms below f, each from
   # the one before. The control's rate is smoothed (`(kf + 1) / (kj + 2)`)
@@ -792,7 +794,14 @@ defmodule Tuist.Runners.ImageRollouts do
     |> where([l], l.watch_status == :watching)
     |> select([l, r], {r, l})
     |> Repo.all()
-    |> Enum.each(fn {rollout, line} -> watch_line(rollout, line) end)
+    # A line withdrawn earlier in this pass as another shape's sibling is
+    # not judged again.
+    |> Enum.each(fn {rollout, line} ->
+      case Repo.reload(line) do
+        %ImageRolloutLine{watch_status: :watching} = line -> watch_line(rollout, line)
+        _line -> :ok
+      end
+    end)
   end
 
   defp watch_line(rollout, line) do
@@ -810,12 +819,15 @@ defmodule Tuist.Runners.ImageRollouts do
             line.baseline_image,
             line.target_image,
             line.staged_at || line.promoted_at,
-            line.promoted_at
+            line.promoted_at,
+            rollout.platform
           )
 
         cond do
           watch_regressed?(outcomes) ->
-            withdraw(rollout, line, @system_actor, nil, outcomes, false)
+            result = withdraw(rollout, line, @system_actor, nil, outcomes, false)
+            withdraw_siblings(rollout, line, outcomes)
+            result
 
           DateTime.diff(now(), line.promoted_at, :second) >= @watch_seconds ->
             end_watch(rollout, line, :cleared, outcomes)
@@ -825,6 +837,22 @@ defmodule Tuist.Runners.ImageRollouts do
         end
     end
   end
+
+  # Every Linux shape runs the same image, and each is judged on its own
+  # jobs, so a quiet shape may never collect enough to show a regression a
+  # busy one showed. The image is withdrawn from every shape still watching it.
+  defp withdraw_siblings(%ImageRollout{platform: :linux} = rollout, line, outcomes) do
+    ImageRolloutLine
+    |> where(
+      [l],
+      l.runner_image_rollout_id == ^rollout.id and l.watch_status == :watching and
+        l.target_image == ^line.target_image and l.id != ^line.id
+    )
+    |> Repo.all()
+    |> Enum.each(&withdraw(rollout, &1, @system_actor, "regressed on #{line.line}", outcomes, false))
+  end
+
+  defp withdraw_siblings(_rollout, _line, _outcomes), do: :ok
 
   # A newer rollout of the platform judges its own lines against these
   # images, and reverting under it would move its baselines.

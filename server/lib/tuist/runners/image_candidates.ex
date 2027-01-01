@@ -28,6 +28,10 @@ defmodule Tuist.Runners.ImageCandidates do
   # The control's look-back before the candidate opened: long enough that
   # even a line's quiet accounts give it dozens of jobs.
   @baseline_days 7
+  # How many jobs of the accounts' pooled rate an account's own baseline
+  # rate is blended with, so an account with a handful of baseline jobs
+  # does not set its expected rate alone.
+  @prior_jobs 20
 
   @doc """
   `%{candidate: %{jobs: n, failures: n}, control: %{jobs: n, failures: n}}`
@@ -65,29 +69,92 @@ defmodule Tuist.Runners.ImageCandidates do
   @doc """
   The same comparison after a line was promoted, for the post-promotion
   check: the candidate is every job a runner on `target_image` ran from
-  `promoted_at` on, whichever pool and shape, attributed by the image the
-  session recorded at dispatch (a promoted line's idle Pods keep their old
-  image for a while). The control is those accounts' jobs on the line in
-  the #{@baseline_days} days before `staged_at`: sessions that recorded
-  `baseline_image`, or, from before sessions recorded their image, those on
-  the line's own default-shape runners.
+  `promoted_at` on, attributed by the image the session recorded at dispatch
+  (a promoted line's idle Pods keep their old image for a while). The
+  control is those accounts' jobs on the line in the #{@baseline_days} days
+  before `staged_at`: sessions that recorded `baseline_image`, or, from
+  before sessions recorded their image, those on the line's own
+  default-shape runners.
+
+  A macOS line's image is its own, so its jobs are found by image in any of
+  the line's pools. Every Linux shape runs the same image, so a Linux line
+  counts only its own pool's and its candidate's runners; otherwise one
+  verdict on the whole fleet reverted all nine shapes on 2026-12-31.
+
+  The control's rate is what these candidate jobs would fail at on the
+  baseline, account by account: each account's baseline rate, shrunk toward
+  the accounts' pooled rate by #{@prior_jobs} jobs (an account new to the line
+  gets the pooled rate), weighted by the account's candidate jobs. Pooling the control alone weights it by each account's
+  baseline volume, so an account with most of the week's jobs and few since
+  promotion sets the rate: on 2026-12-31 that made 24 failures in 942 jobs
+  look like a regression against 1.2% when the same accounts' own rates
+  expected about 2.4%.
   """
-  def promoted_outcomes(line_pool, baseline_image, target_image, %DateTime{} = staged_at, %DateTime{} = promoted_at)
-      when is_binary(line_pool) and is_binary(target_image) do
-    candidate = where(finished_sessions(), [s], s.image == ^target_image and s.started_at >= ^promoted_at)
-    accounts = candidate |> select([s], s.account_id) |> distinct(true)
+  def promoted_outcomes(
+        line_pool,
+        baseline_image,
+        target_image,
+        %DateTime{} = staged_at,
+        %DateTime{} = promoted_at,
+        platform
+      )
+      when is_binary(line_pool) and is_binary(target_image) and platform in [:macos, :linux] do
+    candidate =
+      finished_sessions()
+      |> where([s], s.image == ^target_image and s.started_at >= ^promoted_at)
+      |> where_line(line_pool, platform)
 
     control =
       finished_sessions()
-      |> where(
-        [s],
-        s.started_at >= ^DateTime.add(staged_at, -@baseline_days, :day) and s.started_at < ^staged_at and
-          s.account_id in subquery(accounts)
-      )
+      |> where([s], s.started_at >= ^DateTime.add(staged_at, -@baseline_days, :day) and s.started_at < ^staged_at)
       |> where_baseline(line_pool, baseline_image)
+      |> where_line(line_pool, platform)
 
-    %{candidate: tally(candidate), control: tally(control)}
+    candidate = by_account(candidate)
+    control = control |> by_account() |> Map.new() |> Map.take(Enum.map(candidate, &elem(&1, 0)))
+
+    pooled = control |> Map.values() |> sum()
+    pooled_rate = (pooled.failures + 1) / (pooled.jobs + 2)
+    jobs = candidate |> Enum.map(&elem(&1, 1)) |> sum()
+
+    expected =
+      Enum.reduce(candidate, 0.0, fn {account, %{jobs: cj}}, acc ->
+        %{jobs: kj, failures: kf} = Map.get(control, account, %{jobs: 0, failures: 0})
+        acc + cj * (kf + @prior_jobs * pooled_rate) / (kj + @prior_jobs)
+      end)
+
+    %{
+      candidate: jobs,
+      control: Map.put(pooled, :expected_rate, if(jobs.jobs > 0, do: expected / jobs.jobs, else: pooled_rate))
+    }
   end
+
+  defp where_line(query, _line_pool, :macos), do: query
+
+  defp where_line(query, line_pool, :linux) do
+    where(
+      query,
+      [s],
+      fragment("starts_with(?, ?)", s.pod_name, ^(line_pool <> "-runner-")) or
+        fragment("starts_with(?, ?)", s.pod_name, ^(line_pool <> "-candidate-runner-"))
+    )
+  end
+
+  defp by_account(query) do
+    query
+    |> group_by([s], s.account_id)
+    |> select([s, job: j], {
+      s.account_id,
+      %{
+        jobs: count(j.workflow_job_id, :distinct),
+        failures: fragment("count(DISTINCT ?) FILTER (WHERE ? = 'failure')", j.workflow_job_id, j.conclusion)
+      }
+    })
+    |> Repo.all()
+  end
+
+  defp sum(tallies),
+    do: Enum.reduce(tallies, %{jobs: 0, failures: 0}, &%{jobs: &2.jobs + &1.jobs, failures: &2.failures + &1.failures})
 
   defp where_baseline(query, line_pool, nil),
     do: where(query, [s], is_nil(s.image) and fragment("starts_with(?, ?)", s.pod_name, ^(line_pool <> "-runner-")))

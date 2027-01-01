@@ -103,9 +103,14 @@ The design and the alternatives considered are in [`sites.md`](sites.md).
   Every promoted line is then watched for a day: sessions record the image
   their Pod ran (`runner_sessions.image`, read from the Pod at dispatch), and
   every 15 minutes the line's jobs on the target image since promotion are
-  tested against the same accounts' jobs on the line the week before
-  staging (`ImageCandidates.promoted_outcomes/5`), with the same binomial
-  test at 0.1% and 20 jobs, since it looks 96 times. A regressed line is
+  tested against the rate the same accounts failed at on the line the week
+  before staging, account by account and weighted by their jobs since
+  promotion (`ImageCandidates.promoted_outcomes/6`), with the same binomial
+  test at 0.1% and 20 jobs, since it looks 96 times. A Linux line counts only
+  its own pool's runners, since every shape runs the same image. Never pool
+  the control by baseline volume: on 2026-12-31 that reverted all nine Linux
+  shapes, because one high-volume account with few jobs since promotion set
+  the rate. A regressed line is
   re-pinned to its baseline when three quarters of its hosts still hold it
   (`ImageStaging.baseline_cached?/2`), and dispatch then 410s idle Pods still
   on the withdrawn image at their next poll instead of at the controller's
