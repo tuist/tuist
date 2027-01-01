@@ -476,35 +476,44 @@ func jobEnvironment(j job) []string {
 // time it was read and holds lines until the reporter takes them. The
 // timestamp uses the marker `Tuist.Runners.Buildkite.LogParser` reads.
 type jobLog struct {
-	mu       sync.Mutex
-	partial  []byte
-	lines    []string
-	bytes    int
-	count    int
-	full     bool
-	closed   bool
-	replacer *strings.Replacer
-	now      func() time.Time
+	mu      sync.Mutex
+	partial []byte
+	lines   []string
+	bytes   int
+	count   int
+	full    bool
+	closed  bool
+	// skipping drops the rest of a line already recorded as truncated.
+	skipping bool
+	secrets  []string
+	// keep is how much of a long line is held: enough to see all of a secret
+	// that starts before the line limit.
+	keep int
+	now  func() time.Time
 }
 
 func newJobLog(secrets map[string]string) *jobLog {
-	var parts []string
+	l := &jobLog{keep: maxLineBytes + 1, now: time.Now}
 	for _, value := range secrets {
-		for _, part := range strings.Split(value, "\n") {
-			part = strings.TrimSpace(part)
-			if len(part) >= 3 {
-				parts = append(parts, part)
+		for _, line := range strings.Split(value, "\n") {
+			// What follows each carriage return too: skip can start a new line
+			// after any of them, and the rest of the secret is masked there.
+			parts := []string{line}
+			for i := range len(line) {
+				if line[i] == '\r' {
+					parts = append(parts, line[i+1:])
+				}
+			}
+			for _, part := range parts {
+				part = strings.TrimSpace(part)
+				if len(part) >= 3 {
+					l.secrets = append(l.secrets, part)
+					l.keep = max(l.keep, maxLineBytes+len(part)-1)
+				}
 			}
 		}
 	}
-	// The replacer takes the first match in this order. Longest first keeps a
-	// secret that starts with another one from being masked only in part.
-	sort.Slice(parts, func(a, b int) bool { return len(parts[a]) > len(parts[b]) })
-	var pairs []string
-	for _, part := range parts {
-		pairs = append(pairs, part, masked)
-	}
-	return &jobLog{replacer: strings.NewReplacer(pairs...), now: time.Now}
+	return l
 }
 
 func (l *jobLog) Write(p []byte) (int, error) {
@@ -515,29 +524,61 @@ func (l *jobLog) Write(p []byte) (int, error) {
 	}
 	l.partial = append(l.partial, p...)
 	for {
+		if l.skipping {
+			if l.skip(); l.skipping {
+				break
+			}
+			continue
+		}
 		index := bytes.IndexByte(l.partial, '\n')
-		if index < 0 {
+		if index >= 0 && index < l.keep {
+			l.appendLine(strings.TrimSuffix(string(l.partial[:index]), "\r"))
+			l.partial = l.partial[index+1:]
+		} else if len(l.partial) >= l.keep {
+			// Recording the line now and the rest as a new one would split a
+			// secret across two lines, neither of which matches it.
+			l.appendLine(string(l.partial[:l.keep]))
+			// skip looks for a carriage return from the limit on. Past one inside
+			// a secret it finds a rest of it that is masked on its own or is
+			// under 3 bytes.
+			l.partial = l.partial[maxLineBytes:]
+			l.skipping = true
+		} else {
 			break
 		}
-		l.appendLine(string(l.partial[:index]))
-		l.partial = l.partial[index+1:]
-	}
-	if len(l.partial) > maxLineBytes {
-		l.appendLine(string(l.partial))
-		l.partial = nil
 	}
 	return len(p), nil
+}
+
+// skip drops the rest of a truncated line. A progress bar redraws its line
+// after a carriage return, so what follows the last one is kept as a new line.
+func (l *jobLog) skip() {
+	end := bytes.IndexByte(l.partial, '\n')
+	line := l.partial
+	if end >= 0 {
+		line = bytes.TrimSuffix(l.partial[:end], []byte("\r"))
+	}
+	r := bytes.LastIndexByte(line, '\r')
+	switch {
+	case r >= 0 && r < len(line)-1:
+		l.partial = l.partial[r+1:]
+		l.skipping = false
+	case end >= 0:
+		l.partial = l.partial[end+1:]
+		l.skipping = false
+	case r >= 0:
+		// What follows it isn't known yet.
+		l.partial = l.partial[r:]
+	default:
+		l.partial = nil
+	}
 }
 
 func (l *jobLog) appendLine(line string) {
 	if l.full {
 		return
 	}
-	line = strings.TrimSuffix(line, "\r")
-	if len(line) > maxLineBytes {
-		line = line[:maxLineBytes] + " [line truncated]"
-	}
-	line = l.replacer.Replace(line)
+	line = l.mask(line)
 	if l.bytes+len(line) > maxLogBytes || l.count+1 >= maxLogLines {
 		l.full = true
 		line = "[The log reached its size limit; later output is not recorded.]"
@@ -547,12 +588,56 @@ func (l *jobLog) appendLine(line string) {
 	l.count++
 }
 
+// mask hides every secret in line, as one mark for secrets that overlap or
+// touch, then cuts the line at maxLineBytes. It masks before cutting so a secret
+// that crosses the limit is hidden in full, not left with its start showing.
+func (l *jobLog) mask(line string) string {
+	var spans [][2]int
+	for _, secret := range l.secrets {
+		// A match that starts past the limit is cut off anyway.
+		within := line[:min(len(line), maxLineBytes+len(secret)-1)]
+		for from, first := 0, len(spans); ; {
+			index := strings.Index(within[from:], secret)
+			if index < 0 {
+				break
+			}
+			start := from + index
+			if last := len(spans) - 1; last >= first && start <= spans[last][1] {
+				spans[last][1] = start + len(secret)
+			} else {
+				spans = append(spans, [2]int{start, start + len(secret)})
+			}
+			// A secret can overlap itself, as "aba" does in "ababa".
+			from = start + 1
+		}
+	}
+	sort.Slice(spans, func(a, b int) bool { return spans[a][0] < spans[b][0] })
+	var out strings.Builder
+	at := 0
+	for i := 0; i < len(spans) && spans[i][0] < maxLineBytes; {
+		start, end := spans[i][0], spans[i][1]
+		for i++; i < len(spans) && spans[i][0] <= end; i++ {
+			end = max(end, spans[i][1])
+		}
+		out.WriteString(line[at:max(at, start)])
+		out.WriteString(masked)
+		at = max(at, end)
+	}
+	if at < maxLineBytes {
+		out.WriteString(line[at:min(len(line), maxLineBytes)])
+	}
+	if len(line) > maxLineBytes {
+		out.WriteString(" [line truncated]")
+	}
+	return out.String()
+}
+
 // close takes a final unterminated line and stops accepting output.
 func (l *jobLog) close() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if len(l.partial) > 0 {
-		l.appendLine(string(l.partial))
+	if len(l.partial) > 0 && !l.skipping {
+		l.appendLine(strings.TrimSuffix(string(l.partial), "\r"))
 		l.partial = nil
 	}
 	l.closed = true

@@ -180,6 +180,88 @@ func TestMasksASecretThatStartsWithAnother(t *testing.T) {
 	}
 }
 
+func TestMasksSecretsThatOverlap(t *testing.T) {
+	log := newJobLog(map[string]string{"A": "xyzabc", "B": "abcdef", "C": "aba"})
+	log.Write([]byte("1 xyzabcdef 2 ababa 3 abcdef\n"))
+	lines, _ := log.take()
+	if !strings.HasSuffix(lines[0], "1 [MASKED] 2 [MASKED] 3 [MASKED]") {
+		t.Fatalf("log shows part of a secret: %q", lines[0])
+	}
+}
+
+func TestMasksTheRestOfASecretAfterALongLinesRedraw(t *testing.T) {
+	log := newJobLog(map[string]string{"S": "ab\rcd\ref\rgh"})
+	// The line is cut before it, and its output pauses after its first \r.
+	log.Write([]byte(strings.Repeat("x", maxLineBytes+100) + "ab\rcd"))
+	log.Write([]byte("\ref\rgh\n"))
+	lines, _ := log.take()
+	if len(lines) != 2 || !strings.HasSuffix(lines[1], "[MASKED]") {
+		t.Fatalf("lines %q", lines[1:])
+	}
+}
+
+func TestMasksASecretAcrossTheLineLimit(t *testing.T) {
+	secret := "secret-value"
+	// It starts one byte before the limit, the most a log has to hold.
+	head := strings.Repeat("x", maxLineBytes-1)
+	for name, writes := range map[string][]string{
+		"one write":        {head + secret + " more\nnext\n"},
+		"split write":      {head + secret[:1], secret[1:] + " more", "\nnext\n"},
+		"closed":           {head + secret},
+		"split and closed": {head + secret[:1], secret[1:]},
+	} {
+		t.Run(name, func(t *testing.T) {
+			log := newJobLog(map[string]string{"S": secret})
+			for _, w := range writes {
+				log.Write([]byte(w))
+			}
+			log.close()
+			lines, _ := log.take()
+			all := strings.Join(lines, "\n")
+			for i := 0; i+4 <= len(secret); i++ {
+				if part := secret[i : i+4]; strings.Contains(all, part) {
+					t.Fatalf("log shows %q of the secret", part)
+				}
+			}
+			if !strings.HasSuffix(lines[0], "x[MASKED] [line truncated]") {
+				t.Fatalf("first line ends %q", lines[0][len(lines[0])-40:])
+			}
+			if strings.HasSuffix(writes[len(writes)-1], "next\n") && (len(lines) != 2 || !strings.HasSuffix(lines[1], "next")) {
+				t.Fatalf("lines %d, want the next line after the long one", len(lines))
+			}
+		})
+	}
+}
+
+func TestTruncatesALongLineOnce(t *testing.T) {
+	log := newJobLog(nil)
+	log.Write([]byte(strings.Repeat("x", maxLineBytes+10)))
+	log.Write([]byte(strings.Repeat("y", 10) + "\nnext\n"))
+	lines, _ := log.take()
+	if len(lines) != 2 || !strings.HasSuffix(lines[0], strings.Repeat("x", 10)+" [line truncated]") || !strings.HasSuffix(lines[1], "next") {
+		t.Fatalf("lines %d", len(lines))
+	}
+}
+
+func TestKeepsAProgressBarsLastRedrawAfterALongLine(t *testing.T) {
+	progress := strings.Repeat("\r50%", maxLineBytes/3)
+	for name, writes := range map[string][]string{
+		"one write":   {progress + "\rdone\r\nnext\n"},
+		"split write": {progress, "\r", "done\r\nnext\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			log := newJobLog(nil)
+			for _, w := range writes {
+				log.Write([]byte(w))
+			}
+			lines, _ := log.take()
+			if len(lines) != 3 || !strings.HasSuffix(lines[0], " [line truncated]") || !strings.HasSuffix(lines[1], "done") || !strings.HasSuffix(lines[2], "next") {
+				t.Fatalf("lines %q", lines[1:])
+			}
+		})
+	}
+}
+
 func TestReportsTheScriptsExitStatus(t *testing.T) {
 	repo, _, head := repository(t)
 	f := &fakeServer{}
