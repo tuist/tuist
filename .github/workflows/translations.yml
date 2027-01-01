@@ -96,9 +96,9 @@ jobs:
 
       - name: Translate and publish
         id: translate
-        uses: tuist/l10n@12fea5b8c8a9e76d04669e012a062f983b81ec04 # 0.5.1
+        uses: tuist/l10n@b0c3651fba0eac20dc0348f28e8cffeb3e67c149 # 0.5.2
         with:
-          version: 0.5.1
+          version: 0.5.2
           jobs: '6'
           # The Tuist Translations App may push to main past its rules. l10n mints
           # a fresh token before each push, since runs outlast the App's one-hour
