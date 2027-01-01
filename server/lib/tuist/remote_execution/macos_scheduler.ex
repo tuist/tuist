@@ -435,7 +435,7 @@ defmodule Tuist.RemoteExecution.MacosScheduler do
   end
 
   defp handle_task({:prepare, placeholder}, result, state) do
-    {%{key: key}, vms} = Map.pop(state.vms, placeholder)
+    {%{key: {project_id, _template} = key}, vms} = Map.pop(state.vms, placeholder)
     state = %{state | vms: vms}
 
     case result do
@@ -444,6 +444,7 @@ defmodule Tuist.RemoteExecution.MacosScheduler do
 
         Logger.info("remote execution: macOS VM ready",
           account_id: state.account_id,
+          project_id: project_id,
           sandbox_id: sandbox.id,
           node: sandbox.node_name,
           template: sandbox.template
@@ -530,7 +531,7 @@ defmodule Tuist.RemoteExecution.MacosScheduler do
   defp draining(%{state: :ready} = vm), do: %{vm | state: :draining}
   defp draining(vm), do: vm
 
-  defp retire_drained(state, %{state: :draining, busy: 0} = vm), do: retire(state, vm)
+  defp retire_drained(state, %{state: :draining, busy: 0} = vm), do: retire(state, vm, :drained)
   defp retire_drained(state, _vm), do: state
 
   # Ready VMs idle past the retention, with nothing queued for them, retire.
@@ -542,28 +543,33 @@ defmodule Tuist.RemoteExecution.MacosScheduler do
     retention_ms = Environment.remote_execution_macos_idle_seconds() * 1000
 
     Enum.reduce(Map.values(state.vms), state, fn vm, state ->
-      idle? = vm.state == :ready and vm.busy == 0
-
-      if idle? and (idle_past_retention?(vm, waiting, now, retention_ms) or now - vm.started_mono >= @max_age_ms),
-        do: retire(state, vm),
-        else: state
+      case idle_retirement(vm, waiting, now, retention_ms) do
+        nil -> state
+        reason -> retire(state, vm, reason)
+      end
     end)
   end
 
-  defp idle_past_retention?(vm, waiting, now, retention_ms) do
+  defp idle_retirement(%{state: :ready, busy: 0} = vm, waiting, now, retention_ms) do
     idle_ms = now - vm.idle_since
 
-    not MapSet.member?(waiting, vm.key) and
-      (idle_ms >= retention_ms or
-         (idle_ms >= min(retention_ms, @yield_ms) and MacosCapacity.ci_reserved?(vm.sandbox.node_name)))
+    cond do
+      now - vm.started_mono >= @max_age_ms -> :max_age
+      MapSet.member?(waiting, vm.key) -> nil
+      idle_ms >= retention_ms -> :idle
+      idle_ms >= @yield_ms and MacosCapacity.ci_reserved?(vm.sandbox.node_name) -> :ci
+      true -> nil
+    end
   end
+
+  defp idle_retirement(_vm, _waiting, _now, _retention_ms), do: nil
 
   # No VM could be prepared, at the account's limits or on a full fleet, so
   # the VM nothing waits for that has been idle longest gives up its room.
   # Without this a project waits out the retention of another one's VMs.
   defp yield_idle(%{queue: []} = state), do: state
 
-  defp yield_idle(state) do
+  defp yield_idle(%{queue: [next | _]} = state) do
     waiting = waiting_keys(state)
     idle_ms = min(Environment.remote_execution_macos_idle_seconds() * 1000, @yield_ms)
     now = now_ms()
@@ -576,7 +582,7 @@ defmodule Tuist.RemoteExecution.MacosScheduler do
     |> Enum.min_by(& &1.idle_since, fn -> nil end)
     |> case do
       nil -> state
-      vm -> retire(state, vm)
+      vm -> retire(state, vm, :yielded, Map.fetch!(state.ops, next).project_id)
     end
   end
 
@@ -584,9 +590,13 @@ defmodule Tuist.RemoteExecution.MacosScheduler do
 
   # The VM's time, for pricing: how long it lived and how many slot-seconds
   # its actions held.
-  defp retire(state, vm) do
+  defp retire(state, %{key: {project_id, template}} = vm, reason, waiting_project_id \\ nil) do
     Logger.info("remote execution: macOS VM usage",
       account_id: state.account_id,
+      project_id: project_id,
+      template: template,
+      reason: reason,
+      waiting_project_id: waiting_project_id,
       sandbox_id: vm.sandbox.id,
       node: vm.sandbox.node_name,
       lifetime_ms: now_ms() - vm.started_mono,

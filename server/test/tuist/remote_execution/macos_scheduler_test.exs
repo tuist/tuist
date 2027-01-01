@@ -97,6 +97,20 @@ defmodule Tuist.RemoteExecution.MacosSchedulerTest do
   defp vm_rows(project),
     do: Repo.all(from(s in Sandbox, where: s.account_id == ^project.account_id and s.purpose == :remote_execution))
 
+  defp capture_vm_log(fun) do
+    previous = Logger.level()
+    Logger.configure(level: :info)
+    on_exit(fn -> Logger.configure(level: previous) end)
+
+    # Use the configured allowlist so a missing field fails the test.
+    capture_log([metadata: Application.fetch_env!(:logger, :console)[:metadata]], fun)
+  end
+
+  defp log_line(log, event) do
+    [line] = Enum.filter(String.split(log, "\n"), &String.contains?(&1, event))
+    line
+  end
+
   test "runs actions one after another in one macOS VM, as root through sudo, without billing them", %{
     project: project
   } do
@@ -133,21 +147,13 @@ defmodule Tuist.RemoteExecution.MacosSchedulerTest do
     # finds in the VM to the action that left it.
     stub_node(%{"response" => Base.encode64(<<10, 0>>), "cacheable" => true, "uid" => 700_123})
 
-    # The test environment runs Logger at :warning, which would filter the
-    # info line before any handler sees it; lower the level for the capture.
-    previous = Logger.level()
-    Logger.configure(level: :info)
-    on_exit(fn -> Logger.configure(level: previous) end)
-
-    # The configured allowlist, so a field missing from it fails here.
-    metadata = Application.fetch_env!(:logger, :console)[:metadata]
-
     log =
-      capture_log([metadata: metadata], fn ->
+      capture_vm_log(fn ->
         assert {:ok, %{done: true, code: 0}} = submit(project, %{"size" => 10, "invocation_id" => "bazel\nrun"})
       end)
 
     [%{id: sandbox_id}] = vm_rows(project)
+    assert log_line(log, "macOS VM ready") =~ "project_id=#{project.id}"
     assert log =~ "remote execution: macOS action usage"
     assert log =~ "sandbox_id=#{sandbox_id}"
     assert log =~ "action_uid=700123"
@@ -192,13 +198,18 @@ defmodule Tuist.RemoteExecution.MacosSchedulerTest do
     # The delete names the host's current incarnation, which a re-registered Mac changes.
     stub(Nodes, :lookup, fn "mac-1" -> {:ok, self(), %{generation: "mac-1-uid-2"}} end)
 
-    {{:ok, %{done: true, code: 0, sandbox_id: drained}}, log} =
-      with_log([metadata: Application.fetch_env!(:logger, :console)[:metadata]], fn -> submit(project, %{}) end)
+    log =
+      capture_vm_log(fn ->
+        assert {:ok, %{done: true, code: 0, sandbox_id: drained}} = submit(project, %{})
+        assert_receive {:node, "delete", %{sandbox_id: ^drained, node_uid: "mac-1-uid-2"}}, 2_000
+      end)
 
-    assert log =~ "remote execution: macOS executor failed"
-    assert log =~ "sandbox_id=#{drained}"
-    assert log =~ "a process outlived the action"
-    assert_receive {:node, "delete", %{sandbox_id: ^drained, node_uid: "mac-1-uid-2"}}, 2_000
+    assert_received {:node, "create", %{sandbox_id: drained}}
+    failed = log_line(log, "remote execution: macOS executor failed")
+    assert failed =~ "sandbox_id=#{drained}"
+    assert failed =~ "project_id=#{project.id}"
+    assert failed =~ "a process outlived the action"
+    assert log_line(log, "macOS VM usage") =~ "reason=drained"
 
     assert {:ok, %{done: true, code: 0, sandbox_id: next}} = submit(project, %{"size" => 11})
     assert next != drained
@@ -228,11 +239,21 @@ defmodule Tuist.RemoteExecution.MacosSchedulerTest do
     assert {:ok, %{done: true, sandbox_id: second}} = submit(project, %{"xcode_version" => "27.3"})
     Process.sleep(1_100)
 
-    # Well before the 15 s after which a preparation would be tried again.
-    assert {:ok, %{done: true, code: 0, sandbox_id: third}} = submit(other, %{}, wait: 3_000)
-    refute third in [first, second]
-    assert_received {:node, "delete", %{sandbox_id: ^first}}
-    refute_received {:node, "delete", %{sandbox_id: ^second}}
+    log =
+      capture_vm_log(fn ->
+        # Well before the 15 s after which a preparation would be tried again.
+        assert {:ok, %{done: true, code: 0, sandbox_id: third}} = submit(other, %{}, wait: 3_000)
+        refute third in [first, second]
+        assert_received {:node, "delete", %{sandbox_id: ^first}}
+        refute_received {:node, "delete", %{sandbox_id: ^second}}
+      end)
+
+    usage = log_line(log, "macOS VM usage")
+    assert usage =~ "sandbox_id=#{first}"
+    assert "project_id=#{project.id}" in String.split(usage)
+    assert usage =~ "reason=yielded"
+    assert usage =~ "waiting_project_id=#{other.id}"
+    assert usage =~ "template=#{Xcode.template(nil)}"
   end
 
   test "macOS actions need the account's flag", %{project: project} do

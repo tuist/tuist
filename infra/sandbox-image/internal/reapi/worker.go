@@ -812,7 +812,7 @@ func (w *Worker) materializeFiles(ctx context.Context, root *os.Root, files []in
 			}
 		}
 	}
-	files = w.linkInputs(files)
+	files = w.linkInputs(root, files)
 	var small, streamed []inputFile
 	for _, f := range files {
 		if batchable && f.node.Digest.SizeBytes <= inputBatchFileBytes {
@@ -1161,15 +1161,13 @@ func blobName(d *re.Digest) string { return d.Hash + "-" + strconv.FormatInt(d.S
 
 // copyInput copies a blob of w.Inputs to p below the input root, as the
 // action's own file, and returns the copy's path.
-func (w *Worker) copyInput(blob, p string, mode os.FileMode) (string, error) {
+func (w *Worker) copyInput(root *os.Root, blob, p string, mode os.FileMode) (string, error) {
 	in, err := os.Open(blob)
 	if err != nil {
 		return "", err
 	}
 	defer in.Close()
-	// Like a link's (see linkInputs), the joined path stays inside the root.
-	target := filepath.Join(w.Root, p)
-	out, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
+	out, err := root.OpenFile(p, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
 	if err != nil {
 		return "", err
 	}
@@ -1181,10 +1179,10 @@ func (w *Worker) copyInput(blob, p string, mode os.FileMode) (string, error) {
 		err = closeErr
 	}
 	if err != nil {
-		_ = os.Remove(target)
+		_ = root.Remove(p)
 		return "", err
 	}
-	return target, nil
+	return filepath.Join(root.Name(), p), nil
 }
 
 // linkInputs hard-links the inputs found in w.Inputs into the input root
@@ -1198,7 +1196,7 @@ func (w *Worker) copyInput(blob, p string, mode os.FileMode) (string, error) {
 // inode's mode; paths of the other mode are copied from it like a repeated
 // streamed blob. A blob the directory lacks, or any error, leaves the file
 // to the usual download.
-func (w *Worker) linkInputs(files []inputFile) []inputFile {
+func (w *Worker) linkInputs(root *os.Root, files []inputFile) []inputFile {
 	if w.Inputs == "" {
 		return files
 	}
@@ -1235,7 +1233,7 @@ func (w *Worker) linkInputs(files []inputFile) []inputFile {
 			// Bazel asks for every generated file as executable, whatever
 			// mode the action that wrote it left, so this is the usual case
 			// for one action's output as another's input.
-			if src, err = w.copyInput(src, first.path, mode); err != nil {
+			if src, err = w.copyInput(root, src, first.path, mode); err != nil {
 				return nil
 			}
 			done[paths[0]] = true

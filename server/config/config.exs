@@ -574,6 +574,7 @@ config :logger, :console,
     # macOS remote execution usage, logged until it is priced
     # (Tuist.RemoteExecution.MacosScheduler)
     :project_id,
+    :waiting_project_id,
     :lifetime_ms,
     :actions,
     :slot_ms,

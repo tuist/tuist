@@ -343,7 +343,7 @@ defmodule Tuist.RemoteExecution.VMs do
     # The VM ran the executor whatever it printed, so its time counts even
     # when the result cannot be decoded.
     with {:ok, data} <- result, do: record_usage(sandbox, request, invocation_id, project_id, data, stdout)
-    if sandbox.platform == :darwin, do: log_retiring(sandbox, result, stdout)
+    if sandbox.platform == :darwin, do: log_retiring(sandbox, project_id, result, stdout)
 
     case result do
       {:ok, %{"exit_code" => 0}} when byte_size(stdout) <= @max_stdout_bytes -> decode(stdout)
@@ -383,7 +383,7 @@ defmodule Tuist.RemoteExecution.VMs do
 
   # Why an action makes the scheduler retire its shared VM: the executor
   # failed, or could not verify its cleanup and says which check failed.
-  defp log_retiring(sandbox, result, stdout) do
+  defp log_retiring(sandbox, project_id, result, stdout) do
     reason =
       case {result, JSON.decode(stdout)} do
         {{:ok, %{"exit_code" => 0}}, {:ok, %{"drain" => true} = answer}} -> answer["drain_reason"] || "drained"
@@ -397,6 +397,7 @@ defmodule Tuist.RemoteExecution.VMs do
       do:
         Logger.warning("remote execution: macOS executor failed",
           account_id: sandbox.account_id,
+          project_id: project_id,
           sandbox_id: sandbox.id,
           node: sandbox.node_name,
           reason: reason
