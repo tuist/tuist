@@ -28,7 +28,3 @@ project = "tuist/tuist"
 # The jobs of the triggers in struo.star.
 [workflows.linux]
     prepare = "sandbox/checks-prepare"
-
-# What production reads until it has the release that renamed Checks.
-[checks.linux]
-    prepare = "sandbox/checks-prepare"
