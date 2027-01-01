@@ -23,6 +23,8 @@ defmodule Tuist.Runners.InteractiveSessions do
   alias Tuist.Runners.InteractiveSession
   alias Tuist.Runners.InteractiveSessionConnection
   alias Tuist.Runners.InteractiveShellBroker
+  alias Tuist.Runners.RemoteBuilds
+  alias Tuist.Runners.RemoteBuilds.RemoteBuild
   alias Tuist.Runners.RunnerSessions
   alias Tuist.Runners.Workers.CloseDisconnectedInteractiveSessionWorker
   alias Tuist.Runners.WorkflowJob
@@ -80,26 +82,46 @@ defmodule Tuist.Runners.InteractiveSessions do
   `:ok` or `{:error, :secrets_access_required}`. A job that received any takes
   `:secrets_update`, on top of the interactive access callers check. So does an
   API job that is only claimed: Tuist hasn't decided yet what it receives, and
-  what someone starts in the VM before that could read it afterwards. And so
-  does the job that plans a trusted check run, which decides what the jobs that
-  receive secrets do.
+  what someone starts in the VM before that could read it afterwards.
+
+  As GitLab does for jobs of protected branches, so does any job of a trusted
+  check run, secrets or not: it can write the cache the default branch's
+  builds read, and its plan decides what the jobs that receive secrets do. And
+  a job Tuist started, of a check run or a remote build, opens without it only
+  to the user who started it: one GitHub, a token or an agent without a user
+  started has none.
 
   Asked again whenever either side of a session connects, because a job can be
   claimed again and receive secrets after its session was opened.
   """
   def authorize_secrets(workflow_job_id, account, user) do
-    if may_hold_secrets?(workflow_job_id) and Authorization.authorize(:secrets_update, user, account) != :ok,
-      do: {:error, :secrets_access_required},
-      else: :ok
+    if needs_secrets_access?(workflow_job_id, account, user) and
+         Authorization.authorize(:secrets_update, user, account) != :ok,
+       do: {:error, :secrets_access_required},
+       else: :ok
   end
 
   @doc "What to tell someone `authorize_secrets/3` refused."
   def secrets_message do
-    "This job may hold the account's secrets, so reaching into it needs the account:secrets:write permission."
+    "This job may hold the account's secrets, runs trusted code, or someone else started it, so reaching into it needs the account:secrets:write permission."
   end
 
+  defp needs_secrets_access?(workflow_job_id, account, %User{id: user_id}) do
+    holds_secrets?(workflow_job_id) or
+      case started_by(workflow_job_id, account) do
+        :trusted -> true
+        # Nil when GitHub, a token or an agent without a user started it.
+        {:user, starter_id} -> is_nil(starter_id) or starter_id != user_id
+        # GitHub Actions jobs: Tuist doesn't know who started them.
+        nil -> false
+      end
+  end
+
+  defp may_hold_secrets?(workflow_job_id),
+    do: holds_secrets?(workflow_job_id) or match?(%{trusted: true}, Checks.job_run(workflow_job_id))
+
   # The state first: a job runs only once its delivery is in the log.
-  defp may_hold_secrets?(workflow_job_id) do
+  defp holds_secrets?(workflow_job_id) do
     undecided? =
       Repo.exists?(
         from(j in WorkflowJob,
@@ -107,8 +129,27 @@ defmodule Tuist.Runners.InteractiveSessions do
         )
       )
 
-    undecided? or Secrets.delivered?(workflow_job_id) or Checks.plans_trusted_run?(workflow_job_id)
+    undecided? or Secrets.delivered?(workflow_job_id)
   end
+
+  defp started_by(workflow_job_id, account) do
+    case Checks.job_run(workflow_job_id) do
+      %{trusted: true} ->
+        :trusted
+
+      %{created_by_user_id: user_id} ->
+        {:user, user_id}
+
+      nil ->
+        case RemoteBuilds.get(account.id, workflow_job_id) do
+          %RemoteBuild{created_by_user_id: user_id} -> {:user, user_id}
+          nil -> nil
+        end
+    end
+  end
+
+  # Its requester's account was deleted.
+  defp secrets_allow?(%InteractiveSession{requested_by_user_id: nil}), do: false
 
   defp secrets_allow?(%InteractiveSession{} = session) do
     session = Repo.preload(session, [:account, :requested_by_user])

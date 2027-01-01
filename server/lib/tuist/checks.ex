@@ -91,6 +91,28 @@ defmodule Tuist.Checks do
       Repo.exists?(from(r in Run, where: r.plan_workflow_job_id == ^workflow_job_id))
   end
 
+  @doc """
+  The check run whose plan or job the runner job is, as `%{trusted: _,
+  created_by_user_id: _}`, or nil. A run GitHub started has no user.
+  """
+  def job_run(workflow_job_id) do
+    Repo.one(
+      from(j in Job,
+        join: r in assoc(j, :run),
+        where: j.workflow_job_id == ^workflow_job_id,
+        select: map(r, [:trusted, :created_by_user_id]),
+        limit: 1
+      )
+    ) ||
+      Repo.one(
+        from(r in Run,
+          where: r.plan_workflow_job_id == ^workflow_job_id,
+          select: map(r, [:trusted, :created_by_user_id]),
+          limit: 1
+        )
+      )
+  end
+
   @doc "Whether the runner job runs checks that can receive the account's secrets."
   def trusted_job?(workflow_job_id) do
     Repo.exists?(from(j in Job, join: r in assoc(j, :run), where: j.workflow_job_id == ^workflow_job_id and r.trusted))

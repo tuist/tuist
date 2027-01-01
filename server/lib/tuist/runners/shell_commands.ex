@@ -69,7 +69,9 @@ defmodule Tuist.Runners.ShellCommands do
   def run(job, account, user, script, opts) when is_binary(script) do
     grace_ms = Keyword.get(opts, :reconnect_grace_ms, InteractiveSessions.disconnect_grace_seconds() * 1000)
 
-    with :ok <- release_unattended_session(job, grace_ms),
+    # Authorized first: releasing closes someone else's idle session.
+    with :ok <- InteractiveSessions.authorize_secrets(job.workflow_job_id, account, user),
+         :ok <- release_unattended_session(job, grace_ms),
          {:ok, session} <- InteractiveSessions.request_shell(job, account, user) do
       connection_id = Ecto.UUID.generate()
       :ok = InteractiveShellBroker.subscribe_client(session.id)

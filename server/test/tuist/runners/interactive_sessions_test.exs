@@ -20,6 +20,7 @@ defmodule Tuist.Runners.InteractiveSessionsTest do
   alias Tuist.Runners.Workers.CloseDisconnectedInteractiveSessionWorker
   alias Tuist.Runners.WorkflowJob
   alias Tuist.Secrets
+  alias TuistTestSupport.Fixtures.ProjectsFixtures
 
   defp job(account, attrs \\ %{}) do
     Map.merge(
@@ -515,7 +516,7 @@ defmodule Tuist.Runners.InteractiveSessionsTest do
       {:ok, vault} = Secrets.create_vault(account, "ios", actor)
       {:ok, _} = Secrets.put_secret(vault, "TOKEN", "s3cret", actor)
       {:ok, _} = Secrets.connect(vault, "remote_builds", "*", actor)
-      project = TuistTestSupport.Fixtures.ProjectsFixtures.project_fixture(account_id: account.id)
+      project = ProjectsFixtures.project_fixture(account_id: account.id)
 
       build = %RemoteBuild{
         account_id: account.id,
@@ -563,27 +564,112 @@ defmodule Tuist.Runners.InteractiveSessionsTest do
       assert {:error, _} = InteractiveSessions.validate_shell_pod(session.id, job.pod_name)
     end
 
-    test "so does the job that plans a trusted check run", %{account: account, admin: admin, member: member} do
+    defp check_run(account, attrs) do
       sha = String.duplicate("b", 40)
 
-      for {trusted?, allowed?} <- [{true, false}, {false, true}] do
+      Repo.insert!(
+        struct(
+          %Tuist.Checks.Run{
+            account_id: account.id,
+            repository: "acme/app",
+            idempotency_key: "run-#{System.unique_integer([:positive])}",
+            event: "vcs.ref_changed",
+            ref: "refs/heads/main",
+            revision: sha,
+            definition_revision: sha
+          },
+          attrs
+        )
+      )
+    end
+
+    defp check_job(run, job) do
+      Repo.insert!(%Tuist.Checks.Job{
+        run_id: run.id,
+        trigger: "push",
+        position: 0,
+        verb: "test",
+        configuration: %{},
+        status: "running",
+        workflow_job_id: job.workflow_job_id
+      })
+    end
+
+    # Like GitLab's protected branches: no secrets are needed for the rule.
+    test "so does every job of a trusted check run", %{account: account, admin: admin, member: member} do
+      for {attach, name} <- [{&check_job/2, "job"}, {nil, "plan"}] do
         job = job(account)
+        attrs = %{trusted: true, created_by_user_id: member.id}
+        attrs = if attach, do: attrs, else: Map.put(attrs, :plan_workflow_job_id, job.workflow_job_id)
+        run = check_run(account, attrs)
+        if attach, do: attach.(run, job)
 
-        Repo.insert!(%Tuist.Checks.Run{
-          account_id: account.id,
-          repository: "acme/app",
-          idempotency_key: "trusted-#{trusted?}",
-          event: "vcs.ref_changed",
-          ref: "refs/heads/main",
-          revision: sha,
-          definition_revision: sha,
-          trusted: trusted?,
-          plan_workflow_job_id: job.workflow_job_id
-        })
-
-        assert match?({:ok, _}, InteractiveSessions.request_shell(job, account, member)) == allowed?
+        refute Secrets.delivered?(job.workflow_job_id)
+        assert InteractiveSessions.request_shell(job, account, member) == {:error, :secrets_access_required}, name
+        assert InteractiveSessions.request_vnc(job, account, member) == {:error, :secrets_access_required}, name
         assert {:ok, _} = InteractiveSessions.request_shell(job, account, admin)
       end
+    end
+
+    test "opens a job Tuist started only to whoever started it", %{account: account, admin: admin, member: member} do
+      other = user_fixture()
+      Accounts.add_user_to_organization(other, Repo.preload(account, :organization).organization, role: :user)
+      project = ProjectsFixtures.project_fixture(account_id: account.id)
+
+      started = [
+        fn job, starter -> check_job(check_run(account, %{created_by_user_id: starter}), job) end,
+        fn job, starter ->
+          check_run(account, %{created_by_user_id: starter, plan_workflow_job_id: job.workflow_job_id})
+        end,
+        fn job, starter ->
+          Repo.insert!(%Tuist.Runners.APIJobs.Job{
+            workflow_job_id: job.workflow_job_id,
+            account_id: account.id,
+            name: "build",
+            repository: "acme/app",
+            repository_url: "https://github.com/acme/app",
+            ref: "refs/heads/main",
+            commit_sha: String.duplicate("a", 40),
+            default_branch: "main",
+            payload: "{}"
+          })
+
+          Repo.insert!(%RemoteBuild{
+            account_id: account.id,
+            project_id: project.id,
+            workflow_job_id: job.workflow_job_id,
+            created_by_user_id: starter,
+            action: "build",
+            scheme: "App"
+          })
+        end
+      ]
+
+      for start <- started do
+        job = job(account)
+        start.(job, member.id)
+        assert {:ok, _} = InteractiveSessions.request_shell(job, account, member)
+        assert InteractiveSessions.request_shell(job, account, other) == {:error, :secrets_access_required}
+        assert {:ok, _} = InteractiveSessions.request_shell(job, account, admin)
+
+        # A pull request's run, which GitHub started, or a token's, has nobody
+        # to open it to.
+        nobody = job(account)
+        start.(nobody, nil)
+        assert InteractiveSessions.request_shell(nobody, account, member) == {:error, :secrets_access_required}
+        assert {:ok, _} = InteractiveSessions.request_shell(nobody, account, admin)
+      end
+
+      # A GitHub Actions job keeps the runners rule.
+      assert {:ok, _} = InteractiveSessions.request_shell(job(account), account, other)
+    end
+
+    test "closes to a session whose requester was deleted", %{account: account, member: member} do
+      job = job(account)
+      {:ok, session} = InteractiveSessions.request_shell(job, account, member)
+      session |> Ecto.Changeset.change(requested_by_user_id: nil) |> Repo.update!()
+
+      assert {:error, _} = InteractiveSessions.validate_shell_pod(session.id, job.pod_name)
     end
 
     test "counts as holding them until Tuist decided", %{account: account, member: member} do

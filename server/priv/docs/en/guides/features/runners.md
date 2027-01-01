@@ -52,6 +52,8 @@ If workflows continue to queue at the safety ceiling, [contact us](mailto:contac
 
 While a job is claimed or running, you can open a shell on its runner or watch its screen, for example to inspect a failing build or a stuck simulator. Both need a role that can attach to runners; the **Viewer** role can't.
 
+Jobs that Tuist starts itself are tighter, like protected branches in GitLab. A job of a check or a remote build opens only to the person who started it, so one a token or an agent without a person started opens to nobody else. A job of a check of a push to the default branch, or one that received secrets, opens only to someone who can change the account's secrets. People who can change secrets can open any of them.
+
 | | Dashboard | CLI | Platforms |
 | --- | --- | --- | --- |
 | Shell | **Terminal** tab on the job page | `tuist runner ssh <job>` | macOS and Linux |

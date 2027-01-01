@@ -313,9 +313,12 @@ as `runner_job.started` / `runner_job.completed` webhooks.
   and cancel its unfinished runs: older replicas run check jobs without their
   token and secrets. Never roll back migration `20261231277000`, which deletes
   the vaults' connections to checks.
-- Whoever controls a trusted run's planning job chooses what its jobs do with
-  the secrets, so it is guarded like a job that holds them
-  (`Checks.plans_trusted_run?/1`).
+- Reaching into any job of a trusted run, its planning job included, takes
+  `:secrets_update` even without secrets, as GitLab guards protected branches:
+  the plan chooses what the jobs do with the secrets, and the jobs write the
+  default branch's cache. Other check and remote build jobs open without it
+  only to the user who started them (`InteractiveSessions.authorize_secrets/3`);
+  GitHub Actions jobs have no known starter and keep the runners rule.
 - A failed test quotes its output, and any user can open a public project's test
   cases, so `RunEventService` drops the message for check jobs.
 - The GitHub webhook asks `StartRunWorker.wanted?/1` before it enqueues: every
