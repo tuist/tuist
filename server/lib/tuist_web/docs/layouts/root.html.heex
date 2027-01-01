@@ -56,6 +56,9 @@
         edgeLabelBackground: "#131619",
       };
 
+      // The MermaidDiagram hook renders each diagram. Mermaid's own start on page load
+      // would race it, and the hook would then read the drawn SVG as diagram source.
+      mermaid.initialize({ startOnLoad: false, securityLevel: "strict" });
       window.mermaid = mermaid;
       window.mermaidThemeVariables = () =>
         document.documentElement.dataset.theme === "dark" ? darkTheme : lightTheme;

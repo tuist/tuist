@@ -111,9 +111,12 @@ const MermaidDiagramHook = {
     if (!this.mermaid || !this.el.isConnected) return;
     this.el.textContent = this.el.dataset.mermaidSource;
     this.el.removeAttribute("data-processed");
+    // Translations reach docs pages without human review, and diagram source passes
+    // the translation sanitizer as text. Strict mode keeps a diagram from calling page
+    // functions, following script links, or rendering unsanitized HTML labels.
     this.mermaid.initialize({
       startOnLoad: false,
-      securityLevel: "loose",
+      securityLevel: "strict",
       theme: "base",
       themeVariables: themeVariables(),
     });
