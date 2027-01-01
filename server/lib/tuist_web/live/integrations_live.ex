@@ -71,6 +71,7 @@ defmodule TuistWeb.IntegrationsLive do
       |> assign(github_client_url_error: nil)
       |> assign(github_api_url: if(github_installation, do: github_installation.api_url || "", else: ""))
       |> assign(github_api_url_error: nil)
+      |> assign(github_api_url_editable?: github_api_url_editable?(current_user, selected_account))
       |> assign(github_private_key_error: nil, github_credentials_flash: nil)
       |> assign(github_app_owner: "")
       |> assign(github_app_owner_error: nil)
@@ -516,7 +517,15 @@ defmodule TuistWeb.IntegrationsLive do
     raw_owner = Map.get(params, "github_app_owner", socket.assigns.github_app_owner)
     raw_api_url = Map.get(params, "github_api_url", socket.assigns.github_api_url)
     {url, error} = validate_github_client_url(raw_url, socket.assigns.show_github_enterprise_input)
-    {api_url, api_error} = validate_github_api_url(raw_api_url, socket.assigns.show_github_enterprise_input)
+    # The registration link carries the API URL to the exchange that returns the
+    # new App's credentials, so only those who may change it later may set it.
+    {api_url, api_error} =
+      validate_github_api_url(
+        raw_api_url,
+        socket.assigns.show_github_enterprise_input and
+          github_api_url_editable?(socket.assigns.current_user, socket.assigns.selected_account)
+      )
+
     {github_app_owner, github_app_owner_error} = validate_github_app_owner(raw_owner)
 
     socket =
@@ -532,7 +541,12 @@ defmodule TuistWeb.IntegrationsLive do
 
   @impl true
   def handle_event("validate-github-api-url", params, socket) do
-    {url, error} = validate_github_api_url(Map.get(params, "github_api_url", ""), true)
+    {url, error} =
+      validate_github_api_url(
+        Map.get(params, "github_api_url", ""),
+        github_api_url_editable?(socket.assigns.current_user, socket.assigns.selected_account)
+      )
+
     {:noreply, assign(socket, github_api_url: url, github_api_url_error: error)}
   end
 
@@ -540,7 +554,7 @@ defmodule TuistWeb.IntegrationsLive do
   def handle_event("save-github-api-url", params, socket) do
     account = socket.assigns.selected_account
 
-    if Authorization.authorize(:account_integrations_update, socket.assigns.current_user, account) != :ok do
+    if Authorization.authorize(:account_github_enterprise_api_url_update, socket.assigns.current_user, account) != :ok do
       raise UnauthorizedError,
             dgettext("dashboard_integrations", "You are not authorized to perform this action.")
     end
@@ -1043,6 +1057,10 @@ defmodule TuistWeb.IntegrationsLive do
   defp validate_enterprise_github_client_url(url, false) do
     {url, nil}
   end
+
+  # Rechecked on each event, so a member who loses the right keeps no way to set it.
+  defp github_api_url_editable?(user, account),
+    do: Authorization.authorize(:account_github_enterprise_api_url_update, user, account) == :ok
 
   defp validate_github_api_url(_raw_url, false), do: {"", nil}
 

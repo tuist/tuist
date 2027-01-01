@@ -25,6 +25,7 @@ defmodule TuistWeb.IntegrationsLiveTest do
   alias TuistTestSupport.Fixtures.BillingFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
   alias TuistTestSupport.Fixtures.VCSFixtures
+  alias TuistWeb.Errors.UnauthorizedError
 
   setup %{conn: conn} do
     user = AccountsFixtures.user_fixture(handle: "user123#{System.unique_integer([:positive])}")
@@ -859,6 +860,38 @@ defmodule TuistWeb.IntegrationsLiveTest do
     assert html =~ "state=with-org"
   end
 
+  test "a member allowed to manage integrations registers an Enterprise App without choosing its API URL", %{
+    organization: organization
+  } do
+    member = AccountsFixtures.user_fixture()
+    Tuist.Accounts.add_user_to_organization(member, organization, role: :user)
+    role = organization |> Tuist.Accounts.organization_roles() |> Enum.find(&(&1.preset == :user))
+
+    {:ok, _} =
+      Tuist.Accounts.update_organization_role(role, %{permissions: ["account:integrations:write" | role.permissions]})
+
+    stub(VCS, :get_github_app_installation_url, fn _account, opts ->
+      if Keyword.get(opts, :api_url) in [nil, ""],
+        do: "https://tuist.dev/integrations/github/manifest/start?state=no-api-url",
+        else: "https://tuist.dev/integrations/github/manifest/start?state=#{opts[:api_url]}"
+    end)
+
+    {:ok, lv, _} = build_conn() |> log_in_user(member) |> live(~p"/#{organization.account.name}/settings/integrations")
+    render_click(lv, "select-github-enterprise")
+    refute has_element?(lv, "#github-enterprise-registration-form #github-api-url")
+
+    render_hook(lv, "validate-github-api-url", %{"github_api_url" => "https://elsewhere.example.net/api/v3"})
+
+    html =
+      render_change(lv, "update-github-client-url", %{
+        "github_client_url" => "https://github.example.com",
+        "github_api_url" => "https://elsewhere.example.net/api/v3"
+      })
+
+    assert html =~ "state=no-api-url"
+    refute html =~ "elsewhere.example.net"
+  end
+
   test "shows a validation error for malformed GitHub organization names", %{
     conn: conn,
     organization: organization
@@ -1048,7 +1081,7 @@ defmodule TuistWeb.IntegrationsLiveTest do
     refute has_element?(expired, "#github-webhook-previous-secret")
   end
 
-  test "a member allowed to manage integrations rotates Enterprise credentials", %{
+  test "a member allowed to manage integrations rotates Enterprise credentials but cannot move their API URL", %{
     organization: organization,
     account: account
   } do
@@ -1078,6 +1111,21 @@ defmodule TuistWeb.IntegrationsLiveTest do
 
     expect(App, :update_webhook_secret, fn _, _, _ -> :ok end)
     assert render_hook(lv, "rotate-github-webhook-secret", %{}) =~ "Webhook secret rotated."
+
+    # Tuist sends the App's tokens and new webhook secrets to the API URL, so
+    # only admins may change it, even with the form rendered read-only.
+    assert has_element?(lv, "#github-api-url[readonly]")
+    refute has_element?(lv, "#github-api-url-form button[type=submit]")
+    assert has_element?(lv, "#github-api-url-hint", "Only admins can change the API URL")
+
+    Process.flag(:trap_exit, true)
+
+    assert {{%UnauthorizedError{}, _}, _} =
+             catch_exit(
+               render_hook(lv, "save-github-api-url", %{"github_api_url" => "https://elsewhere.example.net/api/v3"})
+             )
+
+    assert {:ok, %{api_url: nil}} = VCS.get_github_app_installation_for_account(account.id)
   end
 
   test "the immediate-revocation option keeps the old secret revoked when GitHub cannot confirm", %{

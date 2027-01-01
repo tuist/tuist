@@ -56,6 +56,7 @@
             phx-debounce="300"
           />
           <.text_input
+            :if={@github_api_url_editable?}
             id="github-api-url"
             name="github_api_url"
             type="basic"
@@ -109,15 +110,24 @@
             label={dgettext("dashboard_integrations", "API URL")}
             placeholder="https://github-proxy.company.com/api/v3"
             suffix_hint={
-              dgettext(
-                "dashboard_integrations",
-                "The REST API base URL Tuist servers can access, including /api/v3. Leave empty to use the Server URL followed by /api/v3."
-              )
+              if @github_api_url_editable?,
+                do:
+                  dgettext(
+                    "dashboard_integrations",
+                    "The REST API base URL Tuist servers can access, including /api/v3. Leave empty to use the Server URL followed by /api/v3."
+                  ),
+                else:
+                  dgettext(
+                    "dashboard_integrations",
+                    "Only admins can change the API URL, because Tuist sends the GitHub App's credentials to it."
+                  )
             }
             error={@github_api_url_error}
+            readonly={not @github_api_url_editable?}
             phx-debounce="300"
           />
           <.button
+            :if={@github_api_url_editable?}
             type="submit"
             label={dgettext("dashboard_integrations", "Save API URL")}
             variant="secondary"

@@ -210,6 +210,17 @@ defmodule Tuist.Authorization do
       allow([:authenticated_as_user, :ops_write_access])
     end
 
+    # Tuist sends the GitHub Enterprise App's signed tokens and new webhook
+    # secrets to this endpoint, so whoever sets it can collect them. No
+    # permission key grants this; the User role can hold integrations:write.
+    action :github_enterprise_api_url_update do
+      desc("Allows admins of an account to change where Tuist sends its GitHub Enterprise App's API requests.")
+      allow([:authenticated_as_user, :administers])
+
+      desc("Allows users with ops write access to change the GitHub Enterprise API URL of any account.")
+      allow([:authenticated_as_user, :ops_write_access])
+    end
+
     action :agent_integrations_update do
       desc(
         "Allows members of an account to manage Amp, Claude, Devin and Gemini connections, which give agents account-wide CI access."
