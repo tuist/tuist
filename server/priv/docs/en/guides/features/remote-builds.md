@@ -80,7 +80,7 @@ A build runs the source its caller uploads, so whoever starts one can read the s
 
 Secret values are masked in the job's log. A name starts with a letter or underscore, contains only letters, digits and underscores, and can't start with `TUIST_`, which Tuist sets itself. Names that can change what a build runs, such as `PATH`, `BASH_ENV` and those that start with `LD_`, are refused too. A value holds up to 32 KB, and an account holds up to 100 secrets.
 
-GitHub Actions jobs don't receive account secrets; they use GitHub's own. <.localized_link href="/guides/features/checks#secrets">Checks</.localized_link> can, from vaults connected to their repository.
+GitHub Actions jobs don't receive account secrets; they use GitHub's own. <.localized_link href="/guides/features/workflows#secrets">Workflows</.localized_link> can, from vaults connected to their repository.
 
 ### Keep secrets out of reach {#secrets-reach}
 

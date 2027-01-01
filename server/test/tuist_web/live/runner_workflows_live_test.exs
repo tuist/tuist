@@ -109,7 +109,7 @@ defmodule TuistWeb.RunnerWorkflowsLiveTest do
 
     {:ok, _lv, html} = live(conn, ~p"/#{account.name}/runners/workflows")
 
-    assert html =~ "No workflows yet"
+    assert html =~ "No pipelines yet"
   end
 
   defp flush_outbox! do

@@ -45,7 +45,7 @@ struct SecretCommandServiceTests {
         #expect(try SecretVaultConnectCommand.parse(["ios", "--all-projects"]).target.connection == .remoteBuilds(project: "*"))
         #expect(
             try SecretVaultDisconnectCommand.parse(["ios", "--repository", "acme/app"]).target.connection
-                == .checks(repository: "acme/app")
+                == .workflows(repository: "acme/app")
         )
         // Leaving the project out must not mean all of them.
         #expect(throws: (any Error).self) { try SecretVaultConnectCommand.parse(["ios"]) }
@@ -65,8 +65,8 @@ struct SecretCommandServiceTests {
          {"name":"ios","connections":{"remote_builds":["app","site"],"later_feature":["x"]},"secrets":[
           {"name":"NPM_TOKEN","last_used_at":null,"updated_at":"2026-12-27T00:00:00Z"},
           {"name":"KEY","last_used_at":"2026-12-27T00:00:00Z","updated_at":"2026-12-27T00:00:00Z"}]},
-         {"name":"shared","connections":{"remote_builds":["*"],"checks":["acme/app"]},"secrets":[]},
-         {"name":"releases","connections":{"remote_builds":[],"checks":["acme/app","acme/site"]},"secrets":[]}]
+         {"name":"shared","connections":{"remote_builds":["*"],"workflows":["acme/app"]},"secrets":[]},
+         {"name":"releases","connections":{"remote_builds":[],"workflows":["acme/app","acme/site"]},"secrets":[]}]
         """)
         given(service).listVaults(accountHandle: .any, serverURL: .any).willReturn(vaults)
 
@@ -76,8 +76,8 @@ struct SecretCommandServiceTests {
         #expect(ui().contains("ios  remote builds of app, site"))
         #expect(ui().contains("  NPM_TOKEN  updated"))
         #expect(ui().contains("  KEY        updated"))
-        #expect(ui().contains("shared  remote builds of all projects and checks of acme/app"))
-        #expect(ui().contains("releases  checks of acme/app, acme/site"))
+        #expect(ui().contains("shared  remote builds of all projects and workflows of acme/app"))
+        #expect(ui().contains("releases  workflows of acme/app, acme/site"))
     }
 
     @Test(.withMockedEnvironment(), .withMockedNoora)
@@ -172,7 +172,12 @@ struct SecretCommandServiceTests {
         given(service).deleteVault(accountHandle: .any, serverURL: .any, name: .any).willReturn()
 
         try await subject.createVault(name: "ios", account: nil, path: "/project")
-        try await subject.connectVault(name: "ios", connection: .checks(repository: "acme/app"), account: nil, path: "/project")
+        try await subject.connectVault(
+            name: "ios",
+            connection: .workflows(repository: "acme/app"),
+            account: nil,
+            path: "/project"
+        )
         try await subject.delete(name: "NPM_TOKEN", vault: "ios", account: nil, path: "/project")
         try await subject.deleteVault(name: "ios", account: nil, path: "/project")
 
@@ -182,7 +187,7 @@ struct SecretCommandServiceTests {
             accountHandle: .value(account),
             serverURL: .any,
             name: .value("ios"),
-            connection: .value(.checks(repository: "acme/app"))
+            connection: .value(.workflows(repository: "acme/app"))
         ).called(1)
         verify(service).deleteSecret(
             accountHandle: .value(account),

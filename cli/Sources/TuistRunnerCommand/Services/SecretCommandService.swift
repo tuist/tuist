@@ -74,7 +74,7 @@ struct SecretCommandService {
         let (accountHandle, serverURL) = try await resolve(account: account, path: path)
         try await secretsService.createVault(accountHandle: accountHandle, serverURL: serverURL, name: name)
         Noora.current.passthrough(
-            "Created \(name). Connect it with `tuist secret vault connect \(name) --project <PROJECT>`, or `--repository <OWNER/NAME>` for checks.\n"
+            "Created \(name). Connect it with `tuist secret vault connect \(name) --project <PROJECT>`, or `--repository <OWNER/NAME>` for workflows.\n"
         )
     }
 
@@ -170,7 +170,7 @@ struct SecretCommandService {
         }
         for vault in vaults {
             let connections = (vault.connections.remote_builds ?? []).map { ServerVaultConnection.remoteBuilds(project: $0) } +
-                (vault.connections.checks ?? []).map { .checks(repository: $0) }
+                (vault.connections.workflows ?? []).map { .workflows(repository: $0) }
             Noora.current.passthrough("\(vault.name)  \(connections.isEmpty ? "not connected" : receivers(connections))\n")
             let width = vault.secrets.map(\.name.count).max() ?? 0
             for secret in vault.secrets {
@@ -188,10 +188,10 @@ struct SecretCommandService {
         for connection in connections {
             switch connection {
             case let .remoteBuilds(project): projects.append(label(project))
-            case let .checks(repository): repositories.append(repository)
+            case let .workflows(repository): repositories.append(repository)
             }
         }
-        return [("remote builds", projects), ("checks", repositories)]
+        return [("remote builds", projects), ("workflows", repositories)]
             .filter { !$0.1.isEmpty }
             .map { "\($0.0) of \($0.1.joined(separator: ", "))" }
             .joined(separator: " and ")

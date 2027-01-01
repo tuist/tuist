@@ -8,7 +8,7 @@ defmodule Tuist.Secrets.Event do
   that made it and the `source` it came through. A delivery (`delivered`) and a
   `refused` one name the job, and as the user or token whoever started it. Only
   entries about a secret name one. `project` is `*` when a connection covers all
-  of them. A connection to checks names a `repository` instead.
+  of them. A connection to workflows names a `repository` instead.
   """
   use Ecto.Schema
 

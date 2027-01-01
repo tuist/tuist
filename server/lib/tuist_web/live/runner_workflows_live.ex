@@ -29,7 +29,7 @@ defmodule TuistWeb.RunnerWorkflowsLive do
      socket
      |> assign(
        :head_title,
-       "#{dgettext("dashboard_runners", "Workflows")} · #{selected_account.name} · Tuist"
+       "#{dgettext("dashboard_runners", "Pipelines")} · #{selected_account.name} · Tuist"
      )
      |> assign(:repositories, Jobs.distinct_repositories_for_account(selected_account.id))
      |> assign(:analytics_selected_widget, "workflow_runs")
@@ -271,7 +271,7 @@ defmodule TuistWeb.RunnerWorkflowsLive do
   def sort_by_label("jobs"), do: dgettext("dashboard_runners", "Jobs")
   def sort_by_label("success_rate"), do: dgettext("dashboard_runners", "Success rate")
   def sort_by_label("avg_duration"), do: dgettext("dashboard_runners", "Avg duration")
-  def sort_by_label(_workflow_default), do: dgettext("dashboard_runners", "Workflow")
+  def sort_by_label(_workflow_default), do: dgettext("dashboard_runners", "Pipeline")
 
   # The trend chip on each widget reads "since last <unit>" — pair
   # the unit to the active preset so the comparison label matches

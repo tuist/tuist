@@ -8045,7 +8045,7 @@ public struct Client: APIProtocol {
     }
     /// Connect a vault.
     ///
-    /// Lets a project's remote builds, or a repository's checks, receive the vault's secrets, now and as they change. Only remote builds started by someone signed in who can manage the account's secrets receive them, and only checks that a push to the default branch starts. Only someone signed in can connect a vault, not an account token.
+    /// Lets a project's remote builds, or a repository's workflows, receive the vault's secrets, now and as they change. Only remote builds started by someone signed in who can manage the account's secrets receive them, and only workflows that a push to the default branch starts. Only someone signed in can connect a vault, not an account token.
     ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/vaults/{vault_name}/connections`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/{vault_name}/connections/post(connectVault)`.

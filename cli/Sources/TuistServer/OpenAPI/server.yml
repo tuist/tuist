@@ -38279,8 +38279,8 @@ paths:
                         connections:
                           description: What can receive the vault's secrets, with a key for each feature. Without any, nothing does. More features may be added.
                           properties:
-                            checks:
-                              description: The GitHub repositories whose checks receive them, as `owner/name`.
+                            remote_builds:
+                              description: The handles of the projects whose remote builds receive them. `*` stands for all projects.
                               items:
                                 type: string
                                 x-struct:
@@ -38288,8 +38288,8 @@ paths:
                               type: array
                               x-struct:
                               x-validate:
-                            remote_builds:
-                              description: The handles of the projects whose remote builds receive them. `*` stands for all projects.
+                            workflows:
+                              description: The GitHub repositories whose workflows receive them, as `owner/name`.
                               items:
                                 type: string
                                 x-struct:
@@ -38437,8 +38437,8 @@ paths:
                   connections:
                     description: What can receive the vault's secrets, with a key for each feature. Without any, nothing does. More features may be added.
                     properties:
-                      checks:
-                        description: The GitHub repositories whose checks receive them, as `owner/name`.
+                      remote_builds:
+                        description: The handles of the projects whose remote builds receive them. `*` stands for all projects.
                         items:
                           type: string
                           x-struct:
@@ -38446,8 +38446,8 @@ paths:
                         type: array
                         x-struct:
                         x-validate:
-                      remote_builds:
-                        description: The handles of the projects whose remote builds receive them. `*` stands for all projects.
+                      workflows:
+                        description: The GitHub repositories whose workflows receive them, as `owner/name`.
                         items:
                           type: string
                           x-struct:
@@ -38647,7 +38647,7 @@ paths:
             description: The feature whose jobs receive the secrets.
             enum:
               - remote_builds
-              - checks
+              - workflows
             type: string
             x-struct:
             x-validate:
@@ -38665,7 +38665,7 @@ paths:
           name: repository
           required: false
           schema:
-            description: 'For `checks`, which require it: the `owner/name` of the GitHub repository whose checks receive the secrets.'
+            description: 'For `workflows`, which require it: the `owner/name` of the GitHub repository whose workflows receive the secrets.'
             type: string
             x-struct:
             x-validate:
@@ -38678,8 +38678,8 @@ paths:
                   connections:
                     description: What can receive the vault's secrets, with a key for each feature. Without any, nothing does. More features may be added.
                     properties:
-                      checks:
-                        description: The GitHub repositories whose checks receive them, as `owner/name`.
+                      remote_builds:
+                        description: The handles of the projects whose remote builds receive them. `*` stands for all projects.
                         items:
                           type: string
                           x-struct:
@@ -38687,8 +38687,8 @@ paths:
                         type: array
                         x-struct:
                         x-validate:
-                      remote_builds:
-                        description: The handles of the projects whose remote builds receive them. `*` stands for all projects.
+                      workflows:
+                        description: The GitHub repositories whose workflows receive them, as `owner/name`.
                         items:
                           type: string
                           x-struct:
@@ -38793,7 +38793,7 @@ paths:
         - Vaults
     post:
       callbacks: {}
-      description: "Lets a project's remote builds, or a repository's checks, receive the vault's secrets, now and as they change. Only remote builds started by someone signed in who can manage the account's secrets receive them, and only checks that a push to the default branch starts. Only someone signed in can connect a vault, not an account token."
+      description: "Lets a project's remote builds, or a repository's workflows, receive the vault's secrets, now and as they change. Only remote builds started by someone signed in who can manage the account's secrets receive them, and only workflows that a push to the default branch starts. Only someone signed in can connect a vault, not an account token."
       operationId: connectVault
       parameters:
         - description: The handle of the account.
@@ -38821,7 +38821,7 @@ paths:
                   description: The feature whose jobs receive the secrets.
                   enum:
                     - remote_builds
-                    - checks
+                    - workflows
                   type: string
                   x-struct:
                   x-validate:
@@ -38831,7 +38831,7 @@ paths:
                   x-struct:
                   x-validate:
                 repository:
-                  description: 'For `checks`, which require it: the `owner/name` of the GitHub repository whose checks receive the secrets.'
+                  description: 'For `workflows`, which require it: the `owner/name` of the GitHub repository whose workflows receive the secrets.'
                   type: string
                   x-struct:
                   x-validate:
@@ -38852,8 +38852,8 @@ paths:
                   connections:
                     description: What can receive the vault's secrets, with a key for each feature. Without any, nothing does. More features may be added.
                     properties:
-                      checks:
-                        description: The GitHub repositories whose checks receive them, as `owner/name`.
+                      remote_builds:
+                        description: The handles of the projects whose remote builds receive them. `*` stands for all projects.
                         items:
                           type: string
                           x-struct:
@@ -38861,8 +38861,8 @@ paths:
                         type: array
                         x-struct:
                         x-validate:
-                      remote_builds:
-                        description: The handles of the projects whose remote builds receive them. `*` stands for all projects.
+                      workflows:
+                        description: The GitHub repositories whose workflows receive them, as `owner/name`.
                         items:
                           type: string
                           x-struct:
@@ -39004,8 +39004,8 @@ paths:
                   connections:
                     description: What can receive the vault's secrets, with a key for each feature. Without any, nothing does. More features may be added.
                     properties:
-                      checks:
-                        description: The GitHub repositories whose checks receive them, as `owner/name`.
+                      remote_builds:
+                        description: The handles of the projects whose remote builds receive them. `*` stands for all projects.
                         items:
                           type: string
                           x-struct:
@@ -39013,8 +39013,8 @@ paths:
                         type: array
                         x-struct:
                         x-validate:
-                      remote_builds:
-                        description: The handles of the projects whose remote builds receive them. `*` stands for all projects.
+                      workflows:
+                        description: The GitHub repositories whose workflows receive them, as `owner/name`.
                         items:
                           type: string
                           x-struct:
@@ -39174,8 +39174,8 @@ paths:
                   connections:
                     description: What can receive the vault's secrets, with a key for each feature. Without any, nothing does. More features may be added.
                     properties:
-                      checks:
-                        description: The GitHub repositories whose checks receive them, as `owner/name`.
+                      remote_builds:
+                        description: The handles of the projects whose remote builds receive them. `*` stands for all projects.
                         items:
                           type: string
                           x-struct:
@@ -39183,8 +39183,8 @@ paths:
                         type: array
                         x-struct:
                         x-validate:
-                      remote_builds:
-                        description: The handles of the projects whose remote builds receive them. `*` stands for all projects.
+                      workflows:
+                        description: The GitHub repositories whose workflows receive them, as `owner/name`.
                         items:
                           type: string
                           x-struct:

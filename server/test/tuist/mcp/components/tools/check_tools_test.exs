@@ -61,7 +61,7 @@ defmodule Tuist.MCP.Components.Tools.CheckToolsTest do
     user_id = user.id
     assert %{created_by_user_id: ^user_id} = Tuist.Repo.get!(Run, id)
 
-    run = Map.put(handles, "check_run_id", id)
+    run = Map.put(handles, "workflow_run_id", id)
     assert %{"structuredContent" => %{"runs" => [%{"id" => ^id}]}} = ListCheckRuns.call(conn, handles)
     assert %{"structuredContent" => %{"run" => %{"id" => ^id, "jobs" => []}}} = GetCheckRun.call(conn, run)
     assert %{"structuredContent" => %{"run" => %{"status" => "cancelled"}}} = CancelCheckRun.call(conn, run)
@@ -70,7 +70,7 @@ defmodule Tuist.MCP.Components.Tools.CheckToolsTest do
              RerunCheckRun.call(conn, run)
 
     assert rerun != id
-    assert %{"isError" => true} = GetCheckRun.call(conn, %{run | "check_run_id" => UUIDv7.generate()})
+    assert %{"isError" => true} = GetCheckRun.call(conn, %{run | "workflow_run_id" => UUIDv7.generate()})
   end
 
   test "a runner credential cannot inherit its issuer's secret access", %{conn: conn, handles: handles, user: user} do
@@ -94,7 +94,7 @@ defmodule Tuist.MCP.Components.Tools.CheckToolsTest do
     }
 
     conn = conn |> assign(:current_subject, subject) |> assign(:current_user, user)
-    args = Map.put(handles, "check_run_id", run.id)
+    args = Map.put(handles, "workflow_run_id", run.id)
     assert %{"structuredContent" => %{"run" => %{"status" => "cancelled"}}} = CancelCheckRun.call(conn, args)
     assert %{"isError" => true} = RerunCheckRun.call(conn, args)
     assert [%{action: "cancelled", resource_id: id, actor: actor}] = Tuist.Accounts.Audit.list(user.account)
@@ -105,7 +105,7 @@ defmodule Tuist.MCP.Components.Tools.CheckToolsTest do
     {:ok, manual} = Tuist.Checks.start_requested_run(user.account, %{repository: "acme/app", revision: @sha})
 
     assert %{"structuredContent" => %{"run" => %{"id" => id}}} =
-             RerunCheckRun.call(conn, %{args | "check_run_id" => manual.id})
+             RerunCheckRun.call(conn, %{args | "workflow_run_id" => manual.id})
 
     rerun = Tuist.Repo.get!(Run, id)
     refute rerun.trusted
@@ -135,7 +135,7 @@ defmodule Tuist.MCP.Components.Tools.CheckToolsTest do
 
     {:ok, %{id: internal_id}} = Tuist.Checks.start_requested_run(account, attrs)
     reader = assign(conn, :current_subject, AccountsFixtures.user_fixture(preload: [:account]))
-    run = Map.put(handles, "check_run_id", internal_id)
+    run = Map.put(handles, "workflow_run_id", internal_id)
     assert %{"structuredContent" => %{"run" => %{"id" => ^internal_id}}} = GetCheckRun.call(conn, run)
     assert %{"isError" => true} = GetCheckRun.call(reader, run)
 
@@ -170,9 +170,9 @@ defmodule Tuist.MCP.Components.Tools.CheckToolsTest do
     }
 
     conn = assign(conn, :current_subject, subject)
-    app_run = Map.put(handles, "check_run_id", app.id)
+    app_run = Map.put(handles, "workflow_run_id", app.id)
 
-    docs_run = %{app_run | "check_run_id" => docs_id}
+    docs_run = %{app_run | "workflow_run_id" => docs_id}
 
     assert %{"structuredContent" => %{"runs" => [%{"id" => ^docs_id}, %{"id" => ^web_id}]}} =
              ListCheckRuns.call(conn, handles)
@@ -182,7 +182,7 @@ defmodule Tuist.MCP.Components.Tools.CheckToolsTest do
     assert %{"isError" => true} = RerunCheckRun.call(conn, docs_run)
 
     assert %{"structuredContent" => %{"run" => %{"id" => ^web_id}}} =
-             GetCheckRun.call(conn, %{app_run | "check_run_id" => web_id})
+             GetCheckRun.call(conn, %{app_run | "workflow_run_id" => web_id})
 
     assert %{"isError" => true} = GetCheckRun.call(conn, app_run)
     assert %{"isError" => true} = CancelCheckRun.call(conn, app_run)

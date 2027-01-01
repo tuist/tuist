@@ -26,11 +26,11 @@ struct SecretsServiceTests {
     }
 
     @Test func disconnectingReturnsWhatIsStillConnected() async throws {
-        let body = #"{"name":"ios","secrets":[],"connections":{"remote_builds":["*"],"checks":["acme/site"]}}"#
+        let body = #"{"name":"ios","secrets":[],"connections":{"remote_builds":["*"],"workflows":["acme/site"]}}"#
         let subject = subject(status: 200, body: body)
         for (connection, remaining) in [
             (ServerVaultConnection.remoteBuilds(project: "app"), ServerVaultConnection.remoteBuilds(project: "*")),
-            (.checks(repository: "acme/app"), .checks(repository: "acme/site")),
+            (.workflows(repository: "acme/app"), .workflows(repository: "acme/site")),
         ] {
             let result = try await subject
                 .disconnectVault(accountHandle: "team", serverURL: serverURL, name: "ios", connection: connection)

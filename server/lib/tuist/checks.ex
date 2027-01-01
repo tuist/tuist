@@ -74,7 +74,7 @@ defmodule Tuist.Checks do
   @stale_minutes 10
   @page_size 20
   @rerun_key "rerun:"
-  @secrets_withheld "This job didn't receive the repository's secrets. Only checks of a push to the default branch do."
+  @secrets_withheld "This job didn't receive the repository's secrets. Only workflows started by a push to the default branch do."
 
   @doc "Whether the account can use checks at all."
   def available?(account), do: Environment.runners_available?() and FeatureFlags.ci_enabled?(account)
@@ -340,9 +340,9 @@ defmodule Tuist.Checks do
   end
 
   @doc "What to tell whoever asked for a run `start_run/2` or `start_requested_run/2` refused."
-  def error_message(:secrets_access_required), do: "Rerunning a trusted check requires account:secrets:write."
-  def error_message(:checks_unavailable), do: "Checks are not available for this account."
-  def error_message(:github_not_connected), do: "Install Tuist's GitHub App for this account to run checks."
+  def error_message(:secrets_access_required), do: "Rerunning a trusted workflow run requires account:secrets:write."
+  def error_message(:checks_unavailable), do: "Workflows are not available for this account."
+  def error_message(:github_not_connected), do: "Install Tuist's GitHub App for this account to run workflows."
   def error_message(:github_unavailable), do: "The repository could not be read from GitHub. Try again in a moment."
   def error_message(:unknown_repository), do: "The repository could not be read from GitHub."
 
@@ -495,7 +495,7 @@ defmodule Tuist.Checks do
            APIJobs.create_job(
              account,
              Map.merge(job_attrs(run, installation, clone), %{
-               name: "Plan checks",
+               name: "Plan workflows",
                idempotency_key: "checks-plan:#{run.id}",
                profile: profile,
                commit_sha: run.definition_revision,
@@ -568,7 +568,7 @@ defmodule Tuist.Checks do
   defp job_error_message(:repository_unreadable), do: "Tuist's GitHub App can't read this repository's contents."
 
   defp job_error_message(:invalid_repository_config),
-    do: "The [checks] tables of the repository's tuist.toml are invalid."
+    do: "The [workflows] tables of the repository's tuist.toml are invalid."
 
   defp job_error_message(:no_machine), do: "Tuist has no runner for this operating system and architecture."
   defp job_error_message({:no_profile, :linux}), do: "The account has no matching Linux runner profile."
@@ -1274,7 +1274,7 @@ defmodule Tuist.Checks do
   def serialize_run(%Run{} = run, %Account{} = account) do
     %{
       id: run.id,
-      url: Environment.app_url(path: "/#{account.name}/checks/run/#{run.id}"),
+      url: Environment.app_url(path: "/#{account.name}/workflows/run/#{run.id}"),
       repository: run.repository,
       status: run.status,
       error: run.error,

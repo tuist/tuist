@@ -51,7 +51,7 @@ defmodule TuistWeb.API.ChecksControllerTest do
       conn: Authentication.put_current_user(conn, user),
       user: user,
       account: user.account,
-      url: "/api/accounts/#{user.account.name}/checks"
+      url: "/api/accounts/#{user.account.name}/workflows"
     }
   end
 

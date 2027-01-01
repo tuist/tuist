@@ -472,8 +472,8 @@ defmodule TuistWeb.RunnerJobsLive do
       %Filter.Filter{
         id: "workflow",
         field: :workflow_name,
-        display_name: dgettext("dashboard_runners", "Workflow"),
-        placeholder: dgettext("dashboard_runners", "Enter workflow"),
+        display_name: dgettext("dashboard_runners", "Pipeline"),
+        placeholder: dgettext("dashboard_runners", "Enter pipeline"),
         type: :text,
         operator: :=~,
         value: ""
@@ -562,7 +562,7 @@ defmodule TuistWeb.RunnerJobsLive do
   def platform_label(_any), do: dgettext("dashboard_runners", "Any")
 
   def sort_by_label("job"), do: dgettext("dashboard_runners", "Job")
-  def sort_by_label("workflow"), do: dgettext("dashboard_runners", "Workflow")
+  def sort_by_label("workflow"), do: dgettext("dashboard_runners", "Pipeline")
   def sort_by_label("duration"), do: dgettext("dashboard_runners", "Duration")
   def sort_by_label(_enqueued_default), do: dgettext("dashboard_runners", "Enqueued at")
 

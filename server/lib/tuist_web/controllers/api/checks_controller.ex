@@ -1,6 +1,6 @@
 defmodule TuistWeb.API.ChecksController do
   @moduledoc """
-  An account's checks (`Tuist.Checks`): starting, reading, cancelling and
+  An account's workflows (`Tuist.Checks`): starting, reading, cancelling and
   rerunning their runs. A run's jobs are runner jobs, whose logs the runners
   API returns by `workflow_job_id`.
   """
@@ -28,19 +28,19 @@ defmodule TuistWeb.API.ChecksController do
 
   plug(:require_checks)
 
-  tags ["Checks"]
+  tags ["Workflows"]
 
   @path_parameters [
     account_handle: [in: :path, type: :string, required: true, description: "The handle of the account."]
   ]
 
   @run_parameters @path_parameters ++
-                    [check_run_id: [in: :path, type: :string, required: true, description: "The id of the run."]]
+                    [workflow_run_id: [in: :path, type: :string, required: true, description: "The id of the run."]]
 
   @sha %Schema{type: :string, pattern: "^[0-9a-f]{40}$", description: "A full commit SHA."}
 
   @job %Schema{
-    title: "CheckJob",
+    title: "WorkflowRunJob",
     type: :object,
     properties: %{
       id: %Schema{type: :string},
@@ -64,7 +64,7 @@ defmodule TuistWeb.API.ChecksController do
   }
 
   @run %Schema{
-    title: "CheckRun",
+    title: "WorkflowRun",
     type: :object,
     properties: %{
       id: %Schema{type: :string},
@@ -100,9 +100,9 @@ defmodule TuistWeb.API.ChecksController do
   }
 
   operation(:index,
-    summary: "List an account's check runs.",
+    summary: "List an account's workflow runs.",
     description: "Newest first. Pushes that started no trigger are left out.",
-    operation_id: "listCheckRuns",
+    operation_id: "listWorkflowRuns",
     parameters:
       @path_parameters ++
         [
@@ -125,7 +125,7 @@ defmodule TuistWeb.API.ChecksController do
         :ok,
         {"The runs", "application/json",
          %Schema{
-           title: "CheckRuns",
+           title: "WorkflowRuns",
            type: :object,
            properties: %{
              runs: %Schema{type: :array, items: @run},
@@ -150,15 +150,15 @@ defmodule TuistWeb.API.ChecksController do
   end
 
   operation(:create,
-    summary: "Start a check run.",
+    summary: "Start a workflow run.",
     description:
       "Starts the triggers the event matches, at a commit pushed to one of the account's GitHub repositories. With `schedule`, an external scheduler starts the triggers declared for schedules.",
-    operation_id: "createCheckRun",
+    operation_id: "createWorkflowRun",
     parameters: @path_parameters,
     request_body:
       {"The run", "application/json",
        %Schema{
-         title: "CreateCheckRunRequest",
+         title: "CreateWorkflowRunRequest",
          type: :object,
          required: [:repository],
          properties: %{
@@ -196,26 +196,26 @@ defmodule TuistWeb.API.ChecksController do
   end
 
   operation(:show,
-    summary: "Get a check run.",
+    summary: "Get a workflow run.",
     description: "The run and its jobs.",
-    operation_id: "getCheckRun",
+    operation_id: "getWorkflowRun",
     parameters: @run_parameters,
     responses: Map.put(@responses, :ok, {"The run", "application/json", @run})
   )
 
-  def show(%{assigns: %{selected_account: account}} = conn, %{check_run_id: run_id}) do
+  def show(%{assigns: %{selected_account: account}} = conn, %{workflow_run_id: run_id}) do
     with_run(conn, run_id, :read, &json(conn, Checks.serialize_run(&1, account)))
   end
 
   operation(:cancel,
-    summary: "Cancel a check run.",
+    summary: "Cancel a workflow run.",
     description: "Cancels the run and its unfinished jobs. A finished run is returned unchanged.",
-    operation_id: "cancelCheckRun",
+    operation_id: "cancelWorkflowRun",
     parameters: @run_parameters,
     responses: Map.put(@responses, :ok, {"The run", "application/json", @run})
   )
 
-  def cancel(%{assigns: %{selected_account: account}} = conn, %{check_run_id: run_id}) do
+  def cancel(%{assigns: %{selected_account: account}} = conn, %{workflow_run_id: run_id}) do
     with_run(conn, run_id, :update, fn run ->
       {:ok, _run} = Checks.cancel_run(run, actor: Authentication.authenticated_subject(conn))
       {:ok, run} = Checks.get_run(account, run_id)
@@ -224,9 +224,9 @@ defmodule TuistWeb.API.ChecksController do
   end
 
   operation(:rerun,
-    summary: "Rerun a check run.",
+    summary: "Rerun a workflow run.",
     description: "Starts a new run of the same event at the same commits.",
-    operation_id: "rerunCheckRun",
+    operation_id: "rerunWorkflowRun",
     parameters: @run_parameters,
     responses:
       Map.merge(@responses, %{
@@ -236,7 +236,7 @@ defmodule TuistWeb.API.ChecksController do
       })
   )
 
-  def rerun(conn, %{check_run_id: run_id}) do
+  def rerun(conn, %{workflow_run_id: run_id}) do
     with_run(
       conn,
       run_id,
@@ -253,7 +253,7 @@ defmodule TuistWeb.API.ChecksController do
          true <- action == :read or Checks.repository_permitted?(repositories, run.repository) do
       fun.(run)
     else
-      _ -> conn |> put_status(:not_found) |> json(%{message: "The check run was not found."})
+      _ -> conn |> put_status(:not_found) |> json(%{message: "The workflow run was not found."})
     end
   end
 
@@ -282,7 +282,7 @@ defmodule TuistWeb.API.ChecksController do
     if Checks.available?(account) do
       conn
     else
-      conn |> put_status(:not_found) |> json(%{message: "Checks are not available for this account."}) |> halt()
+      conn |> put_status(:not_found) |> json(%{message: "Workflows are not available for this account."}) |> halt()
     end
   end
 end

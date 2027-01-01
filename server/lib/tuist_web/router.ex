@@ -1159,12 +1159,12 @@ defmodule TuistWeb.Router do
 
       get "/audit-log", AuditLogController, :index
 
-      scope "/checks" do
+      scope "/workflows" do
         get "/runs", ChecksController, :index
         post "/runs", ChecksController, :create
-        get "/runs/:check_run_id", ChecksController, :show
-        post "/runs/:check_run_id/cancel", ChecksController, :cancel
-        post "/runs/:check_run_id/rerun", ChecksController, :rerun
+        get "/runs/:workflow_run_id", ChecksController, :show
+        post "/runs/:workflow_run_id/cancel", ChecksController, :cancel
+        post "/runs/:workflow_run_id/rerun", ChecksController, :rerun
       end
 
       # Provider bodies hold API keys, so their params are never logged.
@@ -2310,6 +2310,9 @@ defmodule TuistWeb.Router do
     get "/*path", AccountRoutesPlug, :legacy
   end
 
+  # Workflows were called Checks before, and GitHub links to their runs.
+  get "/:account_handle/checks/run/:run_id", TuistWeb.Plugs.AccountRoutesPlug, :legacy
+
   scope "/:account_handle", TuistWeb do
     pipe_through [
       :account_page_project_fallback,
@@ -2351,9 +2354,9 @@ defmodule TuistWeb.Router do
       live "/pulse/errors", PulseLive, :errors
       live "/pulse/errors/issues/:fingerprint", PulseErrorLive
       live "/pulse/errors/issues/:fingerprint/events/:event_id", PulseErrorLive
-      live "/checks", ChecksLive
-      # `/checks/runs/:id` would shadow the run pages of a project named `checks`.
-      live "/checks/run/:check_run_id", CheckRunLive
+      live "/workflows", ChecksLive
+      # `/workflows/runs/:id` would shadow the run pages of a project named `workflows`.
+      live "/workflows/run/:check_run_id", CheckRunLive
       live "/runners/profiles", RunnerProfilesLive
       live "/runners/volumes", RunnerVolumesLive
       live "/runners/volumes/:id", RunnerVolumesLive

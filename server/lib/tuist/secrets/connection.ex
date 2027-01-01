@@ -5,7 +5,7 @@ defmodule Tuist.Secrets.Connection do
   that belongs to the feature:
 
   - `remote_builds` names a `project`, or all the account's when `everywhere`.
-  - `checks` names a GitHub repository, since checks need no project. There is
+  - `workflows` names a GitHub repository, since workflows need no project. There is
     no connection for all of them. `github_repository_id` is what counts, and
     `repository` the name it had: another repository can take a name over.
 
@@ -33,7 +33,7 @@ defmodule Tuist.Secrets.Connection do
     timestamps(type: :utc_datetime, updated_at: false)
   end
 
-  def features, do: ["remote_builds", "checks"]
+  def features, do: ["remote_builds", "workflows"]
 
   def changeset(connection, attrs) do
     connection
@@ -43,7 +43,7 @@ defmodule Tuist.Secrets.Connection do
     |> validate_target()
   end
 
-  defp validate_target(%{changes: %{feature: "checks"}} = changeset),
+  defp validate_target(%{changes: %{feature: "workflows"}} = changeset),
     do: validate_required(changeset, [:github_repository_id, :repository])
 
   # Everything is a choice too, not what leaving the project out means.

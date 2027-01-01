@@ -535,8 +535,8 @@
                 }
               }
             },
-            "checks": {
-              "text": "Checks"
+            "workflows": {
+              "text": "Workflows"
             },
             "snapshots": {
               "text": "Snapshots",

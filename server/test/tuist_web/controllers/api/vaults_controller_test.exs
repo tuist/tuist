@@ -32,7 +32,7 @@ defmodule TuistWeb.API.VaultsControllerTest do
        %{conn: conn, url: url, log_url: log_url} = context do
     # It reaches nothing until it is connected.
     assert conn |> post(url, %{name: "ios"}) |> json_response(200) ==
-             %{"name" => "ios", "secrets" => [], "connections" => %{"remote_builds" => [], "checks" => []}}
+             %{"name" => "ios", "secrets" => [], "connections" => %{"remote_builds" => [], "workflows" => []}}
 
     filled = conn |> put("#{url}/ios/secrets/NPM_TOKEN", %{value: "s3cret-value"}) |> json_response(200)
     assert %{"secrets" => [%{"name" => "NPM_TOKEN", "last_used_at" => nil}]} = filled
@@ -69,14 +69,14 @@ defmodule TuistWeb.API.VaultsControllerTest do
     end)
 
     conn |> post(url, %{name: "ci"}) |> json_response(200)
-    connect = &post(conn, "#{url}/ci/connections", Map.put(&1, :feature, "checks"))
-    assert %{"connections" => %{"checks" => ["acme/app"]}} = json_response(connect.(%{repository: "acme/app"}), 200)
+    connect = &post(conn, "#{url}/ci/connections", Map.put(&1, :feature, "workflows"))
+    assert %{"connections" => %{"workflows" => ["acme/app"]}} = json_response(connect.(%{repository: "acme/app"}), 200)
 
     for wrong <- [%{}, %{project: "app"}, %{repository: "other/app"}],
         do: assert(json_response(connect.(wrong), 422)["message"] =~ "GitHub App isn't installed")
 
-    assert %{"connections" => %{"checks" => []}} =
-             conn |> delete("#{url}/ci/connections?feature=checks&repository=acme/app") |> json_response(200)
+    assert %{"connections" => %{"workflows" => []}} =
+             conn |> delete("#{url}/ci/connections?feature=workflows&repository=acme/app") |> json_response(200)
   end
 
   test "pages and filters the log", %{conn: conn, url: url, log_url: log_url} do

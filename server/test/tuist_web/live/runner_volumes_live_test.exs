@@ -426,7 +426,7 @@ defmodule TuistWeb.RunnerVolumesLiveTest do
     data = %{assigns.data.result | history: [usage]}
     jobs = render_component(&RunnerVolumesLive.render/1, %{assigns | selected_tab: "jobs", data: AsyncResult.ok(data)})
     assert jobs =~ "Build and test"
-    assert jobs =~ "Workflow"
+    assert jobs =~ "Pipeline"
     assert jobs =~ "Continuous integration"
     assert RunnerVolumesLive.workflow_label(%{usage | workflow_name: nil}) == "Unknown"
     assert RunnerVolumesLive.workflow_label(%{usage | workflow_name: ""}) == "Unknown"

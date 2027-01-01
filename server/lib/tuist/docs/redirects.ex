@@ -29,6 +29,8 @@ defmodule Tuist.Docs.Redirects do
   }
 
   @rules [
+    {:exact, "/guides/features/checks", "/guides/features/workflows"},
+
     # Release navigation
     {:exact, "/cli/release-channels/calendar", "/cli/release/calendar"},
     {:exact, "/guides/server/self-host/release-channels/calendar", "/guides/server/self-host/release/calendar"},

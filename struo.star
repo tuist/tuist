@@ -1,4 +1,4 @@
-# Tuist's own checks (server/priv/docs/en/guides/features/checks.md).
+# Tuist's own workflows (server/priv/docs/en/guides/features/workflows.md).
 # Atlas and Luft still build with the Struo release and
 # the struo.toml they pin, which ignore this file.
 infrastructure(name = "tuist", kind = "tuist", account = "tuist", project = "tuist")

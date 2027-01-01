@@ -31,21 +31,25 @@ defmodule TuistWeb.Plugs.AccountRoutesPlugTest do
     refute conn |> recycle() |> get("/#{account.name}/pulse") |> redirected_to(302) =~ "/analytics"
   end
 
-  test "a project named checks from before the reservation keeps its pages", %{conn: conn} do
+  test "run links from when workflows were called checks still work", %{conn: conn} do
+    assert conn |> get("/acme/checks/run/1?target=app") |> redirected_to(301) == "/acme/workflows/run/1?target=app"
+  end
+
+  test "a project named workflows from before the reservation keeps its pages", %{conn: conn} do
     account = AccountsFixtures.organization_fixture().account
     project = ProjectsFixtures.project_fixture(account: account, visibility: :public)
-    Repo.update_all(from(p in Project, where: p.id == ^project.id), set: [name: "checks"])
+    Repo.update_all(from(p in Project, where: p.id == ^project.id), set: [name: "workflows"])
 
-    assert conn |> get("/#{account.name}/checks") |> redirected_to(302) == "/#{account.name}/checks/analytics"
+    assert conn |> get("/#{account.name}/workflows") |> redirected_to(302) == "/#{account.name}/workflows/analytics"
     # The check run page's path must not shadow the run pages every project has.
     assert_raise TuistWeb.Errors.NotFoundError, ~r/The run you are looking for/, fn ->
-      conn |> recycle() |> get("/#{account.name}/checks/runs/#{UUIDv7.generate()}")
+      conn |> recycle() |> get("/#{account.name}/workflows/runs/#{UUIDv7.generate()}")
     end
 
-    # Where checks are on, the Checks page wins.
+    # Where workflows are on, the Workflows page wins.
     stub(Tuist.Environment, :runners_available?, fn -> true end)
     stub(FunWithFlags, :enabled?, fn flag, _opts -> flag == :ci end)
-    refute conn |> recycle() |> get("/#{account.name}/checks") |> redirected_to(302) =~ "/analytics"
+    refute conn |> recycle() |> get("/#{account.name}/workflows") |> redirected_to(302) =~ "/analytics"
   end
 
   test "without a pulse project, the Pulse page is left alone", %{conn: conn} do

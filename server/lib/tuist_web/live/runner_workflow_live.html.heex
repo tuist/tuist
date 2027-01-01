@@ -1,6 +1,6 @@
 <div id="runner-workflow">
   <.button
-    label={dgettext("dashboard_runners", "Workflows")}
+    label={dgettext("dashboard_runners", "Pipelines")}
     data-part="back-button"
     variant="secondary"
     size="medium"
@@ -45,7 +45,7 @@
         id="widget-workflow-total-jobs"
         title={dgettext("dashboard_runners", "Total jobs")}
         legend_color="primary"
-        description={dgettext("dashboard_runners", "Workflow jobs enqueued in the last 30 days.")}
+        description={dgettext("dashboard_runners", "Pipeline jobs enqueued in the last 30 days.")}
         value={if ready?, do: format_number(@jobs_count.result.count)}
         loading={!ready?}
         selected={@analytics_selected_widget == "total_jobs"}
@@ -398,7 +398,7 @@
         <.empty_card_section
           title={
             if @search == "" and Enum.empty?(@active_filters) do
-              dgettext("dashboard_runners", "No jobs yet for this workflow")
+              dgettext("dashboard_runners", "No jobs yet for this pipeline")
             else
               dgettext("dashboard_runners", "No jobs match the current filters")
             end

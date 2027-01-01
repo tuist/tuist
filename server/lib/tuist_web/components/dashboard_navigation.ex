@@ -31,8 +31,8 @@ defmodule TuistWeb.DashboardNavigation do
       [
         item(dgettext("dashboard", "Projects"), root <> "/projects", "folders"),
         item(
-          dgettext("dashboard", "Checks"),
-          root <> "/checks",
+          dgettext("dashboard", "Workflows"),
+          root <> "/workflows",
           "schema",
           Checks.available?(account) and Authorization.authorize(:runners_read, user, account) == :ok
         ),
@@ -43,7 +43,7 @@ defmodule TuistWeb.DashboardNavigation do
           root <> "/runners",
           "server",
           [
-            item(dgettext("dashboard", "Workflows"), root <> "/runners/workflows", "versions"),
+            item(dgettext("dashboard", "Pipelines"), root <> "/runners/workflows", "versions"),
             item(dgettext("dashboard", "Jobs"), root <> "/runners/jobs", "stack_2"),
             item(dgettext("dashboard_runners", "Volumes"), root <> "/runners/volumes", "database"),
             item(

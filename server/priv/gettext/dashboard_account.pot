@@ -5232,16 +5232,6 @@ msgstr ""
 msgid "Security"
 msgstr ""
 
-#: lib/tuist_web/components/vault_components.ex:214
-#, elixir-autogen, elixir-format
-msgid "Checks"
-msgstr ""
-
-#: lib/tuist_web/live/vault_live.ex:164
-#, elixir-autogen, elixir-format
-msgid "Checks of these repositories will receive it: %{repositories}."
-msgstr ""
-
 #: lib/tuist_web/live/vault_live.ex:540
 #, elixir-autogen, elixir-format
 msgid "Connect the vault to the jobs that need its secrets."
@@ -5261,11 +5251,6 @@ msgstr ""
 #: lib/tuist_web/live/vaults_live.ex:106
 #, elixir-autogen, elixir-format
 msgid "Groups of secrets that your jobs on Tuist receive as environment variables. Nothing receives a vault's secrets until you connect it."
-msgstr ""
-
-#: lib/tuist_web/live/vault_live.ex:180
-#, elixir-autogen, elixir-format
-msgid "Its checks receive every secret in this vault, but only when a push to the default branch starts them. Anyone who can push to that branch can read them, so protect it. Checks of pull requests never receive any."
 msgstr ""
 
 #: lib/tuist_web/live/vault_live.ex:442
@@ -5304,12 +5289,27 @@ msgstr ""
 msgid "Cancelled"
 msgstr ""
 
-#: lib/tuist_web/live/audit_log_live.ex:99
-#, elixir-autogen, elixir-format
-msgid "Check run"
-msgstr ""
-
 #: lib/tuist_web/live/audit_log_live.ex:86
 #, elixir-autogen, elixir-format
 msgid "Rerun"
+msgstr ""
+
+#: lib/tuist_web/live/vault_live.ex:180
+#, elixir-autogen, elixir-format
+msgid "Its workflows receive every secret in this vault, but only when a push to the default branch starts them. Anyone who can push to that branch can read them, so protect it. Workflows of pull requests never receive any."
+msgstr ""
+
+#: lib/tuist_web/live/audit_log_live.ex:99
+#, elixir-autogen, elixir-format
+msgid "Workflow run"
+msgstr ""
+
+#: lib/tuist_web/components/vault_components.ex:214
+#, elixir-autogen, elixir-format
+msgid "Workflows"
+msgstr ""
+
+#: lib/tuist_web/live/vault_live.ex:164
+#, elixir-autogen, elixir-format
+msgid "Workflows of these repositories will receive it: %{repositories}."
 msgstr ""

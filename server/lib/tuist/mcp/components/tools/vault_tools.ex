@@ -21,7 +21,8 @@ defmodule Tuist.MCP.Components.Tools.VaultTools do
     },
     "repository" => %{
       "type" => "string",
-      "description" => "For checks: the owner/name of the GitHub repository whose checks receive the vault's secrets."
+      "description" =>
+        "For workflows: the owner/name of the GitHub repository whose workflows receive the vault's secrets."
     }
   }
 
@@ -59,11 +60,11 @@ defmodule Tuist.MCP.Components.Tools.VaultTools do
             "items" => %{"type" => "string"},
             "description" => "The projects whose remote builds receive the secrets. * stands for all."
           },
-          "checks" => %{
+          "workflows" => %{
             "type" => "array",
             "items" => %{"type" => "string"},
             "description" =>
-              "The GitHub repositories whose checks receive the secrets, when a push to the default branch starts them."
+              "The GitHub repositories whose workflows receive the secrets, when a push to the default branch starts them."
           }
         }),
       "secrets" => %{
@@ -291,10 +292,10 @@ defmodule Tuist.MCP.Components.Tools.DisconnectVault do
   @impl EMCP.Tool
   def description,
     do:
-      "Take a connection from a vault, named as list_vaults returns it. Pass `project` for remote_builds and `repository` for checks. Its jobs stop receiving the secrets, and fail if they need them. While the vault is connected to *, every project's builds still receive them. Only the user can connect it again."
+      "Take a connection from a vault, named as list_vaults returns it. Pass `project` for remote_builds and `repository` for workflows. Its jobs stop receiving the secrets, and fail if they need them. While the vault is connected to *, every project's builds still receive them. Only the user can connect it again."
 
   def execute(conn, %{"feature" => feature} = arguments) do
-    target = arguments[if(feature == "checks", do: "repository", else: "project")]
+    target = arguments[if(feature == "workflows", do: "repository", else: "project")]
     VaultTools.change_vault(conn, arguments, &Secrets.disconnect(&1, feature, target, &2))
   end
 end

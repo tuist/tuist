@@ -312,7 +312,7 @@ defmodule Tuist.ChecksTest do
     actor = Secrets.actor(AccountsFixtures.user_fixture(), :dashboard)
     {:ok, vault} = Secrets.create_vault(account, "ci", actor)
     {:ok, vault} = Secrets.put_secret(vault, "NPM_TOKEN", "s3cret", actor)
-    {:ok, _} = Secrets.connect(vault, "checks", "acme/app", actor)
+    {:ok, _} = Secrets.connect(vault, "workflows", "acme/app", actor)
 
     for {event, receives?} <- [
           {push(), true},
@@ -349,7 +349,7 @@ defmodule Tuist.ChecksTest do
       actor = Secrets.actor(context.admin, :dashboard)
       {:ok, vault} = Secrets.create_vault(account, "ci", actor)
       {:ok, vault} = Secrets.put_secret(vault, "TEST_VALUE", "fixture", actor)
-      {:ok, _} = Secrets.connect(vault, "checks", "acme/app", actor)
+      {:ok, _} = Secrets.connect(vault, "workflows", "acme/app", actor)
 
       {:ok, {token, value}} =
         Tuist.Accounts.create_account_token(%{
@@ -359,7 +359,7 @@ defmodule Tuist.ChecksTest do
           all_projects: true
         })
 
-      url = "/api/accounts/#{account.name}/checks/runs/#{original.id}/rerun"
+      url = "/api/accounts/#{account.name}/workflows/runs/#{original.id}/rerun"
 
       conn =
         Phoenix.ConnTest.build_conn()
@@ -454,8 +454,8 @@ defmodule Tuist.ChecksTest do
 
     # A result for one branch must not pass for another's.
     drain()
-    assert_received {:check, %{name: "tuist/checks/release"}}
-    assert_received {:check, %{name: "tuist/checks/main"}}
+    assert_received {:check, %{name: "tuist/workflows/release"}}
+    assert_received {:check, %{name: "tuist/workflows/main"}}
   end
 
   test "a force-push back to an earlier commit runs it again", context do
@@ -519,12 +519,12 @@ defmodule Tuist.ChecksTest do
       flag, opts -> call_original(FunWithFlags, :enabled?, [flag, opts])
     end)
 
-    assert %{status: "failed", jobs: [], error: "Checks are not available" <> _} =
+    assert %{status: "failed", jobs: [], error: "Workflows are not available" <> _} =
              post_plan(planned, plan([{"ci", [entry("build", "//app")]}]))
 
     assert {:error, :checks_unavailable} = APIJobs.mint_acquisition(context.account.id, job.workflow_job_id)
     drain()
-    assert %{status: "cancelled", error: "Checks are not available" <> _} = reload(running)
+    assert %{status: "cancelled", error: "Workflows are not available" <> _} = reload(running)
     assert %WorkflowJob{status: "cancelled"} = Repo.get!(WorkflowJob, job.workflow_job_id)
   end
 
@@ -729,13 +729,13 @@ defmodule Tuist.ChecksTest do
   end
 
   test "a repository's tuist.toml sets up each platform's jobs on their own" do
-    toml = ~s([checks.linux]\nprepare = "ci/prepare"\nprofile = "large"\n)
+    toml = ~s([workflows.linux]\nprepare = "ci/prepare"\nprofile = "large"\n)
     assert {:ok, %{prepare: "ci/prepare", profile: "large"}} = RepositorySetups.parse(toml, :checks_linux)
     assert {:ok, %{prepare: nil, profile: nil}} = RepositorySetups.parse(toml, :checks_macos)
 
     for invalid <- [~s(prepare = "../outside"), ~s(prepare = "/etc/passwd"), "profile = 3"] do
       assert {invalid, {:error, :invalid_repository_config}} ==
-               {invalid, RepositorySetups.parse("[checks.linux]\n" <> invalid, :checks_linux)}
+               {invalid, RepositorySetups.parse("[workflows.linux]\n" <> invalid, :checks_linux)}
     end
   end
 

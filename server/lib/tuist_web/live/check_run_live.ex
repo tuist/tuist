@@ -69,7 +69,7 @@ defmodule TuistWeb.CheckRunLive do
      socket
      |> assign(
        :head_title,
-       "#{subject_label(run)} · #{run.repository} · #{dgettext("dashboard_checks", "Checks")} · #{account.name} · Tuist"
+       "#{subject_label(run)} · #{run.repository} · #{dgettext("dashboard_checks", "Workflows")} · #{account.name} · Tuist"
      )
      |> assign(reported: %{}, targets: [], params: %{}, refreshing: nil, graph_ticking: false)
      |> assign(log_target: nil, log_route: [], log: :loading, log_search: "", log_refreshing: false, log_reading: nil)
@@ -122,7 +122,7 @@ defmodule TuistWeb.CheckRunLive do
       {:ok, run} ->
         {:noreply,
          push_navigate(socket,
-           to: ~p"/#{assigns.selected_account.name}/checks/run/#{run.id}"
+           to: ~p"/#{assigns.selected_account.name}/workflows/run/#{run.id}"
          )}
 
       {:error, reason} ->
@@ -285,7 +285,7 @@ defmodule TuistWeb.CheckRunLive do
   # The page's path with some of its params changed. nil removes one.
   defp run_path(%{selected_account: account, run: run, params: params}, changes) do
     params = for {name, value} <- Map.merge(params, changes), value != nil, do: {name, to_string(value)}
-    ~p"/#{account.name}/checks/run/#{run.id}?#{params}"
+    ~p"/#{account.name}/workflows/run/#{run.id}?#{params}"
   end
 
   # Running targets show how long they have run.
@@ -348,8 +348,8 @@ defmodule TuistWeb.CheckRunLive do
       <.button
         variant="secondary"
         size="medium"
-        label={dgettext("dashboard_checks", "Checks")}
-        navigate={~p"/#{@selected_account.name}/checks"}
+        label={dgettext("dashboard_checks", "Workflows")}
+        navigate={~p"/#{@selected_account.name}/workflows"}
         data-part="back-button"
       >
         <:icon_left><.arrow_left /></:icon_left>

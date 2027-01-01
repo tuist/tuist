@@ -1,5 +1,5 @@
 defmodule Tuist.MCP.Components.Tools.CheckTools do
-  @moduledoc "What the check tools share (`Tuist.Checks`)."
+  @moduledoc "What the workflow run tools share (`Tuist.Checks`)."
 
   alias Tuist.Accounts.AuthenticatedAccount
   alias Tuist.Accounts.User
@@ -19,11 +19,11 @@ defmodule Tuist.MCP.Components.Tools.CheckTools do
     %{
       "type" => "object",
       "properties" =>
-        Map.put(account_properties(), "check_run_id", %{
+        Map.put(account_properties(), "workflow_run_id", %{
           "type" => "string",
-          "description" => "The id of the check run."
+          "description" => "The id of the workflow run."
         }),
-      "required" => ["account_handle", "check_run_id"],
+      "required" => ["account_handle", "workflow_run_id"],
       "additionalProperties" => false
     }
   end
@@ -84,12 +84,12 @@ defmodule Tuist.MCP.Components.Tools.CheckTools do
     })
   end
 
-  @doc "The account the subject may `:read` or `:update` runners of, when it has checks."
+  @doc "The account the subject may `:read` or `:update` runners of, when it has workflows."
   def authorize(arguments, assigns, action) do
     with {:ok, account} <- MCPTool.resolve_and_authorize_account(arguments, assigns, action, :runners) do
       if Checks.available?(account),
         do: {:ok, account},
-        else: {:error, "Checks are not available for this account."}
+        else: {:error, "Workflows are not available for this account."}
     end
   end
 
@@ -110,14 +110,14 @@ defmodule Tuist.MCP.Components.Tools.CheckTools do
   end
 
   @doc "The run, when the subject may see it and, to `:update` it, act on its repository."
-  def get_run(%{"check_run_id" => run_id} = arguments, assigns, action) do
+  def get_run(%{"workflow_run_id" => run_id} = arguments, assigns, action) do
     with {:ok, account} <- authorize(arguments, assigns, action),
          repositories = private_repositories(assigns, account),
          {:ok, run} <- Checks.get_run(account, run_id, private_repositories: repositories),
          true <- (action == :read or Checks.repository_permitted?(repositories, run.repository)) || {:error, :not_found} do
       {:ok, account, run}
     else
-      {:error, :not_found} -> {:error, "The check run was not found."}
+      {:error, :not_found} -> {:error, "The workflow run was not found."}
       {:error, _message} = error -> error
     end
   end
@@ -137,11 +137,11 @@ defmodule Tuist.MCP.Components.Tools.CheckTools do
 end
 
 defmodule Tuist.MCP.Components.Tools.ListCheckRuns do
-  @moduledoc "List an account's check runs, newest first."
+  @moduledoc "List an account's workflow runs, newest first."
 
   use Tuist.MCP.Tool,
-    name: "list_check_runs",
-    title: "List Check Runs",
+    name: "list_workflow_runs",
+    title: "List Workflow Runs",
     read_only_hint: true,
     schema: %{
       "type" => "object",
@@ -196,11 +196,11 @@ defmodule Tuist.MCP.Components.Tools.ListCheckRuns do
 end
 
 defmodule Tuist.MCP.Components.Tools.GetCheckRun do
-  @moduledoc "Get a check run and its jobs."
+  @moduledoc "Get a workflow run and its jobs."
 
   use Tuist.MCP.Tool,
-    name: "get_check_run",
-    title: "Get Check Run",
+    name: "get_workflow_run",
+    title: "Get Workflow Run",
     read_only_hint: true,
     schema: Tuist.MCP.Components.Tools.CheckTools.run_input_schema(),
     output_schema:
@@ -213,7 +213,7 @@ defmodule Tuist.MCP.Components.Tools.GetCheckRun do
 
   @impl EMCP.Tool
   def description,
-    do: "Get a check run's status and jobs. Read a job's log with list_runner_job_logs and its workflow_job_id."
+    do: "Get a workflow run's status and jobs. Read a job's log with list_runner_job_logs and its workflow_job_id."
 
   def execute(conn, arguments) do
     with {:ok, account, run} <- CheckTools.get_run(arguments, conn.assigns, :read) do
@@ -226,8 +226,8 @@ defmodule Tuist.MCP.Components.Tools.StartCheckRun do
   @moduledoc "Start the triggers a manual or schedule event matches."
 
   use Tuist.MCP.Tool,
-    name: "start_check_run",
-    title: "Start Check Run",
+    name: "start_workflow_run",
+    title: "Start Workflow Run",
     read_only_hint: false,
     destructive_hint: false,
     schema: %{
@@ -271,7 +271,7 @@ defmodule Tuist.MCP.Components.Tools.StartCheckRun do
   def description,
     do:
       "Run the triggers a repository's root struo.star declares for the manual or schedule event, at a pushed commit. " <>
-        "Follow it with get_check_run. It uses the account's runner minutes."
+        "Follow it with get_workflow_run. It uses the account's runner minutes."
 
   def execute(conn, arguments) do
     with {:ok, account} <- CheckTools.authorize(arguments, conn.assigns, :update) do
@@ -293,11 +293,11 @@ defmodule Tuist.MCP.Components.Tools.StartCheckRun do
 end
 
 defmodule Tuist.MCP.Components.Tools.CancelCheckRun do
-  @moduledoc "Cancel a check run and its unfinished jobs."
+  @moduledoc "Cancel a workflow run and its unfinished jobs."
 
   use Tuist.MCP.Tool,
-    name: "cancel_check_run",
-    title: "Cancel Check Run",
+    name: "cancel_workflow_run",
+    title: "Cancel Workflow Run",
     read_only_hint: false,
     destructive_hint: true,
     schema: Tuist.MCP.Components.Tools.CheckTools.run_input_schema(),
@@ -310,7 +310,7 @@ defmodule Tuist.MCP.Components.Tools.CancelCheckRun do
   alias Tuist.MCP.Components.Tools.CheckTools
 
   @impl EMCP.Tool
-  def description, do: "Cancel a check run and its unfinished jobs. A finished run is returned unchanged."
+  def description, do: "Cancel a workflow run and its unfinished jobs. A finished run is returned unchanged."
 
   def execute(conn, arguments) do
     with {:ok, account, run} <- CheckTools.get_run(arguments, conn.assigns, :update) do
@@ -322,11 +322,11 @@ defmodule Tuist.MCP.Components.Tools.CancelCheckRun do
 end
 
 defmodule Tuist.MCP.Components.Tools.RerunCheckRun do
-  @moduledoc "Start a new run of a check run's event at the same commits."
+  @moduledoc "Start a new run of a workflow run's event at the same commits."
 
   use Tuist.MCP.Tool,
-    name: "rerun_check_run",
-    title: "Rerun Check Run",
+    name: "rerun_workflow_run",
+    title: "Rerun Workflow Run",
     read_only_hint: false,
     destructive_hint: false,
     schema: Tuist.MCP.Components.Tools.CheckTools.run_input_schema(),
@@ -340,7 +340,7 @@ defmodule Tuist.MCP.Components.Tools.RerunCheckRun do
 
   @impl EMCP.Tool
   def description,
-    do: "Start a new run of the same event at the same commits as a check run. It uses the account's runner minutes."
+    do: "Start a new run of the same event at the same commits as a workflow run. It uses the account's runner minutes."
 
   def execute(conn, arguments) do
     with {:ok, account, run} <- CheckTools.get_run(arguments, conn.assigns, :update) do

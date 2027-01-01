@@ -96,7 +96,7 @@ defmodule TuistWeb.AuditLogLive do
       {"oidc_trust_policy", dgettext("dashboard_account", "Trust policy")},
       {"amp_workspace_connection", dgettext("dashboard_account", "Amp workspace")},
       {"account_image", dgettext("dashboard_account", "Image")},
-      {"check_run", dgettext("dashboard_account", "Check run")}
+      {"check_run", dgettext("dashboard_account", "Workflow run")}
     ]
   end
 

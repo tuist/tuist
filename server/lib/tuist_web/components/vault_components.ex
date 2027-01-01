@@ -126,7 +126,7 @@ defmodule TuistWeb.VaultComponents do
         <.text_and_description_cell
           :if={event.feature}
           label={
-            target_label(if event.feature == "checks", do: event.repository, else: event.project)
+            target_label(if event.feature == "workflows", do: event.repository, else: event.project)
           }
           description={feature_label(event.feature)}
         />
@@ -211,5 +211,5 @@ defmodule TuistWeb.VaultComponents do
   def target_label(target), do: target
 
   def feature_label("remote_builds"), do: dgettext("dashboard_account", "Remote builds")
-  def feature_label("checks"), do: dgettext("dashboard_account", "Checks")
+  def feature_label("workflows"), do: dgettext("dashboard_account", "Workflows")
 end

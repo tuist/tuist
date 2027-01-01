@@ -33,7 +33,7 @@ defmodule TuistWeb.RunnerWorkflowLive do
     workflow_name = URI.decode(workflow_name_param)
 
     head_title =
-      "#{display_workflow(workflow_name)} · #{repository} · #{dgettext("dashboard_runners", "Workflows")} · #{selected_account.name} · Tuist"
+      "#{display_workflow(workflow_name)} · #{repository} · #{dgettext("dashboard_runners", "Pipelines")} · #{selected_account.name} · Tuist"
 
     {:ok,
      socket

@@ -26,7 +26,7 @@ defmodule TuistWeb.ChecksLive do
   alias TuistWeb.Utilities.Query
   alias TuistWeb.Utilities.SHA
 
-  @docs_url "https://tuist.dev/en/docs/guides/features/checks"
+  @docs_url "https://tuist.dev/en/docs/guides/features/workflows"
   @sorts ~w(started repository duration)
   @widgets ~w(runs failed duration)
   # A run with many targets changes many times a second.
@@ -44,7 +44,7 @@ defmodule TuistWeb.ChecksLive do
 
     {:ok,
      assign(socket,
-       head_title: "#{dgettext("dashboard_checks", "Checks")} · #{account.name} · Tuist",
+       head_title: "#{dgettext("dashboard_checks", "Workflows")} · #{account.name} · Tuist",
        docs_url: @docs_url,
        connected: match?({:ok, _installation}, VCS.get_github_app_installation_for_account(account.id)),
        refreshing: false,
@@ -205,7 +205,7 @@ defmodule TuistWeb.ChecksLive do
   # without one.
   defp decoded_query(%{assigns: %{uri: %URI{query: query}}}), do: URI.decode_query(query || "")
 
-  defp list_path(%{assigns: %{selected_account: account}}, params), do: ~p"/#{account.name}/checks?#{params}"
+  defp list_path(%{assigns: %{selected_account: account}}, params), do: ~p"/#{account.name}/workflows?#{params}"
 
   defp parse_page(value) do
     case Integer.parse(value || "") do
@@ -282,7 +282,7 @@ defmodule TuistWeb.ChecksLive do
   def duration_label(run),
     do: DateFormatter.format_duration_from_milliseconds(DateTime.diff(run.finished_at, run.inserted_at, :millisecond))
 
-  defp run_path(account, run), do: ~p"/#{account.name}/checks/run/#{run.id}"
+  defp run_path(account, run), do: ~p"/#{account.name}/workflows/run/#{run.id}"
 
   @doc "What a run is about: its pull request, branch or tag."
   def subject_label(%Run{pull_request_number: number}) when is_integer(number),
@@ -322,7 +322,7 @@ defmodule TuistWeb.ChecksLive do
           title={
             dgettext(
               "dashboard_checks",
-              "Install Tuist's GitHub App to run checks for your repositories."
+              "Install Tuist's GitHub App to run workflows for your repositories."
             )
           }
         />
@@ -535,7 +535,7 @@ defmodule TuistWeb.ChecksLive do
         </.card_section>
       </.async_card>
 
-      <.card title={dgettext("dashboard_checks", "Checks")} icon="schema" data-part="runs">
+      <.card title={dgettext("dashboard_checks", "Workflows")} icon="schema" data-part="runs">
         <.card_section data-part="runs-section">
           <div data-part="filters">
             <.form for={%{}} id="checks-search-form" phx-change="search" phx-submit="search">

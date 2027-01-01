@@ -74,9 +74,9 @@ defmodule Tuist.Checks.Workers.GitHubCheckWorker do
 
   defp replaced?(_run), do: false
 
-  def check_name(%Run{event: "vcs.change_proposed", ref: "refs/heads/" <> branch}), do: "tuist/checks/#{branch}"
-  def check_name(%Run{event: "vcs.ref_changed", ref: ref}), do: "tuist/checks (push to #{short(ref)})"
-  def check_name(%Run{event: event, ref: ref}), do: "tuist/checks (#{event} on #{short(ref)})"
+  def check_name(%Run{event: "vcs.change_proposed", ref: "refs/heads/" <> branch}), do: "tuist/workflows/#{branch}"
+  def check_name(%Run{event: "vcs.ref_changed", ref: ref}), do: "tuist/workflows (push to #{short(ref)})"
+  def check_name(%Run{event: event, ref: ref}), do: "tuist/workflows (#{event} on #{short(ref)})"
 
   # A branch and a tag can have the same name.
   defp short("refs/heads/" <> branch), do: branch
@@ -98,7 +98,7 @@ defmodule Tuist.Checks.Workers.GitHubCheckWorker do
         |> Map.merge(%{
           name: check_name(run),
           head_sha: run.revision,
-          details_url: Environment.app_url(path: "/#{run.account.name}/checks/run/#{run.id}"),
+          details_url: Environment.app_url(path: "/#{run.account.name}/workflows/run/#{run.id}"),
           external_id: run.id
         })
         |> Client.create_check_run()

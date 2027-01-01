@@ -1,22 +1,22 @@
 ---
 {
-  "title": "Checks",
+  "title": "Workflows",
   "titleTemplate": ":title · Features · Guides · Tuist",
-  "description": "Run your CI, and any other verification, on every push and pull request. Write it in Struo and run it on Tuist's runners."
+  "description": "Test every pull request and deploy every push. Write it in Struo and run it on Tuist's runners."
 }
 ---
-# Checks {#checks}
+# Workflows {#workflows}
 
-Checks run your CI, and any other verification, on every change. You write them in [Struo](https://struo.run?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=docs-checks) and declare what runs with `trigger` in the `struo.star` at the root of your repository. When someone pushes or opens a pull request, Tuist runs the targets the matching triggers name, each on its own <.localized_link href="/guides/features/runners">Tuist Runner</.localized_link>, and reports the result as a GitHub check.
+Workflows test, build and deploy your code when it changes. You write them in [Struo](https://struo.run?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=docs-workflows) and declare what runs with `trigger` in the `struo.star` at the root of your repository. When someone pushes or opens a pull request, Tuist runs the targets the matching triggers name, each on its own <.localized_link href="/guides/features/runners">Tuist Runner</.localized_link>, and reports the result as a GitHub check.
 
 > [!NOTE]
-> Checks are in early access. Contact us to turn them on for your account.
+> Workflows are in early access. Contact us to turn them on for your account.
 
 ## Requirements {#requirements}
 
 - Tuist's GitHub App installed for your organization, with access to the repository.
 - <.localized_link href="/guides/features/runners">Tuist Runners</.localized_link> with a Linux runner profile, which every run is planned on, and a macOS profile if a target needs one.
-- A GitHub App that receives `push` and `pull_request` events and can read the repository's contents. See <.localized_link href="/guides/integrations/gitforge/github#github-app-checks">App permissions for Checks</.localized_link>.
+- A GitHub App that receives `push` and `pull_request` events and can read the repository's contents. See <.localized_link href="/guides/integrations/gitforge/github#github-app-workflows">App permissions for Workflows</.localized_link>.
 
 ## Quick start {#quick-start}
 
@@ -41,7 +41,7 @@ trigger(
 
 Merge it into your default branch. The next pull request runs `checks`. There is nothing to turn on: `struo.star` decides what runs, and a commit without one runs nothing.
 
-Checks belong to your organization. Every repository the GitHub App can access can have them, with or without a Tuist project. All the runs are on the organization's **Checks** page.
+Workflows belong to your organization. Every repository the GitHub App can access can have them, with or without a Tuist project. All the runs are on the organization's **Workflows** page.
 
 ## Events {#events}
 
@@ -91,11 +91,11 @@ The graph needs the repository to be [connected to a Tuist project](#cache), bec
 Struo is installed for you. Name a script that installs the other tools your targets need in the repository's `tuist.toml`:
 
 ```toml
-[checks.linux]
+[workflows.linux]
     prepare = "scripts/prepare"
     profile = "linux-large"
 
-[checks.macos]
+[workflows.macos]
     prepare = "scripts/prepare-macos"
 ```
 
@@ -126,7 +126,7 @@ A Struo action doesn't inherit the runner's environment. Set what a `genrule` ne
 
 ## Secrets {#secrets}
 
-A check that publishes a package or deploys needs a credential. Keep it in a <.localized_link href="/guides/features/remote-builds#secrets">vault</.localized_link>, and connect the vault to the repository's checks under **Settings > Vaults**, or with the CLI:
+A workflow that publishes a package or deploys needs a credential. Keep it in a <.localized_link href="/guides/features/remote-builds#secrets">vault</.localized_link>, and connect the vault to the repository's workflows under **Settings > Vaults**, or with the CLI:
 
 ```bash
 tuist secret vault create releases
@@ -136,7 +136,7 @@ tuist secret vault connect releases --repository acme/app
 
 Only the machines that **a push to the default branch** starts receive the secrets, as environment variables. Pull requests, other branches, tags, and runs started through the API or the MCP server never do, and their log says so. Rerunning such a push receives them too, as it runs the same commit.
 
-Anyone who can push to the default branch can change what its checks run, and so can read the secrets. Protect the branch and require reviews before you connect a vault.
+Anyone who can push to the default branch can change what its workflows run, and so can read the secrets. Protect the branch and require reviews before you connect a vault.
 
 A target doesn't see the runner's environment. Declare the secret in a target kind, which passes it to the one action that needs it. Save this as `release/publish.star`:
 
@@ -182,13 +182,13 @@ Two vaults connected to the same repository can't hold secrets with the same nam
 
 ## Pull requests and security {#security}
 
-- The triggers of a pull request are read from its base commit, so a pull request can't remove its own checks. A change to `struo.star`'s triggers takes effect once it is merged.
+- The triggers of a pull request are read from its base commit, so a pull request can't change its own workflows. A change to `struo.star`'s triggers takes effect once it is merged.
 - Pull requests from forks don't start runs.
 - Only a push to the default branch can write the cache of the projects connected to its repository. Every other run reads it.
-- Only a push to the default branch receives <.localized_link href="/guides/features/checks#secrets">secrets</.localized_link>.
+- Only a push to the default branch receives <.localized_link href="/guides/features/workflows#secrets">secrets</.localized_link>.
 - A newer commit of a pull request cancels the runs of its older commits.
 
-To block merging until your checks pass, require the `tuist/checks/<branch>` check in that branch's protection rules, such as `tuist/checks/main` for `main`. Each base branch has a check of its own, so a pull request into another branch with the same commit can't pass for it. A push has its own check too, such as `tuist/checks (push to main)`. A pull request that starts no trigger reports it as skipped, which GitHub accepts.
+To block merging until your workflows pass, require the `tuist/workflows/<branch>` check in that branch's protection rules, such as `tuist/workflows/main` for `main`. Each base branch has a check of its own, so a pull request into another branch with the same commit can't pass for it. A push has its own check too, such as `tuist/workflows (push to main)`. A pull request that starts no trigger reports it as skipped, which GitHub accepts.
 
 ## Use the cache {#cache}
 
@@ -207,4 +207,4 @@ The [API](https://tuist.dev/api/docs) starts, lists, reads, cancels and reruns r
 
 ## Limitations {#limitations}
 
-Checks don't support dependencies between `invoke` entries, path filters, service containers, uploaded artifacts, merge queues or timetables for `schedule` yet.
+Workflows don't support dependencies between `invoke` entries, path filters, service containers, uploaded artifacts, merge queues or timetables for `schedule` yet.

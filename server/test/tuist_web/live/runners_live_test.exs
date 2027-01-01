@@ -64,7 +64,7 @@ defmodule TuistWeb.RunnersLiveTest do
 
     assert html =~ "Total jobs"
     assert html =~ "Avg. job duration"
-    assert html =~ "Avg. workflow duration"
+    assert html =~ "Avg. pipeline duration"
     assert html =~ "Concurrency"
     assert html =~ "16 vCPU limit"
     assert html =~ "48 GB limit"
@@ -136,7 +136,7 @@ defmodule TuistWeb.RunnersLiveTest do
     {:ok, lv, _html} = live(conn, ~p"/#{account.name}/runners")
     html = render_async(lv, @render_async_timeout)
 
-    assert html =~ "Workflows"
+    assert html =~ "Recent pipelines"
     assert html =~ "Concurrency"
     assert html =~ "Recent jobs"
     assert html =~ "No jobs yet"
@@ -154,9 +154,9 @@ defmodule TuistWeb.RunnersLiveTest do
     html = render_async(lv, @render_async_timeout)
 
     assert html =~ "Every recent job was skipped or cancelled"
-    assert html =~ "Every recent workflow run was skipped or cancelled"
+    assert html =~ "Every recent pipeline run was skipped or cancelled"
     refute html =~ "No jobs yet"
-    # The rows exist behind the Jobs and Workflows pages' own filters,
+    # The rows exist behind the Jobs and Pipelines pages' own filters,
     # so the way there must stay open and the onboarding link away.
     refute html =~ "Get started"
     assert Enum.all?(view_more_buttons(html), &(not disabled?(&1)))

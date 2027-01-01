@@ -63,7 +63,7 @@ defmodule TuistWeb.API.VaultsController do
   @repository %Schema{
     type: :string,
     description:
-      "For `checks`, which require it: the `owner/name` of the GitHub repository whose checks receive the secrets."
+      "For `workflows`, which require it: the `owner/name` of the GitHub repository whose workflows receive the secrets."
   }
 
   @vault %Schema{
@@ -100,10 +100,10 @@ defmodule TuistWeb.API.VaultsController do
             items: %Schema{type: :string},
             description: "The handles of the projects whose remote builds receive them. `*` stands for all projects."
           },
-          checks: %Schema{
+          workflows: %Schema{
             type: :array,
             items: %Schema{type: :string},
-            description: "The GitHub repositories whose checks receive them, as `owner/name`."
+            description: "The GitHub repositories whose workflows receive them, as `owner/name`."
           }
         }
       }
@@ -230,7 +230,7 @@ defmodule TuistWeb.API.VaultsController do
   operation(:connect,
     summary: "Connect a vault.",
     description:
-      "Lets a project's remote builds, or a repository's checks, receive the vault's secrets, now and as they change. Only remote builds started by someone signed in who can manage the account's secrets receive them, and only checks that a push to the default branch starts. Only someone signed in can connect a vault, not an account token.",
+      "Lets a project's remote builds, or a repository's workflows, receive the vault's secrets, now and as they change. Only remote builds started by someone signed in who can manage the account's secrets receive them, and only workflows that a push to the default branch starts. Only someone signed in can connect a vault, not an account token.",
     operation_id: "connectVault",
     parameters: @vault_parameters,
     request_body:
@@ -247,7 +247,7 @@ defmodule TuistWeb.API.VaultsController do
   def connect(%{assigns: %{vault: vault}, body_params: %{feature: feature} = params} = conn, _params),
     do: vault |> Secrets.connect(feature, target(params), actor(conn)) |> respond(conn)
 
-  defp target(%{feature: "checks"} = params), do: params[:repository]
+  defp target(%{feature: "workflows"} = params), do: params[:repository]
   defp target(params), do: params[:project]
 
   operation(:disconnect,

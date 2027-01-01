@@ -1377,7 +1377,7 @@ msgstr ""
 msgid "Webhooks"
 msgstr ""
 
-#: lib/tuist_web/components/dashboard_navigation.ex:46
+#: lib/tuist_web/components/dashboard_navigation.ex:34
 #, elixir-autogen, elixir-format
 msgid "Workflows"
 msgstr ""
@@ -3647,7 +3647,7 @@ msgstr ""
 msgid "Personal settings"
 msgstr ""
 
-#: lib/tuist_web/components/dashboard_navigation.ex:34
+#: lib/tuist_web/components/dashboard_navigation.ex:46
 #, elixir-autogen, elixir-format
-msgid "Checks"
+msgid "Pipelines"
 msgstr ""

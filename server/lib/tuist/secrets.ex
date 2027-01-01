@@ -11,7 +11,7 @@ defmodule Tuist.Secrets do
     uploads, so whoever starts one can read what it receives. Only builds that
     someone who may change the secrets starts while signed in are trusted.
     Those of agents and tokens are not.
-  - Checks (`Tuist.Checks`) run what anyone who can push wrote. Only the runs of
+  - Workflows (`Tuist.Checks`) run what anyone who can push wrote. Only the runs of
     a push to the default branch are trusted, and never those of a pull request,
     of another branch or that someone asked for.
 
@@ -166,7 +166,7 @@ defmodule Tuist.Secrets do
   @doc """
   Lets jobs of `feature` receive the vault's secrets. `target` is the handle of
   a project for `remote_builds`, or `*` for all of them, and the `owner/name` of
-  a GitHub repository for `checks`. Connecting it again changes nothing. Only
+  a GitHub repository for `workflows`. Connecting it again changes nothing. Only
   someone signed in can.
   """
   def connect(%Vault{} = vault, feature, target, actor) do
@@ -246,9 +246,9 @@ defmodule Tuist.Secrets do
     end
   end
 
-  defp target(%Vault{account_id: account_id}, "checks", repository) do
+  defp target(%Vault{account_id: account_id}, "workflows", repository) do
     with {:ok, repository} <- Account |> Repo.get!(account_id) |> Checks.repository(repository),
-         do: {:ok, %{feature: "checks", github_repository_id: repository.id, repository: repository.full_name}}
+         do: {:ok, %{feature: "workflows", github_repository_id: repository.id, repository: repository.full_name}}
   end
 
   defp target(_vault, feature, "*"), do: {:ok, %{feature: feature, everywhere: true}}
@@ -267,15 +267,15 @@ defmodule Tuist.Secrets do
   end
 
   # GitHub's names don't tell upper from lower case.
-  defp named?(%Connection{feature: "checks", repository: name}, target),
+  defp named?(%Connection{feature: "workflows", repository: name}, target),
     do: is_binary(target) and String.downcase(name) == String.downcase(target)
 
   # Nor do project names.
   defp named?(connection, target),
     do: is_binary(target) and String.downcase(connection_target(connection)) == String.downcase(target)
 
-  defp event_target(%Connection{feature: "checks"} = connection),
-    do: %{feature: "checks", repository: connection.repository}
+  defp event_target(%Connection{feature: "workflows"} = connection),
+    do: %{feature: "workflows", repository: connection.repository}
 
   defp event_target(connection), do: %{feature: connection.feature, project: connection_target(connection)}
 
@@ -468,7 +468,7 @@ defmodule Tuist.Secrets do
     do: record(vault, type, Map.merge(attrs, %{secret_id: secret.id, secret_name: secret.name}))
 
   @doc """
-  What the claimed job of a remote build or a check run receives, once the log
+  What the claimed job of a remote build or a workflow run receives, once the log
   has it: `{:ok, values, withheld?}`, with a map of name to value, and whether
   its project or repository has secrets that it didn't get because the run isn't
   trusted. `{:error, :secrets_unavailable}` when the log can't be written or a
@@ -508,13 +508,13 @@ defmodule Tuist.Secrets do
 
     connected =
       from(c in Connection,
-        where: c.feature == "checks" and c.github_repository_id == ^run.github_repository_id,
+        where: c.feature == "workflows" and c.github_repository_id == ^run.github_repository_id,
         select: c.vault_id
       )
 
     secrets = connected_secrets(run.account_id, connected)
     delivered = if trusted?, do: secrets, else: []
-    details = Map.merge(starter(run), %{type: "delivered", feature: "checks"})
+    details = Map.merge(starter(run), %{type: "delivered", feature: "workflows"})
 
     # The jobs of a pull request going without is what always happens, so the
     # log doesn't have it: it would bury the deliveries.
@@ -670,7 +670,7 @@ defmodule Tuist.Secrets do
 
     %{
       name: vault.name,
-      connections: %{remote_builds: targets["remote_builds"] || [], checks: targets["checks"] || []},
+      connections: %{remote_builds: targets["remote_builds"] || [], workflows: targets["workflows"] || []},
       secrets: Enum.map(vault.secrets, &Map.take(&1, [:name, :last_used_at, :updated_at]))
     }
   end
@@ -698,7 +698,7 @@ defmodule Tuist.Secrets do
   def error_message(:not_connected), do: "The vault isn't connected to it."
 
   def error_message(:repository_not_accessible),
-    do: "Tuist's GitHub App isn't installed for this repository, so the vault can't be connected to its checks."
+    do: "Tuist's GitHub App isn't installed for this repository, so the vault can't be connected to its workflows."
 
   def error_message(reason) when reason in [:checks_unavailable, :github_not_connected, :github_unavailable],
     do: Checks.error_message(reason)

@@ -293,7 +293,7 @@ defmodule Tuist.Docs.Sidebar do
               %Item{label: "Gradle", slug: "/en/guides/features/remote-builds/gradle", icon: "brand_gradle"}
             ]
           },
-          %Item{label: "Checks", slug: "/en/guides/features/checks"}
+          %Item{label: "Workflows", slug: "/en/guides/features/workflows"}
         ]
       },
       %Group{

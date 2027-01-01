@@ -219,13 +219,13 @@ defmodule Tuist.Sandboxes.RepositorySetups do
     end
   end
 
-  # What check jobs (`Tuist.Checks`) read: the `[checks.linux]` or
-  # `[checks.macos]` table, which names the `prepare` script a job runs
+  # What check jobs (`Tuist.Checks`) read: the `[workflows.linux]` or
+  # `[workflows.macos]` table, which names the `prepare` script a job runs
   # before Struo and the runner `profile` it runs on.
   def parse(content, kind) when kind in [:checks_linux, :checks_macos] do
     platform = if kind == :checks_linux, do: "linux", else: "macos"
 
-    with {:ok, table} <- platform_table(content, "checks", platform),
+    with {:ok, table} <- platform_table(content, "workflows", platform),
          {:ok, prepare} <- script_path(table["prepare"]),
          {:ok, profile} <- version(table["profile"], @profile_name) do
       {:ok, %{prepare: prepare, profile: profile}}

@@ -104,7 +104,7 @@
         description={
           dgettext(
             "dashboard_runners",
-            "Workflow jobs received in the window, broken down by outcome."
+            "Pipeline jobs received in the window, broken down by outcome."
           )
         }
         value={
@@ -522,7 +522,7 @@
           />
           <.menu_item
             value="workflow"
-            label={dgettext("dashboard_runners", "Workflow")}
+            label={dgettext("dashboard_runners", "Pipeline")}
             patch={TuistWeb.RunnerJobsLive.column_sort_patch(assigns, "workflow")}
             selected={@sort_by == "workflow"}
           />
@@ -565,7 +565,7 @@
           </:col>
           <:col
             :let={job}
-            label={dgettext("dashboard_runners", "Workflow")}
+            label={dgettext("dashboard_runners", "Pipeline")}
             patch={TuistWeb.RunnerJobsLive.column_sort_patch(assigns, "workflow")}
             sort_order={@sort_by == "workflow" && @sort_order}
           >

@@ -891,21 +891,21 @@ These tools require account administration, or the `account:secrets:read` scope 
 | `list_vault_events` | List who changed the account's vaults and which jobs received or were refused a secret, newest first. Filter by `vault`, `secret_name` or `type`. | `account_handle` |
 | `create_vault` | Create an empty vault. Nothing receives its secrets until it is connected. | `account_handle`, `vault` |
 | `delete_vault` | Delete a vault with its secrets and connections. Its log stays. | `account_handle`, `vault` |
-| `disconnect_vault` | Take a connection from a vault. For `feature` `remote_builds`, pass `project`: a handle, or `*` for the connection to all. For `checks`, pass `repository`: its `owner/name`. | `account_handle`, `vault`, `feature` |
+| `disconnect_vault` | Take a connection from a vault. For `feature` `remote_builds`, pass `project`: a handle, or `*` for the connection to all. For `workflows`, pass `repository`: its `owner/name`. | `account_handle`, `vault`, `feature` |
 | `set_secret` | Change the value of a secret the vault already has. | `account_handle`, `vault`, `name`, `value` |
 | `delete_secret` | Delete a secret from a vault. Its log stays. | `account_handle`, `vault`, `name` |
 
-#### Checks
+#### Workflows
 
-These tools are available to accounts with <.localized_link href="/guides/features/checks">Checks</.localized_link>. Public account access only shows runs for repositories that GitHub identified as public when the run started. Private runs require the same access as logs. Read a job's log with `list_runner_job_logs` and its `workflow_job_id`.
+These tools are available to accounts with <.localized_link href="/guides/features/workflows">Workflows</.localized_link>. Public account access only shows runs for repositories that GitHub identified as public when the run started. Private runs require the same access as logs. Read a job's log with `list_runner_job_logs` and its `workflow_job_id`.
 
 | Tool | Description | Required parameters |
 |------|-------------|---------------------|
-| `list_check_runs` | List an account's check runs and their jobs, newest first. | `account_handle` |
-| `get_check_run` | Get a check run and its jobs. | `account_handle`, `check_run_id` |
-| `start_check_run` | Run the triggers declared for the `manual` or `schedule` event at a pushed commit. | `account_handle`, `repository` |
-| `cancel_check_run` | Cancel a run and its unfinished jobs. | `account_handle`, `check_run_id` |
-| `rerun_check_run` | Start a new run of the same event at the same commits. | `account_handle`, `check_run_id` |
+| `list_workflow_runs` | List an account's workflow runs and their jobs, newest first. | `account_handle` |
+| `get_workflow_run` | Get a workflow run and its jobs. | `account_handle`, `workflow_run_id` |
+| `start_workflow_run` | Run the triggers declared for the `manual` or `schedule` event at a pushed commit. | `account_handle`, `repository` |
+| `cancel_workflow_run` | Cancel a run and its unfinished jobs. | `account_handle`, `workflow_run_id` |
+| `rerun_workflow_run` | Start a new run of the same event at the same commits. | `account_handle`, `workflow_run_id` |
 
 #### Snapshots
 

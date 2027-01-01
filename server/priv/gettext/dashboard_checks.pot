@@ -27,14 +27,6 @@ msgstr ""
 msgid "Cancelled"
 msgstr ""
 
-#: lib/tuist_web/live/check_run_live.ex:72
-#: lib/tuist_web/live/check_run_live.ex:351
-#: lib/tuist_web/live/checks_live.ex:47
-#: lib/tuist_web/live/checks_live.ex:538
-#, elixir-autogen, elixir-format
-msgid "Checks"
-msgstr ""
-
 #: lib/tuist_web/components/check_targets.ex:130
 #: lib/tuist_web/live/checks_live.ex:578
 #, elixir-autogen, elixir-format
@@ -76,11 +68,6 @@ msgstr ""
 #: lib/tuist_web/live/checks_live.ex:555
 #, elixir-autogen, elixir-format
 msgid "Filter"
-msgstr ""
-
-#: lib/tuist_web/live/checks_live.ex:323
-#, elixir-autogen, elixir-format
-msgid "Install Tuist's GitHub App to run checks for your repositories."
 msgstr ""
 
 #: lib/tuist_web/live/checks_live.ex:296
@@ -641,4 +628,17 @@ msgstr ""
 #: lib/tuist_web/components/check_log.ex:191
 #, elixir-autogen, elixir-format
 msgid "%{system} · Started by %{triggers}"
+msgstr ""
+
+#: lib/tuist_web/live/checks_live.ex:323
+#, elixir-autogen, elixir-format
+msgid "Install Tuist's GitHub App to run workflows for your repositories."
+msgstr ""
+
+#: lib/tuist_web/live/check_run_live.ex:72
+#: lib/tuist_web/live/check_run_live.ex:351
+#: lib/tuist_web/live/checks_live.ex:47
+#: lib/tuist_web/live/checks_live.ex:538
+#, elixir-autogen, elixir-format
+msgid "Workflows"
 msgstr ""

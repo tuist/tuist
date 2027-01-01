@@ -26,8 +26,8 @@ public enum SecretsServiceError: LocalizedError, Equatable {
 public enum ServerVaultConnection: Equatable, Sendable {
     /// The remote builds of the project with this handle, or of all of them for `*`.
     case remoteBuilds(project: String)
-    /// The checks of the GitHub repository with this `owner/name`.
-    case checks(repository: String)
+    /// The workflows of the GitHub repository with this `owner/name`.
+    case workflows(repository: String)
 }
 
 /// An account's vaults and their secrets (`/api/accounts/:account_handle/vaults`), whose values never come back.
@@ -151,7 +151,7 @@ public struct SecretsService: SecretsServicing {
     ) async throws {
         let body: Operations.connectVault.Input.Body.jsonPayload = switch connection {
         case let .remoteBuilds(project): .init(feature: .remote_builds, project: project)
-        case let .checks(repository): .init(feature: .checks, repository: repository)
+        case let .workflows(repository): .init(feature: .workflows, repository: repository)
         }
         let response = try await send {
             try await makeClient(serverURL)
@@ -179,7 +179,7 @@ public struct SecretsService: SecretsServicing {
     ) async throws -> [ServerVaultConnection] {
         let query: Operations.disconnectVault.Input.Query = switch connection {
         case let .remoteBuilds(project): .init(feature: .remote_builds, project: project)
-        case let .checks(repository): .init(feature: .checks, repository: repository)
+        case let .workflows(repository): .init(feature: .workflows, repository: repository)
         }
         let response = try await send {
             try await makeClient(serverURL)
@@ -193,7 +193,7 @@ public struct SecretsService: SecretsServicing {
             let connections = try value.body.json.connections
             return switch connection {
             case .remoteBuilds: (connections.remote_builds ?? []).map { .remoteBuilds(project: $0) }
-            case .checks: (connections.checks ?? []).map { .checks(repository: $0) }
+            case .workflows: (connections.workflows ?? []).map { .workflows(repository: $0) }
             }
         case let .badRequest(value): throw SecretsServiceError.refused(try value.body.json.message)
         case let .forbidden(value): throw SecretsServiceError.refused(try value.body.json.message)

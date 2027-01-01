@@ -45,7 +45,7 @@ defmodule Tuist.Checks.Struo do
       { printf '{"workflows":'; cat "$plan/workflows.json"; printf ',"triggers":'; cat "$plan/triggers.json"; printf '}'; } >"$plan/plan.json"
       curl -fsS --retry 3 -X POST "$TUIST_URL/api/internal/checks/plan" \\
         -H "Authorization: Bearer $TUIST_CHECKS_TOKEN" -H "Content-Type: application/json" --data-binary "@$plan/plan.json"
-      echo "Planned the check jobs of $TUIST_JOB_COMMIT_SHA"
+      echo "Planned the workflow jobs of $TUIST_JOB_COMMIT_SHA"
       """
   end
 

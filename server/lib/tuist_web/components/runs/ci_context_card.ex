@@ -32,7 +32,7 @@ defmodule TuistWeb.Runs.CIContextCard do
         <.card_section data-part="ci-context-section">
           <div data-part="ci-context-grid">
             <div data-part="ci-context-metadata">
-              <div data-part="title">{dgettext("dashboard_runners", "Workflow")}</div>
+              <div data-part="title">{dgettext("dashboard_runners", "Pipeline")}</div>
               <span data-part="label">
                 <.link
                   :if={@context.workflow_path}

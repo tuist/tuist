@@ -58,7 +58,7 @@ defmodule TuistWeb.ChecksLiveTest do
 
     ProjectsFixtures.project_fixture(account_id: user.account.id, vcs_connection: [repository_full_handle: "acme/app"])
 
-    %{conn: log_in_user(conn, user), account: user.account, url: "/#{user.account.name}/checks"}
+    %{conn: log_in_user(conn, user), account: user.account, url: "/#{user.account.name}/workflows"}
   end
 
   test "lists the account's runs", %{conn: conn, url: url, account: account} do
@@ -565,7 +565,7 @@ defmodule TuistWeb.ChecksLiveTest do
   end
 
   test "an account without the :ci flag has no page or sidebar link", %{conn: conn, url: url} do
-    jobs = String.replace_suffix(url, "/checks", "/runners/jobs")
+    jobs = String.replace_suffix(url, "/workflows", "/runners/jobs")
     {:ok, view, _html} = live(conn, jobs)
     assert has_element?(view, ~s(a[href="#{url}"]))
 
@@ -600,7 +600,7 @@ defmodule TuistWeb.ChecksLiveTest do
 
     {:ok, run} = Checks.start_requested_run(account, %{repository: "acme/app", revision: @sha})
     {:ok, _run} = Checks.cancel_run(run)
-    {:ok, view, _html} = build_conn() |> log_in_user(member) |> live("/#{account.name}/checks/run/#{run.id}")
+    {:ok, view, _html} = build_conn() |> log_in_user(member) |> live("/#{account.name}/workflows/run/#{run.id}")
     assert has_element?(view, "#rerun-check-run")
 
     :ok = Tuist.Accounts.remove_user_from_organization(member, organization, may_change_admins: true)

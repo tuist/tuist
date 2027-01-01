@@ -970,7 +970,7 @@ defmodule Tuist.Runners.Analytics do
   # that row.
   defp tooltip_extra(row) do
     [
-      %{label: dgettext("dashboard_runners", "Workflow"), value: display(row.workflow_name)},
+      %{label: dgettext("dashboard_runners", "Pipeline"), value: display(row.workflow_name)},
       %{label: dgettext("dashboard_runners", "Job"), value: display(row.job_name)},
       %{label: dgettext("dashboard_runners", "Repository"), value: display(row.repository)},
       %{label: dgettext("dashboard_runners", "Branch"), value: display(row.head_branch)},

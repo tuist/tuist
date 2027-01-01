@@ -1,10 +1,11 @@
 defmodule TuistWeb.Plugs.AccountRoutesPlug do
   @moduledoc """
-  Keeps links working around the account-level Pulse and Checks pages.
+  Keeps links working around the account-level Pulse and Workflows pages.
 
-  - `:legacy` permanently redirects the former `/:account/~/pulse/*` paths.
+  - `:legacy` permanently redirects the former `/:account/~/pulse/*` paths and
+    `/:account/checks/run/:id`, which GitHub links to.
   - `:project_fallback` runs ahead of the account pages' authentication.
-    `/:account/pulse` and `/:account/checks` used to show a project of that name,
+    `/:account/pulse` and `/:account/workflows` used to show a project of that name,
     handles now reserved. For an account without the page, such a project
     keeps its overview at `/:account/:project/analytics`, the same page.
   """
@@ -24,7 +25,11 @@ defmodule TuistWeb.Plugs.AccountRoutesPlug do
     redirect_to(conn, :moved_permanently, [account_handle, "pulse" | rest])
   end
 
-  def call(%{path_info: [account_handle, page]} = conn, :project_fallback) when page in ["pulse", "checks"] do
+  def call(%{path_info: [account_handle, "checks" | rest]} = conn, :legacy) do
+    redirect_to(conn, :moved_permanently, [account_handle, "workflows" | rest])
+  end
+
+  def call(%{path_info: [account_handle, page]} = conn, :project_fallback) when page in ["pulse", "workflows"] do
     with %Account{} = account <- Accounts.get_account_by_handle(account_handle),
          false <- available?(page, account),
          %Project{} <- Projects.get_project_by_account_and_project_handles(account_handle, page) do
@@ -37,7 +42,7 @@ defmodule TuistWeb.Plugs.AccountRoutesPlug do
   def call(conn, _action), do: conn
 
   defp available?("pulse", account), do: Pulse.available?(account)
-  defp available?("checks", account), do: Checks.available?(account)
+  defp available?("workflows", account), do: Checks.available?(account)
 
   defp redirect_to(conn, status, segments) do
     # `path_info` keeps the request's percent-encoding.

@@ -57,7 +57,7 @@ struct SecretVaultDeleteCommand: AsyncParsableCommand {
 struct SecretVaultConnectCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "connect",
-        abstract: "Let a project's remote builds or a repository's checks receive all of a vault's secrets."
+        abstract: "Let a project's remote builds or a repository's workflows receive all of a vault's secrets."
     )
 
     @Argument(help: "The vault's name.")
@@ -79,7 +79,7 @@ struct SecretVaultConnectCommand: AsyncParsableCommand {
 struct SecretVaultDisconnectCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "disconnect",
-        abstract: "Stop a project's remote builds or a repository's checks from receiving a vault's secrets."
+        abstract: "Stop a project's remote builds or a repository's workflows from receiving a vault's secrets."
     )
 
     @Argument(help: "The vault's name.")
@@ -105,11 +105,11 @@ struct SecretVaultTarget: ParsableArguments {
     @Flag(name: .long, help: "Connect the remote builds of all the account's projects, including later ones.")
     var allProjects = false
 
-    @Option(name: .long, help: "The owner/name of the GitHub repository whose checks to connect, such as acme/app.")
+    @Option(name: .long, help: "The owner/name of the GitHub repository whose workflows to connect, such as acme/app.")
     var repository: String?
 
     var connection: ServerVaultConnection {
-        if let repository { .checks(repository: repository) } else { .remoteBuilds(project: project ?? "*") }
+        if let repository { .workflows(repository: repository) } else { .remoteBuilds(project: project ?? "*") }
     }
 
     func validate() throws {

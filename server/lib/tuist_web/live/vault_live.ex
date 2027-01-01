@@ -83,7 +83,7 @@ defmodule TuistWeb.VaultLive do
   def handle_event("connect", params, %{assigns: %{vault: vault, connecting: feature}} = socket) do
     result =
       case {feature, params["target"]} do
-        {"checks", target} when target in [nil, ""] -> {:error, dgettext("dashboard_account", "Select a repository")}
+        {"workflows", target} when target in [nil, ""] -> {:error, dgettext("dashboard_account", "Select a repository")}
         {_feature, target} when target in [nil, ""] -> {:error, dgettext("dashboard_account", "Select a project")}
         {feature, target} -> change(socket, &Secrets.connect(vault, feature, target, &1))
       end
@@ -159,15 +159,15 @@ defmodule TuistWeb.VaultLive do
   defp receivers("remote_builds", projects),
     do: dgettext("dashboard_account", "Remote builds of these projects will receive it: %{projects}.", projects: projects)
 
-  defp receivers("checks", repositories),
+  defp receivers("workflows", repositories),
     do:
-      dgettext("dashboard_account", "Checks of these repositories will receive it: %{repositories}.",
+      dgettext("dashboard_account", "Workflows of these repositories will receive it: %{repositories}.",
         repositories: repositories
       )
 
   # The runs `Tuist.Secrets` trusts.
   defp trusted_runs("remote_builds"), do: dgettext("dashboard_account", "Started by someone who can manage secrets")
-  defp trusted_runs("checks"), do: dgettext("dashboard_account", "Started by a push to the default branch")
+  defp trusted_runs("workflows"), do: dgettext("dashboard_account", "Started by a push to the default branch")
 
   defp connect_note("remote_builds") do
     dgettext(
@@ -176,10 +176,10 @@ defmodule TuistWeb.VaultLive do
     )
   end
 
-  defp connect_note("checks") do
+  defp connect_note("workflows") do
     dgettext(
       "dashboard_account",
-      "Its checks receive every secret in this vault, but only when a push to the default branch starts them. Anyone who can push to that branch can read them, so protect it. Checks of pull requests never receive any."
+      "Its workflows receive every secret in this vault, but only when a push to the default branch starts them. Anyone who can push to that branch can read them, so protect it. Workflows of pull requests never receive any."
     )
   end
 
@@ -429,10 +429,10 @@ defmodule TuistWeb.VaultLive do
                     on_value_change="select_feature"
                   >
                     <:item value="remote_builds" label={feature_label("remote_builds")} />
-                    <:item value="checks" label={feature_label("checks")} />
+                    <:item value="workflows" label={feature_label("workflows")} />
                   </.select>
                 </div>
-                <div :if={@connecting == "checks"} data-part="field">
+                <div :if={@connecting == "workflows"} data-part="field">
                   <.label label={dgettext("dashboard_account", "Repository")} />
                   <.select
                     id={"connect-vault-repository-#{@form_number}"}

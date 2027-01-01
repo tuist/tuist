@@ -298,7 +298,11 @@ as `runner_job.started` / `runner_job.completed` webhooks.
   it returns a value. A new feature that uses secrets adds a connection
   `feature` and its own rule for the runs it trusts. A new way into a job's VM calls `InteractiveSessions.authorize_secrets/3`.
 
-## Checks
+## Workflows
+
+The product is called Workflows; the code, its tables and its Oban queue keep
+its first name, Checks, as `Tuist.Runners` already has workflows: those of
+GitHub and other CI providers.
 
 `Tuist.Checks` runs the `trigger(...)` declarations of a repository's root
 `struo.star` as API jobs.

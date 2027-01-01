@@ -129,17 +129,17 @@ defmodule TuistWeb.VaultsLiveTest do
     {:ok, lv, _html} = live(context.conn, page)
     render_async(lv)
 
-    html = render_hook(lv, "select_feature", %{"value" => ["checks"]})
+    html = render_hook(lv, "select_feature", %{"value" => ["workflows"]})
     assert html =~ "acme/site"
-    assert html =~ "Checks of pull requests never receive any."
+    assert html =~ "Workflows of pull requests never receive any."
     assert render_submit(lv, "connect", %{"target" => ""}) =~ "Select a repository"
 
     assert render_submit(lv, "connect", %{"target" => "acme/app"}) =~
-             "Checks of these repositories will receive it: acme/app."
+             "Workflows of these repositories will receive it: acme/app."
 
-    connections = fn -> for v <- Secrets.list_vaults(account), do: Secrets.serialize(v).connections.checks end
+    connections = fn -> for v <- Secrets.list_vaults(account), do: Secrets.serialize(v).connections.workflows end
     assert connections.() == [["acme/app"]]
-    render_click(lv, "disconnect", %{"feature" => "checks", "target" => "acme/app"})
+    render_click(lv, "disconnect", %{"feature" => "workflows", "target" => "acme/app"})
     assert connections.() == [[]]
   end
 

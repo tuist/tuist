@@ -123,7 +123,7 @@ defmodule Tuist.SecretsTest do
     assert length(log(account, type: "refused")) == 4
   end
 
-  describe "checks" do
+  describe "workflows" do
     setup %{account: account} do
       account_id = account.id
       stub(Environment, :runners_available?, fn -> true end)
@@ -150,7 +150,7 @@ defmodule Tuist.SecretsTest do
 
     defp check_vault(context, name, secrets, repositories) do
       vault = vault(context, name, secrets, [])
-      for repository <- repositories, do: {:ok, _} = Secrets.connect(vault, "checks", repository, context.actor)
+      for repository <- repositories, do: {:ok, _} = Secrets.connect(vault, "workflows", repository, context.actor)
       {:ok, vault} = Secrets.get_vault(context.account, vault.id)
       vault
     end
@@ -169,7 +169,7 @@ defmodule Tuist.SecretsTest do
       assert received(run(context, %{trusted: false})) == {[], true}
       assert received(run(context, %{trusted: false, created_by_user_id: admin.id})) == {[], true}
 
-      assert {[%{type: "delivered", feature: "checks", repository: "acme/app", project: nil} = event | _], _} =
+      assert {[%{type: "delivered", feature: "workflows", repository: "acme/app", project: nil} = event | _], _} =
                Secrets.list_events(account)
 
       assert event.workflow_job_id == job.workflow_job_id
@@ -214,17 +214,18 @@ defmodule Tuist.SecretsTest do
 
     test "a vault connects to one repository at a time, which GitHub has to know", %{actor: actor} = context do
       vault = check_vault(context, "ci", ["TOKEN"], ["acme/app"])
-      assert Secrets.connect(vault, "checks", "elsewhere/app", actor) == {:error, :repository_not_accessible}
-      assert Secrets.connect(vault, "checks", "*", actor) == {:error, :repository_not_accessible}
-      assert Secrets.connect(vault, "checks", nil, actor) == {:error, :repository_not_accessible}
+      assert Secrets.connect(vault, "workflows", "elsewhere/app", actor) == {:error, :repository_not_accessible}
+      assert Secrets.connect(vault, "workflows", "*", actor) == {:error, :repository_not_accessible}
+      assert Secrets.connect(vault, "workflows", nil, actor) == {:error, :repository_not_accessible}
 
       # Tokens and agents can't widen what a secret reaches.
-      assert Secrets.connect(vault, "checks", "acme/site", Map.put(actor, :source, "mcp")) == {:error, :sign_in_required}
+      assert Secrets.connect(vault, "workflows", "acme/site", Map.put(actor, :source, "mcp")) ==
+               {:error, :sign_in_required}
 
       stub(FunWithFlags, :enabled?, fn _flag, _opts -> false end)
-      assert Secrets.connect(vault, "checks", "acme/site", actor) == {:error, :checks_unavailable}
+      assert Secrets.connect(vault, "workflows", "acme/site", actor) == {:error, :checks_unavailable}
       assert {:ok, vault} = Secrets.get_vault(context.account, vault.id)
-      assert Secrets.serialize(vault).connections == %{remote_builds: [], checks: ["acme/app"]}
+      assert Secrets.serialize(vault).connections == %{remote_builds: [], workflows: ["acme/app"]}
     end
 
     test "vaults that reach the same repository can't hold the same name", %{actor: actor} = context do
@@ -233,19 +234,19 @@ defmodule Tuist.SecretsTest do
       # The same name for another feature is fine.
       vault(context, "builds", ["TOKEN"], ["*"])
 
-      assert Secrets.connect(second, "checks", "acme/app", actor) == {:error, {:name_conflict, "TOKEN", "first"}}
+      assert Secrets.connect(second, "workflows", "acme/app", actor) == {:error, {:name_conflict, "TOKEN", "first"}}
     end
 
     test "disconnecting a name takes every repository that had it away", %{actor: actor} = context do
       vault = check_vault(context, "ci", ["TOKEN"], ["acme/app"])
       github(%{"acme/app" => 3})
-      {:ok, _} = Secrets.connect(vault, "checks", "acme/app", actor)
+      {:ok, _} = Secrets.connect(vault, "workflows", "acme/app", actor)
 
       # Even once GitHub no longer knows it.
       github(%{})
-      assert {:ok, %{connections: []}} = Secrets.disconnect(vault, "checks", "Acme/App", actor)
+      assert {:ok, %{connections: []}} = Secrets.disconnect(vault, "workflows", "Acme/App", actor)
       assert received(run(context)) == {[], false}
-      assert Secrets.disconnect(vault, "checks", "acme/app", actor) == {:error, :not_connected}
+      assert Secrets.disconnect(vault, "workflows", "acme/app", actor) == {:error, :not_connected}
     end
   end
 
