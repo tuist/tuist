@@ -29,8 +29,9 @@ const testLeases = `{
 `
 
 // leaseResetHost stands in for the host: sudo runs its command, ps lists the
-// processes in $PS_OUT, and launchctl records its calls and, with $REWRITE,
-// has bootpd write an entry back when restarted.
+// processes in $PS_OUT, launchctl records its calls, has no bootpd loaded
+// with $NO_BOOTPD and, with $REWRITE, has bootpd write an entry back when
+// restarted, and pgrep finds a bootpd process with $BOOTPD_PROC.
 func leaseResetHost(t *testing.T) (dir, lease, calls string) {
 	t.Helper()
 	dir = t.TempDir()
@@ -44,6 +45,7 @@ func leaseResetHost(t *testing.T) (dir, lease, calls string) {
 		"sudo":  "#!/bin/sh\n[ \"$1\" = -n ] && shift\n[ $# -eq 0 ] || [ \"$1\" = true ] && exit 0\nexec \"$@\"\n",
 		"ps":    "#!/bin/sh\nprintf '%s' \"$PS_OUT\"\n",
 		"sleep": "#!/bin/sh\nexit 0\n",
+		"pgrep": "#!/bin/sh\n[ -n \"$BOOTPD_PROC\" ]\n",
 		"launchctl": "#!/bin/sh\necho \"$*\" >> " + shellQuote(calls) + "\n" +
 			"case \"$1\" in\n" +
 			"  print) [ -z \"$NO_BOOTPD\" ] ;;\n" +
@@ -127,15 +129,31 @@ func TestDHCPLeaseResetReportsAListBootpdWroteBack(t *testing.T) {
 	}
 }
 
-func TestDHCPLeaseResetNeedsBootpd(t *testing.T) {
+func TestDHCPLeaseResetClearsTheListWhenBootpdIsNotLoaded(t *testing.T) {
+	for _, shell := range loginShells(t) {
+		dir, lease, calls := leaseResetHost(t)
+		reset := runLeaseReset(t, shell, dir, lease, "PS_OUT=", "NO_BOOTPD=1")
+		if reset.State != DHCPLeasesReset {
+			t.Fatalf("%s: got %+v, want reset", shell, reset)
+		}
+		if _, err := os.Stat(lease); !os.IsNotExist(err) {
+			t.Fatalf("%s: the list is still there", shell)
+		}
+		if log, _ := os.ReadFile(calls); strings.Contains(string(log), "kickstart") {
+			t.Fatalf("%s: kickstarted a bootpd launchd does not have loaded:\n%s", shell, log)
+		}
+	}
+}
+
+func TestDHCPLeaseResetRefusesABootpdLaunchdDoesNotKnow(t *testing.T) {
 	for _, shell := range loginShells(t) {
 		dir, lease, _ := leaseResetHost(t)
-		reset := runLeaseReset(t, shell, dir, lease, "PS_OUT=", "NO_BOOTPD=1")
+		reset := runLeaseReset(t, shell, dir, lease, "PS_OUT=", "NO_BOOTPD=1", "BOOTPD_PROC=1")
 		if reset.State != DHCPLeasesNoBootpd {
 			t.Fatalf("%s: got %+v, want no-bootpd", shell, reset)
 		}
 		if got, _ := os.ReadFile(lease); string(got) != testLeases {
-			t.Fatalf("%s: the list changed without bootpd", shell)
+			t.Fatalf("%s: the list changed under a bootpd that could not be restarted", shell)
 		}
 	}
 }

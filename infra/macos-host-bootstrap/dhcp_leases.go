@@ -25,11 +25,13 @@ const (
 	// DHCPLeasesVMsRunning: a VM runs, so nothing was changed. Clearing the
 	// list under a running VM would let the next VM be given its address.
 	DHCPLeasesVMsRunning = "running"
-	// DHCPLeasesReset: the list was copied aside, removed, and bootpd restarted.
+	// DHCPLeasesReset: the list was copied aside and removed, and bootpd
+	// restarted if launchd had it loaded.
 	DHCPLeasesReset = "reset"
 	// DHCPLeasesAbsent: there was no list to clear.
 	DHCPLeasesAbsent = "absent"
-	// DHCPLeasesNoBootpd: launchd has no com.apple.bootpd, so nothing was changed.
+	// DHCPLeasesNoBootpd: a bootpd process runs that launchd does not know as
+	// com.apple.bootpd, so it could not be restarted and nothing was changed.
 	DHCPLeasesNoBootpd = "no-bootpd"
 	// DHCPLeasesRewritten: bootpd wrote entries back after the restart.
 	DHCPLeasesRewritten = "rewritten"
@@ -37,7 +39,10 @@ const (
 
 // renderDHCPLeaseResetScript clears the lease list at path. It refuses while
 // any VM runs: a VM runs while a tart process runs it (tart list's State is
-// not updated when a backgrounded VM exits). Every line it prints is
+// not updated when a backgrounded VM exits). launchd loads bootpd only while
+// vmnet needs it, so with no VM it is usually not loaded and nothing holds the
+// list in memory: removing the file is enough. A loaded bootpd is restarted
+// so it does not write its old list back. Every line it prints is
 // "<state> <detail>".
 func renderDHCPLeaseResetScript(path string) string {
 	return fmt.Sprintf(`set -eu
@@ -48,8 +53,10 @@ if [ -n "$running" ]; then
   echo "running $running"
   exit 0
 fi
-if ! sudo -n launchctl print system/com.apple.bootpd >/dev/null 2>&1; then
-  echo "no-bootpd launchd has no system/com.apple.bootpd"
+loaded=1
+sudo -n launchctl print system/com.apple.bootpd >/dev/null 2>&1 || loaded=0
+if [ "$loaded" = 0 ] && pgrep -x bootpd >/dev/null 2>&1; then
+  echo "no-bootpd a bootpd process runs that launchd has no system/com.apple.bootpd for"
   exit 0
 fi
 if [ ! -e "$lease" ]; then
@@ -61,8 +68,10 @@ duplicates=$(grep 'ip_address=' "$lease" | sort | uniq -d | wc -l | tr -d ' ')
 backup="$lease.tuist-$(date -u +%%Y%%m%%dT%%H%%M%%SZ)"
 sudo -n cp -p "$lease" "$backup"
 sudo -n rm -f "$lease"
-sudo -n launchctl kickstart -k system/com.apple.bootpd
-sleep 2
+if [ "$loaded" = 1 ]; then
+  sudo -n launchctl kickstart -k system/com.apple.bootpd
+  sleep 2
+fi
 if [ -s "$lease" ]; then
   echo "rewritten $backup bootpd wrote $(grep -c 'ip_address=' "$lease" || true) entries back"
   exit 0

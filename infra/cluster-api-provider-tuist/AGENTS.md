@@ -1562,8 +1562,9 @@ kubectl annotate rackhost <name> tuist.dev/dhcp-leases-reset=<reason>
 The machine controller cordons the Node (marked
 `tuist.dev/dhcp-leases-reset-cordon`), waits until no runner Pod is active and
 no `tart run` process is on the host, copies the list to
-`dhcpd_leases.tuist-<UTC time>`, removes it and restarts
-`system/com.apple.bootpd`. Success lifts its own cordon and clears the
+`dhcpd_leases.tuist-<UTC time>`, removes it and, if launchd has
+`system/com.apple.bootpd` loaded, restarts it (launchd loads bootpd only while
+a VM needs it). Success lifts its own cordon and clears the
 annotation; an event names the copy. A failure, or bootpd writing entries
 back, clears the annotation and leaves the Node cordoned for a person to read
 the host. A running VM (a sandbox too) only delays it. It waits for an OS update
