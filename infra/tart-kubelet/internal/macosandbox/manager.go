@@ -54,6 +54,8 @@ type Runtime interface {
 	ArchiveDisks(context.Context, protocol.ArchiveDisksArgs) (protocol.ArchiveResult, error)
 	CopyDisks(context.Context, protocol.CopyDisksArgs) (protocol.DiskSnapshotInfo, error)
 	Delete(context.Context, *Record) error
+	// Stop ends a VM's process without a checkpoint and keeps its disk.
+	Stop(context.Context, *Record) error
 	Recover(context.Context, *Record) error
 	// Archive uploads an evicted sandbox's disk; it changes nothing on the host.
 	Archive(context.Context, *Record, protocol.ArchiveArgs) (protocol.ArchiveResult, error)
@@ -138,7 +140,44 @@ type Record struct {
 	// ShutDown: a disk snapshot save shut the guest down (SaveDisks with
 	// shutdown), so the VM has no checkpoint and the sandbox cannot resume.
 	ShutDown bool `json:"shut_down,omitempty"`
+	// FailingSince is when the sandbox's operations started failing without
+	// a success since; zero while they succeed. It bounds how long a failed
+	// VM holds its reservation (guestLost, stopFailingAfter).
+	FailingSince time.Time `json:"failing_since,omitzero"`
+	// GuestlessCheckpoint: the last checkpoint was saved without the guest
+	// (guestLost). A resume whose guest then does not answer stops the VM
+	// instead of running it with a dead guest until the next checkpoint.
+	GuestlessCheckpoint bool `json:"guestless_checkpoint,omitempty"`
 }
+
+// A resident VM in error keeps its reservation while Reconcile retries it.
+// On 2026-12-29 a macOS guest whose agent stopped answering failed every
+// idle eviction's busy check, so its host held one of its two VM slots for
+// days (7708a317 on larch b09). After guestLostAfter an eviction checkpoints
+// without the guest (TartRuntime.Save): the VM keeps its memory and disk and
+// gives its slot back. After stopFailingAfter a VM that still cannot be
+// recovered is stopped, keeping its disk, as a lost one is (recover).
+const (
+	guestLostAfter   = 15 * time.Minute
+	stopFailingAfter = time.Hour
+)
+
+func (r *Record) markFailing() {
+	if r.FailingSince.IsZero() {
+		r.FailingSince = time.Now().UTC()
+	}
+}
+
+func (r *Record) failingFor() time.Duration {
+	if r.FailingSince.IsZero() {
+		return 0
+	}
+	return time.Since(r.FailingSince)
+}
+
+// guestLost: the sandbox has failed long enough that its guest is not
+// expected to answer, so an eviction no longer asks it.
+func (r *Record) guestLost() bool { return r.failingFor() >= guestLostAfter }
 
 // Warm VMs carry their own prefix: a host restart deletes the unclaimed ones
 // instead of treating them as orphaned sandboxes.
@@ -295,6 +334,7 @@ func (m *Manager) Load(ctx context.Context) error {
 		if lost, err := m.recover(ctx, &r); err != nil {
 			r.State = "error"
 			r.Error = err.Error()
+			r.markFailing()
 		} else if lost {
 			continue
 		}
@@ -333,6 +373,7 @@ func (m *Manager) recover(ctx context.Context, r *Record) (bool, error) {
 	}
 	// Only what the runtime sets: a hold may have ended meanwhile.
 	r.State, r.Resident, r.PID, r.Instance, r.DisksSynced = recovered.State, recovered.Resident, recovered.PID, recovered.Instance, recovered.DisksSynced
+	r.GuestlessCheckpoint = recovered.GuestlessCheckpoint
 	if !errors.Is(err, ErrVMLost) {
 		return false, err
 	}
@@ -345,6 +386,46 @@ func (m *Manager) recover(ctx context.Context, r *Record) (bool, error) {
 	r.Operation = ""
 	r.Resident = false
 	return true, m.persist(r)
+}
+
+// stopFailing handles a failed recovery of r. Until r has failed for
+// stopFailingAfter it only records the failure, and Reconcile tries again.
+// After that it stops the VM, keeping its disk, and gives its reservation
+// back: the sandbox stays in error, no longer resident, until the server
+// deletes it, as a lost VM does. Its memory is lost, and its disk holds what
+// the guest last flushed.
+func (m *Manager) stopFailing(ctx context.Context, r *Record, cause error) error {
+	if r.FailingSince.IsZero() {
+		r.markFailing()
+		return errors.Join(cause, m.persist(r))
+	}
+	if r.failingFor() < stopFailingAfter {
+		return cause
+	}
+	return m.stop(ctx, r, cause)
+}
+
+// stop ends r's VM without a checkpoint, keeping its disk, and gives its
+// reservation back. r stays in error, not resident, until the server deletes
+// it, as a lost VM does.
+func (m *Manager) stop(ctx context.Context, r *Record, cause error) error {
+	r.markFailing()
+	if err := m.Runtime.Stop(ctx, r); err != nil {
+		return errors.Join(cause, err)
+	}
+	if err := m.Capacity.Release(ctx, r); err != nil {
+		return errors.Join(cause, err)
+	}
+	slog.Warn("stopped a macOS sandbox VM that could not be recovered; released its reservation until the server deletes it",
+		"sandbox", r.SandboxID, "failing_since", r.FailingSince, "error", cause)
+	r.State = "error"
+	r.Error = fmt.Sprintf("stopped after failing since %s: %s", r.FailingSince.Format(time.RFC3339), cause)
+	r.Operation = ""
+	r.Resident = false
+	r.PID = 0
+	r.Instance = ""
+	r.GuestlessCheckpoint = false
+	return m.persist(r)
 }
 
 func validID(id string) bool {
@@ -456,9 +537,11 @@ func (m *Manager) finish(r *Record, err error) error {
 	if err != nil {
 		r.State = "error"
 		r.Error = err.Error()
+		r.markFailing()
 	} else {
 		r.Error = ""
 		r.Operation = ""
+		r.FailingSince = time.Time{}
 	}
 	return errors.Join(err, m.persist(r))
 }
@@ -726,6 +809,11 @@ func (m *Manager) resume(ctx context.Context, r *Record) error {
 		r.State = "running"
 		r.Resident = true
 		r.IdleAt = time.Now().UTC()
+		r.GuestlessCheckpoint = false
+	} else if r.GuestlessCheckpoint {
+		// Each wake would otherwise bring the dead guest back and hold the
+		// slot until another guest-less checkpoint.
+		return errors.Join(err, m.stop(ctx, r, err))
 	}
 	return m.finish(r, err)
 }
@@ -1182,7 +1270,7 @@ func (m *Manager) Reconcile(ctx context.Context) error {
 		if r.Operation != "" || r.State == "error" {
 			lost, err := m.recover(ctx, r)
 			if err != nil {
-				errs = append(errs, err)
+				errs = append(errs, m.stopFailing(ctx, r, err))
 				continue
 			}
 			if lost {
@@ -1206,8 +1294,17 @@ func (m *Manager) Reconcile(ctx context.Context) error {
 				continue
 			}
 			if err != nil {
-				errs = append(errs, err)
+				// A pause refuses a sandbox with a worker, so a frozen guest
+				// would otherwise keep its reservation until it is deleted.
+				errs = append(errs, m.stopFailing(ctx, r, err))
 				continue
+			}
+			if !r.FailingSince.IsZero() && r.State == "running" {
+				r.FailingSince = time.Time{}
+				if err = m.persist(r); err != nil {
+					errs = append(errs, err)
+					continue
+				}
 			}
 			if !status.Running && status.ID == r.WorkerID {
 				r.FinishedWorkID = r.WorkerID

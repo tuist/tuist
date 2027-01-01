@@ -281,6 +281,17 @@ its reservation. No capacity is released merely because a save was requested.
 A VM the runtime proves lost (its process gone with no checkpoint, or its VM
 missing) holds no CPU or memory and never cold-boots, so it releases its
 reservation once and stays in `error`, with its disk, until the server deletes it.
+A failed VM that still runs is bounded too (`guestLostAfter`, `stopFailingAfter`
+in `internal/macosandbox/manager.go`). Once its operations have failed for 15
+minutes, an eviction checkpoints it without asking the guest whether it is busy
+or flushing its disks, so a guest whose agent stopped answering keeps its memory
+and disk, frees its slot and reports `paused` (unflushed, so it is never
+archived). A wake restores it; if its guest still does not answer the
+readiness ping, the resume fails and the host stops the VM at once, as below,
+rather than run it with a dead guest until the next such checkpoint. One still failing after an hour is stopped like a lost VM: its memory
+is gone, its disk stays, and so does its `error` until the server deletes it.
+A sandbox running a worker is never evicted or paused, so for it the hour
+counts from the first failed worker status check, and an answer restarts it.
 A create that failed never ran, so the server deletes it from the host as soon
 as the create fails, or when the host next reports it in `error`, and keeps its
 row in `error` without a node. The host also deletes a create or claim still
