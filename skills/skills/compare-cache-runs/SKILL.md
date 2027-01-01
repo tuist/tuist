@@ -7,10 +7,10 @@ description: Compares two `tuist cache` runs to identify cache hit rate changes 
 
 ## Quick Start
 
-You'll typically receive two cache run identifiers. Follow these steps:
+You'll typically receive two cache run identifiers. Follow these steps using the Tuist MCP tools:
 
-1. Run `tuist cache-run list --json` to find cache runs on each branch.
-2. Run `tuist cache-run show <id> --json` for both base and head cache runs.
+1. Use `list_cache_runs` to find cache runs on each branch.
+2. Use `get_cache_run` for both base and head cache runs.
 3. Compare duration, status, and cache hit rates.
 4. Summarize cache changes with root cause analysis.
 
@@ -18,23 +18,17 @@ You'll typically receive two cache run identifiers. Follow these steps:
 
 ### If base/head are cache run IDs or dashboard URLs
 
-Fetch each directly:
-
-```bash
-tuist cache-run show <base-id> --json
-tuist cache-run show <head-id> --json
-```
+Fetch each directly with `get_cache_run(cache_run_id: "<id>")`. It accepts both IDs and dashboard URLs.
 
 ### If base/head are branch names
 
-List recent cache runs on each branch:
+List the latest cache run on each branch:
 
-```bash
-tuist cache-run list --git-branch <base-branch> --json --page-size 1
-tuist cache-run list --git-branch <head-branch> --json --page-size 1
+```
+list_cache_runs(account_handle: "...", project_handle: "...", git_branch: "<branch>", page_size: 1)
 ```
 
-Then fetch full details with `tuist cache-run show <id> --json`.
+Then fetch full details with `get_cache_run(cache_run_id: "<id>")`.
 
 ### Defaults
 
@@ -70,7 +64,9 @@ Cache invalidation in `tuist cache` works the same way as in `tuist generate`:
 
 ### Identifying root cause targets
 
-Without the module cache target detail endpoint (available via MCP), use these heuristics:
+Use `list_xcode_module_cache_targets(run_id: "<id>", page_size: 100)` for both cache runs and compare the `subhashes` of targets that went from hit to miss. A target where a subhash other than `dependencies` changed is a root cause.
+
+If no target data is available, use these heuristics:
 
 1. Check `git diff` between the base and head commits to see which files changed.
 2. Map changed files to their Tuist targets/modules.
