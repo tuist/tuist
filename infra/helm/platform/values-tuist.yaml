@@ -128,8 +128,9 @@ ingressNodeProxies:
     # replacement.
     extraArgs:
       shutdown-grace-period: 30
-    # A restart needs room for four of these pods on a server, and the fullest
-    # ones have about 250m CPU left to request.
+    # Other pods can reserve all of a server's CPU, and a pod of equal priority
+    # then never starts there. With this class the newest of them makes room.
+    priorityClassName: system-cluster-critical
     resources:
       requests:
         cpu: 50m
