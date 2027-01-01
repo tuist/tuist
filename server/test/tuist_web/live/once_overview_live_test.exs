@@ -128,19 +128,32 @@ defmodule TuistWeb.OnceOverviewLiveTest do
     render_async(view, 5_000)
 
     assert has_element?(view, "#once-overview-builds-environment-dropdown")
-    assert render(view) =~ "4242"
+    assert builds_chart_durations(view) == [4242]
 
     # "Local" must exclude the CI run rather than showing everything.
     {:ok, view, _} = live(conn, path <> "?builds-environment=local")
     render_async(view, 5_000)
 
-    refute render(view) =~ "4242"
+    assert builds_chart_durations(view) == [1000, 1000]
 
     # "Any" is unfiltered, so the CI run is back.
     {:ok, view, _} = live(conn, path <> "?builds-environment=any")
     render_async(view, 5_000)
 
-    assert render(view) =~ "4242"
+    assert Enum.sort(builds_chart_durations(view)) == [1000, 1000, 4242]
+  end
+
+  # Reads the bar chart's own data rather than matching the whole page, where
+  # timestamps and IDs can contain the same digits by chance.
+  defp builds_chart_durations(view) do
+    view
+    |> element("#once-overview-builds-chart [data-part='data']")
+    |> render()
+    |> Floki.parse_fragment!()
+    |> Floki.text()
+    |> JSON.decode!()
+    |> get_in(["series", Access.at(0), "data"])
+    |> Enum.map(& &1["value"])
   end
 
   test "the Analytics card filters on environment", %{conn: conn, path: path, project: project} do
