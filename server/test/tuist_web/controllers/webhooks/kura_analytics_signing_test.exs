@@ -192,31 +192,13 @@ defmodule TuistWeb.Webhooks.KuraAnalyticsSigningTest do
     assert length(cas_events(victim)) == 2
   end
 
-  # Kura's key list starts with the retired CACHE_API_KEY in the managed
-  # environments, and a stored value can carry stray whitespace: neither it nor
-  # a tenant key derived from it verifies, and each verified request names the
-  # fleet key it was signed with, or its tenant key derived from.
-  @tag :capture_log
-  test "the retired cache API key is refused and each verified request records its fleet key", %{
-    victim_project: victim
-  } do
-    stub(Tuist.Environment, :cache_webhook_secrets, fn ->
-      Tuist.Environment.cache_webhook_secrets(%{
-        "cache_api_key" => "legacy-key\n",
-        "kura_analytics" => %{"signing_keys" => "legacy-key, kura-own"}
-      })
-    end)
+  # Each verified request names the fleet key it was signed with, or its
+  # tenant key derived from.
+  test "each verified request records which fleet key signed it", %{victim_project: victim} do
+    stub(Tuist.Environment, :cache_webhook_secrets, fn -> ["kura-own"] end)
 
     body = %{"events" => [download(victim)]}
     tenant = Identity.tenant_id(victim.account)
-
-    assert build_conn() |> post_signed("/webhooks/cache", body, "legacy-key") |> response(403)
-
-    assert build_conn()
-           |> post_signed("/webhooks/cache", body, AnalyticsSigning.tenant_key("legacy-key", tenant))
-           |> response(403)
-
-    assert cas_events(victim) == []
 
     key_id = fn key ->
       response = post_signed(build_conn(), "/webhooks/cache", body, key)

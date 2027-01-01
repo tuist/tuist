@@ -1,8 +1,6 @@
 defmodule Tuist.Environment do
   @moduledoc false
 
-  require Logger
-
   # Baked at compile time. Production images build with MIX_ENV=prod and
   # then pick a runtime deployment target via TUIST_DEPLOY_ENV (see env/0)
   # so one image can serve canary, staging, or production. Test/dev
@@ -1973,49 +1971,18 @@ defmodule Tuist.Environment do
   end
 
   @doc """
-  The retired legacy cache service's key (`CACHE_API_KEY/password`). Copies of
-  it outlived the fleet that held it, so no webhook accepts it any more; it is
-  read only so `cache_webhook_secrets/1` can refuse a Kura key equal to it.
-  """
-  def cache_api_key(secrets \\ secrets()) do
-    get([:cache_api_key], secrets)
-  end
-
-  @doc """
   The keys the cache webhooks accept a signature from: Kura's own keys from
   `TUIST_KURA_ANALYTICS_SIGNING_KEYS` (comma-separated, so a new one is
   accepted before Kura signs with it).
-
-  A key equal to the retired `cache_api_key/1` is refused, compared trimmed:
-  Kura signed with that key before it had its own, and the rotation that split
-  them started Kura's list with it.
   """
   def cache_webhook_secrets(secrets \\ secrets()) do
-    kura_keys =
-      case get([:kura_analytics, :signing_keys], secrets) do
-        value when is_binary(value) ->
-          value |> String.split(",") |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == ""))
+    case get([:kura_analytics, :signing_keys], secrets) do
+      value when is_binary(value) ->
+        value |> String.split(",") |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == ""))
 
-        _ ->
-          []
-      end
-
-    retired =
-      case cache_api_key(secrets) do
-        key when is_binary(key) -> String.trim(key)
-        _ -> nil
-      end
-
-    {refused, accepted} = Enum.split_with(kura_keys, &(&1 == retired))
-
-    if refused != [] do
-      Logger.error(
-        "TUIST_KURA_ANALYTICS_SIGNING_KEYS holds the retired CACHE_API_KEY; cache webhooks refuse it. " <>
-          "Drop it from the Kura signing key item once Kura signs with another key."
-      )
+      _ ->
+        []
     end
-
-    accepted
   end
 
   @doc """

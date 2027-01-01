@@ -391,10 +391,9 @@ kuraController:
     enabled: false
     # 1Password item whose `keys` field holds Kura's own webhook signing keys,
     # comma-separated. Required when analytics is enabled. Kura signs with the
-    # first; the server accepts only these, and refuses any equal to the
-    # retired CACHE_API_KEY. Rotate by appending a key and deploying the
-    # server, moving it first (Kura rolls on the change), then dropping the old
-    # one once every Kura pod has rolled.
+    # first; the server accepts only these. Rotate by appending a key and
+    # deploying the server, moving it first (Kura rolls on the change), then
+    # dropping the old one once every Kura pod has rolled.
     signingKeyItem: ""
   sharedSecrets:
     # Renders the kura-shared-secrets Kubernetes Secret in the
