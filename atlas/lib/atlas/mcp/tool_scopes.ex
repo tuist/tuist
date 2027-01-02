@@ -55,11 +55,12 @@ defmodule Atlas.MCP.ToolScopes do
   @scoped [
     {["accounts:read"], ~w(
       get_account get_account_feature_usage get_event get_feature_interest get_nudge_analytics_status
-      get_poc get_sales_pipeline list_account_contacts list_account_events list_account_feature_interests
+      get_poc get_sales_nudge get_sales_pipeline list_account_contacts list_account_events list_account_feature_interests
       list_account_feature_usage list_account_incident_contacts list_account_nudges
       list_account_service_levels list_account_terms list_accounts list_feature_interests list_pocs
       list_upcoming_renewals
     )},
+    {["accounts:read", "finance:read"], ~w(get_shadow_obligations)},
     {["accounts:read", "gtm:read"], ~w(
       search_atlas
     )},

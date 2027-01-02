@@ -11,6 +11,7 @@ defmodule Atlas.Agents.Sessions do
 
   import Ecto.Query
 
+  alias Atlas.Accounts.Agents.ConversationAgent
   alias Atlas.Accounts.Agents.SalesAgent
   alias Atlas.Agents.Sessions.Session
   alias Atlas.Moodboard.Suggestions
@@ -22,7 +23,13 @@ defmodule Atlas.Agents.Sessions do
 
   # Private threads and unpublished shares must not be readable in admin history.
   # Their rows keep only labels, status and fixed error categories.
-  @redacted_agents [inspect(Atlas.Orbit.Agent), inspect(Classification), inspect(Suggestions), inspect(SalesAgent)]
+  @redacted_agents [
+    inspect(Atlas.Orbit.Agent),
+    inspect(Classification),
+    inspect(Suggestions),
+    inspect(SalesAgent),
+    inspect(ConversationAgent)
+  ]
   @category ~r/\A[a-z_]{1,64}\z/
   @label ~r/\A[a-z_]{1,64}:[0-9a-f-]{36}\z/
 

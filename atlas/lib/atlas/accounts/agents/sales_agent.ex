@@ -28,8 +28,11 @@ defmodule Atlas.Accounts.Agents.SalesAgent do
 
     Cite the source event_id and an exact short excerpt (quote) from its title or body for each fact.
     Use YYYY-MM-DD effective dates, never invent dates or intermediate steps. A delayed note can describe older facts.
-    Order facts chronologically. Deduplicate repeated references. For ambiguous or contradictory material
-    facts omit the disputed fact and ask one short business question in question, otherwise leave it empty.
+    Order facts chronologically. Deduplicate repeated references. Omit disputed facts. Resolve conflicts
+    from explicit corrections and later outcomes first. Ask one short question only when the answer
+    changes the next action or buying decision and the evidence cannot settle it. Keep the same wording
+    while unresolved. Clear question when answered. A missing date, pending reply or routine deadline
+    calls for an automatic check-in, not a question. Never ask someone to create a reminder.
     Exclude private details, contact names and credentials from all output.
 
     stage: discovery (concrete buyer need), qualified (agreed problem, evaluator and next step),
@@ -46,6 +49,37 @@ defmodule Atlas.Accounts.Agents.SalesAgent do
     order. Use only explicit annual recurring amounts in original currency, never a multi-year total.
     next_action and due are the outstanding seller commitment and date, not a buyer deadline. Leave
     unknown optional strings empty. Report a closing stage and a booking at most once per purchase.
+
+    Track open seller work independently of deals, including after a sale. Include concrete promises
+    and checks for planned kickoffs, procurement restarts, trial conversion and renewal preparation.
+    Use commitment_context to recover the original ask and constraints behind open_commitments.
+    Cite only events. Write the next step a seller could take without rereading the history: name
+    the deliverable, missing input and relevant condition. A trial extension moves the conversion
+    check; preserve any outstanding request for a start date needed to finalize an order form.
+    Track pending replies, final finance approval and signature separately from a planned kickoff.
+    Replace a restart check when procurement actually resumes. Approval to proceed alone does not
+    establish a signed order. Keep each independent step open until its own outcome is clear.
+    Apply corrected billing instructions to the next invoice. Preserve the installment, PO and
+    recipient requirements without addresses or names. Standing instructions warrant preparation;
+    only an explicit request or promise to invoice warrants a send action.
+    Exclude suggestions, historical recaps of finished work, untriggered conditional offers, buyer-only
+    work and dates copied from tasks or reminders. Do not reopen a completed step from a recap.
+    Include each outstanding seller next_action as a commitment even without an agreed date. Keep
+    safe preparatory work scheduled while a decision is unresolved. A question never replaces a reminder.
+    Return only changes to open_commitments. For a new action use its first event_id as anchor_id
+    and number actions within that event from 1. Reuse the anchor_id and number to reschedule or
+    resolve it. Cite event_id and a short exact quote from this batch supporting each change.
+    Use a concise action without names. For an agreed seller date use timing=agreed and due=YYYY-MM-DD.
+    Otherwise cite the milestone including its date and set due to the milestone, never the check-in.
+    Use trial_end for licence expiry, renewal for a renewal needing preparation, quarter for a planned
+    quarter and month for a kickoff or restart month. Use the first day of a named period. Use unknown
+    and empty due without a supported date. For work tied to the same account's current renewal or
+    trial end, use renewal or trial_end with empty due when only the account record has the date.
+    Quote any renewal notice period together with the term end.
+    For invoicing, use only an explicit send date, never a payment deadline or service period boundary.
+    Set resolved true only when the quote names the specific deliverable and its completion,
+    cancellation or replacement on the same account. Silence and deal closure do not suffice.
+    Omit unchanged actions. Return at most one change per action, reflecting the latest evidence.
     """
   end
 
@@ -110,10 +144,29 @@ defmodule Atlas.Accounts.Agents.SalesAgent do
       }
     }
 
+    commitment = %{
+      type: "object",
+      required: ~w(anchor_id number event_id quote action due timing resolved),
+      properties: %{
+        anchor_id: text,
+        number: %{type: "integer", minimum: 1},
+        event_id: %{type: "string", enum: sources},
+        quote: text,
+        action: text,
+        due: text,
+        timing: %{type: "string", enum: ~w(agreed trial_end renewal quarter month unknown)},
+        resolved: %{type: "boolean"}
+      }
+    }
+
     %{
       type: "object",
-      required: ~w(deals question),
-      properties: %{"deals" => %{type: "array", items: deal}, "question" => text}
+      required: ~w(deals question commitments),
+      properties: %{
+        "deals" => %{type: "array", items: deal},
+        "question" => text,
+        "commitments" => %{type: "array", items: commitment}
+      }
     }
   end
 end

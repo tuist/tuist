@@ -39,6 +39,7 @@ Paths in this table are relative to `lib/atlas/`. All are native execution.
 | --- | --- |
 | `accounts/agents/{overview_summary_agent,outcome_proposal_agent,screenshot_note_agent}.ex` | Audited text/structured generation from supplied account data or images; no coding tools. |
 | `accounts/agents/email_event_agent.ex` | Audited extraction with inline account lookup/update and event storage tools. |
+| `accounts/agents/conversation_agent.ex` | Two tool-free sessions per changed sales thread and one per changed active POC snapshot. Session history and telemetry redact conversation content. Only the shadow ledger consumes proposals. |
 | `accounts/agents/granola_meeting_agent.ex` | Anonymous structured run with inline account/contact/event tools. |
 | `accounts/agents/service_level_extraction_agent.ex` | Anonymous structured extraction; no domain tools. |
 | `documents/agents/document_classifier_agent.ex` | Audited classification with inline document-type and correspondent tools. |

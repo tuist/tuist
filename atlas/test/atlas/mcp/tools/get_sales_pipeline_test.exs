@@ -6,11 +6,13 @@ defmodule Atlas.MCP.Tools.GetSalesPipelineTest do
   import Atlas.OrbitFixtures, only: [client_opts: 1, tool_call: 2]
 
   alias Atlas.Accounts.SalesReview
+  alias Atlas.Accounts.Term
   alias Atlas.Accounts.Workers.ReconcileSales
   alias Atlas.Agents.Sessions.Event
   alias Atlas.Agents.Sessions.Session
   alias Atlas.LLMs.Runner
   alias Atlas.MCP.Tools.GetSalesPipeline
+  alias Atlas.Tasks
   alias Ecto.Adapters.SQL.Sandbox
 
   defp stub_provider(plug) do
@@ -29,6 +31,305 @@ defmodule Atlas.MCP.Tools.GetSalesPipelineTest do
     on_exit(fn -> :telemetry.detach(session_id) end)
     stub(Runner, :fetch_config, fn -> {:ok, %{}} end)
     stub(Runner, :client_opts, fn _ -> [id: session_id] ++ client_opts(plug) end)
+  end
+
+  test "a failed commitment backfill preserves a verified purchase and retries unchanged history" do
+    account = insert_account!()
+    event = insert_event!(account, %{body: "Testing started. Legal review started."})
+    extract = fn _ -> result(account, event) end
+    assert :ok = SalesReview.reconcile(account.id, extract)
+    review = Repo.one!(SalesReview)
+    Repo.update!(Ecto.Changeset.change(review, result: Map.drop(review.result, ~w(commitments reminders))))
+
+    assert {:error, :timeout} = SalesReview.reconcile(account.id, fn _ -> {:error, :timeout} end, true)
+
+    assert {:ok, %{accounts: [%{commitments_pending: true}], deals: [%{stage: "evaluating"}]}} =
+             execute_tool(GetSalesPipeline, nil, %{})
+
+    assert :ok = SalesReview.reconcile(account.id, extract)
+
+    assert {:ok, %{accounts: [%{commitments_pending: false, failure_reason: nil}]}} =
+             execute_tool(GetSalesPipeline, nil, %{})
+  end
+
+  test "outages refresh tasks and retain check-ins only while the verified timeline is intact" do
+    account = insert_account!()
+    user = insert_user!()
+    event = insert_event!(account, %{body: "We will confirm capacity."})
+
+    {:ok, _} =
+      Tasks.create_task(
+        %{title: "Send invoice", due_on: Date.utc_today(), account_id: account.id, assignee_id: user.id},
+        user
+      )
+
+    outage = fn _ -> {:error, :llm_not_configured} end
+    assert {:error, :llm_not_configured} = SalesReview.reconcile(account.id, outage)
+    assert [%{"action" => "Send invoice"}] = SalesReview.follow_ups(account.id).reminders
+
+    action = %{
+      "anchor_id" => event.id,
+      "event_id" => event.id,
+      "number" => 1,
+      "quote" => event.body,
+      "action" => "Confirm capacity",
+      "timing" => "unknown",
+      "due" => "",
+      "resolved" => false
+    }
+
+    assert :ok =
+             SalesReview.reconcile(account.id, fn _ ->
+               {:ok, %{"deals" => [], "question" => "", "commitments" => [action]}}
+             end)
+
+    insert_event!(account, %{body: "Unrelated update", occurred_at: DateTime.add(event.occurred_at, 60)})
+    assert {:error, :timeout} = SalesReview.reconcile(account.id, fn _ -> {:error, :timeout} end, true)
+
+    assert {:ok, %{accounts: [%{failed: true, commitments_pending: true, reminders: items}]}} =
+             execute_tool(GetSalesPipeline, nil, %{})
+
+    assert Enum.any?(items, &(&1["action"] == "Confirm capacity" and &1["stale"] == true))
+    Repo.delete!(event)
+    assert {:error, :llm_not_configured} = SalesReview.reconcile(account.id, outage)
+    assert [%{"action" => "Send invoice"}] = SalesReview.follow_ups(account.id).reminders
+  end
+
+  test "independent promises survive a split and only cited completion retires an action" do
+    account = insert_account!()
+    promise = "We will send the first and second invoices and check the cache."
+    first = insert_event!(account, %{body: String.duplicate("Background. ", 65) <> promise})
+    last = insert_event!(account, %{body: "First invoice sent.", occurred_at: DateTime.add(first.occurred_at, 60)})
+
+    invoice = %{
+      "anchor_id" => first.id,
+      "event_id" => first.id,
+      "number" => 1,
+      "quote" => promise,
+      "action" => "Send first invoice",
+      "resolved" => false,
+      "due" => "2025-01-03"
+    }
+
+    check = %{invoice | "number" => 2, "action" => "Check cache", "due" => ""}
+    second = %{invoice | "number" => 3, "action" => "Send second invoice", "due" => ""}
+
+    extract = fn quote ->
+      fn
+        %{events: [_, _]} ->
+          {:error, :no_result_submitted}
+
+        %{open_commitments: []} ->
+          {:ok, %{"deals" => [], "question" => "", "commitments" => [invoice, check, second]}}
+
+        %{open_commitments: [_, _, _]} = input ->
+          completed = %{invoice | "event_id" => last.id, "quote" => quote, "resolved" => true}
+          unsupported = %{check | "event_id" => last.id, "quote" => last.body, "resolved" => true}
+          assert Enum.map(input.commitment_context, & &1.body) == [first.body]
+          premature = %{second | "event_id" => last.id, "quote" => last.body, "resolved" => true}
+          {:ok, %{"deals" => [], "question" => "", "commitments" => [completed, unsupported, premature]}}
+      end
+    end
+
+    assert {:error, :unsupported_sales_evidence} = SalesReview.reconcile(account.id, extract.(first.body))
+    assert :ok = SalesReview.reconcile(account.id, extract.(last.body))
+    assert {:ok, %{accounts: [group], deals: []}} = execute_tool(GetSalesPipeline, nil, %{})
+
+    assert [
+             %{"action" => "Check cache", "inferred" => true, "due" => "2025-01-08"},
+             %{"action" => "Send second invoice"}
+           ] = group.reminders
+
+    refute inspect(Repo.one!(SalesReview).result) =~ first.body
+  end
+
+  test "standing billing instructions trigger preparation without authorizing a send or hiding notice review" do
+    account = insert_account!(%{next_renewal_date: ~D[2027-05-10]})
+    event = insert_event!(account, %{body: "Include the purchase order and updated recipients on future invoices."})
+
+    change = %{
+      "anchor_id" => event.id,
+      "event_id" => event.id,
+      "number" => 1,
+      "quote" => event.body,
+      "action" => "Prepare invoice with current recipients and purchase order",
+      "resolved" => false,
+      "timing" => "renewal",
+      "due" => ""
+    }
+
+    assert :ok =
+             SalesReview.reconcile(account.id, fn _ ->
+               {:ok, %{"deals" => [], "question" => "", "commitments" => [change]}}
+             end)
+
+    assert [_, _] = items = SalesReview.follow_ups(account.id).reminders
+    assert Enum.all?(items, &(&1["due"] == "2027-04-01" and &1["inferred"]))
+    assert Enum.any?(items, &(&1["action"] == change["action"]))
+    assert Enum.any?(items, &(&1["action"] == "Check renewal notice"))
+  end
+
+  test "account milestones work without events and honor only the current term's notice" do
+    account =
+      insert_account!(%{deal_stage: "negotiation", poc_end_date: ~D[2027-01-31], next_renewal_date: ~D[2027-05-10]})
+
+    assert :ok = SalesReview.reconcile(account.id)
+    assert [%{"due" => "2027-01-08"}, %{"due" => "2027-04-01"}] = SalesReview.follow_ups(account.id).reminders
+
+    for {year, weeks} <- [{2026, 26}, {2027, 12}] do
+      Repo.insert!(%Term{
+        account_id: account.id,
+        source: "manual",
+        payment: "yearly",
+        total: Decimal.new(100),
+        start_date: Date.new!(year - 1, 5, 10),
+        end_date: Date.new!(year, 5, 10),
+        renewal_notice_weeks: weeks
+      })
+    end
+
+    assert :ok = SalesReview.reconcile(account.id)
+
+    assert [%{"timing" => "trial_end"}, %{"timing" => "renewal", "due" => "2027-02-08"}] =
+             SalesReview.follow_ups(account.id).reminders
+
+    Repo.update!(Ecto.Changeset.change(account, status: "churned"))
+    assert :ok = SalesReview.reconcile(account.id)
+    assert [] = SalesReview.follow_ups(account.id).reminders
+  end
+
+  test "explicit notice overrides default renewal preparation and service periods do not date invoice sends" do
+    account = insert_account!(%{next_renewal_date: ~D[2027-05-10]})
+
+    event =
+      insert_event!(account, %{
+        body: "Renewal notice at least 90 days before May 10, 2027. First invoice (Q1: 11 Dec 2026 to 10 Mar 2027).",
+        occurred_at: ~U[2026-12-10 00:00:00Z]
+      })
+
+    renewal = %{
+      "event_id" => event.id,
+      "anchor_id" => event.id,
+      "number" => 1,
+      "action" => "Check renewal",
+      "timing" => "renewal",
+      "due" => "2027-05-10",
+      "quote" => "May 10, 2027",
+      "resolved" => false
+    }
+
+    invoice = %{
+      renewal
+      | "number" => 2,
+        "action" => "Send first invoice",
+        "timing" => "agreed",
+        "due" => "2026-12-11",
+        "quote" => "11 Dec 2026"
+    }
+
+    assert :ok =
+             SalesReview.reconcile(account.id, fn _ ->
+               {:ok, %{"deals" => [], "question" => "", "commitments" => [renewal, invoice]}}
+             end)
+
+    assert [
+             %{
+               "action" => "Check invoice timing and billing instructions before sending",
+               "inferred" => true,
+               "due" => "2026-12-10"
+             },
+             %{"inferred" => true, "due" => "2027-02-02"}
+           ] =
+             SalesReview.follow_ups(account.id).reminders
+  end
+
+  test "milestones drive internal check-ins without tasks and agreed dates stay exact" do
+    account = insert_account!()
+
+    cases = [
+      {"month", "Start in January", "2027-01-01", "2027-01-01", true},
+      {"trial_end", "Trial expires 2027-01-31", "2027-01-31", "2027-01-08", true},
+      {"quarter", "Pilot planned Q2 2027", "2027-04-01", "2027-03-01", true},
+      {"renewal", "Term ends 5 Oct 2027", "2027-10-05", "2027-09-01", true},
+      {"agreed", "Send on May 5, 2027", "2027-05-05", "2027-05-05", false},
+      {"trial_end", "Trial expires 2026-12-28", "2026-12-28", "2026-12-20", true},
+      {"agreed", "Existing task due 2027-02-01", "2027-02-01", "2026-12-27", true},
+      {"agreed", "Reminder: we will send tomorrow", "2026-12-21", "2026-12-21", false},
+      {"agreed", "We will send on January 5", "2027-01-05", "2027-01-05", false},
+      {"agreed", "Payment due 2027-06-04. Send on May 5, 2027", "2027-06-04", "2026-12-27", true}
+    ]
+
+    changes =
+      for {timing, body, due, _, _} <- cases do
+        event = insert_event!(account, %{body: body, occurred_at: ~U[2026-12-20 12:00:00Z]})
+
+        %{
+          "anchor_id" => event.id,
+          "event_id" => event.id,
+          "number" => 1,
+          "quote" => body,
+          "action" => "Check #{event.id}",
+          "timing" => timing,
+          "due" => due,
+          "resolved" => false
+        }
+      end
+
+    assert :ok =
+             SalesReview.reconcile(account.id, fn _ ->
+               {:ok, %{"deals" => [], "question" => "", "commitments" => changes}}
+             end)
+
+    assert {:ok, %{accounts: [group]}} = execute_tool(GetSalesPipeline, nil, %{})
+    assert length(group.reminders) == length(cases)
+
+    for {change, {_, _, _, expected, inferred}} <- Enum.zip(changes, cases) do
+      item = Enum.find(group.reminders, &(&1["source_id"] == change["event_id"]))
+      assert {item["due"], item["inferred"]} == {expected, inferred}
+    end
+  end
+
+  test "linked tasks override inferred dates and early completion suppresses cached reminders" do
+    account = insert_account!()
+    user = insert_user!()
+    event = insert_event!(account, %{body: "We will send the invoice."})
+    due = Date.add(Date.utc_today(), 1)
+
+    {:ok, task} =
+      Tasks.create_task(%{title: "Send invoice", due_on: due, account_id: account.id, assignee_id: user.id}, user)
+
+    action = %{
+      "anchor_id" => event.id,
+      "number" => 1,
+      "event_id" => event.id,
+      "quote" => event.body,
+      "action" => "Send invoice",
+      "due" => Date.to_iso8601(Date.add(due, 1)),
+      "resolved" => false
+    }
+
+    assert :ok =
+             SalesReview.reconcile(account.id, fn _ ->
+               {:ok, %{"deals" => [], "question" => "", "commitments" => [action]}}
+             end)
+
+    assert {:ok, %{accounts: [group]}} = execute_tool(GetSalesPipeline, nil, %{})
+    assert ["commitment:tomorrow:" <> _] = group.scheduled
+    assert group.attention == []
+    assert [reminder] = group.reminders
+    assert reminder["task_id"] == task.id
+    assert reminder["due"] == Date.to_iso8601(due)
+
+    cached = fn _ -> flunk("unchanged timeline") end
+    {:ok, task} = Tasks.update_task(task, %{due_on: Date.utc_today()}, user)
+    assert :ok = SalesReview.reconcile(account.id, cached)
+
+    assert {:ok, %{accounts: [%{scheduled: ["commitment:today:" <> _], attention: []}]}} =
+             execute_tool(GetSalesPipeline, nil, %{})
+
+    {:ok, _} = Tasks.complete_task(task, user)
+    assert :ok = SalesReview.reconcile(account.id, cached)
+    assert {:ok, %{accounts: [%{attention: [], reminders: []}]}} = execute_tool(GetSalesPipeline, nil, %{})
   end
 
   test "persistent provider throttling costs only two requests per attempt" do
@@ -63,7 +364,10 @@ defmodule Atlas.MCP.Tools.GetSalesPipelineTest do
       if Enum.any?(messages, &(&1["role"] == "tool")) do
         Req.Test.json(Plug.Conn.put_status(conn, 400), %{error: %{message: "Unexpected follow-up"}})
       else
-        Req.Test.json(conn, tool_call("submit_result", %{"deals" => [renewal, expansion], "question" => ""}))
+        Req.Test.json(
+          conn,
+          tool_call("submit_result", %{"deals" => [renewal, expansion], "question" => "", "commitments" => []})
+        )
       end
     end)
 
@@ -81,7 +385,7 @@ defmodule Atlas.MCP.Tools.GetSalesPipelineTest do
     assert {:ok, report} = execute_tool(GetSalesPipeline, nil, %{})
     assert [%{id: a}, %{id: b}] = report.deals
     assert a != b
-    assert [%{attention: [first, second]}] = report.accounts
+    assert [%{scheduled: [first, second], attention: []}] = report.accounts
     assert first != second
   end
 
@@ -143,7 +447,7 @@ defmodule Atlas.MCP.Tools.GetSalesPipelineTest do
     assert :ok = SalesReview.reconcile(account.id, fn _ -> result(account, event) end)
     assert {:ok, recovered} = execute_tool(GetSalesPipeline, nil, %{})
     assert recovered.quality.failed_groups == 0
-    assert [%{attention: ["overdue:" <> _]}] = recovered.accounts
+    assert [%{scheduled: ["overdue:" <> _], attention: []}] = recovered.accounts
   end
 
   test "recovers a long failed timeline, retrying only the rejected batch and joining the same purchase" do

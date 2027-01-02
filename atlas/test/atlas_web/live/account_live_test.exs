@@ -27,6 +27,79 @@ defmodule AtlasWeb.AccountLiveTest do
 
   setup :verify_on_exit!
 
+  test "shows separate check-ins and task deadlines on the account", %{conn: conn} do
+    {conn, user} = log_in_user(conn, %{role: :member})
+    account = insert_account!(%{name: "Example account", next_renewal_date: ~D[2027-05-10]})
+    event = insert_event!(account, %{body: "We will check the trial results.", occurred_at: ~U[2027-01-01 10:00:00Z]})
+    earlier = insert_event!(account, %{body: "Check setup progress.", occurred_at: ~U[2026-12-10 10:00:00Z]})
+
+    {:ok, task} =
+      Atlas.Tasks.create_task(
+        %{title: "Send the renewal order form", account_id: account.id, assignee_id: user.id, due_on: ~D[2027-01-05]},
+        user
+      )
+
+    action = %{
+      "anchor_id" => event.id,
+      "number" => 1,
+      "event_id" => event.id,
+      "quote" => event.body,
+      "action" => "Check the trial results",
+      "due" => "",
+      "resolved" => false
+    }
+
+    check = %{
+      action
+      | "anchor_id" => earlier.id,
+        "event_id" => earlier.id,
+        "quote" => earlier.body,
+        "action" => "Check setup progress"
+    }
+
+    assert :ok =
+             Accounts.SalesReview.reconcile(account.id, fn _ ->
+               {:ok, %{"deals" => [], "question" => "", "commitments" => [action, check]}}
+             end)
+
+    due =
+      for {key, action} <- [{"sale", "Check commercial signature status"}, {"renewal", "Check renewal notice"}] do
+        Repo.insert!(%Accounts.ShadowObligation{
+          account_id: account.id,
+          source_key: "#{key}:#{account.id}",
+          action: action,
+          evidence: %{},
+          check_on: ~D[2026-12-24],
+          state: "unknown"
+        })
+      end
+
+    {:ok, view, _html} = live(conn, ~p"/commercial/sales/accounts/#{account.id}")
+    assert has_element?(view, "#due-check-#{hd(due).id}", "Due since Dec 24, 2026")
+    refute has_element?(view, "#due-check-#{List.last(due).id}")
+    assert has_element?(view, "#commitment-#{task.id}", "Due Jan 05, 2027")
+    assert has_element?(view, "#account-commitments", "Check in Jan 08, 2027")
+    assert has_element?(view, "#commitment-#{account.id}-renewal-2027-05-10", "Account")
+    assert has_element?(view, "#commitment-#{earlier.id}-1:last-child", "Verify first")
+    refute has_element?(view, "#commitment-review")
+
+    insert_event!(account, %{body: "The renewal dates disagree."})
+    question = "Which renewal date should we use?"
+
+    assert :ok =
+             Accounts.SalesReview.reconcile(account.id, fn _ ->
+               {:ok, %{"deals" => [], "question" => question, "commitments" => [action, check]}}
+             end)
+
+    {:ok, view, _} = live(conn, ~p"/commercial/sales/accounts/#{account.id}")
+    assert has_element?(view, "#commitment-review", question)
+
+    insert_event!(account, %{body: "New information", occurred_at: ~U[2027-01-02 12:00:00Z]})
+    assert {:error, :timeout} = Accounts.SalesReview.reconcile(account.id, fn _ -> {:error, :timeout} end, true)
+    {:ok, view, _} = live(conn, ~p"/commercial/sales/accounts/#{account.id}")
+    assert has_element?(view, "#commitment-review", "Incomplete review")
+  end
+
   test "shows evaluations for this account", %{conn: conn} do
     user = insert_user!("poc-account-#{System.unique_integer([:positive])}@tuist.dev")
     account = insert_account!(%{name: "Evaluation account"})

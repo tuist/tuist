@@ -104,6 +104,19 @@ defmodule Atlas.MCP.ToolScopesTest do
     assert result["quality"]["pending_groups"] == 1
   end
 
+  test "shadow reports require both account and invoice access" do
+    args = %{"account_id" => insert_account!().id}
+
+    for scope <- ~w(accounts:read finance:read) do
+      conn = mcp_conn(insert_user!(%{scopes: [scope]}))
+      refute "get_shadow_obligations" in listed(conn)
+      assert call(conn, "get_shadow_obligations", args)["error"]
+    end
+
+    conn = mcp_conn(insert_user!(%{scopes: ~w(accounts:read finance:read)}))
+    assert call(conn, "get_shadow_obligations", args)["result"]["structuredContent"]["gaps"] == ["not_checked"]
+  end
+
   test "Members keep account work and lose only the areas their role leaves out" do
     account = insert_account!()
     insert_invoice!(account)

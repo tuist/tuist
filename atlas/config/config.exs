@@ -7,10 +7,12 @@
 # General application configuration
 import Config
 
+alias Atlas.Accounts.Workers.NudgeSales
 alias Atlas.Accounts.Workers.ReconcileSales
 alias Atlas.Accounts.Workers.ScheduleOverviewSummaries
 alias Atlas.Accounts.Workers.ScheduleServiceLevelExtractions
 alias Atlas.Accounts.Workers.ScheduleStripeInvoiceReconciliations
+alias Atlas.Accounts.Workers.SuperviseObligations
 alias Atlas.Automations.Workers.ScheduleRuns
 alias Atlas.Documents.Workers.EnsureDocumentClassifications
 alias Atlas.Documents.Workers.ExpirePendingUploads
@@ -112,6 +114,8 @@ config :atlas, Oban,
        {"0 2 * * *", SyncPublicHolidays},
        {"0 3 * * *", ScheduleOverviewSummaries},
        {"17 * * * *", ReconcileSales},
+       {"37 * * * *", SuperviseObligations},
+       {"0 7 * * 1-5", NudgeSales},
        {"15 3 * * *", RefreshNudgeAnalyticsSnapshots},
        {"45 3 * * *", RefreshNudgeFeatureFirstSeen},
        {"20 4 * * *", EvaluateNudgeSignals},

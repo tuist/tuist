@@ -6,6 +6,7 @@ defmodule Atlas.Accounts.SalesReview do
 
   alias Atlas.Accounts.Account
   alias Atlas.Accounts.Agents.SalesAgent
+  alias Atlas.Accounts.Commitments
   alias Atlas.Accounts.Event
   alias Atlas.Accounts.SalesReviewCheckpoint
   alias Atlas.Accounts.Workers.SalesAlert
@@ -13,6 +14,7 @@ defmodule Atlas.Accounts.SalesReview do
   alias ReqLLM.Error.API.Timeout
 
   @batch_size 10
+  @member_fields ~w(id parent_account_id name segment status deal_stage poc_end_date next_renewal_date)a
   @correctable ~w(no_result_submitted invalid_sales_result unsupported_sales_evidence inconsistent_purchase)
 
   schema "sales_reviews" do
@@ -29,7 +31,7 @@ defmodule Atlas.Accounts.SalesReview do
         from a in Account,
           where: is_nil(a.not_an_account_at),
           order_by: a.id,
-          select: map(a, [:id, :parent_account_id, :name, :segment, :deal_stage, :poc_end_date, :next_renewal_date])
+          select: map(a, ^@member_fields)
       )
 
     parents = Map.new(accounts, &{&1.id, &1.parent_account_id})
@@ -69,7 +71,7 @@ defmodule Atlas.Accounts.SalesReview do
 
           {:error, reason, completed, review} ->
             failure =
-              if final_attempt do
+              if final_attempt or reason == :llm_not_configured do
                 %{
                   "deals" => [],
                   "question" => "",
@@ -86,6 +88,43 @@ defmodule Atlas.Accounts.SalesReview do
   end
 
   defp current(id), do: Repo.one(from r in __MODULE__, where: r.account_id == ^id, order_by: [desc: r.id], limit: 1)
+
+  # Consumption only: the shadow supervisor never runs inference or creates sales alerts.
+  def shadow_proposals(id, accounts) do
+    members = Enum.map(accounts, &Map.take(&1, @member_fields))
+
+    case current(id) do
+      %{result: %{"failure_reason" => reason}} when is_binary(reason) ->
+        {:error, "review_failed"}
+
+      %{result: %{"failed" => true}} ->
+        {:error, "review_failed"}
+
+      %{revision: revision, result: %{"commitments" => items}} when is_list(items) ->
+        input = evidence(id, members)
+
+        if digest(input) == revision do
+          latest = Map.new(input.events, &{&1.account_id, Date.to_iso8601(DateTime.to_date(&1.date))})
+          {:ok, Enum.map(items, &Commitments.mark_stale(&1, latest))}
+        else
+          {:error, "review_outdated"}
+        end
+
+      _ ->
+        {:error, "review_missing"}
+    end
+  end
+
+  def follow_ups(account_id) do
+    with {root, members} <- Enum.find(groups(), fn {_, group} -> Enum.any?(group, &(&1.id == account_id)) end),
+         %{result: result} <- current(root),
+         true <- result["members"] == Enum.map(members, & &1.id) do
+      {attention, question} = uncertainty(result)
+      %{reminders: result["reminders"] || [], question: question, failed: attention == ["reconciliation_failed"]}
+    else
+      _ -> %{reminders: [], question: "", failed: false}
+    end
+  end
 
   defp failure_reason({:invalid_output, _}), do: "invalid_sales_result"
   defp failure_reason({:turn_crashed, _}), do: "turn_crashed"
@@ -135,15 +174,32 @@ defmodule Atlas.Accounts.SalesReview do
 
   defp digest(input), do: :crypto.hash(:sha256, :erlang.term_to_binary(input, [:deterministic]))
 
-  defp interpret(input, revision, %{revision: revision, result: result}, _) when not is_map_key(result, "failed") do
+  defp interpret(input, revision, %{revision: revision, result: %{"commitments" => _} = result}, _)
+       when not is_map_key(result, "failed") do
     sources = Map.new(input.events, &{&1.id, &1})
     {:ok, update_in(result["deals"], &check_stages(&1, sources))}
   end
 
-  defp interpret(%{events: []}, _, _, _), do: {:ok, %{"deals" => [], "question" => "", "no_evidence" => true}}
+  defp interpret(%{events: []}, _, _, _),
+    do: {:ok, %{"deals" => [], "commitments" => [], "question" => "", "no_evidence" => true}}
 
   defp interpret(input, revision, previous, extract) do
     input = Map.put(input, :previous, identities(previous, input))
+    sources = Map.new(input.events, &{&1.id, &1})
+
+    # Rehydrate only earlier cited evidence, including after a split or checkpoint.
+    # Keep excerpts out of the persisted review and out of the set of citable events.
+    contextual_extract = fn batch ->
+      context =
+        batch.open_commitments
+        |> Enum.flat_map(&[&1["source_id"], &1["anchor_id"]])
+        |> Enum.uniq()
+        |> Enum.map(&Map.fetch!(sources, &1))
+        |> Enum.sort_by(& &1.date, {:desc, DateTime})
+        |> Enum.take(4)
+
+      extract.(Map.put(batch, :commitment_context, context))
+    end
 
     split_at =
       case previous do
@@ -157,8 +213,8 @@ defmodule Atlas.Accounts.SalesReview do
 
     {completed, initial} =
       case Repo.get(SalesReviewCheckpoint, input.id) do
-        %{revision: ^revision, completed: count, review: review} -> {count, review}
-        _ -> {0, %{"deals" => [], "question" => ""}}
+        %{revision: ^revision, completed: count, review: %{"commitments" => _} = review} -> {count, review}
+        _ -> {0, %{"deals" => [], "commitments" => [], "question" => ""}}
       end
 
     input.events
@@ -166,12 +222,18 @@ defmodule Atlas.Accounts.SalesReview do
     |> Enum.chunk_every(@batch_size)
     |> Enum.with_index(completed)
     |> Enum.reduce_while({:ok, initial}, fn {events, index}, {:ok, review} ->
-      batch = Map.merge(input, %{events: events, current: review["deals"], question: review["question"]})
+      batch =
+        Map.merge(input, %{
+          events: events,
+          current: review["deals"],
+          open_commitments: review["commitments"],
+          question: review["question"]
+        })
 
       result =
         if index + 1 == split_at and length(events) > 1,
-          do: split_batch(batch, extract),
-          else: extract_batch(batch, extract)
+          do: split_batch(batch, contextual_extract),
+          else: extract_batch(batch, contextual_extract)
 
       case result do
         {:ok, _} = result -> {:cont, result}
@@ -180,17 +242,18 @@ defmodule Atlas.Accounts.SalesReview do
     end)
   end
 
-  defp identities(%{result: %{"failed" => true}}, input) do
-    last_good =
-      Repo.one(
-        from r in __MODULE__,
-          where: r.account_id == ^input.id and is_nil(r.result["failed"]),
-          order_by: [desc: r.id],
-          limit: 1
-      )
-
-    identities(last_good, input)
+  defp verified(%{result: %{"failed" => true}}, input) do
+    Repo.one(
+      from r in __MODULE__,
+        where: r.account_id == ^input.id and is_nil(r.result["failed"]),
+        order_by: [desc: r.id],
+        limit: 1
+    )
   end
+
+  defp verified(previous, _), do: previous
+
+  defp identities(%{result: %{"failed" => true}} = previous, input), do: identities(verified(previous, input), input)
 
   defp identities(nil, _), do: []
 
@@ -231,17 +294,28 @@ defmodule Atlas.Accounts.SalesReview do
     {left, right} = Enum.split(batch.events, div(length(batch.events), 2))
 
     with {:ok, prefix} <- extract_and_validate(%{batch | events: left}, extract) do
-      extract_and_validate(%{batch | events: right, current: prefix["deals"], question: prefix["question"]}, extract)
+      extract_and_validate(
+        %{
+          batch
+          | events: right,
+            current: prefix["deals"],
+            open_commitments: prefix["commitments"],
+            question: prefix["question"]
+        },
+        extract
+      )
     end
   end
 
-  defp validate(%{"deals" => deals, "question" => question}, input) when is_list(deals) and is_binary(question) do
+  defp validate(%{"deals" => deals, "question" => question} = raw, input) when is_list(deals) and is_binary(question) do
     sources = Map.new(input.events, &{&1.id, &1})
     ids = Enum.map(input.accounts, & &1.id)
 
     current = Map.new(input.current, &{&1["id"], &1})
 
-    if Enum.all?(deals, &valid_deal?(&1, ids, sources, current)) and Enum.uniq_by(deals, &deal_id/1) == deals do
+    with true <- Enum.all?(deals, &valid_deal?(&1, ids, sources, current)) and Enum.uniq_by(deals, &deal_id/1) == deals,
+         {:ok, commitments} <-
+           Commitments.apply_changes(input.open_commitments, Map.get(raw, "commitments", []), sources, input.accounts) do
       deals = check_stages(deals, sources)
       changes = Map.new(deals, &{deal_id(&1), normalize(&1)})
 
@@ -257,13 +331,15 @@ defmodule Atlas.Accounts.SalesReview do
         {:ok,
          %{
            "deals" => Enum.map(Enum.uniq(order), &Map.fetch!(merged, &1)),
-           "question" => String.slice(question, 0, 400)
+           "commitments" => commitments,
+           "question" => question |> String.trim() |> String.slice(0, 400)
          }}
       else
         {:error, :inconsistent_purchase}
       end
     else
-      {:error, :unsupported_sales_evidence}
+      false -> {:error, :unsupported_sales_evidence}
+      error -> error
     end
   end
 
@@ -431,7 +507,9 @@ defmodule Atlas.Accounts.SalesReview do
     existing = Repo.get(SalesReviewCheckpoint, id)
     if existing && existing.revision != revision, do: Repo.delete!(existing)
 
-    if completed > 0 and (is_nil(existing) or existing.revision != revision or existing.completed < completed) do
+    if completed > 0 and
+         (is_nil(existing) or existing.revision != revision or existing.completed < completed or
+            not Map.has_key?(existing.review, "commitments")) do
       Repo.insert!(
         %SalesReviewCheckpoint{
           account_id: id,
@@ -446,9 +524,51 @@ defmodule Atlas.Accounts.SalesReview do
     end
   end
 
+  # Reuse only an intact prefix. Edits, deletions and group changes invalidate it.
+  defp stale_check_ins(input, previous) do
+    with %{revision: hash, result: %{"event_count" => count, "commitments" => items}} <- verified(previous, input),
+         true <- digest(%{input | events: Enum.take(input.events, count)}) == hash do
+      Enum.map(items, &Map.merge(&1, %{"stale" => true, "inferred" => true}))
+    else
+      _ -> []
+    end
+  end
+
+  defp uncertainty(%{"failed" => true}), do: {["reconciliation_failed"], ""}
+  defp uncertainty(%{"failure_reason" => reason}) when is_binary(reason), do: {["reconciliation_failed"], ""}
+
+  defp uncertainty(%{"question" => question}) when is_binary(question) and question != "",
+    do: {["conflicting_evidence"], question}
+
+  defp uncertainty(_), do: {[], ""}
+
   defp save(input, revision, previous, result) do
-    attention = alerts(result, Date.utc_today())
-    result = Map.put(result, "members", Enum.map(input.accounts, & &1.id))
+    members = Enum.map(input.accounts, & &1.id)
+    # A failed backfill must not remove verified purchases for identical evidence.
+    result =
+      if result["failed"] == true and
+           match?(%{revision: ^revision, result: old} when not is_map_key(old, "failed"), previous) do
+        Map.merge(previous.result, Map.take(result, ~w(failed_batch total_batches failure_reason)))
+      else
+        result
+      end
+
+    items = if result["failed"], do: stale_check_ins(input, previous), else: result["commitments"] || []
+    reminders = Commitments.reminders(members, items, input.events)
+    today = Date.utc_today()
+
+    scheduled =
+      Enum.flat_map(result["deals"], &open_alerts(&1, Date.to_iso8601(today))) ++ Commitments.alerts(reminders, today)
+
+    {attention, _} = exception = uncertainty(result)
+
+    result =
+      Map.merge(result, %{
+        "members" => members,
+        "reminders" => reminders,
+        "scheduled" => scheduled,
+        "event_count" => length(input.events)
+      })
 
     if match?(%{revision: ^revision, attention: ^attention, result: ^result}, previous) do
       {:ok, :unchanged}
@@ -462,18 +582,11 @@ defmodule Atlas.Accounts.SalesReview do
           recorded_at: DateTime.utc_now()
         })
 
-      prior = if previous, do: previous.attention, else: []
-      if attention -- prior != [], do: SalesAlert.enqueue(input.id, Atlas.UUIDv7.generate())
+      if attention != [] and exception != uncertainty(previous && previous.result),
+        do: SalesAlert.enqueue(input.id, Atlas.UUIDv7.generate())
+
       {:ok, saved}
     end
-  end
-
-  defp alerts(%{"failed" => true}, _today), do: ["reconciliation_failed"]
-
-  defp alerts(result, today) do
-    questions = if result["question"] == "", do: [], else: ["conflicting_evidence"]
-
-    questions ++ Enum.flat_map(result["deals"], &open_alerts(&1, Date.to_iso8601(today)))
   end
 
   defp open_alerts(deal, today) do

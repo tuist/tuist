@@ -3,8 +3,11 @@ defmodule Atlas.Accounts.Workers.SalesAlertTest do
   use Oban.Testing, repo: Atlas.Repo
   use Mimic
 
+  alias Atlas.Accounts.SalesReview
   alias Atlas.Accounts.Workers.SalesAlert
   alias Atlas.Accounts.Workers.SalesAlert.Config
+  alias Atlas.MCP.ToolCase
+  alias Atlas.Tasks
 
   @url "https://example.invalid/opaque"
   @secret String.duplicate("a", 64)
@@ -17,6 +20,46 @@ defmodule Atlas.Accounts.Workers.SalesAlertTest do
     stub(Config, :url, fn -> @url end)
     stub(Config, :secret, fn -> @secret end)
     %{args: %{"account_id" => Atlas.UUIDv7.generate(), "alert_id" => Atlas.UUIDv7.generate()}}
+  end
+
+  test "routine reminder windows stay silent, only new uncertainty interrupts" do
+    user = ToolCase.insert_user!()
+    account = ToolCase.insert_account!()
+    today = Date.utc_today()
+    attrs = %{assignee_id: user.id, account_id: account.id, due_on: Date.add(today, 2), title: "Send invoice"}
+    {:ok, task} = Tasks.create_task(attrs, user)
+    assert :ok = SalesReview.reconcile(account.id)
+    refute_enqueued(worker: SalesAlert)
+
+    for offset <- [1, 0, -1] do
+      {:ok, _} = Tasks.update_task(Tasks.get_task(task.id), %{due_on: Date.add(today, offset)}, user)
+      assert :ok = SalesReview.reconcile(account.id)
+      refute_enqueued(worker: SalesAlert)
+    end
+
+    for {question, count} <- [
+          {"Which term applies?", 1},
+          {"Which term applies?", 1},
+          {"Which order applies?", 2},
+          {"", 2}
+        ] do
+      ToolCase.insert_event!(account, %{body: "New evidence"})
+
+      assert :ok =
+               SalesReview.reconcile(account.id, fn _ ->
+                 {:ok, %{"deals" => [], "question" => question, "commitments" => []}}
+               end)
+
+      assert :ok = SalesReview.reconcile(account.id)
+      assert length(all_enqueued(worker: SalesAlert)) == count
+    end
+
+    ToolCase.insert_event!(account, %{body: "Later evidence"})
+
+    for _ <- 1..2 do
+      assert {:error, :timeout} = SalesReview.reconcile(account.id, fn _ -> {:error, :timeout} end, true)
+      assert length(all_enqueued(worker: SalesAlert)) == 3
+    end
   end
 
   test "only queues one job per alert, with no credentials", %{args: args} do
@@ -64,6 +107,19 @@ defmodule Atlas.Accounts.Workers.SalesAlertTest do
       mac = :crypto.mac(:hmac, :sha256, @secret, timestamp <> "." <> opts[:body])
       assert signature == Base.encode16(mac, case: :lower)
     end
+  end
+
+  test "a daily nudge sends only its date and ID" do
+    assert :queued = SalesAlert.enqueue_nudge(~D[2026-11-02])
+    assert [%{args: %{"date" => "2026-11-02", "alert_id" => id} = args}] = all_enqueued(worker: SalesAlert)
+
+    expect(Req, :post, fn @url, opts ->
+      assert Jason.decode!(opts[:body]) == args
+      assert Map.new(opts[:headers])["idempotency-key"] == id
+      {:ok, %Req.Response{status: 202}}
+    end)
+
+    assert :ok = perform_job(SalesAlert, args)
   end
 
   test "delivery errors retry without persisting provider details", %{args: args} do

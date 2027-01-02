@@ -314,6 +314,9 @@ excluded =
         name in ["get_sales_pipeline", "capture_account_context"] ->
           "Account evidence and derived sales histories are not bounded transactional workflow actions."
 
+        name in ["get_sales_nudge", "get_shadow_obligations"] ->
+          "Shadow observations must not trigger workflow actions or enter workflow outputs."
+
         name == "get_acquisition_collection_status" ->
           "Acquisition provider configuration and collection evidence require a dedicated workflow read adapter; MCP discovery does not enroll workflow behaviors."
 

@@ -17,6 +17,8 @@ defmodule AtlasWeb.AccountLive do
   alias Atlas.Accounts.Outcome
   alias Atlas.Accounts.OutcomeProposal
   alias Atlas.Accounts.POCs
+  alias Atlas.Accounts.SalesReview
+  alias Atlas.Accounts.ShadowObligation
   alias Atlas.Audit
   alias Atlas.Demo
   alias Atlas.Letters
@@ -1879,6 +1881,54 @@ defmodule AtlasWeb.AccountLive do
               </div>
             </div>
           </div>
+        </.card_section>
+      </.card>
+
+      <.card
+        :if={
+          @follow_ups &&
+            (@due_checks != [] or @follow_ups.reminders != [] or @follow_ups.failed or
+               @follow_ups.question != "")
+        }
+        title={gettext("Open commitments")}
+        icon="checkup_list"
+        data-part="commitments-card"
+      >
+        <.card_section data-part="commitments-section">
+          <.alert
+            :if={@follow_ups.failed or @follow_ups.question != ""}
+            id="commitment-review"
+            status="warning"
+            type="secondary"
+            size="large"
+            title={
+              if @follow_ups.failed,
+                do: gettext("Incomplete review"),
+                else: gettext("Needs a decision")
+            }
+            description={
+              if @follow_ups.failed,
+                do:
+                  gettext("Atlas couldn’t check the latest activity. Some follow-ups may be missing."),
+                else: @follow_ups.question
+            }
+          />
+          <.table
+            :if={@due_checks != [] or @follow_ups.reminders != []}
+            id="account-commitments"
+            rows={commitment_rows(@due_checks, @follow_ups.reminders)}
+            row_key={& &1.id}
+          >
+            <:col :let={row} label={gettext("Follow-up")}>
+              <.text_cell label={row.action} />
+            </:col>
+            <:col :let={row} label={gettext("Source")}>
+              <.badge_cell label={row.source} color={row.color} style="light-fill" />
+            </:col>
+            <:col :let={row} label={gettext("Date")}>
+              <.text_cell label={row.date} />
+            </:col>
+          </.table>
         </.card_section>
       </.card>
 
@@ -4215,6 +4265,8 @@ defmodule AtlasWeb.AccountLive do
     |> assign(:ready_to_sign_tax_certificate_requests, ready_to_sign_tax_certificate_requests(account))
     |> assign(:feature_interests, Accounts.list_feature_interests_for_account(account))
     |> assign(:pocs, POCs.list_pocs(account_id: account.id))
+    |> assign(:follow_ups, if(!Demo.enabled?(), do: SalesReview.follow_ups(account.id)))
+    |> assign_due_checks(account)
     |> assign(:nudges, Nudges.list_nudges(account, limit: 20))
     |> clear_feature_interest_modal()
     |> clear_feature_interest_notes_modal()
@@ -4299,6 +4351,49 @@ defmodule AtlasWeb.AccountLive do
     socket
     |> assign(:feature_interest_modal_open?, true)
     |> assign(:feature_interest_form, to_form(Accounts.change_feature_interest(), as: "feature_interest"))
+  end
+
+  defp commitment_rows(checks, reminders) do
+    found =
+      for check <- checks do
+        %{
+          id: "due-check-#{check.id}",
+          action: check.action,
+          source: gettext("Found by Atlas"),
+          color: "information",
+          date: gettext("Due since %{date}", date: format_date(check.check_on))
+        }
+      end
+
+    found ++ Enum.map(reminders, &reminder_row/1)
+  end
+
+  defp reminder_row(item) do
+    date = item["due"] |> Date.from_iso8601!() |> format_date()
+
+    {source, color} =
+      cond do
+        item["task_id"] -> {gettext("Task"), "neutral"}
+        item["stale"] -> {gettext("Verify first"), "attention"}
+        item["source_id"] -> {gettext("Timeline"), "neutral"}
+        true -> {gettext("Account"), "neutral"}
+      end
+
+    %{
+      id: "commitment-#{String.replace(item["id"], "/", "-")}",
+      action: item["action"],
+      source: source,
+      color: color,
+      date: if(item["inferred"], do: gettext("Check in %{date}", date: date), else: gettext("Due %{date}", date: date))
+    }
+  end
+
+  # The renewal check can already be listed with the follow-ups.
+  defp assign_due_checks(%{assigns: %{follow_ups: nil}} = socket, _), do: assign(socket, :due_checks, [])
+
+  defp assign_due_checks(%{assigns: %{follow_ups: follow_ups}} = socket, account) do
+    listed = Enum.map(follow_ups.reminders, & &1["action"])
+    assign(socket, :due_checks, Enum.reject(ShadowObligation.due_checks(account.id), &(&1.action in listed)))
   end
 
   defp clear_feature_interest_modal(socket) do

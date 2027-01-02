@@ -7,6 +7,7 @@ defmodule Atlas.Inbox do
 
   alias Atlas.Accounts.Account
   alias Atlas.Accounts.Agents.EmailEventAgent
+  alias Atlas.Accounts.ConversationChecks
   alias Atlas.Accounts.Event
   alias Atlas.Accounts.EventRouting
   alias Atlas.Audit
@@ -956,6 +957,8 @@ defmodule Atlas.Inbox do
       "account_id" => params["account_id"],
       "metadata" => %{
         "message_id" => email.message_id,
+        "in_reply_to" => email.in_reply_to,
+        "conversation_text" => email.text_body |> ConversationChecks.original_text() |> EmailParser.truncate(16_000),
         "subject" => email.subject,
         "date" => email.date_header,
         "from" => EmailParser.participant_metadata(email.from),

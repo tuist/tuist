@@ -8,6 +8,14 @@ Delivery is off by default. Atlas posts only `account_id` and `alert_id` UUIDs w
 2. Generate a fresh random 32-byte value in a secret manager, encoded as 64 hex characters. Set `ATLAS_SALES_WEBHOOK_SECRET` to that same literal string in the owner's Amp secrets and the Atlas deployment secrets. Refresh the Orb processes after changing secrets. Never paste credentials into the thread, source control, logs or a ticket.
 3. Ask the thread to run `atlas_sales_listen`. Use **Copy Atlas sales webhook URL** to put the HTTPS capability URL directly into the Atlas deployment secret `ATLAS_SALES_WEBHOOK_URL`. Treat it like a password. Only operators set this destination, never account users. Apply both variables to all Atlas replicas, including workers. A missing URL, non-HTTPS URL or secret shorter than 32 bytes disables delivery. Enabling delivery does not backfill earlier alerts.
 
+## Weekday sales nudge
+
+At 07:00 UTC from Monday to Friday, `NudgeSales` looks for trial, open sale, owed item, master agreement and renewal checks that are due and still open. If any are new, were rescheduled, or were last raised at least seven days ago, Atlas sends one message for all of them. Nobody has to create a task. A day with nothing to raise stays silent. Invoice settlement, sales-review proposals and checks taken from single messages are left out.
+
+The webhook body holds only `date` and `alert_id`. The listener reads `get_sales_nudge` for that date and posts account names, fixed step labels, dates and links. Review text, quotes and evidence stay in Atlas. Checks that closed in the meantime are dropped, and nothing is posted when none remain. Monday's message also lists customers whose contract data is missing or contradictory. The account page lists the same checks under Open commitments.
+
+Without a configured destination, Atlas does not mark checks as raised, so they go out once delivery is enabled. **Update the listener before deploying Atlas**: an older plugin ignores this body, and the checks would wait a week to be raised again. The listener thread must stay unarchived.
+
 ## Route alerts to a Space
 
 For managed Atlas, pass `route` to `atlas_sales_listen` with the Space's parent thread ID in `space` and the workspace user IDs to mention in `members`. Confirm the Space audience first. This replaces the private lookup and push with one child conversation per signed alert. The conversation inherits the Space's visibility and asks Amp to mention the recipients with a link to the authenticated account page. It does not need Atlas MCP access. The receiver stays private. Running the tool again without a route keeps the existing destination.

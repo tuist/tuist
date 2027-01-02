@@ -23,7 +23,22 @@ defmodule Atlas.Accounts.Workers.SalesAlert do
     :ok
   end
 
+  @doc "Queues the message for one day's sales checks. The receiver reads them from Atlas by date."
+  def enqueue_nudge(date) do
+    if Atlas.AmpWebhook.destination(Config) do
+      %{date: date, alert_id: Atlas.UUIDv7.generate()} |> new() |> Oban.insert!()
+      :queued
+    end
+  end
+
   @impl true
+  def perform(%Oban.Job{args: %{"date" => date, "alert_id" => alert_id}}) do
+    case Atlas.AmpWebhook.destination(Config) do
+      {url, secret} -> Atlas.AmpWebhook.deliver(url, secret, alert_id, %{date: date, alert_id: alert_id})
+      nil -> {:cancel, :delivery_disabled}
+    end
+  end
+
   def perform(%Oban.Job{args: %{"account_id" => account_id, "alert_id" => alert_id}}) do
     with {url, secret} <- Atlas.AmpWebhook.destination(Config),
          {:ok, account_id} <- Ecto.UUID.cast(account_id),

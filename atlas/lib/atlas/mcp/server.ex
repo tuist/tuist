@@ -188,8 +188,10 @@ defmodule Atlas.MCP.Server do
   alias Atlas.MCP.Tools.GetPostmortem
   alias Atlas.MCP.Tools.GetPostmortemActionItem
   alias Atlas.MCP.Tools.GetProjectErrorDsn
+  alias Atlas.MCP.Tools.GetSalesNudge
   alias Atlas.MCP.Tools.GetSalesPipeline
   alias Atlas.MCP.Tools.GetSentEmail
+  alias Atlas.MCP.Tools.GetShadowObligations
   alias Atlas.MCP.Tools.GetSocialChannelIdea
   alias Atlas.MCP.Tools.GetSocialPostRevision
   alias Atlas.MCP.Tools.GetSpec
@@ -868,7 +870,9 @@ defmodule Atlas.MCP.Server do
     AddSupportThreadNote,
     UpdateSupportThread,
     ListAccounts,
+    GetSalesNudge,
     GetSalesPipeline,
+    GetShadowObligations,
     CaptureAccountContext,
     GetTimeOffCalendar,
     GetTimeOffOverview,

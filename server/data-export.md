@@ -177,6 +177,36 @@ are resolved against the freshly authorized catalog before displaying them. Thes
 browser-only paths can be retrieved or removed through site storage and are not
 included in server-side exports.
 
+Atlas stores sales commitments in its own PostgreSQL `sales_reviews` and `sales_review_checkpoints`.
+Export by root and linked Atlas accounts, including historical actions, verified check text, source IDs,
+dates and reminder snapshots of linked tasks. Reviews persist until root deletion;
+checkpoints clear on success or expire after 24 hours without progress.
+For shadow follow-up checks, export Atlas PostgreSQL `shadow_obligations` and
+`shadow_obligation_checks` by individual Atlas account ID, including source references,
+action, invoice status and positive-amount flag, dates, state and coverage gaps.
+Include trial and master agreement evidence (plan, license expiry, review fingerprint,
+commercial findings, order verification and source IDs) when exporting or redacting
+the account and its referenced records. Both tables persist until account
+deletion. Include related Atlas audit activities under existing audit retention.
+For commercial imports, export Atlas PostgreSQL `audit_activities` by account target ID
+and action `account.updated`, including `metadata.order_form_id` and the changed fields.
+Include the renewal source and linked document ID in `shadow_obligations.evidence`.
+Include Atlas PostgreSQL `documents.imported_order_key` by `account_id`. This digest
+of the order number, envelope ID or file identity prevents duplicate imports and
+follows document retention. Check the digest and both references when redacting an order form.
+For signature recovery, include Atlas PostgreSQL `document_pages.content`,
+`metadata.signature_ocr` and `metadata.rendered_contract_id` by `document_id` in
+exports and redactions. Recovered printed names, dates and the matched signing
+record ID follow document retention. Page renders are temporary.
+For conversation checks include linked Atlas `slack_messages` and email `account_events`
+by account, including the parent message ID and original text excerpt in event metadata.
+These follow source message and timeline retention. Include thread fingerprints in
+the shadow checks, anchor IDs and phrase end offsets in conversation source keys,
+and deliverable, role and source IDs in shadow evidence.
+Explicit replies can span a buying group. Check thread and message references on
+other participating accounts, including former members, within the authorized scope.
+See [Atlas's sales inventory](../atlas/data-export.md#sales-pipeline).
+
 Atlas label-printing data lives in its separate PostgreSQL database:
 owner-scoped `label_sessions`, exact preview PNGs and approval/dispatch/results
 in `label_jobs`, plus related audit activities. Export by verified Atlas owner,
