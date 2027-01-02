@@ -18,12 +18,25 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 )
 
-// Both reconcilers run under the same manager leader. Serialize the allocation
-// snapshot/publish with revoke/taint so a pre-reservation snapshot cannot reopen
-// a node after its grant was revoked. The server also rejects older timestamps.
-var sandboxAllocationMu sync.Mutex
+// Grant renewal and the RunnerPool reconciler run under the same manager
+// leader. Serialize the allocation snapshot/publish with revoke/taint so a
+// pre-reservation snapshot cannot reopen a node after its grant was revoked.
+// The server also rejects older timestamps.
+// Linux and macOS hosts never share a grant, so each OS has its own lock: one
+// shared lock kept the Linux grants waiting while the macOS grants patched
+// every Mac one at a time.
+var linuxSandboxAllocationMu, macosSandboxAllocationMu sync.Mutex
+
+// sandboxAllocationMu is the lock for grants on hosts of the given OS.
+func sandboxAllocationMu(nodeOS string) *sync.Mutex {
+	if nodeOS == macosNodeOSDarwin {
+		return &macosSandboxAllocationMu
+	}
+	return &linuxSandboxAllocationMu
+}
 
 // Sandboxes and queued CI compete for uncommitted capacity. Host reservations
 // still protect a waiting CI shape; a queue elsewhere does not revoke all grants.
@@ -31,8 +44,9 @@ func (r *AutoscalerReconciler) publishSandboxAllocations(ctx context.Context, po
 	if !r.reportsSandboxAllocations(pool, fleet) {
 		return nil
 	}
-	sandboxAllocationMu.Lock()
-	defer sandboxAllocationMu.Unlock()
+	mu := sandboxAllocationMu(pool.Spec.OS)
+	mu.Lock()
+	defer mu.Unlock()
 	observed := time.Now().UTC()
 	var reader client.Reader = r.Client
 	if r.APIReader != nil {
@@ -85,6 +99,96 @@ func (r *AutoscalerReconciler) publishSandboxAllocations(ctx context.Context, po
 		}
 	}
 	return taintErr
+}
+
+// renewSandboxGrants publishes every fleet's sandbox grants each poll
+// interval, outside the autoscaler's workqueue. The grants expire after 15 s.
+// Published from the reporter pool's reconcile, a renewal waited for one of
+// the twelve workers, which every pool's reconcile keeps busy, and then for
+// the rest of that reconcile. From 2026-12-29 08:00 to 12-31 10:00 UTC
+// reconciles took 2.0 s instead of 1.3 s on average, each Linux host's grant
+// reached the server every 12 to 13 s instead of 8.5, and the grants were
+// older than 15 s in 6.6% and 8.1% of minutes, up to 47 s. Each pass
+// computes the fleet's allocation from fresh signals and reads, as the
+// reporter's reconcile did, so renewing outside the queue grants nothing from
+// an older view. A fleet's pass still running at the next tick is not
+// started again, and one slow fleet does not hold up another.
+func (r *AutoscalerReconciler) renewSandboxGrants(ctx context.Context) error {
+	ticker := time.NewTicker(r.pollInterval())
+	defer ticker.Stop()
+	var mu sync.Mutex
+	running := map[string]bool{}
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	for {
+		for key, pools := range r.sandboxGrantFleets(ctx) {
+			mu.Lock()
+			busy := running[key]
+			running[key] = true
+			mu.Unlock()
+			if busy {
+				continue
+			}
+			wg.Go(func() {
+				r.renewFleetGrants(ctx, pools)
+				mu.Lock()
+				delete(running, key)
+				mu.Unlock()
+			})
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+		}
+	}
+}
+
+// sandboxGrantFleets groups the pools that can report sandbox grants by the
+// fleet they share, each fleet's pools in name order.
+func (r *AutoscalerReconciler) sandboxGrantFleets(ctx context.Context) map[string][]*tuistv1.RunnerPool {
+	var pools tuistv1.RunnerPoolList
+	if err := r.List(ctx, &pools); err != nil {
+		log.FromContext(ctx).Error(err, "list runner pools for sandbox grants")
+		return nil
+	}
+	fleets := map[string][]*tuistv1.RunnerPool{}
+	for i := range pools.Items {
+		pool := &pools.Items[i]
+		if (pool.Spec.OS != "linux" && pool.Spec.OS != "darwin") || !pool.DeletionTimestamp.IsZero() ||
+			pool.Spec.Autoscaling == nil || !pool.Spec.Autoscaling.Enabled || pool.Spec.Autoscaling.MaxReplicas <= 0 {
+			continue
+		}
+		key := pool.Namespace + "/" + pool.Spec.OS + "/" + pool.Spec.FleetSelector
+		fleets[key] = append(fleets[key], pool)
+	}
+	for _, members := range fleets {
+		sort.Slice(members, func(i, j int) bool { return members[i].Name < members[j].Name })
+	}
+	return fleets
+}
+
+// renewFleetGrants publishes one fleet's grants from the pool that reports
+// them, the first in name order the allocator counts as a member.
+func (r *AutoscalerReconciler) renewFleetGrants(ctx context.Context, pools []*tuistv1.RunnerPool) {
+	for _, pool := range pools {
+		logger := log.FromContext(ctx).WithValues("sandboxGrants", pool.Spec.OS+"/"+pool.Spec.FleetSelector, "reporter", pool.Name)
+		signals, err := r.SignalsClient.Signals(ctx, pool.Name)
+		if err != nil {
+			// The grants expire, so sandbox admission fails closed.
+			logger.Error(err, "fetch scaling signals for sandbox grants")
+			return
+		}
+		knobs := policyKnobs(pool, r.now())
+		_, fleet := r.allocate(ctx, pool, *signals, knobs, scaling.DesiredReplicas(*signals, knobs), logger)
+		if !r.reportsSandboxAllocations(pool, fleet) {
+			continue
+		}
+		if err := r.publishSandboxAllocations(ctx, pool, fleet); err != nil {
+			logger.Error(err, "publish sandbox capacity allocation")
+		}
+		return
+	}
 }
 
 // reportsSandboxAllocations is whether this pool publishes its fleet's

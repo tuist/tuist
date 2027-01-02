@@ -1643,8 +1643,9 @@ func (r *RunnerPoolReconciler) reserveNode(
 	now time.Time,
 	lent bool,
 ) error {
-	sandboxAllocationMu.Lock()
-	defer sandboxAllocationMu.Unlock()
+	mu := sandboxAllocationMu(node.Labels[nodeOSLabel])
+	mu.Lock()
+	defer mu.Unlock()
 	// Revoke before tainting, using the same serialization as publication.
 	// An in-flight growth finishes under the server's capacity lock first;
 	// subsequent turns cannot claim this host while CI drains it.
