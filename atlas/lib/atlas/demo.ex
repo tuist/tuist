@@ -32,9 +32,7 @@ defmodule Atlas.Demo do
 
   def allowed_view?(view), do: Map.has_key?(@views, view)
 
-  def allowed_event?(view, event) do
-    event == "search_palette_search" or event in Map.get(@views, view, [])
-  end
+  def allowed_event?(view, event), do: event in Map.get(@views, view, [])
 
   def dashboard_path?(path), do: Enum.any?(@paths, &Regex.match?(&1, path))
 

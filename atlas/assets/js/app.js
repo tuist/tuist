@@ -9,7 +9,7 @@ import "../css/routes/demo.css"
 import "../css/components/account_dropdown.css"
 import "../css/components/pagination.css"
 import "../css/components/widget.css"
-import "../css/components/search_palette.css"
+import "../css/components/dashboard_search.css"
 import "../css/components/platform_icon.css"
 import "../css/routes/overview.css"
 import "../css/routes/orbit.css"
@@ -69,7 +69,7 @@ import topbar from "../vendor/topbar"
 import IdentityChannelDropdownScroll from "./hooks/identity_channel_dropdown_scroll"
 import OriginalEmailPreview from "./hooks/original_email_preview"
 import ScreenshotPaste from "./hooks/screenshot_paste"
-import SearchPalette from "./hooks/search_palette"
+import DashboardSearch from "./hooks/dashboard_search.mjs"
 import Clipboard from "./hooks/clipboard"
 import MermaidDiagram from "./hooks/mermaid_diagram"
 import CodeEditor from "./hooks/code_editor"
@@ -89,7 +89,7 @@ window.nooraChartFormatters = {
 const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute("content")
 const liveSocket = new LiveSocket("/live", Socket, {
   params: () => ({_csrf_token: csrfToken, presence_visible: document.visibilityState === "visible"}),
-  hooks: {...colocatedHooks, ...Noora.Hooks, NooraDatePicker: dateOnlyDatePicker(Noora.Hooks.NooraDatePicker), IdentityChannelDropdownScroll, OriginalEmailPreview, ScreenshotPaste, SearchPalette, Clipboard, MermaidDiagram, CodeEditor, Presence, MoodboardImage, MoodboardVideo, LabelPrinterRelay},
+  hooks: {...colocatedHooks, ...Noora.Hooks, NooraDatePicker: dateOnlyDatePicker(Noora.Hooks.NooraDatePicker), IdentityChannelDropdownScroll, OriginalEmailPreview, ScreenshotPaste, DashboardSearch, Clipboard, MermaidDiagram, CodeEditor, Presence, MoodboardImage, MoodboardVideo, LabelPrinterRelay},
 })
 
 // Show progress bar on live navigation and form submits. Skipped when the page

@@ -34,6 +34,7 @@ defmodule AtlasWeb.AccountMenu do
         </.link>
       </div>
       <div data-part="right-section">
+        <AtlasWeb.DashboardSearch.compact_trigger />
         <%!-- Explicit opt-in wherever a native equivalent exists. Browsers cannot tell whether
              the app is installed, and pointer type is not a device class (iPads with a
              trackpad need this escape from same-domain browser handoff), so it is always shown. --%>

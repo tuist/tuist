@@ -8,6 +8,7 @@
   <.content_divider />
   <section class="layout__main" data-part="account-main">
     <.sidebar id="account-settings-sidebar">
+      <AtlasWeb.DashboardSearch.trigger />
       <.sidebar_group
         id="account-settings-navigation"
         label={gettext("Account settings")}
@@ -56,4 +57,9 @@
       </div>
     </div>
   </section>
+  <AtlasWeb.DashboardSearch.palette
+    user={@current_user}
+    pages={@navigation_pages}
+    types={@searchable_types}
+  />
 </main>

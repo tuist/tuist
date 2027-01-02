@@ -5,14 +5,13 @@ defmodule AtlasWeb.LayoutLive do
 
   use AtlasWeb, :live_view
 
-  alias Atlas.Accounts
   alias Atlas.Audit
+  alias Atlas.DashboardSearch
   alias Atlas.Demo
   alias Atlas.Users
+  alias AtlasWeb.DashboardNavigation
   alias AtlasWeb.DemoLiveGuard
   alias AtlasWeb.EventScopes
-
-  @search_palette_result_limit 10
 
   def on_mount(:default, _params, session, socket) do
     mount_authenticated(session, socket)
@@ -49,7 +48,7 @@ defmodule AtlasWeb.LayoutLive do
   end
 
   defp finish_mount(socket, user) do
-    socket = socket |> assign_user(user) |> assign_search_palette() |> AtlasWeb.PresenceLive.attach()
+    socket = socket |> assign_user(user) |> assign_navigation() |> AtlasWeb.PresenceLive.attach()
     if Demo.enabled?(), do: DemoLiveGuard.attach(socket), else: {:cont, EventScopes.attach(socket)}
   end
 
@@ -67,34 +66,15 @@ defmodule AtlasWeb.LayoutLive do
     end)
   end
 
-  defp assign_search_palette(socket) do
+  defp assign_navigation(socket) do
+    scopes = Users.scopes_for(socket.assigns.current_user)
+    groups = DashboardNavigation.groups(scopes)
+
     socket
-    |> assign(:search_palette_query, "")
-    |> assign(:search_palette_accounts, [])
-    |> assign(:search_palette_form, to_form(%{"query" => ""}, as: :search_palette))
-    |> attach_hook(:search_palette, :handle_event, &handle_search_palette_event/3)
+    |> assign(:navigation, groups)
+    |> assign(:navigation_pages, DashboardNavigation.pages(groups, scopes))
+    |> assign(:searchable_types, DashboardSearch.types(scopes))
   end
-
-  defp handle_search_palette_event("search_palette_search", %{"search_palette" => %{"query" => query}}, socket) do
-    accounts =
-      case String.trim(query) do
-        "" ->
-          []
-
-        trimmed ->
-          [query: trimmed]
-          |> Accounts.list_accounts()
-          |> Enum.take(@search_palette_result_limit)
-      end
-
-    {:halt,
-     socket
-     |> assign(:search_palette_query, query)
-     |> assign(:search_palette_accounts, accounts)
-     |> assign(:search_palette_form, to_form(%{"query" => query}, as: :search_palette))}
-  end
-
-  defp handle_search_palette_event(_event, _params, socket), do: {:cont, socket}
 
   def default_favicon_href, do: ~p"/favicon-32x32.png"
 end

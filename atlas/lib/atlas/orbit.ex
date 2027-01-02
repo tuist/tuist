@@ -143,21 +143,22 @@ defmodule Atlas.Orbit do
 
   ## Reads
 
+  @doc "Every thread `user` can currently read, given the scopes they hold."
+  def readable_query(%User{} = user, scopes) do
+    from thread in Thread,
+      join: participant in Participant,
+      on: participant.thread_id == thread.id and participant.user_id == ^user.id,
+      where: is_nil(thread.signal_reader_ids) or ^user.id in thread.signal_reader_ids,
+      where:
+        fragment(
+          "?::text[] <@ ?::text[]",
+          thread.required_scopes,
+          type(^scopes, {:array, :string})
+        )
+  end
+
   def list_for_user(%User{} = user, page \\ 1, kind \\ nil, status \\ nil, filters \\ %{}) do
-    scopes = Atlas.Users.scopes_for(user)
-
-    query =
-      from thread in Thread,
-        join: participant in Participant,
-        on: participant.thread_id == thread.id and participant.user_id == ^user.id,
-        where: is_nil(thread.signal_reader_ids) or ^user.id in thread.signal_reader_ids,
-        where:
-          fragment(
-            "?::text[] <@ ?::text[]",
-            thread.required_scopes,
-            type(^scopes, {:array, :string})
-          )
-
+    query = readable_query(user, Atlas.Users.scopes_for(user))
     query = if kind in ["private", "shared"], do: where(query, [thread], thread.kind == ^kind), else: query
     query = if status in ["active", "archived"], do: where(query, [thread], thread.status == ^status), else: query
     query = filter_inbox(query, filters)
@@ -220,16 +221,10 @@ defmodule Atlas.Orbit do
   changes, and reveals nothing else.
   """
   def list_revision(%User{} = user) do
-    scopes = Atlas.Users.scopes_for(user)
-
-    from(thread in Thread,
-      join: participant in Participant,
-      on: participant.thread_id == thread.id and participant.user_id == ^user.id,
-      where: fragment("?::text[] <@ ?::text[]", thread.required_scopes, type(^scopes, {:array, :string})),
-      where: is_nil(thread.signal_reader_ids) or ^user.id in thread.signal_reader_ids,
-      order_by: thread.id,
-      select: {thread.id, thread.last_seq, thread.status}
-    )
+    user
+    |> readable_query(Atlas.Users.scopes_for(user))
+    |> order_by([thread], thread.id)
+    |> select([thread], {thread.id, thread.last_seq, thread.status})
     |> Repo.all()
     |> :erlang.phash2(4_294_967_296)
   end

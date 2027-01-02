@@ -7,8 +7,8 @@ defmodule AtlasWeb.Layouts do
   use Noora
 
   import AtlasWeb.CoreComponents, only: []
-  import AtlasWeb.SearchPalette, only: [search_palette: 1]
 
+  alias AtlasWeb.DashboardNavigation
   alias Phoenix.LiveView.JS
 
   embed_templates "layouts/*"
@@ -22,6 +22,21 @@ defmodule AtlasWeb.Layouts do
       <.flash_group flash={@flash} />
       {render_slot(@inner_block)}
     </div>
+    """
+  end
+
+  attr :item, :map, required: true
+  attr :selected_path, :string, required: true
+
+  defp navigation_item(assigns) do
+    ~H"""
+    <.sidebar_item
+      id={@item.id}
+      label={@item.title}
+      icon={@item.icon}
+      navigate={@item.path}
+      selected={DashboardNavigation.pathname(@item) == @selected_path}
+    />
     """
   end
 

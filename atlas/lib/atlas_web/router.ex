@@ -38,6 +38,16 @@ defmodule AtlasWeb.Router do
     end
   end
 
+  # The search palette's requests: the browser session and its forgery protection,
+  # answering with JSON.
+  pipeline :dashboard_search do
+    plug :accepts, ["json"]
+    plug :fetch_session
+    plug :protect_from_forgery
+    plug :put_secure_browser_headers
+    plug FetchCurrentUser
+  end
+
   pipeline :docs do
     plug DocsMarkdownNegotiation
     plug :accepts, ["html"]
@@ -386,6 +396,12 @@ defmodule AtlasWeb.Router do
     live_session :support_chat, layout: false do
       live "/support/chat", SupportChatLive, :show
     end
+  end
+
+  scope "/dashboard-search", AtlasWeb do
+    pipe_through :dashboard_search
+
+    post "/", DashboardSearchController, :search, log: false
   end
 
   scope "/auth", AtlasWeb do

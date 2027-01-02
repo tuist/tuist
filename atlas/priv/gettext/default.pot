@@ -129,11 +129,12 @@ msgstr ""
 msgid "close"
 msgstr ""
 
-#: lib/atlas_web/components/account_menu.ex:101
+#: lib/atlas_web/components/account_menu.ex:102
 #, elixir-autogen, elixir-format
 msgid "Log out"
 msgstr ""
 
+#: lib/atlas_web/components/dashboard_navigation.ex:173
 #: lib/atlas_web/live/project_live/show.ex:180
 #, elixir-autogen, elixir-format
 msgid "Settings"
@@ -257,7 +258,8 @@ msgstr ""
 msgid "Title"
 msgstr ""
 
-#: lib/atlas_web/components/layouts/account.html.heex:19
+#: lib/atlas_web/components/dashboard_navigation.ex:178
+#: lib/atlas_web/components/layouts/account.html.heex:20
 #: lib/atlas_web/live/account_settings_live.ex:16
 #, elixir-autogen, elixir-format
 msgid "General"
@@ -269,7 +271,7 @@ msgstr ""
 msgid "Configuration"
 msgstr ""
 
-#: lib/atlas_web/components/layouts.ex:82
+#: lib/atlas_web/components/layouts.ex:97
 #, elixir-autogen, elixir-format
 msgid "Connection lost. Attempting to reconnect..."
 msgstr ""
@@ -321,7 +323,7 @@ msgstr ""
 msgid "Name"
 msgstr ""
 
-#: lib/atlas_web/components/layouts.ex:95
+#: lib/atlas_web/components/layouts.ex:110
 #, elixir-autogen, elixir-format
 msgid "Something went wrong. Attempting to reconnect..."
 msgstr ""
@@ -389,10 +391,10 @@ msgstr ""
 msgid "Account not found."
 msgstr ""
 
-#: lib/atlas_web/components/layouts/dashboard.html.heex:105
+#: lib/atlas_web/components/dashboard_navigation.ex:31
+#: lib/atlas_web/components/dashboard_search.ex:153
 #: lib/atlas_web/components/layouts/demo_dashboard.html.heex:52
 #: lib/atlas_web/components/layouts/demo_dashboard.html.heex:88
-#: lib/atlas_web/components/search_palette.ex:74
 #: lib/atlas_web/live/account_live.ex:1089
 #: lib/atlas_web/live/accounts_live.ex:20
 #: lib/atlas_web/live/accounts_live.ex:59
@@ -525,7 +527,7 @@ msgstr ""
 msgid "Cloud"
 msgstr ""
 
-#: lib/atlas_web/components/layouts/dashboard.html.heex:92
+#: lib/atlas_web/components/dashboard_navigation.ex:28
 #: lib/atlas_web/live/account_live.ex:1591
 #, elixir-autogen, elixir-format
 msgid "Commercial"
@@ -545,6 +547,7 @@ msgstr ""
 msgid "Contact not found."
 msgstr ""
 
+#: lib/atlas_web/components/dashboard_search.ex:154
 #: lib/atlas_web/live/account_live.ex:2164
 #: lib/atlas_web/live/accounts_live.ex:304
 #: lib/atlas_web/live/outreach_contacts_live.ex:510
@@ -706,8 +709,10 @@ msgstr ""
 msgid "Edit the account to add address, billing identifiers, and the contract signatory."
 msgstr ""
 
+#: lib/atlas_web/components/dashboard_navigation.ex:57
+#: lib/atlas_web/components/dashboard_navigation.ex:171
+#: lib/atlas_web/components/dashboard_navigation.ex:172
 #: lib/atlas_web/components/email_header.ex:20
-#: lib/atlas_web/components/layouts/dashboard.html.heex:207
 #: lib/atlas_web/live/account_live.ex:2218
 #: lib/atlas_web/live/account_live.ex:2470
 #: lib/atlas_web/live/account_live.ex:2570
@@ -922,7 +927,8 @@ msgstr ""
 msgid "Note"
 msgstr ""
 
-#: lib/atlas_web/components/layouts/dashboard.html.heex:372
+#: lib/atlas_web/components/dashboard_navigation.ex:102
+#: lib/atlas_web/components/dashboard_search.ex:178
 #: lib/atlas_web/components/layouts/demo_dashboard.html.heex:76
 #: lib/atlas_web/components/layouts/demo_dashboard.html.heex:92
 #: lib/atlas_web/live/account_live.ex:2233
@@ -971,8 +977,8 @@ msgstr ""
 msgid "Open reference"
 msgstr ""
 
-#: lib/atlas_web/components/layouts/dashboard.html.heex:26
-#: lib/atlas_web/components/layouts/dashboard.html.heex:57
+#: lib/atlas_web/components/dashboard_navigation.ex:16
+#: lib/atlas_web/components/dashboard_navigation.ex:22
 #: lib/atlas_web/live/account_live.ex:1445
 #: lib/atlas_web/live/acquisition_live.ex:162
 #: lib/atlas_web/live/errors_live/show.ex:159
@@ -1319,7 +1325,7 @@ msgstr ""
 msgid "Value"
 msgstr ""
 
-#: lib/atlas_web/components/layouts/dashboard.html.heex:70
+#: lib/atlas_web/components/dashboard_navigation.ex:24
 #: lib/atlas_web/live/account_live.ex:1103
 #: lib/atlas_web/live/admin/domain_security_live.ex:633
 #: lib/atlas_web/live/admin/domain_security_live.ex:812
@@ -1428,7 +1434,7 @@ msgstr ""
 msgid "Expires %{datetime}"
 msgstr ""
 
-#: lib/atlas_web/components/layouts/dashboard.html.heex:416
+#: lib/atlas_web/components/dashboard_navigation.ex:115
 #: lib/atlas_web/live/mcp_live.ex:15
 #: lib/atlas_web/live/mcp_live.ex:243
 #, elixir-autogen, elixir-format
@@ -1628,7 +1634,7 @@ msgstr ""
 msgid "Explore Atlas"
 msgstr ""
 
-#: lib/atlas_web/components/layouts/dashboard.html.heex:136
+#: lib/atlas_web/components/dashboard_navigation.ex:41
 #: lib/atlas_web/components/layouts/demo_dashboard.html.heex:64
 #: lib/atlas_web/components/layouts/demo_dashboard.html.heex:90
 #: lib/atlas_web/live/finance_live.ex:26
@@ -1648,7 +1654,8 @@ msgstr ""
 msgid "Self-host Atlas"
 msgstr ""
 
-#: lib/atlas_web/components/layouts/dashboard.html.heex:31
+#: lib/atlas_web/components/dashboard_navigation.ex:17
+#: lib/atlas_web/components/dashboard_search.ex:155
 #: lib/atlas_web/components/layouts/demo_dashboard.html.heex:58
 #: lib/atlas_web/components/layouts/demo_dashboard.html.heex:89
 #: lib/atlas_web/live/tasks_live.ex:23
@@ -1657,7 +1664,7 @@ msgstr ""
 msgid "Tasks"
 msgstr ""
 
-#: lib/atlas_web/components/layouts/dashboard.html.heex:143
+#: lib/atlas_web/components/dashboard_navigation.ex:44
 #: lib/atlas_web/components/layouts/demo_dashboard.html.heex:70
 #: lib/atlas_web/components/layouts/demo_dashboard.html.heex:91
 #: lib/atlas_web/live/finance_vendor_live.ex:30
@@ -1667,7 +1674,8 @@ msgstr ""
 msgid "Vendor costs"
 msgstr ""
 
-#: lib/atlas_web/components/layouts/account.html.heex:26
+#: lib/atlas_web/components/dashboard_navigation.ex:179
+#: lib/atlas_web/components/layouts/account.html.heex:27
 #: lib/atlas_web/live/llm_provider_settings_live.ex:13
 #: lib/atlas_web/live/llm_provider_settings_live.ex:175
 #, elixir-autogen, elixir-format
@@ -1779,13 +1787,17 @@ msgstr ""
 msgid "This is a Claude Code subscription token, not an Anthropic API key. Saving it does not verify access. Subscription terms and eligibility apply."
 msgstr ""
 
-#: lib/atlas_web/components/account_menu.ex:56
+#: lib/atlas_web/components/account_menu.ex:57
 #, elixir-autogen, elixir-format
 msgid "Account menu"
 msgstr ""
 
-#: lib/atlas_web/components/account_menu.ex:83
-#: lib/atlas_web/components/layouts/account.html.heex:13
+#: lib/atlas_web/components/account_menu.ex:84
+#: lib/atlas_web/components/dashboard_navigation.ex:178
+#: lib/atlas_web/components/dashboard_navigation.ex:179
+#: lib/atlas_web/components/dashboard_navigation.ex:180
+#: lib/atlas_web/components/dashboard_navigation.ex:181
+#: lib/atlas_web/components/layouts/account.html.heex:14
 #: lib/atlas_web/live/account_settings_live.ex:8
 #, elixir-autogen, elixir-format
 msgid "Account settings"
@@ -1828,7 +1840,7 @@ msgstr ""
 msgid "Credentials are encrypted and belong only to your Atlas account."
 msgstr ""
 
-#: lib/atlas_web/components/account_menu.ex:93
+#: lib/atlas_web/components/account_menu.ex:94
 #, elixir-autogen, elixir-format
 msgid "Dashboard"
 msgstr ""
@@ -2098,7 +2110,8 @@ msgstr ""
 msgid "Thu"
 msgstr ""
 
-#: lib/atlas_web/components/layouts/dashboard.html.heex:273
+#: lib/atlas_web/components/dashboard_navigation.ex:69
+#: lib/atlas_web/components/dashboard_navigation.ex:173
 #: lib/atlas_web/live/time_off_live.ex:18
 #: lib/atlas_web/live/time_off_live.ex:202
 #, elixir-autogen, elixir-format
@@ -2316,13 +2329,13 @@ msgstr ""
 msgid "Choose holiday dates"
 msgstr ""
 
-#: lib/atlas_web/components/layouts/account.html.heex:52
-#: lib/atlas_web/components/layouts/dashboard.html.heex:451
+#: lib/atlas_web/components/layouts/account.html.heex:53
+#: lib/atlas_web/components/layouts/dashboard.html.heex:63
 #, elixir-autogen, elixir-format
 msgid "Also here"
 msgstr ""
 
-#: lib/atlas_web/components/layouts/dashboard.html.heex:266
+#: lib/atlas_web/components/dashboard_navigation.ex:68
 #: lib/atlas_web/live/admin/users_live.ex:92
 #, elixir-autogen, elixir-format
 msgid "Directory"
@@ -2338,7 +2351,8 @@ msgstr ""
 msgid "Online"
 msgstr ""
 
-#: lib/atlas_web/components/layouts/dashboard.html.heex:259
+#: lib/atlas_web/components/dashboard_navigation.ex:67
+#: lib/atlas_web/components/dashboard_search.ex:172
 #: lib/atlas_web/live/people_live.ex:7
 #: lib/atlas_web/live/people_live.ex:14
 #, elixir-autogen, elixir-format
@@ -2356,7 +2370,7 @@ msgstr ""
 msgid "Your team, here in Atlas. Availability updates while the app is active."
 msgstr ""
 
-#: lib/atlas_web/components/account_menu.ex:46
+#: lib/atlas_web/components/account_menu.ex:47
 #: lib/atlas_web/controllers/native_links_controller.ex:62
 #: lib/atlas_web/controllers/native_links_html.ex:19
 #: lib/atlas_web/controllers/native_links_html/open.html.heex:22
@@ -2863,7 +2877,8 @@ msgstr ""
 msgid "Account nudges"
 msgstr ""
 
-#: lib/atlas_web/components/layouts/dashboard.html.heex:63
+#: lib/atlas_web/components/dashboard_navigation.ex:23
+#: lib/atlas_web/components/dashboard_navigation.ex:170
 #: lib/atlas_web/live/acquisition_live.ex:33
 #: lib/atlas_web/live/acquisition_live.ex:49
 #: lib/atlas_web/live/acquisition_live.ex:179
@@ -3154,7 +3169,7 @@ msgstr ""
 msgid "Adjusted burn"
 msgstr ""
 
-#: lib/atlas_web/components/layouts/dashboard.html.heex:387
+#: lib/atlas_web/components/dashboard_navigation.ex:107
 #, elixir-autogen, elixir-format
 msgid "Admin"
 msgstr ""
@@ -3213,7 +3228,7 @@ msgid "All roles"
 msgstr ""
 
 #: lib/atlas_web/components/automation_analytics.ex:60
-#: lib/atlas_web/components/layouts/dashboard.html.heex:52
+#: lib/atlas_web/components/dashboard_navigation.ex:21
 #: lib/atlas_web/live/analytics_live.ex:192
 #, elixir-autogen, elixir-format
 msgid "Analytics"
@@ -3274,7 +3289,7 @@ msgstr ""
 msgid "Approval wait"
 msgstr ""
 
-#: lib/atlas_web/components/layouts/dashboard.html.heex:352
+#: lib/atlas_web/components/dashboard_navigation.ex:96
 #: lib/atlas_web/live/automation_live.ex:724
 #, elixir-autogen, elixir-format
 msgid "Approvals"
@@ -3548,6 +3563,7 @@ msgstr ""
 msgid "Audience type"
 msgstr ""
 
+#: lib/atlas_web/components/dashboard_search.ex:165
 #: lib/atlas_web/components/email_header.ex:37
 #: lib/atlas_web/live/gtm_email_live.ex:428
 #, elixir-autogen, elixir-format
@@ -3559,7 +3575,7 @@ msgstr ""
 msgid "Audiences with broadcast history cannot be deleted."
 msgstr ""
 
-#: lib/atlas_web/components/layouts/dashboard.html.heex:392
+#: lib/atlas_web/components/dashboard_navigation.ex:111
 #: lib/atlas_web/live/admin/audit_live.ex:19
 #: lib/atlas_web/live/admin/audit_live.ex:102
 #, elixir-autogen, elixir-format
@@ -3581,7 +3597,7 @@ msgstr ""
 msgid "Authentication"
 msgstr ""
 
-#: lib/atlas_web/components/layouts/dashboard.html.heex:317
+#: lib/atlas_web/components/dashboard_navigation.ex:87
 #, elixir-autogen, elixir-format
 msgid "Automation"
 msgstr ""
@@ -3680,7 +3696,8 @@ msgstr ""
 msgid "Behavior types"
 msgstr ""
 
-#: lib/atlas_web/components/layouts/dashboard.html.heex:328
+#: lib/atlas_web/components/dashboard_navigation.ex:92
+#: lib/atlas_web/components/dashboard_search.ex:181
 #: lib/atlas_web/live/automation_live.ex:720
 #, elixir-autogen, elixir-format
 msgid "Behaviors"
@@ -4012,7 +4029,8 @@ msgstr ""
 msgid "Closed"
 msgstr ""
 
-#: lib/atlas_web/components/layouts/account.html.heex:40
+#: lib/atlas_web/components/dashboard_navigation.ex:181
+#: lib/atlas_web/components/layouts/account.html.heex:41
 #: lib/atlas_web/live/admin/inference_helpers.ex:166
 #: lib/atlas_web/live/coding_settings_live.ex:104
 #, elixir-autogen, elixir-format
@@ -4198,7 +4216,8 @@ msgstr ""
 msgid "Contacts that currently match this audience's account rules."
 msgstr ""
 
-#: lib/atlas_web/components/layouts/dashboard.html.heex:159
+#: lib/atlas_web/components/dashboard_navigation.ex:48
+#: lib/atlas_web/components/dashboard_search.ex:162
 #: lib/atlas_web/components/web_reports.ex:115
 #: lib/atlas_web/live/document_live.ex:143
 #: lib/atlas_web/live/gtm_live.ex:66
@@ -4897,7 +4916,8 @@ msgstr ""
 msgid "Data center updated."
 msgstr ""
 
-#: lib/atlas_web/components/layouts/dashboard.html.heex:295
+#: lib/atlas_web/components/dashboard_navigation.ex:78
+#: lib/atlas_web/components/dashboard_search.ex:174
 #: lib/atlas_web/live/data_center_show_live.ex:86
 #: lib/atlas_web/live/data_centers_live.ex:16
 #: lib/atlas_web/live/data_centers_live.ex:129
@@ -5251,7 +5271,8 @@ msgstr ""
 msgid "Document uploaded. Atlas is processing its pages."
 msgstr ""
 
-#: lib/atlas_web/components/layouts/dashboard.html.heex:366
+#: lib/atlas_web/components/dashboard_navigation.ex:101
+#: lib/atlas_web/components/dashboard_search.ex:177
 #: lib/atlas_web/live/account_live.ex:2143
 #: lib/atlas_web/live/document_live.ex:35
 #: lib/atlas_web/live/documents_live.ex:22
@@ -5308,9 +5329,10 @@ msgstr ""
 msgid "Domain updated."
 msgstr ""
 
+#: lib/atlas_web/components/dashboard_navigation.ex:62
+#: lib/atlas_web/components/dashboard_search.ex:168
 #: lib/atlas_web/components/domain_components.ex:23
 #: lib/atlas_web/components/domain_components.ex:28
-#: lib/atlas_web/components/layouts/dashboard.html.heex:233
 #: lib/atlas_web/live/admin/domain_security_live.ex:286
 #: lib/atlas_web/live/domain_live/index.ex:16
 #: lib/atlas_web/live/project_live/show.ex:349
@@ -5560,7 +5582,7 @@ msgstr ""
 msgid "Ends on"
 msgstr ""
 
-#: lib/atlas_web/components/layouts/dashboard.html.heex:222
+#: lib/atlas_web/components/dashboard_navigation.ex:60
 #, elixir-autogen, elixir-format
 msgid "Engineering"
 msgstr ""
@@ -5628,7 +5650,8 @@ msgstr ""
 msgid "Error tracking"
 msgstr ""
 
-#: lib/atlas_web/components/layouts/dashboard.html.heex:239
+#: lib/atlas_web/components/dashboard_navigation.ex:63
+#: lib/atlas_web/components/dashboard_search.ex:169
 #: lib/atlas_web/live/analytics_live.ex:256
 #: lib/atlas_web/live/analytics_live.ex:400
 #: lib/atlas_web/live/errors_live/event.ex:66
@@ -5776,7 +5799,7 @@ msgstr ""
 
 #: lib/atlas_web/components/automation_analytics.ex:165
 #: lib/atlas_web/components/automation_analytics.ex:230
-#: lib/atlas_web/components/layouts/dashboard.html.heex:334
+#: lib/atlas_web/components/dashboard_navigation.ex:93
 #: lib/atlas_web/live/automation_live.ex:721
 #, elixir-autogen, elixir-format
 msgid "Executions"
@@ -5931,7 +5954,8 @@ msgstr ""
 msgid "Fatal"
 msgstr ""
 
-#: lib/atlas_web/components/layouts/dashboard.html.heex:113
+#: lib/atlas_web/components/dashboard_navigation.ex:35
+#: lib/atlas_web/components/dashboard_search.ex:158
 #: lib/atlas_web/live/account_live.ex:2001
 #: lib/atlas_web/live/feature_interests_live.ex:14
 #: lib/atlas_web/live/feature_interests_live.ex:148
@@ -6009,17 +6033,13 @@ msgstr ""
 msgid "Financing not found."
 msgstr ""
 
-#: lib/atlas_web/components/layouts/dashboard.html.heex:307
+#: lib/atlas_web/components/dashboard_navigation.ex:80
+#: lib/atlas_web/components/dashboard_search.ex:175
 #: lib/atlas_web/live/financing_show_live.ex:145
 #: lib/atlas_web/live/financings_live.ex:16
 #: lib/atlas_web/live/financings_live.ex:140
 #, elixir-autogen, elixir-format
 msgid "Financings"
-msgstr ""
-
-#: lib/atlas_web/components/search_palette.ex:60
-#, elixir-autogen, elixir-format
-msgid "Find accounts by name, domain, or handle."
 msgstr ""
 
 #: lib/atlas_web/live/gtm_email_live.ex:1045
@@ -6106,7 +6126,7 @@ msgstr ""
 msgid "From name"
 msgstr ""
 
-#: lib/atlas_web/components/layouts/dashboard.html.heex:151
+#: lib/atlas_web/components/dashboard_navigation.ex:47
 #, elixir-autogen, elixir-format
 msgid "GTM"
 msgstr ""
@@ -6182,7 +6202,8 @@ msgstr ""
 msgid "Group subscribers manually, or keep account contacts in sync with rules."
 msgstr ""
 
-#: lib/atlas_web/components/layouts/dashboard.html.heex:288
+#: lib/atlas_web/components/dashboard_navigation.ex:77
+#: lib/atlas_web/components/dashboard_search.ex:173
 #: lib/atlas_web/live/hardware_live.ex:19
 #: lib/atlas_web/live/hardware_live.ex:116
 #: lib/atlas_web/live/hardware_show_live.ex:92
@@ -6333,6 +6354,7 @@ msgstr ""
 msgid "InMail message"
 msgstr ""
 
+#: lib/atlas_web/components/dashboard_navigation.ex:171
 #: lib/atlas_web/components/email_header.ex:43
 #: lib/atlas_web/live/email_mailbox_live.ex:109
 #: lib/atlas_web/live/email_mailbox_live.ex:421
@@ -6371,7 +6393,9 @@ msgstr ""
 msgid "Incorporation date"
 msgstr ""
 
-#: lib/atlas_web/components/layouts/dashboard.html.heex:434
+#: lib/atlas_web/components/dashboard_navigation.ex:118
+#: lib/atlas_web/components/dashboard_navigation.ex:175
+#: lib/atlas_web/components/dashboard_search.ex:188
 #: lib/atlas_web/live/admin/inference_helpers.ex:165
 #, elixir-autogen, elixir-format
 msgid "Inference"
@@ -6445,7 +6469,8 @@ msgstr ""
 msgid "Install a server or switch here to see it listed."
 msgstr ""
 
-#: lib/atlas_web/components/layouts/dashboard.html.heex:301
+#: lib/atlas_web/components/dashboard_navigation.ex:79
+#: lib/atlas_web/components/dashboard_search.ex:176
 #: lib/atlas_web/live/insurance_live.ex:16
 #: lib/atlas_web/live/insurance_live.ex:135
 #: lib/atlas_web/live/insurance_show_live.ex:42
@@ -6764,7 +6789,7 @@ msgstr ""
 msgid "Level"
 msgstr ""
 
-#: lib/atlas_web/components/layouts/dashboard.html.heex:360
+#: lib/atlas_web/components/dashboard_navigation.ex:100
 #: lib/atlas_web/live/documents_live.ex:213
 #, elixir-autogen, elixir-format
 msgid "Library"
@@ -6791,7 +6816,8 @@ msgstr ""
 msgid "License not found."
 msgstr ""
 
-#: lib/atlas_web/components/layouts/dashboard.html.heex:127
+#: lib/atlas_web/components/dashboard_navigation.ex:37
+#: lib/atlas_web/components/dashboard_search.ex:159
 #: lib/atlas_web/live/licenses_live.ex:23
 #: lib/atlas_web/live/licenses_live.ex:208
 #, elixir-autogen, elixir-format
@@ -7030,7 +7056,8 @@ msgstr ""
 msgid "Membership"
 msgstr ""
 
-#: lib/atlas_web/components/layouts/dashboard.html.heex:428
+#: lib/atlas_web/components/dashboard_navigation.ex:117
+#: lib/atlas_web/components/dashboard_search.ex:187
 #: lib/atlas_web/live/admin/memory_live.ex:21
 #: lib/atlas_web/live/admin/memory_live.ex:72
 #: lib/atlas_web/live/admin/memory_live.ex:162
@@ -7857,7 +7884,7 @@ msgstr ""
 msgid "No repositories linked yet"
 msgstr ""
 
-#: lib/atlas_web/components/search_palette.ex:65
+#: lib/atlas_web/components/dashboard_search.ex:134
 #, elixir-autogen, elixir-format
 msgid "No results"
 msgstr ""
@@ -8093,11 +8120,6 @@ msgstr ""
 msgid "Note updated."
 msgstr ""
 
-#: lib/atlas_web/components/search_palette.ex:67
-#, elixir-autogen, elixir-format
-msgid "Nothing matched \"%{query}\"."
-msgstr ""
-
 #: lib/atlas_web/live/sales_live.ex:243
 #, elixir-autogen, elixir-format
 msgid "Nothing needs attention right now"
@@ -8287,7 +8309,7 @@ msgstr ""
 msgid "Operation"
 msgstr ""
 
-#: lib/atlas_web/components/layouts/dashboard.html.heex:282
+#: lib/atlas_web/components/dashboard_navigation.ex:73
 #, elixir-autogen, elixir-format
 msgid "Operations"
 msgstr ""
@@ -8334,11 +8356,12 @@ msgstr ""
 msgid "Other"
 msgstr ""
 
-#: lib/atlas_web/components/layouts/dashboard.html.heex:202
+#: lib/atlas_web/components/dashboard_navigation.ex:56
 #, elixir-autogen, elixir-format
 msgid "Outbound"
 msgstr ""
 
+#: lib/atlas_web/components/dashboard_navigation.ex:172
 #: lib/atlas_web/components/email_header.ex:49
 #: lib/atlas_web/live/email_mailbox_live.ex:189
 #: lib/atlas_web/live/email_mailbox_live.ex:443
@@ -8424,7 +8447,7 @@ msgstr ""
 msgid "Outputs"
 msgstr ""
 
-#: lib/atlas_web/components/layouts/dashboard.html.heex:165
+#: lib/atlas_web/components/dashboard_navigation.ex:49
 #: lib/atlas_web/live/outreach_contacts_live.ex:334
 #: lib/atlas_web/live/outreach_contacts_live.ex:418
 #, elixir-autogen, elixir-format
@@ -8656,7 +8679,8 @@ msgstr ""
 msgid "Post text"
 msgstr ""
 
-#: lib/atlas_web/components/layouts/dashboard.html.heex:214
+#: lib/atlas_web/components/dashboard_navigation.ex:58
+#: lib/atlas_web/components/dashboard_search.ex:166
 #: lib/atlas_web/live/postal_live.ex:23
 #: lib/atlas_web/live/postal_live.ex:220
 #, elixir-autogen, elixir-format
@@ -8679,7 +8703,8 @@ msgstr ""
 msgid "Posting to Slack…"
 msgstr ""
 
-#: lib/atlas_web/components/layouts/dashboard.html.heex:245
+#: lib/atlas_web/components/dashboard_navigation.ex:64
+#: lib/atlas_web/components/dashboard_search.ex:170
 #, elixir-autogen, elixir-format
 msgid "Postmortems"
 msgstr ""
@@ -8861,9 +8886,10 @@ msgstr ""
 msgid "Project updated."
 msgstr ""
 
+#: lib/atlas_web/components/dashboard_navigation.ex:61
+#: lib/atlas_web/components/dashboard_search.ex:167
 #: lib/atlas_web/components/domain_components.ex:48
 #: lib/atlas_web/components/domain_components.ex:340
-#: lib/atlas_web/components/layouts/dashboard.html.heex:227
 #: lib/atlas_web/live/overview_live.ex:198
 #: lib/atlas_web/live/project_live/index.ex:18
 #: lib/atlas_web/live/project_live/index.ex:51
@@ -8920,6 +8946,7 @@ msgstr ""
 msgid "Provider message ID"
 msgstr ""
 
+#: lib/atlas_web/components/dashboard_navigation.ex:174
 #: lib/atlas_web/live/admin/inference_providers_live.ex:78
 #: lib/atlas_web/live/admin/inference_providers_live.ex:87
 #, elixir-autogen, elixir-format
@@ -9515,6 +9542,7 @@ msgid "Result"
 msgstr ""
 
 #: lib/atlas_web/components/automation_analytics.ex:81
+#: lib/atlas_web/components/dashboard_search.ex:142
 #: lib/atlas_web/live/account_live.ex:3088
 #: lib/atlas_web/live/analytics_live.ex:204
 #, elixir-autogen, elixir-format
@@ -9667,7 +9695,8 @@ msgstr ""
 msgid "Role updated."
 msgstr ""
 
-#: lib/atlas_web/components/layouts/dashboard.html.heex:410
+#: lib/atlas_web/components/dashboard_navigation.ex:114
+#: lib/atlas_web/components/dashboard_search.ex:185
 #: lib/atlas_web/live/admin/roles_live.ex:18
 #: lib/atlas_web/live/admin/roles_live.ex:166
 #: lib/atlas_web/live/admin/users_live.ex:119
@@ -9753,7 +9782,8 @@ msgstr ""
 msgid "SDK"
 msgstr ""
 
-#: lib/atlas_web/components/layouts/dashboard.html.heex:98
+#: lib/atlas_web/components/dashboard_navigation.ex:29
+#: lib/atlas_web/components/dashboard_navigation.ex:167
 #: lib/atlas_web/live/sales_live.ex:18
 #: lib/atlas_web/live/sales_live.ex:53
 #, elixir-autogen, elixir-format
@@ -9848,7 +9878,8 @@ msgstr ""
 msgid "Scheduled inputs (JSON object)"
 msgstr ""
 
-#: lib/atlas_web/components/layouts/dashboard.html.heex:340
+#: lib/atlas_web/components/dashboard_navigation.ex:94
+#: lib/atlas_web/components/dashboard_search.ex:182
 #: lib/atlas_web/live/automation_live.ex:722
 #, elixir-autogen, elixir-format
 msgid "Schedules"
@@ -9867,15 +9898,11 @@ msgstr ""
 msgid "Scopes"
 msgstr ""
 
+#: lib/atlas_web/components/dashboard_search.ex:29
 #: lib/atlas_web/live/documents_live.ex:248
 #: lib/atlas_web/live/notes_live.ex:205
 #, elixir-autogen, elixir-format
 msgid "Search"
-msgstr ""
-
-#: lib/atlas_web/components/search_palette.ex:44
-#, elixir-autogen, elixir-format
-msgid "Search accounts..."
 msgstr ""
 
 #: lib/atlas_web/live/admin/audit_live.ex:130
@@ -10237,7 +10264,8 @@ msgstr ""
 msgid "Service Levels"
 msgstr ""
 
-#: lib/atlas_web/components/layouts/dashboard.html.heex:422
+#: lib/atlas_web/components/dashboard_navigation.ex:116
+#: lib/atlas_web/components/dashboard_search.ex:186
 #: lib/atlas_web/live/analytics_live.ex:500
 #: lib/atlas_web/live/sessions_live.ex:14
 #: lib/atlas_web/live/sessions_live.ex:37
@@ -10369,7 +10397,8 @@ msgstr ""
 msgid "Smoothed monthly burn"
 msgstr ""
 
-#: lib/atlas_web/components/layouts/dashboard.html.heex:171
+#: lib/atlas_web/components/dashboard_navigation.ex:50
+#: lib/atlas_web/components/dashboard_search.ex:163
 #: lib/atlas_web/live/gtm_live.ex:91
 #: lib/atlas_web/live/gtm_live.ex:692
 #: lib/atlas_web/live/gtm_live.ex:842
@@ -10436,7 +10465,8 @@ msgstr ""
 msgid "Span ID"
 msgstr ""
 
-#: lib/atlas_web/components/layouts/dashboard.html.heex:251
+#: lib/atlas_web/components/dashboard_navigation.ex:65
+#: lib/atlas_web/components/dashboard_search.ex:171
 #, elixir-autogen, elixir-format
 msgid "Specs"
 msgstr ""
@@ -10729,7 +10759,8 @@ msgstr ""
 msgid "Supplier"
 msgstr ""
 
-#: lib/atlas_web/components/layouts/dashboard.html.heex:194
+#: lib/atlas_web/components/dashboard_navigation.ex:54
+#: lib/atlas_web/components/dashboard_search.ex:161
 #: lib/atlas_web/live/support_chat_live.ex:22
 #: lib/atlas_web/live/support_live.ex:24
 #: lib/atlas_web/live/support_live.ex:274
@@ -11163,6 +11194,7 @@ msgstr ""
 msgid "Transactional"
 msgstr ""
 
+#: lib/atlas_web/components/dashboard_search.ex:160
 #: lib/atlas_web/live/finance_live.ex:530
 #, elixir-autogen, elixir-format
 msgid "Transactions"
@@ -11277,11 +11309,6 @@ msgstr ""
 #: lib/atlas_web/live/admin/users_live.ex:61
 #, elixir-autogen, elixir-format
 msgid "Type the user's email exactly to confirm the deletion."
-msgstr ""
-
-#: lib/atlas_web/components/search_palette.ex:58
-#, elixir-autogen, elixir-format
-msgid "Type to search"
 msgstr ""
 
 #: lib/atlas_web/live/support_chat_live.ex:129
@@ -11580,7 +11607,7 @@ msgstr ""
 msgid "User roles updated."
 msgstr ""
 
-#: lib/atlas_web/components/layouts/dashboard.html.heex:404
+#: lib/atlas_web/components/dashboard_navigation.ex:113
 #: lib/atlas_web/live/admin/users_live.ex:18
 #: lib/atlas_web/live/admin/users_live.ex:85
 #: lib/atlas_web/live/overview_live.ex:167
@@ -11744,7 +11771,8 @@ msgstr ""
 msgid "Webhook deleted."
 msgstr ""
 
-#: lib/atlas_web/components/layouts/dashboard.html.heex:346
+#: lib/atlas_web/components/dashboard_navigation.ex:95
+#: lib/atlas_web/components/dashboard_search.ex:183
 #: lib/atlas_web/live/automation_live.ex:723
 #: lib/atlas_web/live/project_live/show.ex:596
 #, elixir-autogen, elixir-format
@@ -11860,7 +11888,8 @@ msgstr ""
 msgid "Workflow definition"
 msgstr ""
 
-#: lib/atlas_web/components/layouts/dashboard.html.heex:322
+#: lib/atlas_web/components/dashboard_navigation.ex:91
+#: lib/atlas_web/components/dashboard_search.ex:180
 #: lib/atlas_web/live/automation_live.ex:719
 #, elixir-autogen, elixir-format
 msgid "Workflows"
@@ -11936,7 +11965,7 @@ msgstr ""
 msgid "You do not have access to manage Slack installs."
 msgstr ""
 
-#: lib/atlas_web/live/layout_live.ex:44
+#: lib/atlas_web/live/layout_live.ex:43
 #, elixir-autogen, elixir-format
 msgid "You do not have access to that page."
 msgstr ""
@@ -12175,7 +12204,8 @@ msgstr ""
 msgid "with self-hosted deployments"
 msgstr ""
 
-#: lib/atlas_web/components/layouts/dashboard.html.heex:44
+#: lib/atlas_web/components/dashboard_navigation.ex:19
+#: lib/atlas_web/components/dashboard_search.ex:156
 #: lib/atlas_web/live/admin/inference_helpers.ex:157
 #: lib/atlas_web/live/admin/inference_helpers.ex:168
 #, elixir-autogen, elixir-format
@@ -12238,7 +12268,8 @@ msgstr ""
 msgid "Make room for inspiration"
 msgstr ""
 
-#: lib/atlas_web/components/layouts/dashboard.html.heex:378
+#: lib/atlas_web/components/dashboard_navigation.ex:103
+#: lib/atlas_web/components/dashboard_search.ex:179
 #: lib/atlas_web/live/moodboard_live.ex:21
 #: lib/atlas_web/live/moodboard_live.ex:158
 #: lib/atlas_web/live/moodboard_show_live.ex:179
@@ -12672,7 +12703,8 @@ msgstr ""
 msgid "Connect your own accounts so Atlas tools can act with your access. These are separate from your Atlas sign-in."
 msgstr ""
 
-#: lib/atlas_web/components/layouts/account.html.heex:33
+#: lib/atlas_web/components/dashboard_navigation.ex:180
+#: lib/atlas_web/components/layouts/account.html.heex:34
 #: lib/atlas_web/live/connections_live.ex:14
 #: lib/atlas_web/live/connections_live.ex:43
 #, elixir-autogen, elixir-format
@@ -12807,7 +12839,7 @@ msgstr ""
 msgid "Minimum level"
 msgstr ""
 
-#: lib/atlas_web/components/layouts/dashboard.html.heex:38
+#: lib/atlas_web/components/dashboard_navigation.ex:18
 #: lib/atlas_web/live/approvals_live.ex:20
 #: lib/atlas_web/live/approvals_live.ex:116
 #, elixir-autogen, elixir-format
@@ -13067,7 +13099,7 @@ msgstr ""
 msgid "Post"
 msgstr ""
 
-#: lib/atlas_web/components/layouts/dashboard.html.heex:187
+#: lib/atlas_web/components/dashboard_navigation.ex:52
 #: lib/atlas_web/live/social_performance_live.ex:17
 #: lib/atlas_web/live/social_performance_live.ex:57
 #, elixir-autogen, elixir-format
@@ -13359,7 +13391,8 @@ msgstr ""
 msgid "Publish this exact post to %{account}? Atlas cannot unpublish it."
 msgstr ""
 
-#: lib/atlas_web/components/layouts/dashboard.html.heex:181
+#: lib/atlas_web/components/dashboard_navigation.ex:51
+#: lib/atlas_web/components/dashboard_search.ex:164
 #: lib/atlas_web/live/social_publishing_live.ex:35
 #: lib/atlas_web/live/social_publishing_live.ex:238
 #: lib/atlas_web/live/social_publishing_live.ex:617
@@ -13502,6 +13535,7 @@ msgstr ""
 msgid "Campaigns"
 msgstr ""
 
+#: lib/atlas_web/components/dashboard_navigation.ex:170
 #: lib/atlas_web/live/acquisition_live.ex:49
 #: lib/atlas_web/live/acquisition_live.ex:169
 #: lib/atlas_web/live/acquisition_live.ex:264
@@ -14238,7 +14272,7 @@ msgstr ""
 msgid "Input bytes"
 msgstr ""
 
-#: lib/atlas_web/components/layouts/dashboard.html.heex:76
+#: lib/atlas_web/components/dashboard_navigation.ex:25
 #, elixir-autogen, elixir-format
 msgid "Journeys"
 msgstr ""
@@ -14253,7 +14287,7 @@ msgstr ""
 msgid "Loading journeys…"
 msgstr ""
 
-#: lib/atlas_web/components/layouts/dashboard.html.heex:83
+#: lib/atlas_web/components/dashboard_navigation.ex:26
 #, elixir-autogen, elixir-format
 msgid "MCP"
 msgstr ""
@@ -14386,6 +14420,7 @@ msgstr ""
 msgid "Page transitions"
 msgstr ""
 
+#: lib/atlas_web/components/dashboard_search.ex:75
 #: lib/atlas_web/components/web_reports.ex:128
 #, elixir-autogen, elixir-format
 msgid "Pages"
@@ -14631,7 +14666,7 @@ msgstr ""
 msgid "Unverified inbox mail"
 msgstr ""
 
-#: lib/atlas_web/components/layouts/dashboard.html.heex:120
+#: lib/atlas_web/components/dashboard_navigation.ex:36
 #, elixir-autogen, elixir-format
 msgid "Unverified mail"
 msgstr ""
@@ -14904,7 +14939,8 @@ msgstr ""
 msgid "Domain added."
 msgstr ""
 
-#: lib/atlas_web/components/layouts/dashboard.html.heex:398
+#: lib/atlas_web/components/dashboard_navigation.ex:112
+#: lib/atlas_web/components/dashboard_search.ex:184
 #: lib/atlas_web/live/admin/domain_security_live.ex:23
 #: lib/atlas_web/live/admin/domain_security_live.ex:271
 #: lib/atlas_web/live/admin/domain_security_live.ex:426
@@ -15124,4 +15160,108 @@ msgstr ""
 #: lib/atlas_web/live/account_live.ex:1922
 #, elixir-autogen, elixir-format
 msgid "Follow-up"
+msgstr ""
+
+#: lib/atlas_web/components/dashboard_search.ex:123
+#, elixir-autogen, elixir-format
+msgid "Close search"
+msgstr ""
+
+#: lib/atlas_web/components/dashboard_search.ex:84
+#, elixir-autogen, elixir-format
+msgid "Documentation"
+msgstr ""
+
+#: lib/atlas_web/components/dashboard_search.ex:77
+#, elixir-autogen, elixir-format
+msgid "Help"
+msgstr ""
+
+#: lib/atlas_web/components/dashboard_search.ex:145
+#, elixir-autogen, elixir-format
+msgid "Navigate"
+msgstr ""
+
+#: lib/atlas_web/components/dashboard_search.ex:82
+#, elixir-autogen, elixir-format
+msgid "No results for “%{query}”"
+msgstr ""
+
+#: lib/atlas_web/components/dashboard_search.ex:81
+#, elixir-autogen, elixir-format
+msgid "No results."
+msgstr ""
+
+#: lib/atlas_web/components/dashboard_navigation.ex:166
+#: lib/atlas_web/components/dashboard_search.ex:157
+#, elixir-autogen, elixir-format
+msgid "POCs"
+msgstr ""
+
+#: lib/atlas_web/components/dashboard_search.ex:76
+#, elixir-autogen, elixir-format
+msgid "Recent"
+msgstr ""
+
+#: lib/atlas_web/components/dashboard_search.ex:24
+#: lib/atlas_web/components/dashboard_search.ex:43
+#: lib/atlas_web/components/dashboard_search.ex:108
+#: lib/atlas_web/components/dashboard_search.ex:118
+#, elixir-autogen, elixir-format
+msgid "Search Atlas"
+msgstr ""
+
+#: lib/atlas_web/components/dashboard_search.ex:119
+#, elixir-autogen, elixir-format
+msgid "Search accounts, tasks, notes, and pages…"
+msgstr ""
+
+#: lib/atlas_web/components/dashboard_search.ex:136
+#, elixir-autogen, elixir-format
+msgid "Search matches names, not contents. Narrow it with a filter like is:task."
+msgstr ""
+
+#: lib/atlas_web/components/dashboard_search.ex:129
+#, elixir-autogen, elixir-format
+msgid "Search results"
+msgstr ""
+
+#: lib/atlas_web/components/dashboard_search.ex:80
+#, elixir-autogen, elixir-format
+msgid "Searching…"
+msgstr ""
+
+#: lib/atlas_web/controllers/dashboard_search_controller.ex:23
+#, elixir-autogen, elixir-format
+msgid "Sign in to search."
+msgstr ""
+
+#: lib/atlas_web/components/dashboard_search.ex:83
+#, elixir-autogen, elixir-format
+msgid "Some results are unavailable. You can still navigate to pages."
+msgstr ""
+
+#: lib/atlas_web/components/dashboard_search.ex:78
+#, elixir-autogen, elixir-format
+msgid "Suggested filters"
+msgstr ""
+
+#: lib/atlas_web/controllers/dashboard_search_controller.ex:18
+#, elixir-autogen, elixir-format
+msgid "That search is not available. Use one filter with a suggested type, such as is:task."
+msgstr ""
+
+#: lib/atlas_web/components/dashboard_search.ex:79
+#, elixir-autogen, elixir-format
+msgid "Type of result"
+msgstr ""
+
+#: lib/atlas_web/components/dashboard_navigation.ex:168
+#, elixir-autogen, elixir-format
+msgid "proof of concept"
+msgstr ""
+
+#: lib/atlas_web/components/dashboard_search.ex:146
+#, elixir-autogen, elixir-format
+msgid "to close"
 msgstr ""
