@@ -59,9 +59,20 @@ type Runtime interface {
 	Archive(context.Context, *Record, protocol.ArchiveArgs) (protocol.ArchiveResult, error)
 	Exec(context.Context, *Record, protocol.ExecArgs, func(protocol.Stream)) (protocol.ExecResult, error)
 	Worker(context.Context, *Record, string, map[string]string) (WorkerStatus, error)
-	// GuestCPU is the guest's recent CPU use by its sandbox user, in
+	GuestLoad(context.Context, *Record) (GuestLoad, error)
+	// CaptureFrozen saves what the host can see of a VM whose guest stopped
+	// answering, and returns the file it wrote.
+	CaptureFrozen(context.Context, *Record) (string, error)
+}
+
+// GuestLoad is one sample of a running guest.
+type GuestLoad struct {
+	// CPUPermille is the recent CPU use of the guest's sandbox user, in
 	// thousandths of one core.
-	GuestCPU(context.Context, *Record) (int64, error)
+	CPUPermille int64
+	// Memory is the guest's memory pressure, swap and load as sysctl prints
+	// them, empty on Linux.
+	Memory string
 }
 
 type WorkerStatus struct {
@@ -234,6 +245,10 @@ type Manager struct {
 type cpuReading struct {
 	ms int64
 	at time.Time
+	// samples are the guest's latest ones, and failures counts the probes that
+	// failed since: a guest that stops answering is reported with both.
+	samples  []string
+	failures int
 }
 
 func (m *Manager) Load(ctx context.Context) error {
@@ -1069,9 +1084,10 @@ func (m *Manager) SampleCPU(ctx context.Context) {
 		r := &running[i]
 		live[r.SandboxID] = true
 		probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		permille, err := m.Runtime.GuestCPU(probeCtx, r)
+		load, err := m.Runtime.GuestLoad(probeCtx, r)
 		cancel()
 		if err != nil {
+			m.probeFailed(ctx, r, err)
 			continue
 		}
 		now := time.Now()
@@ -1081,9 +1097,17 @@ func (m *Manager) SampleCPU(ctx context.Context) {
 		}
 		reading, ok := m.cpu[r.SandboxID]
 		if ok {
-			reading.ms += permille * now.Sub(reading.at).Milliseconds() / 1000
+			reading.ms += load.CPUPermille * now.Sub(reading.at).Milliseconds() / 1000
 		}
 		reading.at = now
+		if reading.failures >= frozenAfterProbes {
+			slog.Info("macOS sandbox guest answers again", "sandbox_id", r.SandboxID, "failed_probes", reading.failures)
+		}
+		reading.failures = 0
+		reading.samples = append(reading.samples, fmt.Sprintf("%s cpu_permille=%d %s", now.UTC().Format(time.RFC3339), load.CPUPermille, load.Memory))
+		if len(reading.samples) > frozenSamples {
+			reading.samples = reading.samples[1:]
+		}
 		m.cpu[r.SandboxID] = reading
 		m.cpuMu.Unlock()
 	}

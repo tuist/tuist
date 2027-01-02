@@ -991,6 +991,8 @@ type guestReply struct {
 	// CPUPermille answers the cpu op: recent CPU use of the sandbox user's
 	// processes, in thousandths of one core.
 	CPUPermille int64 `json:"cpu_permille"`
+	// Memory answers the cpu op too: the guest's memory pressure, swap and load.
+	Memory string `json:"memory"`
 }
 
 // guestBridge runs the bridge from a root-owned copy on the guest's disk.
@@ -1112,12 +1114,12 @@ func (t *TartRuntime) Worker(ctx context.Context, r *Record, action string, env 
 	return WorkerStatus{ID: result.ID, Running: result.Running, ExitCode: result.ExitCode}, err
 }
 
-func (t *TartRuntime) GuestCPU(ctx context.Context, r *Record) (int64, error) {
+func (t *TartRuntime) GuestLoad(ctx context.Context, r *Record) (GuestLoad, error) {
 	result, err := t.guest(ctx, r, map[string]string{"op": "cpu"}, nil)
 	if err == nil && result.Type != "cpu" {
 		err = errors.New("invalid cpu response")
 	}
-	return result.CPUPermille, err
+	return GuestLoad{CPUPermille: result.CPUPermille, Memory: result.Memory}, err
 }
 
 func (t *TartRuntime) Busy(ctx context.Context, r *Record) (bool, error) {

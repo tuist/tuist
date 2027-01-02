@@ -49,6 +49,8 @@ type response struct {
 	PGID     int    `json:"pgid,omitempty"`
 	// CPUPermille answers the cpu op.
 	CPUPermille int64 `json:"cpu_permille,omitempty"`
+	// Memory answers the cpu op too (memoryState).
+	Memory string `json:"memory,omitempty"`
 }
 
 var outputMu sync.Mutex
@@ -241,7 +243,7 @@ func dispatch(req request) error {
 	case "cpu":
 		permille, err := cpuPermille()
 		if err == nil {
-			emit(response{Type: "cpu", CPUPermille: permille})
+			emit(response{Type: "cpu", CPUPermille: permille, Memory: memoryState()})
 		}
 		return err
 	case "busy":
@@ -571,6 +573,15 @@ func cpuPermille() (int64, error) {
 		}
 	}
 	return int64(total * 10), nil
+}
+
+// memoryState is the macOS guest's memory pressure level (1 normal, 2 warning,
+// 4 critical), percentage of memory available, swap use and load, as sysctl
+// prints them. The host logs it when a guest stops answering. It is empty on
+// Linux, which has none of these.
+func memoryState() string {
+	out, _ := exec.Command("/usr/sbin/sysctl", "kern.memorystatus_vm_pressure_level", "kern.memorystatus_level", "vm.swapusage", "vm.loadavg").Output()
+	return strings.ReplaceAll(strings.TrimSpace(string(out)), "\n", "; ")
 }
 
 // orbBootstrap starts `amp orb bootstrap` once per credential, like the Linux

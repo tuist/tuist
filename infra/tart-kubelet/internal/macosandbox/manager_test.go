@@ -1,10 +1,12 @@
 package macosandbox
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -37,6 +39,10 @@ type fakeRuntime struct {
 	// Warm VMs boot in the background.
 	mu          sync.Mutex
 	cpuPermille int64
+	memoryState string
+	loadErr     error
+	onLoad      func()
+	captures    int
 	snapshots   map[string]protocol.DiskSnapshotInfo
 	// prepare, when set, runs as a restore's PrepareRestore.
 	prepare func(template, tag string) error
@@ -166,8 +172,17 @@ func (f *fakeRuntime) Archive(ctx context.Context, r *Record, _ protocol.Archive
 	}
 	return protocol.ArchiveResult{Bytes: 1, SHA256: "sum", DisksSynced: true}, nil
 }
-func (f *fakeRuntime) Busy(context.Context, *Record) (bool, error)      { return f.busy, nil }
-func (f *fakeRuntime) GuestCPU(context.Context, *Record) (int64, error) { return f.cpuPermille, nil }
+func (f *fakeRuntime) Busy(context.Context, *Record) (bool, error) { return f.busy, nil }
+func (f *fakeRuntime) GuestLoad(context.Context, *Record) (GuestLoad, error) {
+	if f.onLoad != nil {
+		f.onLoad()
+	}
+	return GuestLoad{CPUPermille: f.cpuPermille, Memory: f.memoryState}, f.loadErr
+}
+func (f *fakeRuntime) CaptureFrozen(context.Context, *Record) (string, error) {
+	f.captures++
+	return "/captured", nil
+}
 func (f *fakeRuntime) Exec(_ context.Context, r *Record, a protocol.ExecArgs, _ func(protocol.Stream)) (protocol.ExecResult, error) {
 	if f.memory[r.SandboxID] != "in-memory-session" {
 		return protocol.ExecResult{}, errors.New("memory lost")
@@ -568,6 +583,50 @@ func TestGuestCPUIntegratesIntoMonotonicReportedTime(t *testing.T) {
 	}
 	if m.Snapshot()[0].CPUMs != 0 {
 		t.Fatal("a paused sandbox reported guest CPU")
+	}
+}
+
+// A guest that stops answering is captured once, with the samples from before
+// it froze. One paused during its probe is not frozen, and one that answers
+// again can freeze again.
+func TestFrozenGuestIsCapturedOnceWithItsLastSamples(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	m, r, _, a := harness(t)
+	ctx := t.Context()
+	if err := m.Create(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	sample := func(err error, times int) {
+		r.loadErr = err
+		for range times {
+			m.SampleCPU(ctx)
+		}
+	}
+	frozen := errors.New("guest returned no completion proof")
+	r.memoryState = "pressure-before-freeze"
+	sample(nil, 1)
+	sample(frozen, 1)
+	if r.captures != 0 {
+		t.Fatal("one failed probe counted as a freeze")
+	}
+	sample(frozen, 5)
+	if r.captures != 1 || !strings.Contains(logs.String(), "stopped answering") || !strings.Contains(logs.String(), "pressure-before-freeze") || !strings.Contains(logs.String(), "/captured") {
+		t.Fatalf("captures %d, logs %s", r.captures, logs.String())
+	}
+	sample(nil, 1)
+	sample(frozen, 2)
+	if r.captures != 2 {
+		t.Fatalf("a second freeze was captured %d times", r.captures-1)
+	}
+	sample(nil, 1)
+	sample(frozen, 1)
+	r.onLoad = func() { m.records[a.SandboxID].Operation = "pause" }
+	sample(frozen, 1)
+	if r.captures != 2 {
+		t.Fatal("a guest paused during its probe was captured")
 	}
 }
 func TestIdleEvictionSparesWorkAndRetainsFailedFence(t *testing.T) {

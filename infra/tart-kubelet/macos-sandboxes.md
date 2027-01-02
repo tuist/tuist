@@ -248,6 +248,15 @@ Recovery retries and worker status checks call the guest outside the gate, so a
 frozen guest keeps its own charge but does not refuse CI launches that fit
 beside it.
 
+The host samples each running guest's CPU, memory pressure, swap and load every
+10 seconds. After two failed samples in a row it logs `macOS sandbox guest
+stopped answering` with the last two minutes of samples, which reaches Pulse
+with the rest of `/var/log/tart-kubelet.log`, and writes
+`/var/log/tart-vms/<vm>-frozen-<time>.txt` (`frozen.go`): host memory, when each
+VM file was last written, five minutes of kernel and Virtualization messages,
+and the VM process's stacks. That file stays on the host after the sandbox is
+deleted. A later `guest answers again` means the guest was slow, not frozen.
+
 The background controller checkpoints idle residents after the bounded
 30-second idle grace; a revoked grant does not shorten it. Ownership reconciliation and eviction
 run independently of image downloads and control connection preparation, so a

@@ -278,9 +278,11 @@ func (s *Service) run(ctx context.Context) error {
 	}
 }
 
-// Guest CPU feeds the server's idle backstop for Amp Orbs. Probing is a guest
+// Guest CPU feeds the server's idle backstop for Amp Orbs, and the samples
+// before a guest freezes are its last signs of life (frozen.go), so they are
+// close together: a build filled 1.6 GB of swap within 19 s. Probing is a guest
 // exec per VM, so it has its own loop and never delays CI-driven eviction.
-const cpuSampleInterval = 30 * time.Second
+const cpuSampleInterval = 10 * time.Second
 
 func (s *Service) sampleCPU(ctx context.Context) {
 	ticker := time.NewTicker(cpuSampleInterval)
