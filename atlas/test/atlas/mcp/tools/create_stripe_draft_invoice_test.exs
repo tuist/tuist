@@ -241,7 +241,8 @@ defmodule Atlas.MCP.Tools.CreateStripeDraftInvoiceTest do
     |> DocumentPage.changeset(%{
       document_id: document.id,
       page_number: 1,
-      content: "SIGNED ORDER FORM\n\nTotal: EUR 4,200.00"
+      content:
+        "ORDER FORM\nCustomer: #{account.name}\nCustomer orders from Tuist. This order form is fully executed by both parties.\nTotal: EUR 4,200.00"
     })
     |> Repo.insert!()
 

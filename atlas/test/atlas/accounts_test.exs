@@ -657,6 +657,36 @@ defmodule Atlas.AccountsTest do
       assert Decimal.equal?(updated.current_value, Decimal.new("12000"))
       assert updated.next_renewal_date == ~D[2026-12-31]
     end
+
+    test "an early renewal moves the renewal date but a parallel contract keeps its own" do
+      today = Date.utc_today()
+
+      term = fn account, start, finish, total ->
+        {:ok, term} =
+          Accounts.create_term(account, %{
+            "payment" => "yearly",
+            "start_date" => Date.to_iso8601(Date.add(today, start)),
+            "end_date" => Date.to_iso8601(Date.add(today, finish)),
+            "total" => total,
+            "currency" => "EUR"
+          })
+
+        term
+      end
+
+      renewed = insert_account!(%{segment: :customer})
+      term.(renewed, -360, 5, "9000")
+      term.(renewed, 5, 370, "12000")
+      renewed = Repo.get!(Account, renewed.id)
+      assert renewed.next_renewal_date == Date.add(today, 370)
+      assert Decimal.equal?(renewed.current_value, Decimal.new("9000"))
+
+      parallel = insert_account!(%{segment: :customer})
+      term.(parallel, -200, 165, "4200")
+      term.(parallel, -60, 150, "6250")
+      term.(parallel, 165, 530, "4200")
+      assert Repo.get!(Account, parallel.id).next_renewal_date == Date.add(today, 150)
+    end
   end
 
   describe "mark_account_not_account/2" do

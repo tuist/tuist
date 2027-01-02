@@ -4,6 +4,7 @@ defmodule Atlas.Accounts.StripeDraftInvoiceTest do
   alias Atlas.Accounts
   alias Atlas.Accounts.Account
   alias Atlas.Accounts.Invoice
+  alias Atlas.Accounts.Term
   alias Atlas.Audit.Activity
   alias Atlas.Documents
   alias Atlas.Documents.Document
@@ -24,6 +25,7 @@ defmodule Atlas.Accounts.StripeDraftInvoiceTest do
     _older =
       insert_order_form!(account, %{
         title: "Acme Signed Order Form 2025",
+        order_number: "OLD-1",
         document_date: ~D[2025-06-01],
         attributes: %{"signed" => true, "total" => "900.00", "currency" => "USD"}
       })
@@ -43,6 +45,13 @@ defmodule Atlas.Accounts.StripeDraftInvoiceTest do
           "po_number" => "PO-123"
         }
       })
+
+    insert_order_form!(account, %{
+      title: "Re-uploaded agreement",
+      order_number: "old-1",
+      document_date: ~D[2027-01-01],
+      attributes: %{"total" => "900.00", "currency" => "USD"}
+    })
 
     _unsigned_newer =
       insert_order_form!(account, %{
@@ -116,6 +125,7 @@ defmodule Atlas.Accounts.StripeDraftInvoiceTest do
     account =
       insert_account!(%{
         account_key: "customer:safetyculture",
+        primary_domain: "safetyculture.io",
         name: "SafetyCulture",
         currency: "USD",
         stripe_customer_id: "cus_safetyculture"
@@ -158,7 +168,8 @@ defmodule Atlas.Accounts.StripeDraftInvoiceTest do
       ZIP/Postal Code             2010
       Country                     Australia
 
-      Accepted and agreed to by the authorized representative of each Party.
+      Total: USD 18,000
+      Customer orders from Tuist. This order form is fully executed by both parties.
       """
     )
 
@@ -228,6 +239,7 @@ defmodule Atlas.Accounts.StripeDraftInvoiceTest do
     account =
       insert_account!(%{
         account_key: "customer:new-billing-email",
+        primary_domain: "example.com",
         name: "New Billing Email Customer",
         currency: "USD"
       })
@@ -260,13 +272,15 @@ defmodule Atlas.Accounts.StripeDraftInvoiceTest do
       ZIP/Postal Code 94105
       Country United States
 
-      Accepted and agreed.
+      Total: USD 1,200
+      Customer orders from Tuist. This order form is fully executed by both parties.
       """
     )
 
     StripeClient.put_search_customers(fn {query, _opts} ->
       assert query in [
                "name:'New Billing Email Customer'",
+               "email~\"@example.com\"",
                "email:'billing@example.com'"
              ]
 
@@ -441,9 +455,145 @@ defmodule Atlas.Accounts.StripeDraftInvoiceTest do
   test "returns a clear error when no signed order form exists" do
     account = insert_account!(%{name: "No Forms", stripe_customer_id: "cus_no_forms"})
     insert_document!(account, %{title: "Signed MSA", attributes: %{"signed" => true}})
+    insert_order_form!(account, %{title: "Unsigned order form", attributes: %{"signed" => false}})
+    insert_order_form!(account, %{title: "Order form: partially signed by buyer", attributes: %{"signed" => true}})
 
     assert {:error, :signed_order_form_not_found} =
              Accounts.create_stripe_draft_invoice_from_latest_signed_order_form(account)
+
+    assert {:error, :signed_order_form_not_found} = Accounts.edit_stripe_draft_invoice(account, "in_test")
+  end
+
+  test "an unrelated or missing buyer cannot promote the linked lead or authorize a Stripe draft" do
+    account =
+      insert_account!(%{
+        name: "Example",
+        primary_domain: "example.org",
+        segment: :lead,
+        stripe_customer_id: "cus_example"
+      })
+
+    for buyer <- [
+          "Customer: Other Ltd",
+          "",
+          "Customer: Example\nBill to name Example Email billing@example.org.other.org"
+        ] do
+      doc = insert_document!(account, %{title: "Order Form", attributes: %{"total" => 500, "end_date" => "2027-12-01"}})
+
+      insert_page!(
+        doc,
+        "Order Form\n#{buyer}\nTotal: $500\nCustomer orders from Tuist. This order form is fully executed by both parties."
+      )
+
+      assert :noop = Accounts.sync_account_from_order_form(Repo.preload(doc, :pages))
+      assert %{segment: :lead, next_renewal_date: nil} = Repo.reload!(account)
+
+      assert {:error, :signed_order_form_not_found} =
+               Accounts.create_stripe_draft_invoice_from_latest_signed_order_form(account)
+
+      assert {:error, :signed_order_form_not_found} = Accounts.edit_stripe_draft_invoice(account, "in_test")
+    end
+  end
+
+  test "a signed free pilot cannot import a renewal or draft a charge even with a positive classifier total" do
+    account = insert_account!(%{name: "Pilot", stripe_customer_id: "cus_pilot"})
+
+    pilot =
+      insert_order_form!(account, %{
+        title: "Order Form",
+        price: "0€",
+        attributes: %{"total" => 500, "end_date" => "2027-08-01"}
+      })
+
+    assert :noop = Accounts.sync_account_from_order_form(Repo.preload(pilot, :pages))
+
+    assert {:error, :missing_invoice_amount} =
+             Accounts.create_stripe_draft_invoice_from_latest_signed_order_form(account)
+
+    assert {:error, :missing_invoice_amount} = Accounts.edit_stripe_draft_invoice(account, "in_test")
+  end
+
+  test "re-uploading a paid order cannot overwrite a corrected renewal" do
+    account = insert_account!(%{name: "Duplicate"})
+    attrs = %{title: "Order Form", order_number: "AG-1", attributes: %{"total" => 500, "end_date" => "2027-08-01"}}
+    first = insert_order_form!(account, attrs)
+    copy = insert_order_form!(account, attrs)
+    assert {:ok, customer} = Accounts.sync_account_from_order_form(Repo.preload(first, :pages))
+    assert {:ok, _} = Accounts.update_account(customer, %{next_renewal_date: ~D[2027-09-01]})
+    assert :noop = Accounts.sync_account_from_order_form(Repo.preload(copy, :pages))
+    assert Repo.get!(Account, account.id).next_renewal_date == ~D[2027-09-01]
+  end
+
+  test "drafts the labeled total rather than an earlier fee or quantity" do
+    account = insert_account!(%{name: "Example", stripe_customer_id: "cus_example", currency: "EUR"})
+    doc = insert_document!(account, %{title: "Order Form", attributes: %{}})
+
+    insert_page!(
+      doc,
+      "Order Form\nCustomer: Example\nCustomer orders from Tuist. This order form is fully executed by both parties.\nFees: 1 user. Net Total (excl. VAT) $5,430.25\nNet Total (excl. VAT)      $5,430.25"
+    )
+
+    StripeClient.put_create_draft_invoice(fn {_, attrs, _} ->
+      assert [%{amount_cents: 543_025, currency: "USD"}] = attrs.line_items
+      {:error, :dry_run}
+    end)
+
+    assert {:error, :dry_run} = Accounts.create_stripe_draft_invoice_from_latest_signed_order_form(account)
+  end
+
+  test "a dotted total needs the annual price and table currency, plus a matching term for a currency conflict" do
+    for {label, annual, unit, declared, term_currency, expected} <- [
+          {"8.430 Euros", "8,430 Euros", "EUR", "EURO", nil, 843_000},
+          {"$8.430", "$8,430", "USD", "EURO", "USD", 843_000},
+          {"$8.430", "$8,430", "USD", "EURO", nil, nil},
+          {"$8.430", "$8,430", "USD", "EURO", "EUR", nil},
+          {"8.430 Euros", "8,431 Euros", "EUR", "EURO", nil, nil},
+          {"$8.430", "$8,430", "EUR", "EURO", "EUR", nil},
+          {"$0.125", "$125", "USD", "USD", "USD", nil}
+        ] do
+      account =
+        insert_account!(%{
+          name: "Example",
+          stripe_customer_id: "cus_#{System.unique_integer([:positive])}",
+          currency: unit
+        })
+
+      if term_currency do
+        Repo.insert!(%Term{
+          account_id: account.id,
+          source: "enterprise",
+          payment: "yearly",
+          start_date: ~D[2025-02-01],
+          end_date: ~D[2026-01-31],
+          total: Decimal.new(8430),
+          currency: term_currency,
+          inserted_at: ~N[2025-01-01 00:00:00]
+        })
+      end
+
+      doc = insert_document!(account, %{title: "Order Form", attributes: %{}})
+
+      insert_page!(doc, """
+      Order Form
+      Customer: Example
+      Customer orders from Tuist. This order form is fully executed by both parties.
+      Start Date February 1, 2025
+      Initial Term 12 months
+      Subscription (#{annual} annually, paid yearly).
+      Component Amount (#{unit})
+      Net Total (excl. VAT) #{label}
+      Currency: #{declared}
+      """)
+
+      StripeClient.put_create_draft_invoice(fn {_, attrs, _} ->
+        assert [%{amount_cents: ^expected, currency: ^unit}] = attrs.line_items
+        {:error, :dry_run}
+      end)
+
+      reason = if expected, do: :dry_run, else: :missing_invoice_amount
+      assert {:error, ^reason} = Accounts.create_stripe_draft_invoice_from_latest_signed_order_form(account)
+      if !expected, do: assert({:error, ^reason} = Accounts.edit_stripe_draft_invoice(account, "in_test"))
+    end
   end
 
   test "returns a clear error when the signed order form has no amount" do
@@ -470,6 +620,7 @@ defmodule Atlas.Accounts.StripeDraftInvoiceTest do
     latest =
       insert_order_form!(account, %{
         title: "Multi-page MSA with Order Form",
+        price: "16200",
         document_date: ~D[2026-05-02],
         attributes: %{"signed" => true}
       })
@@ -578,6 +729,7 @@ defmodule Atlas.Accounts.StripeDraftInvoiceTest do
 
     insert_order_form!(account, %{
       title: "Bad Items Signed Order Form",
+      price: "100",
       attributes: %{"signed" => true}
     })
 
@@ -601,13 +753,15 @@ defmodule Atlas.Accounts.StripeDraftInvoiceTest do
 
   defp insert_order_form!(%Account{} = account, attrs) do
     document_type = Documents.upsert_document_type("order_form")
+    {order, attrs} = Map.pop(attrs, :order_number, Ecto.UUID.generate())
+    {price, attrs} = Map.pop(attrs, :price, attrs.attributes["total"])
 
     account
     |> insert_document!(Map.put(attrs, :document_type_id, document_type.id))
     |> tap(fn document ->
       insert_page!(
         document,
-        "ORDER FORM\n\nThis signed order form sets the annual subscription total for the customer."
+        "ORDER FORM\nCustomer: #{account.name}\nOrder No.: #{order}\nTotal: USD #{price}\nCustomer orders from Tuist. This order form is fully executed by both parties."
       )
     end)
   end

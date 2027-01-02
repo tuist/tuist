@@ -280,12 +280,43 @@ defmodule Atlas.Accounts do
   def sync_account_from_order_form(%Document{account_id: nil}, _pages), do: :noop
 
   def sync_account_from_order_form(%Document{} = document, pages) do
-    with true <- OrderForms.signed?(document, pages),
-         %Account{} = account <- Repo.get(Account, document.account_id),
+    document = %{document | pages: pages || document.pages}
+
+    if OrderForms.signed?(document) do
+      case Repo.transaction(fn -> import_order(document) end) do
+        {:ok, result} -> result
+        {:error, reason} -> {:error, reason}
+      end
+    else
+      :noop
+    end
+  end
+
+  defp import_order(document) do
+    key = OrderForms.agreement_key(document)
+
+    with %Account{} = account <- Repo.one(from a in Account, where: a.id == ^document.account_id, lock: "FOR UPDATE"),
+         %Document{} = document <- OrderForms.for_account(document, account),
+         nil <- Repo.get_by(Document, account_id: account.id, imported_order_key: key),
          attrs when map_size(attrs) > 0 <- OrderForms.commercial_attrs(document, account) do
-      update_account(account, attrs)
+      claim =
+        from d in Document, where: d.id == ^document.id and d.account_id == ^account.id and is_nil(d.imported_order_key)
+
+      case Repo.update_all(claim, set: [imported_order_key: key]) do
+        {1, _} -> apply_order(account, document, attrs)
+        _ -> :noop
+      end
     else
       _other -> :noop
+    end
+  end
+
+  defp apply_order(account, document, attrs) do
+    metadata = Map.put(Audit.current_context()[:metadata] || %{}, "order_form_id", document.id)
+
+    case Audit.with_context(%{metadata: metadata}, fn -> update_account(account, attrs) end) do
+      {:error, reason} -> Repo.rollback(reason)
+      result -> result
     end
   end
 
@@ -718,8 +749,9 @@ defmodule Atlas.Accounts do
 
   defp sync_account_commercial_summary_from_terms(account_id) when is_binary(account_id) do
     with %Account{} = account <- Repo.get(Account, account_id),
-         %Term{} = term <- current_summary_term(account_id) do
-      attrs = account_summary_attrs(term)
+         terms = account_terms(account_id),
+         %Term{} = term <- ContractValue.current_term(terms) do
+      attrs = account_summary_attrs(term, terms)
       changeset = Account.edit_changeset(account, attrs)
 
       if changeset.changes == %{} do
@@ -744,18 +776,17 @@ defmodule Atlas.Accounts do
     end
   end
 
-  defp current_summary_term(account_id) do
+  defp account_terms(account_id) do
     Term
     |> where([term], term.account_id == ^account_id)
     |> order_by([term], desc: term.start_date, desc: term.inserted_at)
     |> Repo.all()
-    |> ContractValue.current_term()
   end
 
-  defp account_summary_attrs(%Term{} = term) do
+  defp account_summary_attrs(%Term{} = term, terms) do
     %{
       current_value: term.total,
-      next_renewal_date: term.end_date
+      next_renewal_date: ContractValue.renewal_date(term, terms)
     }
     |> put_present(:currency, term.currency)
   end

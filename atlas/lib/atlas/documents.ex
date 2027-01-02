@@ -561,7 +561,8 @@ defmodule Atlas.Documents do
          {:ok, document} <- mark_processing(document),
          {:ok, %{body: body}} <- Storage.get_object(document.storage_key),
          {:ok, path} <- write_temp(document.original_filename, body),
-         {:ok, pages} <- TextExtractor.extract_pages(path, document.content_type, document.original_filename),
+         {:ok, pages} <-
+           TextExtractor.extract_pages(path, document.content_type, document.original_filename, signature_ocr: true),
          {:ok, metadata} <- classify_with_fallback(document, pages, opts),
          {:ok, document} <- finalize_document(document, pages, metadata, opts) do
       audit_document("document.processed", document, %{

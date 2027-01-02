@@ -5,6 +5,97 @@ defmodule Atlas.Documents.TextExtractorTest do
 
   @sample_xlsx "test/support/fixtures/sample.xlsx"
 
+  describe "signature OCR on PDF ingestion" do
+    test "a signing overlay needs whole-file coverage and both recorded names and dates" do
+      id = "00000000-0000-4000-8000-000000000000"
+
+      native = """
+      CUSTOMER Signature: Print name: Print title:\fCompany: Date: Tuist GmbH Signature: Print name: Print title: Date:\fElectronic Record of Contracts
+      Inbound Contract (Tuist GmbH and Example) #{id}
+      Taylor Lee Signer ID: 00000000-0000-4000-8000-000000000001 Email: seller@tuist.dev Date / Time: Oct 17, 2026 at 8:45 AM UTC
+      Alex Smith Signer ID: 00000000-0000-4000-8000-000000000002 Email: buyer@example.org Date / Time: Oct 19, 2026 at 4:49 PM UTC
+      """
+
+      for {coverage, buyer, date, expected} <- [
+            {"Total document signed", "Alex Smith", "10/19/2026", id},
+            {"Not total document signed", "Alex Smith", "10/19/2026", nil},
+            {"Total document signed", "Other Person", "10/19/2026", nil},
+            {"Total document signed", "Alex Smith", "10/17/2026", nil}
+          ] do
+        Mimic.stub(MuonTrap, :cmd, fn
+          _, ["-layout", _, output], _ ->
+            File.write!(output, native)
+            {"", 0}
+
+          _, ["-nocert", _], _ ->
+            {"Signature #1:\n  - #{coverage}\n  - Signature Validation: Signature is Valid.\n", 0}
+
+          _, ["-f", number | args], _ ->
+            File.write!(List.last(args) <> ".png", number)
+            {"", 0}
+
+          _, [image, prefix, "--psm", "6"], _ ->
+            text =
+              case File.read!(image) do
+                "1" ->
+                  "Customer Signature: AS Print name: #{buyer} Print title: Director"
+
+                "2" ->
+                  "Company: Date: #{date} Tuist GmbH Signature: TL Print name: Taylor Lee Print title: CEO Date: 10/17/2026"
+              end
+
+            File.write!(prefix <> ".txt", text)
+            {"", 0}
+        end)
+
+        assert {:ok, [_, _, record]} = TextExtractor.extract_pages("order.pdf", nil, "order.pdf", signature_ocr: true)
+        assert record.metadata["rendered_contract_id"] == expected
+      end
+    end
+
+    test "repairs only damaged fields on the physical sheet and preserves readable dates and status" do
+      native = "Order form\f\fSignature:\nPrint name: Al\x01x Smith\nDate: 12.03.2026\nStatus: Pending"
+      ocr = "Signature:\nPrint name: Alex Smith\nDate: 12.08.2026"
+      stub_pdf(native, ocr, "3")
+
+      assert {:ok, [first, last]} = TextExtractor.extract_pages("order.pdf", nil, "order.pdf", signature_ocr: true)
+      refute first.metadata["signature_ocr"]
+      assert last.metadata["signature_ocr"]
+      assert last.metadata["source_page"] == 3
+      assert last.content == "Signature:\nPrint name: Alex Smith\nDate: 12.03.2026\nStatus: Pending"
+    end
+
+    test "does not turn a blank, shifted or conflicting field into evidence" do
+      native = "Signature:\nPrint name: \x01\x02\nDate: \x03\x04\nSignature:\nPrint name: T\x01ylor Lee\nDate:"
+
+      for ocr <- ["Print name: Alex Smith\nDate: 2026-01-01", :timeout] do
+        stub_pdf(native, ocr, "1")
+        assert {:ok, [page]} = TextExtractor.extract_pages("order.pdf", nil, "order.pdf", signature_ocr: true)
+        assert page.content == native
+        refute page.metadata["signature_ocr"]
+      end
+    end
+  end
+
+  defp stub_pdf(native, ocr, physical_page) do
+    Mimic.stub(MuonTrap, :cmd, fn
+      _, ["-layout", _, output], _ ->
+        File.write!(output, native)
+        {"", 0}
+
+      _, ["-f", ^physical_page | _], _ ->
+        {"", 0}
+
+      _, [_, prefix, "--psm", "6"], _ ->
+        if ocr == :timeout do
+          {"", :timeout}
+        else
+          File.write!(prefix <> ".txt", ocr)
+          {"", 0}
+        end
+    end)
+  end
+
   describe "extract_pages/3 for xlsx" do
     test "renders a per-sheet outline covering names, columns, and sample rows" do
       assert {:ok, [%{page_number: 1, content: content} | _]} =

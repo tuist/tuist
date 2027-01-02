@@ -57,6 +57,37 @@ defmodule Atlas.Accounts.ContractValue do
     end
   end
 
+  @doc "Returns when the customer next decides: the end of the term, or of the renewals already recorded after it."
+  def renewal_date(term, terms) do
+    case renewal(term, terms) do
+      nil -> term.end_date
+      next -> renewal_date(next, terms)
+    end
+  end
+
+  @doc """
+  Returns the later term that replaces this one. Terms do not name their product, so when
+  another contract overlaps this one, Atlas cannot tell which of them the later term renews.
+  """
+  def renewal(%{end_date: nil}, _), do: nil
+
+  def renewal(term, terms) do
+    dated = Enum.filter(terms, &(&1.id != term.id and &1.start_date != nil))
+
+    if not Enum.any?(dated, &overlap?(&1, term)) do
+      dated
+      |> Enum.filter(&(not Date.before?(&1.start_date, term.end_date) and ends_after?(&1, term.end_date)))
+      |> Enum.min_by(& &1.start_date, Date, fn -> nil end)
+    end
+  end
+
+  defp overlap?(other, term) do
+    Date.before?(other.start_date, term.end_date) and (is_nil(term.start_date) or ends_after?(other, term.start_date))
+  end
+
+  defp ends_after?(%{end_date: nil}, _), do: true
+  defp ends_after?(%{end_date: date}, other), do: Date.after?(date, other)
+
   defp usable_term?(term), do: not is_nil(term.total)
 
   defp upcoming_term?(%{start_date: %Date{} = start_date}, today), do: Date.after?(start_date, today)

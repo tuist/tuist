@@ -346,8 +346,12 @@ defmodule Atlas.Accounts.Invoices do
   end
 
   defp ensure_stripe_customer(%Account{} = account, %Document{} = document, opts) do
-    billing_email = OrderForms.billing_email(document)
-    billing_address = OrderForms.billing_address(document)
+    {billing_email, billing_address} =
+      if OrderForms.billing_matches?(document, account.primary_domain) do
+        {OrderForms.billing_email(document), OrderForms.billing_address(document)}
+      else
+        {nil, nil}
+      end
 
     opts =
       if is_binary(billing_email) do
@@ -621,7 +625,10 @@ defmodule Atlas.Accounts.Invoices do
             target_label: account.name,
             metadata: %{
               "path" => "/commercial/sales/accounts/#{account.id}",
-              "invoice_count" => count
+              "invoice_count" => count,
+              "snapshot" => stripe_snapshot(account.stripe_customer_id, stripe_invoices),
+              "incomplete" =>
+                count != length(stripe_invoices) or length(stripe_invoices) >= @stripe_invoice_reconciliation_limit
             }
           })
 
@@ -631,6 +638,16 @@ defmodule Atlas.Accounts.Invoices do
       other ->
         other
     end
+  end
+
+  # Bind the successful import to this customer and the exact rows used for supervision.
+  def stripe_snapshot(customer, invoices) do
+    rows =
+      for invoice <- invoices do
+        {Map.get(invoice, :external_id, invoice.id), invoice.status, invoice.due_date}
+      end
+
+    Base.encode16(:crypto.hash(:sha256, :erlang.term_to_binary({customer, Enum.sort(rows)})))
   end
 
   defp upcoming_invoice?(%{due_date: nil}, _today), do: true
@@ -728,7 +745,7 @@ defmodule Atlas.Accounts.Invoices do
 
   defp stripe_customer_id(_account), do: {:error, :missing_stripe_customer_id}
 
-  defp latest_signed_order_form(%Account{id: account_id}, opts) do
+  defp latest_signed_order_form(%Account{id: account_id} = account, opts) do
     limit = Keyword.get(opts, :document_scan_limit, @order_form_scan_limit)
 
     documents =
@@ -740,15 +757,19 @@ defmodule Atlas.Accounts.Invoices do
       |> preload([:document_type, :tags, pages: ^pages_query()])
       |> Repo.all()
 
-    case Enum.find(documents, &signed_order_form?/1) do
-      nil -> {:error, :signed_order_form_not_found}
-      document -> {:ok, document}
+    # A fresh upload of an old agreement must not outrank its renewal.
+    signed = Enum.filter(documents, &OrderForms.signed?/1)
+    originals = signed |> Enum.reverse() |> Enum.uniq_by(&OrderForms.agreement_key/1)
+
+    with %Document{} = document <- List.last(originals),
+         %Document{} = document <- OrderForms.for_account(document, account) do
+      OrderForms.for_invoice(document, account)
+    else
+      _ -> {:error, :signed_order_form_not_found}
     end
   end
 
   defp pages_query, do: from(page in DocumentPage, order_by: [asc: page.page_number])
-
-  defp signed_order_form?(%Document{} = document), do: OrderForms.signed?(document)
 
   defp line_items_currency([%{currency: currency} | _]), do: currency
   defp line_items_currency(_line_items), do: nil
@@ -1013,7 +1034,7 @@ defmodule Atlas.Accounts.Invoices do
   defp amount_and_currency_from_document(%Document{} = document) do
     amount_and_currency_from_attrs(document.attributes || %{})
     |> case do
-      {nil, nil} -> amount_and_currency_from_text(document_full_text(document))
+      {nil, nil} -> amount_and_currency_from_value(OrderForms.price_label(document))
       result -> result
     end
   end
@@ -1041,23 +1062,6 @@ defmodule Atlas.Accounts.Invoices do
   end
 
   defp amount_and_currency_from_value(_value), do: {nil, nil}
-
-  defp amount_and_currency_from_text(text) do
-    pattern =
-      ~r/(?:total|amount due|annual subscription|subscription fee|order total|fees?).{0,80}?(?:(?<currency_prefix>[A-Z]{3}|[$€£])\s*)?(?<amount>\d[\d,]*(?:\.\d{1,2})?)\s*(?<currency_suffix>[A-Z]{3})?/i
-
-    case Regex.named_captures(pattern, text) do
-      %{"amount" => amount} = captures ->
-        currency =
-          currency_from_text(captures["currency_prefix"]) ||
-            currency_from_text(captures["currency_suffix"])
-
-        {decimal(String.replace(amount, ",", "")), currency}
-
-      nil ->
-        {nil, nil}
-    end
-  end
 
   defp positive_amount(nil), do: {:error, :missing_amount}
 
@@ -1103,11 +1107,6 @@ defmodule Atlas.Accounts.Invoices do
     end)
   end
 
-  defp currency_from_text(nil), do: nil
-  defp currency_from_text("$"), do: "USD"
-  defp currency_from_text("€"), do: "EUR"
-  defp currency_from_text("£"), do: "GBP"
-
   defp currency_from_text(text) when is_binary(text) do
     cond do
       String.contains?(text, "$") ->
@@ -1126,8 +1125,6 @@ defmodule Atlas.Accounts.Invoices do
         end
     end
   end
-
-  defp currency_from_text(_text), do: nil
 
   defp normalize_currency(value), do: Amounts.normalize_currency(value)
 
@@ -1319,7 +1316,7 @@ defmodule Atlas.Accounts.Invoices do
       |> Base.encode16(case: :lower)
       |> String.slice(0, 24)
 
-    "atlas:order-form-invoice:#{account.id}:#{document.id}:#{signature}"
+    "atlas:order-form-invoice:#{account.id}:#{OrderForms.agreement_key(document)}:#{signature}"
   end
 
   defp compact_metadata(metadata) do

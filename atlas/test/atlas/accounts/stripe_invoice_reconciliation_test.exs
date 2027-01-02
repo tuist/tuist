@@ -6,6 +6,7 @@ defmodule Atlas.Accounts.StripeInvoiceReconciliationTest do
   alias Atlas.Accounts
   alias Atlas.Accounts.Account
   alias Atlas.Accounts.Invoice
+  alias Atlas.Accounts.ShadowObligation
   alias Atlas.Accounts.Workers.ScheduleStripeInvoiceReconciliations
   alias Atlas.Accounts.Workers.StripeInvoiceReconciliationWorker
   alias Atlas.Audit.Activity
@@ -47,6 +48,17 @@ defmodule Atlas.Accounts.StripeInvoiceReconciliationTest do
 
     activity = Repo.get_by!(Activity, action: "account_invoice.stripe_reconciled", target_id: account.id)
     assert activity.metadata["invoice_count"] == 1
+    assert activity.metadata["incomplete"] == false
+    assert {:ok, _} = ShadowObligation.check(account.id, [account.id])
+    assert [%{reason: nil}] = ShadowObligation.report(account.id).obligations
+    Repo.update!(Ecto.Changeset.change(activity, occurred_at: DateTime.add(activity.occurred_at, -26, :hour)))
+    assert {:ok, _} = ShadowObligation.check(account.id, [account.id])
+    assert [%{reason: "billing_stale"}] = ShadowObligation.report(account.id).obligations
+    Repo.update!(Ecto.Changeset.change(invoice, status: "paid"))
+    assert {:ok, _} = ShadowObligation.check(account.id, [account.id])
+
+    assert [%{state: "unknown", reason: "billing_unverified", deadline: ~D[2026-03-01]}] =
+             ShadowObligation.report(account.id).obligations
   end
 
   test "reconcile_stripe_invoices/1 updates existing Stripe invoices" do
@@ -147,7 +159,14 @@ defmodule Atlas.Accounts.StripeInvoiceReconciliationTest do
       end)
 
     assert log =~ "Skipping Stripe invoice"
+
+    assert Repo.get_by!(Activity, action: "account_invoice.stripe_reconciled", target_id: account.id).metadata[
+             "incomplete"
+           ]
+
     assert Repo.get_by!(Invoice, source: "stripe", external_id: "in_ok").account_id == account.id
+    assert {:ok, _} = ShadowObligation.check(account.id, [account.id])
+    assert [%{state: "unknown", reason: "billing_incomplete"}] = ShadowObligation.report(account.id).obligations
   end
 
   test "upcoming_invoices/2 includes invoices without a due date" do

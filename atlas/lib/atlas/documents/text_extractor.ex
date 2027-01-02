@@ -1,6 +1,8 @@
 defmodule Atlas.Documents.TextExtractor do
   @moduledoc false
 
+  alias Atlas.Documents.SignatureOCR
+
   @max_page_chars 12_000
   @xlsx_sample_rows 20
   # Bounds for archives: entries are extracted in memory, so cap how many and
@@ -23,7 +25,7 @@ defmodule Atlas.Documents.TextExtractor do
         path |> File.read() |> split_text()
 
       zip?(content_type, filename) and Keyword.get(opts, :archives?, true) ->
-        extract_zip(path, opts)
+        extract_zip(path, Keyword.delete(opts, :signature_ocr))
 
       true ->
         {:error, :unsupported_document_type}
@@ -48,7 +50,7 @@ defmodule Atlas.Documents.TextExtractor do
                ),
              :ok <- check_pdf_text_size(output_path, opts),
              {:ok, text} <- File.read(output_path) do
-          split_text({:ok, text})
+          split_text({:ok, text}, if(opts[:signature_ocr], do: path))
         else
           {output, _exit_status} when is_binary(output) -> {:error, :pdf_text_extraction_failed}
           {:error, reason} -> {:error, reason}
@@ -217,19 +219,33 @@ defmodule Atlas.Documents.TextExtractor do
   # Every chunk is stored as its own page row, and page numbers are unique per
   # document, so chunks are numbered in order and keep the page they came from
   # in `source_page`. DOCX text has no page breaks and is one long page.
-  defp split_text({:ok, text}) do
+  defp split_text(result, pdf \\ nil)
+
+  defp split_text({:ok, text}, pdf) do
+    # Keep physical page numbers, including blank sheets, when rendering.
+    sheets = text |> String.split("\f") |> Enum.with_index(1)
+    {recovered, record_id} = if pdf, do: SignatureOCR.recover(pdf, sheets), else: {%{}, nil}
+
     pages =
-      text
-      |> String.split("\f")
-      |> Enum.map(&String.trim/1)
-      |> Enum.reject(&(&1 == ""))
-      |> Enum.with_index(1)
+      sheets
       |> Enum.flat_map(fn {page, source_page} ->
-        page
+        recovered
+        |> Map.get(source_page, page)
+        |> String.trim()
         |> chunk_page()
         |> Enum.with_index(1)
         |> Enum.map(fn {content, chunk_index} ->
-          %{content: content, metadata: %{"source_page" => source_page, "chunk_index" => chunk_index}}
+          metadata = %{"source_page" => source_page, "chunk_index" => chunk_index}
+
+          metadata =
+            if Map.has_key?(recovered, source_page), do: Map.put(metadata, "signature_ocr", true), else: metadata
+
+          metadata =
+            if record_id && String.starts_with?(content, "Electronic Record of Contracts"),
+              do: Map.put(metadata, "rendered_contract_id", record_id),
+              else: metadata
+
+          %{content: content, metadata: metadata}
         end)
       end)
       |> Enum.with_index(1)
@@ -242,7 +258,7 @@ defmodule Atlas.Documents.TextExtractor do
     {:ok, pages}
   end
 
-  defp split_text({:error, reason}), do: {:error, reason}
+  defp split_text({:error, reason}, _pdf), do: {:error, reason}
 
   defp chunk_page(page) do
     page

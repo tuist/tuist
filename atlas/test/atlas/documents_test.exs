@@ -4,7 +4,9 @@ defmodule Atlas.DocumentsTest do
   use Oban.Testing, repo: Atlas.Repo
 
   alias Atlas.Accounts.Account
+  alias Atlas.Accounts.ShadowObligation
   alias Atlas.Accounts.Workers.ExtractDocumentServiceLevels
+  alias Atlas.Audit.Activity
   alias Atlas.Documents
   alias Atlas.Documents.Correspondent
   alias Atlas.Documents.Document
@@ -172,6 +174,25 @@ defmodule Atlas.DocumentsTest do
     assert document.attributes == %{"email" => %{"message_id" => "message-123"}}
   end
 
+  test "an unsigned or partially signed form cannot turn a lead into a customer or schedule a renewal" do
+    for title <- ["Unsigned order form", "Order form: partially signed by buyer", "Order form: Date signed ____"] do
+      account = insert_account!(%{})
+
+      doc = %Document{
+        account_id: account.id,
+        title: title,
+        document_type: nil,
+        tags: [],
+        attributes: %{"signed" => false, "period_end" => "2027-06-30"}
+      }
+
+      assert :noop = Atlas.Accounts.sync_account_from_order_form(doc, [])
+      assert %{segment: :lead, deal_stage: nil, next_renewal_date: nil} = Repo.reload!(account)
+      assert {:ok, :checked} = ShadowObligation.check(account.id, [account.id])
+      assert ShadowObligation.report(account.id).obligations == []
+    end
+  end
+
   @tag :tmp_dir
   test "syncs an account's commercial fields when a signed order form is processed", %{tmp_dir: tmp_dir} do
     account =
@@ -186,7 +207,24 @@ defmodule Atlas.DocumentsTest do
       })
 
     path = Path.join(tmp_dir, "notion-order-form.txt")
-    File.write!(path, "ORDER FORM\n\nAcme Corp annual subscription.\nSigned by Ji Pei on 2026-06-10.")
+
+    File.write!(path, """
+    ORDER FORM
+    Customer: Acme Corp
+    The Customer orders from Tuist the Tuist Services.
+    Net Total (excl. VAT) USD 16,200
+    Order No.: AC-001
+    CUSTOMER
+    Signature:
+    Print name: Alex Smith
+    Print title: CEO
+    Date: 2026-06-10
+    Tuist GmbH
+    Signature:
+    Print name: Taylor Lee
+    Print title: CEO
+    Date: 2026-06-11
+    """)
 
     {:ok, document} =
       Documents.create_from_path(
@@ -209,6 +247,24 @@ defmodule Atlas.DocumentsTest do
     assert Decimal.equal?(refreshed.current_value, Decimal.new("16200"))
     assert refreshed.next_renewal_date == ~D[2027-05-01]
     assert refreshed.poc_end_date == ~D[2027-05-01]
+    activity = Repo.get_by!(Activity, action: "account.updated", target_id: account.id)
+    assert activity.metadata["order_form_id"] == document.id
+    assert activity.metadata["changed"]["next_renewal_date"] == "2027-05-01"
+
+    assert {:ok, :checked} = ShadowObligation.check(account.id, [account.id])
+
+    assert [%{evidence: %{"source" => "account", "order_form_id" => source}}] =
+             ShadowObligation.report(account.id).obligations
+
+    assert source == document.id
+
+    assert {:ok, edited} = Atlas.Accounts.update_account(refreshed, %{next_renewal_date: ~D[2027-06-01]})
+    assert {:ok, _} = Documents.process_document(document.id, classifier: SignedOrderFormClassifier)
+    assert Repo.get!(Account, account.id).next_renewal_date == ~D[2027-06-01]
+    assert {:ok, _} = Atlas.Accounts.update_account(edited, %{next_renewal_date: ~D[2027-05-01]})
+    assert {:ok, :checked} = ShadowObligation.check(account.id, [account.id])
+    assert [%{evidence: evidence}] = ShadowObligation.report(account.id).obligations
+    refute Map.has_key?(evidence, "order_form_id")
   end
 
   @tag :tmp_dir
@@ -223,7 +279,11 @@ defmodule Atlas.DocumentsTest do
       })
 
     path = Path.join(tmp_dir, "notion-order-form-2.txt")
-    File.write!(path, "ORDER FORM\n\nAcme Corp annual subscription.\nSigned by Ji Pei on 2026-06-10.")
+
+    File.write!(
+      path,
+      "ORDER FORM\nCustomer: Acme Corp\nTotal: $16,200\nTuist provides an annual subscription. This order form is fully executed by both parties."
+    )
 
     {:ok, document} =
       Documents.create_from_path(

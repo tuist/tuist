@@ -28,6 +28,7 @@ defmodule Atlas.Documents.Document do
     field :status, :string, default: "uploaded"
     field :document_date, :date
     field :archive_serial_number, :integer
+    field :imported_order_key, :string
     field :attributes, :map, default: %{}
     field :summary, :string
     field :processed_at, :utc_datetime

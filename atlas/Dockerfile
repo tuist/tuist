@@ -173,7 +173,7 @@ COPY infra/certificate-trust/pem-store.sh infra/certificate-trust/policy.json /o
 ARG APT_CACHE_BUST=0
 RUN : "APT_CACHE_BUST=${APT_CACHE_BUST}" \
   && apt-get update -y && \
-  apt-get install -y libstdc++6 openssl libncurses6 locales ca-certificates poppler-utils pandoc chromium fonts-liberation libvips-tools fonts-dejavu-core \
+  apt-get install -y libstdc++6 openssl libncurses6 locales ca-certificates poppler-utils tesseract-ocr tesseract-ocr-eng pandoc chromium fonts-liberation libvips-tools fonts-dejavu-core \
   && sed -i -e 's|^mozilla/emSign_ECC_Root_CA_-_G3.crt|!&|' -e 's|^mozilla/Comodo_AAA_Services_root.crt|!&|' /etc/ca-certificates.conf \
   && update-ca-certificates \
   && apt-get clean && rm -f /var/lib/apt/lists/*_* \
