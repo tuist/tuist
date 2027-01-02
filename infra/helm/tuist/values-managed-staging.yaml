@@ -1284,7 +1284,7 @@ sandboxes:
   archiveAfterHours: 24
   admin:
     enabled: true
-  logLevel: debug
+  logLevel: info
 
 # Kata Containers + Firecracker runtime for Linux bare-metal nodes.
 # The `kataContainers` block above defaults to disabled; staging
