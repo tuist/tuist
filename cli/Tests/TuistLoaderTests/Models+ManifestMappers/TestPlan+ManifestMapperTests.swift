@@ -203,6 +203,74 @@ struct TestPlanManifestMapperTests {
             )
         )
     }
+
+    @Test(.inTemporaryDirectory) func plan_with_package_containers() async throws {
+        // Given
+        let temporaryDirectory = try #require(FileSystem.temporaryTestDirectory)
+        let testPlanPath = temporaryDirectory.appending(component: "TestPlan.xctestplan")
+        let manifestDirectory = temporaryDirectory.appending(component: "App")
+        let featureDirectory = manifestDirectory.appending(components: "Packages", "Feature")
+        try await fileSystem.makeDirectory(at: featureDirectory)
+        try await fileSystem.touch(manifestDirectory.appending(component: "Package.swift"))
+        try await fileSystem.touch(featureDirectory.appending(component: "Package.swift"))
+        try await fileSystem.writeText(
+            """
+            {
+              "testTargets" : [
+                { "target" : { "containerPath" : "container:", "identifier" : "BareTests", "name" : "BareTests" } },
+                { "target" : { "containerPath" : "container:.", "identifier" : "RootTests", "name" : "RootTests" } },
+                {
+                  "enabled" : false,
+                  "target" : {
+                    "containerPath" : "container:Packages/Feature",
+                    "identifier" : "FeatureTests",
+                    "name" : "FeatureTests"
+                  }
+                },
+                { "target" : { "containerPath" : "container:Packages/Typo", "identifier" : "TypoTests", "name" : "TypoTests" } },
+                { "target" : { "containerPath" : "container:App.xcodeproj", "identifier" : "99DC", "name" : "AppTests" } }
+              ]
+            }
+            """,
+            at: testPlanPath
+        )
+
+        // When
+        let got = try await TestPlan.from(
+            path: testPlanPath,
+            isDefault: false,
+            generatorPaths: GeneratorPaths(
+                manifestDirectory: manifestDirectory,
+                rootDirectory: temporaryDirectory
+            )
+        )
+
+        // Then
+        #expect(
+            got.testTargets == [
+                TestableTarget(
+                    target: TargetReference(projectPath: manifestDirectory, name: "BareTests"),
+                    isPackageTarget: true
+                ),
+                TestableTarget(
+                    target: TargetReference(projectPath: manifestDirectory, name: "RootTests"),
+                    isPackageTarget: true
+                ),
+                TestableTarget(
+                    target: TargetReference(projectPath: featureDirectory, name: "FeatureTests"),
+                    skipped: true,
+                    isPackageTarget: true
+                ),
+                TestableTarget(
+                    target: TargetReference(
+                        projectPath: manifestDirectory.appending(components: "Packages", "Typo"),
+                        name: "TypoTests"
+                    )
+                ),
+                TestableTarget(target: TargetReference(projectPath: manifestDirectory, name: "AppTests")),
+            ]
+        )
+    }
 }
 
 @Suite(.coverageAttribution)

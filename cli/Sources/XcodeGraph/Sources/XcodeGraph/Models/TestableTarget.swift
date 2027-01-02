@@ -43,6 +43,10 @@ public struct TestableTarget: Equatable, Hashable, Codable, Sendable {
     /// scheme test actions.
     public let skippedTags: [String]
 
+    /// Whether `target` belongs to a local Swift package, in which case `target.projectPath` is the package's
+    /// directory. Xcode resolves these targets itself, so they might not be part of the graph.
+    public let isPackageTarget: Bool
+
     @available(*, deprecated, renamed: "init(target:skipped:parallelization:randomExecutionOrdering:simulatedLocation:)")
     public init(
         target: TargetReference,
@@ -58,6 +62,7 @@ public struct TestableTarget: Equatable, Hashable, Codable, Sendable {
         self.simulatedLocation = simulatedLocation
         selectedTags = []
         skippedTags = []
+        isPackageTarget = false
     }
 
     public init(
@@ -67,7 +72,8 @@ public struct TestableTarget: Equatable, Hashable, Codable, Sendable {
         randomExecutionOrdering: Bool = false,
         simulatedLocation: SimulatedLocation? = nil,
         selectedTags: [String] = [],
-        skippedTags: [String] = []
+        skippedTags: [String] = [],
+        isPackageTarget: Bool = false
     ) {
         self.target = target
         isSkipped = skipped
@@ -76,6 +82,7 @@ public struct TestableTarget: Equatable, Hashable, Codable, Sendable {
         self.simulatedLocation = simulatedLocation
         self.selectedTags = selectedTags
         self.skippedTags = skippedTags
+        self.isPackageTarget = isPackageTarget
     }
 
     #if DEBUG
@@ -87,7 +94,8 @@ public struct TestableTarget: Equatable, Hashable, Codable, Sendable {
             randomExecutionOrdering: Bool = false,
             simulatedLocation: SimulatedLocation? = nil,
             selectedTags: [String] = [],
-            skippedTags: [String] = []
+            skippedTags: [String] = [],
+            isPackageTarget: Bool = false
         ) -> TestableTarget {
             TestableTarget(
                 target: target,
@@ -96,7 +104,8 @@ public struct TestableTarget: Equatable, Hashable, Codable, Sendable {
                 randomExecutionOrdering: randomExecutionOrdering,
                 simulatedLocation: simulatedLocation,
                 selectedTags: selectedTags,
-                skippedTags: skippedTags
+                skippedTags: skippedTags,
+                isPackageTarget: isPackageTarget
             )
         }
     #endif
