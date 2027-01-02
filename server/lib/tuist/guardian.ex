@@ -53,23 +53,8 @@ defmodule Tuist.Guardian do
       {:ok, account} ->
         user = load_user_from_claims(claims)
 
-        cond do
-          Map.has_key?(claims, "user_id") and is_nil(user) ->
-            {:error, :resource_not_found}
-
-          # A legacy personal issuer is bound to its own linked account.
-          # Organization credentials can name a member without an owner link.
-          not is_nil(user) and not is_nil(account.user_id) and account.user_id != user.id ->
-            {:error, :resource_not_found}
-
-          credentials_revoked?(account, user, claims) ->
-            {:error, :credentials_revoked}
-
-          # The token was the deleted organization's, not its person's.
-          is_nil(user) and Accounts.organization_deleted?(account) ->
-            {:error, :resource_not_found}
-
-          true ->
+        case account_claims_error(account, user, claims) do
+          nil ->
             {:ok,
              %AuthenticatedAccount{
                account: account,
@@ -86,6 +71,9 @@ defmodule Tuist.Guardian do
                workload_subject: claims["workload_subject"],
                oidc_trust_policy_id: claims["oidc_trust_policy_id"]
              }}
+
+          error ->
+            error
         end
 
       {:error, :not_found} ->
@@ -104,6 +92,32 @@ defmodule Tuist.Guardian do
         {:ok, nil}
     end
   end
+
+  defp account_claims_error(account, user, claims) do
+    cond do
+      Map.has_key?(claims, "user_id") and is_nil(user) ->
+        {:error, :resource_not_found}
+
+      # A legacy personal issuer is bound to its own linked account.
+      # Organization credentials can name a member without an owner link.
+      foreign_issuer?(account, user) ->
+        {:error, :resource_not_found}
+
+      credentials_revoked?(account, user, claims) ->
+        {:error, :credentials_revoked}
+
+      # The token was the deleted organization's, not its person's.
+      is_nil(user) and Accounts.organization_deleted?(account) ->
+        {:error, :resource_not_found}
+
+      true ->
+        nil
+    end
+  end
+
+  defp foreign_issuer?(_account, nil), do: false
+  defp foreign_issuer?(%{user_id: nil}, _user), do: false
+  defp foreign_issuer?(account, user), do: account.user_id != user.id
 
   defp credentials_revoked?(account, user, claims) do
     Accounts.credentials_revoked?(account, claims) or

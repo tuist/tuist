@@ -143,13 +143,7 @@ defmodule TuistWeb.Oauth.TokenController do
   defp refresh(conn, request) do
     exchange = fn ->
       with {:ok, user} <- check_refresh(request.refresh_token, request.client_id) do
-        # A linked personal grant can rotate back to a legacy pair. Hold the
-        # owner lock from Boruta's account reload through the replacement insert
-        # so detachment either sees that pair or precedes the reload.
-        case Accounts.issue_user_credential(user, fn -> exchange_token(conn, CapturedTokenResponse) end) do
-          {:error, :credentials_revoked} -> {:error, :invalid_refresh_token}
-          result -> result
-        end
+        exchange_refresh(conn, user)
       end
     end
 
@@ -158,17 +152,30 @@ defmodule TuistWeb.Oauth.TokenController do
         # The spent token may have expired. Recheck ownership, revocation and SSO
         # on the live replacement bound to this client and scope instead.
         with {:ok, _user} <- check_refresh(tokens["refresh_token"], request.client_id) do
-          with false <- Headers.personal_identity?(conn),
-               %{claims: %{"type" => "personal"} = claims} <- Tuist.Guardian.peek(tokens["access_token"]),
-               false <- Clients.dynamic_mcp_grant?(request.client_id, claims["scopes"]) do
-            throw(:client_update_required)
-          end
-
+          require_personal_client(conn, request.client_id, tokens)
           {:ok, tokens}
         end
 
       result ->
         result
+    end
+  end
+
+  # A linked personal grant can rotate back to a legacy pair. Hold the
+  # owner lock from Boruta's account reload through the replacement insert
+  # so detachment either sees that pair or precedes the reload.
+  defp exchange_refresh(conn, user) do
+    case Accounts.issue_user_credential(user, fn -> exchange_token(conn, CapturedTokenResponse) end) do
+      {:error, :credentials_revoked} -> {:error, :invalid_refresh_token}
+      result -> result
+    end
+  end
+
+  defp require_personal_client(conn, client_id, tokens) do
+    with false <- Headers.personal_identity?(conn),
+         %{claims: %{"type" => "personal"} = claims} <- Tuist.Guardian.peek(tokens["access_token"]),
+         false <- Clients.dynamic_mcp_grant?(client_id, claims["scopes"]) do
+      throw(:client_update_required)
     end
   end
 

@@ -705,21 +705,7 @@ defmodule Tuist.BuildEntities do
     user_names = actor_names(records, :user, &user_names/1)
 
     Enum.map(records, fn {key, record} ->
-      ran_by_name =
-        case record.actor do
-          {:account, id} ->
-            Map.get(account_names, id)
-
-          {:user, id} when not is_map_key(record, :actor_user_id) and is_map_key(user_names, id) ->
-            user_names[id] || "user:#{id}"
-
-          {:user, id} ->
-            Map.get(user_names, id)
-
-          nil ->
-            nil
-        end
-
+      ran_by_name = recorded_actor_name(record, account_names, user_names)
       uid = Map.get(record, :actor_user_id)
       record = Map.delete(record, :actor)
 
@@ -732,6 +718,14 @@ defmodule Tuist.BuildEntities do
       {key, Map.put(record, :ran_by_name, ran_by_name)}
     end)
   end
+
+  defp recorded_actor_name(%{actor: {:account, id}}, account_names, _user_names), do: Map.get(account_names, id)
+
+  defp recorded_actor_name(%{actor: {:user, id}} = record, _account_names, user_names)
+       when not is_map_key(record, :actor_user_id) and is_map_key(user_names, id), do: user_names[id] || "user:#{id}"
+
+  defp recorded_actor_name(%{actor: {:user, id}}, _account_names, user_names), do: Map.get(user_names, id)
+  defp recorded_actor_name(%{actor: nil}, _account_names, _user_names), do: nil
 
   defp actor_names(records, kind, lookup) do
     ids = for {_key, %{actor: {^kind, id}}} <- records, uniq: true, do: id

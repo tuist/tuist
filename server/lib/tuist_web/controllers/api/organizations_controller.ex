@@ -682,29 +682,36 @@ defmodule TuistWeb.API.OrganizationsController do
         |> put_status(:forbidden)
         |> json(%{message: "The authenticated subject is not authorized to perform this action"})
 
-      true ->
-        if Accounts.belongs_to_organization?(member, organization) do
-          case Accounts.remove_user_from_organization(member, organization,
-                 actor: actor(subject),
-                 source: :api,
-                 may_change_admins: may_change_admins?(subject, organization.account)
-               ) do
-            :ok ->
-              conn
-              |> put_status(:no_content)
-              |> json(%{})
+      Accounts.belongs_to_organization?(member, organization) ->
+        remove_member_from_organization(conn, subject, member, organization)
 
-            {:error, reason} ->
-              role_error(conn, reason)
-          end
-        else
-          conn
-          |> put_status(:bad_request)
-          |> json(%{
-            message: "User #{user_name} is not a member of the organization #{organization_name}"
-          })
-        end
+      true ->
+        not_a_member(conn, user_name, organization_name)
     end
+  end
+
+  defp remove_member_from_organization(conn, subject, member, organization) do
+    case Accounts.remove_user_from_organization(member, organization,
+           actor: actor(subject),
+           source: :api,
+           may_change_admins: may_change_admins?(subject, organization.account)
+         ) do
+      :ok ->
+        conn
+        |> put_status(:no_content)
+        |> json(%{})
+
+      {:error, reason} ->
+        role_error(conn, reason)
+    end
+  end
+
+  defp not_a_member(conn, user_name, organization_name) do
+    conn
+    |> put_status(:bad_request)
+    |> json(%{
+      message: "User #{user_name} is not a member of the organization #{organization_name}"
+    })
   end
 
   operation(:update_member,
@@ -774,26 +781,24 @@ defmodule TuistWeb.API.OrganizationsController do
         |> json(%{message: "The authenticated subject is not authorized to perform this action"})
 
       true ->
-        current_user_role = Accounts.get_user_role_in_organization(member, organization)
-
-        if is_nil(current_user_role) and
-             Accounts.belongs_to_sso_organization?(member, organization) do
-          Accounts.add_user_to_organization(member, organization,
-            role: String.to_atom(role),
-            actor: actor(subject),
-            source: :api
-          )
-        end
+        add_sso_member(subject, member, organization, role)
 
         if Accounts.belongs_to_organization?(member, organization) do
           update_member_role(conn, subject, member, organization, role)
         else
-          conn
-          |> put_status(:bad_request)
-          |> json(%{
-            message: "User #{user_name} is not a member of the organization #{organization_name}"
-          })
+          not_a_member(conn, user_name, organization_name)
         end
+    end
+  end
+
+  defp add_sso_member(subject, member, organization, role) do
+    if is_nil(Accounts.get_user_role_in_organization(member, organization)) and
+         Accounts.belongs_to_sso_organization?(member, organization) do
+      Accounts.add_user_to_organization(member, organization,
+        role: String.to_atom(role),
+        actor: actor(subject),
+        source: :api
+      )
     end
   end
 

@@ -177,10 +177,7 @@ defmodule Tuist.Authentication do
         result
 
       {:ok, %AuthenticatedAccount{} = subject, %{"typ" => "refresh"} = claims} = result ->
-        if claims["client_id"] || claims["agent_registration_id"] || inactive_issuer?(subject) ||
-             Accounts.account_owner_inactive?(Tuist.Repo.preload(subject.account, :user)),
-           do: {:error, :invalid_token_type},
-           else: result
+        if rotatable_account_refresh?(subject, claims), do: result, else: {:error, :invalid_token_type}
 
       {:ok, nil, _} ->
         {:error, "The token user doesn't exist"}
@@ -191,6 +188,11 @@ defmodule Tuist.Authentication do
       {:error, _} = error ->
         error
     end
+  end
+
+  defp rotatable_account_refresh?(subject, claims) do
+    !(claims["client_id"] || claims["agent_registration_id"] || inactive_issuer?(subject) ||
+        Accounts.account_owner_inactive?(Tuist.Repo.preload(subject.account, :user)))
   end
 
   @doc """

@@ -150,19 +150,11 @@ defmodule Tuist.OAuth.TokenGenerator do
       proof = grant_claims(token, user)
       ttl = ttl_for(token_type, client)
 
-      # Authorization codes are generated outside the token exchange.
-      personal? =
-        case Process.get(__MODULE__) do
-          false -> Clients.dynamic_mcp_grant?(client_id, scopes)
-          other -> other
-        end
+      personal? = personal_grant?(client_id, scopes)
 
       if is_nil(user.account) and personal? == false, do: throw(:client_update_required)
 
-      if is_nil(user.account) or
-           (personal? == true and Environment.rotate_linked_grants?() and not is_nil(user.email_verified_at) and
-              is_nil(user.provisioned_by_organization_id) and not user.scim_address_unproven and
-              is_nil(user.account.organization_deleted_at)) do
+      if is_nil(user.account) or (personal? == true and rotate_linked_grant?(user)) do
         issue_personal(user, token_type, client_id, scopes, proof, ttl)
       else
         issue_legacy(user, token_type, client_id, scopes, proof, ttl)
@@ -170,6 +162,20 @@ defmodule Tuist.OAuth.TokenGenerator do
     else
       _ -> nil
     end
+  end
+
+  # Authorization codes are generated outside the token exchange.
+  defp personal_grant?(client_id, scopes) do
+    case Process.get(__MODULE__) do
+      false -> Clients.dynamic_mcp_grant?(client_id, scopes)
+      other -> other
+    end
+  end
+
+  defp rotate_linked_grant?(user) do
+    Environment.rotate_linked_grants?() and not is_nil(user.email_verified_at) and
+      is_nil(user.provisioned_by_organization_id) and not user.scim_address_unproven and
+      is_nil(user.account.organization_deleted_at)
   end
 
   defp issue_personal(user, purpose, client_id, scopes, proof, ttl) do

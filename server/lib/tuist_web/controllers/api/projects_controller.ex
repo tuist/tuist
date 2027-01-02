@@ -69,10 +69,7 @@ defmodule TuistWeb.API.ProjectsController do
       if is_nil(project_handle) do
         Projects.get_project_and_account_handles_from_full_handle(full_handle)
       else
-        case organization_handle || Map.get(Authentication.authenticated_subject_account(conn) || %{}, :name) do
-          nil -> {:error, :missing_organization}
-          handle -> {:ok, %{project_handle: project_handle, account_handle: handle}}
-        end
+        project_handles(conn, organization_handle, project_handle)
       end
 
     case handles do
@@ -88,6 +85,13 @@ defmodule TuistWeb.API.ProjectsController do
 
       {:ok, handles} ->
         create_project_with_project_and_account_handles(conn, handles, build_system)
+    end
+  end
+
+  defp project_handles(conn, organization_handle, project_handle) do
+    case organization_handle || Map.get(Authentication.authenticated_subject_account(conn) || %{}, :name) do
+      nil -> {:error, :missing_organization}
+      handle -> {:ok, %{project_handle: project_handle, account_handle: handle}}
     end
   end
 

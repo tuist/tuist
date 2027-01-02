@@ -255,6 +255,14 @@ defmodule TuistWeb.API.AuthController do
 
   # Released clients read warnings but omit CLI metadata during authentication.
   # The signed reminder travels with the session, even across replicas.
+  # A lost-response retry may come from an older client sharing the file.
+  defp personal_replay?(access_token) do
+    case Tuist.Guardian.peek(access_token) do
+      %{claims: %{"user_v1" => true} = claims} -> not is_map_key(claims, "preferred_username")
+      _ -> false
+    end
+  end
+
   defp maybe_suggest_update(conn, previous \\ %{}) do
     with %Version{} = version <- Environment.cli_update_version(),
          false <- Headers.personal_identity?(conn),
@@ -315,12 +323,7 @@ defmodule TuistWeb.API.AuthController do
   def refresh_token(%{body_params: %{refresh_token: refresh_token}} = conn, _params) do
     case RefreshReplays.exchange("api", refresh_token, fn -> refresh_tokens(conn, refresh_token) end) do
       {:replay, %{"access_token" => access} = tokens} ->
-        # A lost-response retry may come from an older client sharing the file.
-        if not Headers.personal_identity?(conn) and
-             match?(
-               %{claims: %{"user_v1" => true} = claims} when not is_map_key(claims, "preferred_username"),
-               Tuist.Guardian.peek(access)
-             ) do
+        if not Headers.personal_identity?(conn) and personal_replay?(access) do
           conn |> put_status(:upgrade_required) |> json(%{message: @update_required})
         else
           conn |> put_status(:ok) |> json(tokens)

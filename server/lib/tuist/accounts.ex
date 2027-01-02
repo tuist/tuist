@@ -1151,29 +1151,13 @@ defmodule Tuist.Accounts do
         ids = Repo.all(from([_, _, o] in memberships, lock: fragment("FOR NO KEY UPDATE OF ?", o)))
         current = Repo.one(from(u in User, where: u.id == ^user.id, lock: "FOR UPDATE"))
 
-        if !(current && current.email == user.email && current.credentials_revoked_at == user.credentials_revoked_at &&
-               is_nil(get_account_from_user(current)) && ids == Repo.all(memberships)) do
-          Repo.rollback(:stale_identity)
-        end
+        if !(unchanged_identity?(current, user) && ids == Repo.all(memberships)), do: Repo.rollback(:stale_identity)
 
         if !(session == :internal or UserMFA.fresh_session?(session, current)), do: Repo.rollback(:sign_in_required)
 
-        # Removing a shared token can also remove subscriptions and runner
-        # bindings. Require explicit rotation or revocation before deletion.
-        if Repo.exists?(from(t in live_account_tokens(), where: t.created_by_user_id == ^user.id)) or
-             AgentAuth.dependent_registration?(user.id) do
-          Repo.rollback(:dependent_credentials)
-        end
+        if dependent_credentials?(user), do: Repo.rollback(:dependent_credentials)
 
-        for id <- ids do
-          case remove_user_from_organization(current, %Organization{id: id},
-                 may_change_admins: true,
-                 unlink_sso_identity: false
-               ) do
-            :ok -> :ok
-            {:error, reason} -> Repo.rollback(reason)
-          end
-        end
+        Enum.each(ids, &remove_detached_membership(current, &1))
 
         sockets = revoke_stored_credentials(current)
         {Repo.delete!(current), sockets}
@@ -1186,6 +1170,28 @@ defmodule Tuist.Accounts do
 
       error ->
         error
+    end
+  end
+
+  defp unchanged_identity?(current, user) do
+    current && current.email == user.email && current.credentials_revoked_at == user.credentials_revoked_at &&
+      is_nil(get_account_from_user(current))
+  end
+
+  # Removing a shared token can also remove subscriptions and runner
+  # bindings. Require explicit rotation or revocation before deletion.
+  defp dependent_credentials?(user) do
+    Repo.exists?(from(t in live_account_tokens(), where: t.created_by_user_id == ^user.id)) or
+      AgentAuth.dependent_registration?(user.id)
+  end
+
+  defp remove_detached_membership(user, organization_id) do
+    case remove_user_from_organization(user, %Organization{id: organization_id},
+           may_change_admins: true,
+           unlink_sso_identity: false
+         ) do
+      :ok -> :ok
+      {:error, reason} -> Repo.rollback(reason)
     end
   end
 
@@ -4428,22 +4434,7 @@ defmodule Tuist.Accounts do
         {:ok, :created}
       end)
       |> Multi.run(:audit, fn _repo, %{token: token} ->
-        # Remote builds also mint short-lived project credentials without an issuer.
-        if creator || created_by_account ||
-             Enum.any?(scopes, &(&1 in ~w(account:secrets:read account:secrets:write account:audit_log:read))) do
-          actor =
-            case creator || created_by_account do
-              %Account{user_id: id} when not is_nil(id) -> %User{id: id}
-              other -> other
-            end
-
-          Audit.record!(account.id, "created", "account_token", token.id, actor, %{
-            "name" => token.name,
-            "scopes" => token.scopes,
-            "all_projects" => token.all_projects
-          })
-        end
-
+        audit_account_token_creation(account, token, creator || created_by_account)
         {:ok, :ok}
       end)
       |> Repo.transaction()
@@ -4455,6 +4446,24 @@ defmodule Tuist.Accounts do
 
       {:error, :token, changeset, _changes} ->
         {:error, changeset}
+    end
+  end
+
+  # Remote builds also mint short-lived project credentials without an issuer.
+  defp audit_account_token_creation(account, token, issuer) do
+    if issuer ||
+         Enum.any?(token.scopes, &(&1 in ~w(account:secrets:read account:secrets:write account:audit_log:read))) do
+      actor =
+        case issuer do
+          %Account{user_id: id} when not is_nil(id) -> %User{id: id}
+          other -> other
+        end
+
+      Audit.record!(account.id, "created", "account_token", token.id, actor, %{
+        "name" => token.name,
+        "scopes" => token.scopes,
+        "all_projects" => token.all_projects
+      })
     end
   end
 

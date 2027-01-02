@@ -360,17 +360,15 @@ defmodule Tuist.Tests do
       Map.update!(test, :test_case_runs, fn runs ->
         runs = Repo.preload(runs, [:ran_by_account, :actor_account])
 
-        if test.reporting_version == 1 do
-          load_case_authors(runs)
-        else
-          Enum.map(runs, fn run ->
-            if run.project_id == test.project_id, do: %{run | actor_user_id: test.actor_user_id}, else: run
-          end)
-        end
+        if test.reporting_version == 1, do: load_case_authors(runs), else: Enum.map(runs, &inherit_test_actor(&1, test))
       end)
     else
       test
     end
+  end
+
+  defp inherit_test_actor(run, test) do
+    if run.project_id == test.project_id, do: %{run | actor_user_id: test.actor_user_id}, else: run
   end
 
   # `test_run_destinations` has no uniqueness constraint, and a row is written
