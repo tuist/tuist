@@ -1,5 +1,7 @@
 import Foundation
 import Path
+import TestCoverageAttribution
+import Testing
 import TuistConfig
 import XcodeGraph
 import XCTest
@@ -1431,5 +1433,45 @@ class StaticProductsGraphLinterTests: XCTestCase {
             severity: .warning,
             category: .staticSideEffects
         )
+    }
+}
+
+@Suite(.coverageAttribution)
+struct StaticProductsLeafPackageTests {
+    @Test func sharedLeafPackagesProduceOrderedWarnings() {
+        let path: AbsolutePath = "/project"
+        let app = Target.test(name: "App", product: .app)
+        let framework = Target.test(name: "Framework", product: .framework)
+        let project = Project.test(path: path, targets: [app, framework])
+        let appDependency = GraphDependency.target(name: app.name, path: path)
+        let frameworkDependency = GraphDependency.target(name: framework.name, path: path)
+        let alpha = GraphDependency.packageProduct(path: path, product: "Alpha", type: .runtime)
+        let zeta = GraphDependency.packageProduct(path: path, product: "Zeta", type: .runtime)
+        let graph = Graph.test(
+            path: path,
+            projects: [path: project],
+            dependencies: [
+                appDependency: [frameworkDependency, zeta, alpha],
+                frameworkDependency: [zeta, alpha],
+            ]
+        )
+
+        let issues = StaticProductsGraphLinter().lint(
+            graphTraverser: GraphTraverser(graph: graph),
+            configGeneratedProjectOptions: .default
+        )
+
+        #expect(issues == [
+            LintingIssue(
+                reason: "Package 'Alpha' has been linked from target 'App' and target 'Framework', it is a static product so may introduce unwanted side effects.",
+                severity: .warning,
+                category: .staticSideEffects
+            ),
+            LintingIssue(
+                reason: "Package 'Zeta' has been linked from target 'App' and target 'Framework', it is a static product so may introduce unwanted side effects.",
+                severity: .warning,
+                category: .staticSideEffects
+            ),
+        ])
     }
 }
