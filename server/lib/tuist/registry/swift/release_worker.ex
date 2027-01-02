@@ -52,7 +52,14 @@ defmodule Tuist.Registry.Swift.ReleaseWorker do
     "does not appear to be a git repository",
     "the requested url returned error: 404",
     "write access to repository not granted",
-    "fatal: could not read username for",
+    "fatal: could not read username for"
+  ]
+
+  # These say the pinned commit was not reachable the way we asked for it, not
+  # that the host will never serve it. `--depth 1` only brings the tip of the
+  # default branch, and git's own fallback of asking for the commit directly is
+  # refused by hosts that serve nothing but advertised refs.
+  @shallow_submodule_failure_markers [
     "not our ref",
     "did not contain",
     "unable to find current revision in submodule path",
@@ -418,7 +425,7 @@ defmodule Tuist.Registry.Swift.ReleaseWorker do
     full_path = join_submodule_path(path_prefix, submodule_path)
     submodule_directory = Path.join(repository_directory, submodule_path)
 
-    case update_submodule(repository_directory, submodule_path, context.git_credentials) do
+    case update_submodule(repository_directory, submodule_path, full_path, context) do
       :ok ->
         descend_into_submodule(submodule_directory, full_path, context)
 
@@ -430,6 +437,9 @@ defmodule Tuist.Registry.Swift.ReleaseWorker do
 
       {:failed, status, output} ->
         {:halt, {:error, {:git_submodule_update_failed, full_path, status, output}}}
+
+      {:error, reason} ->
+        {:halt, {:error, reason}}
     end
   end
 
@@ -471,21 +481,56 @@ defmodule Tuist.Registry.Swift.ReleaseWorker do
     end
   end
 
-  defp update_submodule(repository_directory, submodule_path, git_credentials) do
+  defp update_submodule(repository_directory, submodule_path, full_path, context) do
+    case run_submodule_update(repository_directory, submodule_path, ["--depth", "1"], context.git_credentials) do
+      {:shallow, output} ->
+        Logger.warning(
+          "Retrying submodule #{full_path} for #{context.repository_full_handle}@#{context.tag} with its full history after the shallow git submodule update failed: #{output}"
+        )
+
+        update_submodule_with_full_history(repository_directory, submodule_path, context.git_credentials)
+
+      result ->
+        result
+    end
+  end
+
+  # `--no-recommend-shallow` keeps a `shallow = true` in `.gitmodules` from
+  # making this clone shallow again.
+  defp update_submodule_with_full_history(repository_directory, submodule_path, git_credentials) do
+    with :ok <- remove_shallow_submodule(repository_directory, submodule_path) do
+      case run_submodule_update(repository_directory, submodule_path, ["--no-recommend-shallow"], git_credentials) do
+        {:shallow, output} -> {:skip, output}
+        result -> result
+      end
+    end
+  end
+
+  # Git reuses the clone the shallow attempt left behind, and a plain fetch
+  # neither deepens it nor looks past the default branch, so the retry would miss
+  # the same commit again unless it starts from nothing.
+  defp remove_shallow_submodule(repository_directory, submodule_path) do
+    submodule_directory = Path.join(repository_directory, submodule_path)
+
+    if submodule_checkout?(submodule_directory) do
+      case System.cmd("git", ["-C", submodule_directory, "rev-parse", "--absolute-git-dir"], stderr_to_stdout: true) do
+        {git_directory, 0} ->
+          File.rm_rf!(String.trim_trailing(git_directory, "\n"))
+          remove_failed_submodule_contents(repository_directory, submodule_path)
+
+        {output, status} ->
+          {:error, {:git_submodule_directory_failed, submodule_path, status, String.trim(output)}}
+      end
+    else
+      :ok
+    end
+  end
+
+  defp run_submodule_update(repository_directory, submodule_path, options, git_credentials) do
     case System.cmd(
            "git",
            GitAuthentication.config_args(git_credentials) ++
-             [
-               "-C",
-               repository_directory,
-               "submodule",
-               "update",
-               "--init",
-               "--depth",
-               "1",
-               "--",
-               submodule_path
-             ],
+             ["-C", repository_directory, "submodule", "update", "--init"] ++ options ++ ["--", submodule_path],
            stderr_to_stdout: true,
            env: GitAuthentication.command_env(git_credentials)
          ) do
@@ -502,6 +547,7 @@ defmodule Tuist.Registry.Swift.ReleaseWorker do
           end
 
         case classify_submodule_failure(output) do
+          :shallow -> {:shallow, output}
           :permanent -> {:skip, output}
           :transient -> {:throttled, status, output}
           :unknown -> {:failed, status, output}
@@ -529,6 +575,9 @@ defmodule Tuist.Registry.Swift.ReleaseWorker do
 
       http_status(downcased_output) in @transient_http_statuses ->
         :transient
+
+      Enum.any?(@shallow_submodule_failure_markers, &String.contains?(downcased_output, &1)) ->
+        :shallow
 
       Regex.match?(~r/^fatal: repository '[^\r\n]+' not found$/m, downcased_output) ->
         :permanent

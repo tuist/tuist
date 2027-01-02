@@ -965,6 +965,94 @@ defmodule Tuist.Registry.Swift.ReleaseWorkerTest do
       refute "--recursive" in update_args
     end
 
+    test "fetches the full history of a submodule whose pinned commit a shallow fetch cannot reach" do
+      root = Briefly.create!(directory: true)
+      clone = superproject_clone_with_submodule_pinned_behind_its_branch(root)
+
+      # Under protocol v0 git refuses to serve a commit that is not the tip of a
+      # ref, and unlike a plain path a `file://` URL honors `--depth`, so this is
+      # the refusal a remote host gives.
+      stub_git(fn args ->
+        call_original(System, :cmd, [
+          "git",
+          ["-c", "protocol.version=0", "-c", "protocol.file.allow=always" | args],
+          [stderr_to_stdout: true]
+        ])
+      end)
+
+      log =
+        capture_log(fn ->
+          assert :ok =
+                   ReleaseWorker.update_submodules(%{
+                     destination: clone,
+                     repository_full_handle: "apple/swift-argument-parser",
+                     tag: "v1.0.0"
+                   })
+        end)
+
+      assert File.read!(Path.join(clone, "Vendor/Dep/README.md")) == "pinned"
+      assert log =~ "Retrying submodule Vendor/Dep"
+      assert log =~ "did not contain"
+      refute log =~ "Skipping submodule"
+    end
+
+    test "skips a submodule whose pinned commit is missing from the full history too" do
+      clone = Briefly.create!(directory: true)
+      submodule = Path.join(clone, "Vendor/Dep")
+      File.mkdir_p!(submodule)
+
+      stub_git(fn args ->
+        if "ls-files" in args do
+          {gitlink_record("Vendor/Dep"), 0}
+        else
+          {"fatal: Fetched in submodule path 'Vendor/Dep', but it did not contain 0123456789012345678901234567890123456789. Direct fetching of that commit failed.",
+           128}
+        end
+      end)
+
+      log =
+        capture_log(fn ->
+          assert :ok =
+                   ReleaseWorker.update_submodules(%{
+                     destination: clone,
+                     repository_full_handle: "apple/swift-argument-parser",
+                     tag: "v1.0.0"
+                   })
+        end)
+
+      assert [shallow_args, full_args] = Enum.filter(git_invocations(), &("update" in &1))
+      assert "--depth" in shallow_args
+      refute "--depth" in full_args
+      refute File.exists?(submodule)
+      assert log =~ "Skipping submodule Vendor/Dep"
+    end
+
+    test "does not retry a submodule failure that has nothing to do with the shallow fetch" do
+      for output <- [
+            "remote: Repository not found.",
+            "remote: Write access to repository not granted.",
+            "fatal: No url found for submodule path 'Vendor/Dep' in .gitmodules",
+            "fatal: could not read Username for 'https://example.com': terminal prompts disabled"
+          ] do
+        stub_git(fn args ->
+          if "ls-files" in args, do: {gitlink_record("Vendor/Dep"), 0}, else: {output, 128}
+        end)
+
+        log =
+          capture_log(fn ->
+            assert :ok =
+                     ReleaseWorker.update_submodules(%{
+                       destination: "/nonexistent",
+                       repository_full_handle: "apple/swift-argument-parser",
+                       tag: "v1.0.0"
+                     })
+          end)
+
+        assert [_shallow_args] = Enum.filter(git_invocations(), &("update" in &1))
+        assert log =~ "Skipping submodule Vendor/Dep"
+      end
+    end
+
     test "fails against the nested path instead of deleting the submodule that reached it" do
       root = Briefly.create!(directory: true)
       clone = superproject_clone_with_nested_submodule(root, "ssh://127.0.0.1:1/nested-private-dep.git")
@@ -1038,6 +1126,34 @@ defmodule Tuist.Registry.Swift.ReleaseWorkerTest do
     # git announces `registered for path 'Vendor/Required'` ahead of any nested
     # failure in the same output.
     git!(clone, ["config", "--unset", "submodule.Vendor/Required.url"])
+
+    clone
+  end
+
+  # Pins `Vendor/Dep` to a commit its branch has moved past since, which is all
+  # it takes for a clone of depth 1 to miss it. `shallow = true` asks for such a
+  # clone even when no `--depth` is given.
+  defp superproject_clone_with_submodule_pinned_behind_its_branch(root) do
+    dependency = Path.join(root, "dependency")
+    superproject = Path.join(root, "superproject")
+    clone = Path.join(root, "clone")
+
+    init_git_repo(dependency)
+    File.write!(Path.join(dependency, "README.md"), "pinned")
+    git!(dependency, ["add", "README.md"])
+    git!(dependency, ["commit", "-m", "pinned"])
+
+    init_git_repo(superproject)
+    File.write!(Path.join(superproject, "Package.swift"), @default_manifest_content)
+    git!(superproject, ["add", "Package.swift"])
+    git!(superproject, ["-c", "protocol.file.allow=always", "submodule", "add", "file://#{dependency}", "Vendor/Dep"])
+    git!(superproject, ["config", "-f", ".gitmodules", "submodule.Vendor/Dep.shallow", "true"])
+    git!(superproject, ["add", ".gitmodules"])
+    git!(superproject, ["commit", "-m", "add submodule"])
+
+    File.write!(Path.join(dependency, "README.md"), "latest")
+    git!(dependency, ["commit", "-am", "latest"])
+    git!(root, ["clone", superproject, clone])
 
     clone
   end
