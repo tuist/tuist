@@ -226,7 +226,9 @@ and keeps it for later restores; a pull runs in the background for up to three
 hours, apart from any create and outside tart-kubelet's process group, so a
 tart-kubelet restart neither stops nor forgets it (its state is a directory per
 image under `archive-pulls` in the service root, and the image collector
-deletes nothing while one runs), and the host refuses the restore with
+deletes nothing while one runs; a pull through a mirror that fails, as when
+the rack cache lacks an image older than the VM image registry, starts again
+from the next source, ending with ghcr.io unless `--image-mirror-only`), and the host refuses the restore with
 `macOS archived image downloading` until it is done, which the server shows as
 `archived_image_downloading` and places the next resume of that image on the
 same Mac; a pulled image is kept six hours whatever its base), puts the archived files in place (the archived config
