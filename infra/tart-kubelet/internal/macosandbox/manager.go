@@ -409,6 +409,11 @@ func (m *Manager) stopFailing(ctx context.Context, r *Record, cause error) error
 // reservation back. r stays in error, not resident, until the server deletes
 // it, as a lost VM does.
 func (m *Manager) stop(ctx context.Context, r *Record, cause error) error {
+	// A wake's readiness wait runs to its command's deadline, so the stop
+	// after it gets its own (staging, 2027-01-02: it failed on the expired
+	// one and the VM kept its slot).
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+	defer cancel()
 	r.markFailing()
 	if err := m.Runtime.Stop(ctx, r); err != nil {
 		return errors.Join(cause, err)
