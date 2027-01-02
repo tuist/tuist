@@ -29,6 +29,7 @@ interface RawIncident {
   severity?: string;
   status?: string;
   isDrill?: boolean;
+  incidentType?: string;
   createdTime?: string;
   modifiedTime?: string;
   closedTime?: string | null;
@@ -79,6 +80,7 @@ interface RawKeyUpdate {
   createdTime?: string;
   modifiedTime?: string;
   statusID?: string;
+  scope?: string;
 }
 
 interface QueryKeyUpdatesResponse {
@@ -157,6 +159,18 @@ function affectedComponentsFrom(
     if (key === wanted && value && knownIds.has(value)) ids.add(value);
   }
   return Array.from(ids);
+}
+
+const WITHHELD_LABELS = new Set(["security", "confidential"]);
+
+// IRM also holds incidents opened for internal coordination, so an incident is
+// public only when someone labelled it with a component shown on the page.
+function isPublic(raw: RawIncident, componentLabelKey: string, knownIds: Set<string>): boolean {
+  if (raw.incidentType === "private") return false;
+  const withheld = raw.labels?.some((l) =>
+    [labelKey(l), labelValue(l)].some((text) => text && WITHHELD_LABELS.has(text.trim().toLowerCase())),
+  );
+  return !withheld && affectedComponentsFrom(raw.labels, componentLabelKey, knownIds).length > 0;
 }
 
 function summaryUpdate(raw: RawIncident): IncidentUpdate[] {
@@ -313,7 +327,7 @@ function incidentUpdates(
   statuses: Map<string, IncidentStatus>,
 ): IncidentUpdate[] {
   const updates = keyUpdates
-    .filter((update) => update.content?.trim())
+    .filter((update) => update.scope !== "private" && update.content?.trim())
     .map((update) => ({
       at: update.createdTime ?? update.modifiedTime ?? raw.modifiedTime ?? raw.createdTime ?? new Date().toISOString(),
       status: statuses.get(update.statusID ?? "") ?? statusFrom(update.title),
@@ -443,13 +457,18 @@ export async function fetchStatusFromGrafana(env: {
     baseUrl: env.GRAFANA_INCIDENT_API_URL,
     token: env.GRAFANA_INCIDENT_API_TOKEN,
   };
-  const [defs, active, recentAll] = await Promise.all([
+  const [defs, activeAll, recentAll] = await Promise.all([
     fetchComponentDefinitions(opts, env.GRAFANA_COMPONENT_LABEL_KEY),
     queryIncidents(opts, "isdrill:false status:active"),
     queryIncidents(opts, "isdrill:false status:resolved"),
   ]);
   const knownIds = new Set(defs.map((d) => d.id));
-  const recent = recentAll.filter((i) => withinLastDays(i.closedTime ?? i.incidentEnd ?? i.modifiedTime, 14));
+  const active = activeAll.filter((i) => isPublic(i, env.GRAFANA_COMPONENT_LABEL_KEY, knownIds));
+  const recent = recentAll.filter(
+    (i) =>
+      isPublic(i, env.GRAFANA_COMPONENT_LABEL_KEY, knownIds) &&
+      withinLastDays(i.closedTime ?? i.incidentEnd ?? i.modifiedTime, 14),
+  );
   const incidents = await hydrateIncidents(opts, [...active, ...recent], env.GRAFANA_COMPONENT_LABEL_KEY, knownIds);
   const activeIncidents = incidents.slice(0, active.length);
   const recentIncidents = incidents.slice(active.length);

@@ -45,15 +45,22 @@ Two consequences when creating a rule:
   carried into the IRM incident.
 - Give customer-visible rules an `affected_service` label whose value
   matches an existing select option on that IRM label field. Without it
-  an incident opened from the alert rolls up to no component and the
-  status page keeps showing the service as operational during an
-  outage. The remote-processing rules in this document are
-  customer-visible: a stalled `:process_xcresult` queue means test runs
-  sit unprocessed for every account using remote processing.
+  an incident opened from the alert does not appear on the status page,
+  which keeps showing the service as operational during an outage. The
+  remote-processing rules in this document are customer-visible: a stalled
+  `:process_xcresult` queue means test runs sit unprocessed for every
+  account using remote processing.
 
 If the option does not exist yet, add it in Grafana Cloud → IRM →
 Settings → Labels first; the worker matches on the option's `value`, and
-an unmatched label value is silently ignored.
+an incident with only an unmatched label value is not published.
+
+The label makes the incident public: its title, summary and every status
+update, including ones posted before the label was added. Leave it off
+rules that detect security problems or that only the team should see. To
+keep an incident off the page whatever its component, declare it as private
+in IRM or give it a label whose key or value is `security` or
+`confidential`.
 
 ## Slack routing and the notification policy tree
 

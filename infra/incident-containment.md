@@ -235,11 +235,19 @@ acceptable once the platform is offline.
 
 ## Tell customers
 
-- Open a Grafana IRM incident with the `affected_service` label on every
-  affected component: the status page ([status/](../status/AGENTS.md)) is built
-  from it and reflects severity (`critical` shows a major outage). It runs on
-  Cloudflare Workers, outside the clusters, so it stays up while they are down.
-  Post an update at each milestone.
+- Coordinate in a separate IRM incident, declared with **Visibility: Private**
+  and without the `affected_service` label. It never appears on the status page.
+  IRM cannot page people from a private incident, so invite them to its Slack
+  channel. Do not reuse it to inform customers.
+- When the incident lead decides to inform customers, open a second Grafana IRM
+  incident, written for the public, with the `affected_service` label on every
+  affected component. Do not give it a `security` or `confidential` label, which
+  keeps an incident off the page. The status page
+  ([status/](../status/AGENTS.md)) is built from it and reflects severity
+  (`critical` shows a major outage). It runs on Cloudflare Workers, outside the
+  clusters, so it stays up while they are down.
+  Post an update at each milestone; every status update on it is public,
+  including Slack messages marked with the loudspeaker reaction.
 - Say which customer action is needed and when: rotating credentials they gave
   Tuist (CI provider tokens, S3 keys, SSO secrets), re-issuing Tuist tokens,
   reviewing GitHub App activity.

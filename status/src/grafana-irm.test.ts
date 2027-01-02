@@ -9,6 +9,9 @@ const ENV = {
 
 const NOW = new Date("2026-05-05T12:00:00.000Z");
 
+const CACHE_FIELDS = { fields: [{ name: "affected_service", selectoptions: [{ value: "cache" }] }] };
+const CACHE_LABELS = [{ key: "affected_service", label: "cache" }];
+
 interface MockCall {
   url: string;
   method: string;
@@ -205,12 +208,14 @@ describe("fetchStatusFromGrafana", () => {
             {
               incidentID: "fresh",
               title: "Recent",
+              labels: CACHE_LABELS,
               status: "resolved",
               closedTime: "2026-04-30T00:00:00.000Z", // 5 days ago, within 14
             },
             {
               incidentID: "stale",
               title: "Old",
+              labels: CACHE_LABELS,
               status: "resolved",
               closedTime: "2026-04-10T00:00:00.000Z", // 25 days ago, outside 14
             },
@@ -228,7 +233,7 @@ describe("fetchStatusFromGrafana", () => {
       const url = input.toString();
       const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
       if (url.endsWith("FieldsService.GetFields")) {
-        return Response.json({ fields: [] });
+        return Response.json(CACHE_FIELDS);
       }
       if (url.endsWith("StatusService.QueryOrgStatuses")) {
         return Response.json({
@@ -252,6 +257,7 @@ describe("fetchStatusFromGrafana", () => {
                 {
                   incidentID: "resolved-incident",
                   title: "Server errors",
+                  labels: CACHE_LABELS,
                   status: "resolved",
                   closedTime: "2026-05-05T11:00:00.000Z",
                 },
@@ -296,7 +302,7 @@ describe("fetchStatusFromGrafana", () => {
       const url = typeof input === "string" ? input : input.toString();
       const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
       if (url.endsWith("FieldsService.GetFields")) {
-        return new Response(JSON.stringify({ fields: [] }));
+        return new Response(JSON.stringify(CACHE_FIELDS));
       }
       if (url.endsWith("StatusService.QueryOrgStatuses")) {
         return Response.json({ configurations: [] });
@@ -310,6 +316,7 @@ describe("fetchStatusFromGrafana", () => {
                   {
                     incidentID: "with-updates",
                     title: "Cache unavailable",
+                    labels: CACHE_LABELS,
                     status: "active",
                     summary: "This is replaced by the key updates.",
                     createdTime: "2026-05-05T10:00:00.000Z",
@@ -317,6 +324,7 @@ describe("fetchStatusFromGrafana", () => {
                   {
                     incidentID: "with-summary",
                     title: "Cache slow",
+                    labels: CACHE_LABELS,
                     status: "active",
                     summary: "We are investigating elevated latency.",
                     createdTime: "2026-05-05T11:00:00.000Z",
@@ -415,12 +423,14 @@ describe("fetchStatusFromGrafana", () => {
     const active = Array.from({ length: 4 }, (_, index) => ({
       incidentID: `active-${index}`,
       title: `Active ${index}`,
+      labels: CACHE_LABELS,
       status: "active",
       createdTime: "2026-05-05T10:00:00.000Z",
     }));
     const recent = Array.from({ length: 3 }, (_, index) => ({
       incidentID: `recent-${index}`,
       title: `Recent ${index}`,
+      labels: CACHE_LABELS,
       status: "resolved",
       closedTime: "2026-05-04T10:00:00.000Z",
     }));
@@ -434,7 +444,7 @@ describe("fetchStatusFromGrafana", () => {
       const url = typeof input === "string" ? input : input.toString();
       const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
       if (url.endsWith("FieldsService.GetFields")) {
-        return Promise.resolve(new Response(JSON.stringify({ fields: [] })));
+        return Promise.resolve(new Response(JSON.stringify(CACHE_FIELDS)));
       }
       if (url.endsWith("StatusService.QueryOrgStatuses")) {
         return Promise.resolve(Response.json({ configurations: [] }));
@@ -519,7 +529,7 @@ describe("fetchStatusFromGrafana", () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input.toString();
       if (url.endsWith("FieldsService.GetFields")) {
-        return new Response(JSON.stringify({ fields: [] }));
+        return new Response(JSON.stringify(CACHE_FIELDS));
       }
       const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
       const isActive = JSON.stringify(body).includes("status:active");
@@ -531,14 +541,14 @@ describe("fetchStatusFromGrafana", () => {
       if (page === 1) {
         return new Response(
           JSON.stringify({
-            incidents: [{ incidentID: "p1", title: "P1", status: "active" }],
+            incidents: [{ incidentID: "p1", title: "P1", labels: CACHE_LABELS, status: "active" }],
             cursor: { hasMore: true, nextValue: "next-token" },
           }),
         );
       }
       return new Response(
         JSON.stringify({
-          incidents: [{ incidentID: "p2", title: "P2", status: "active" }],
+          incidents: [{ incidentID: "p2", title: "P2", labels: CACHE_LABELS, status: "active" }],
           cursor: { hasMore: false, nextValue: "" },
         }),
       );

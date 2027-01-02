@@ -25,6 +25,11 @@ Run from `status/`:
 - Components come from the select options of `GRAFANA_COMPONENT_LABEL_KEY`
   (default `affected_service`). Match incidents by both label key and known value;
   use the worst active severity for each component.
+- Publish an incident only when it carries a known component label. Never publish
+  one with `incidentType: private`, or with a label whose key or value is
+  `security` or `confidential`, even if it has a component. Never publish a key
+  update with `scope: private`. Keep this an allowlist: IRM also holds internal
+  incidents, and a missing component field must publish nothing.
 - `critical` → major outage, `major` → partial outage, `minor`/`pending` → degraded.
   A `maintenance` label overrides upstream severity.
 - Feeds contain one entry per incident update, newest first, with an incident
