@@ -137,24 +137,13 @@ public struct GraphLinter: GraphLinting {
     /// a target that is not in the graph — a typo, or a `containerPath` naming the wrong project —
     /// goes unreported: the tree-shaker drops the entry and the scheme ends up with no test plans
     /// at all. Both plan kinds are linted, since a generated plan's entries are not validated
-    /// anywhere else either.
+    /// anywhere else either. Targets of local Swift packages are skipped because Xcode resolves them
+    /// without them being part of the graph.
     private func lintSchemesTestPlanTargets(graphTraverser: GraphTraversing) -> [LintingIssue] {
-        let localPackages = graphTraverser.projects.values.flatMap(\.packages)
-        let localPackagePaths = Set(localPackages.compactMap { package -> AbsolutePath? in
-            guard case let .local(path) = package else { return nil }
-            return path
-        })
-        return graphTraverser.schemes().flatMap { scheme in
+        graphTraverser.schemes().flatMap { scheme in
             (scheme.testAction?.testPlans ?? []).flatMap { testPlan in
-                testPlan.testTargets.compactMap { testableTarget -> LintingIssue? in
+                testPlan.testTargets.filter { !$0.isPackageTarget }.compactMap { testableTarget -> LintingIssue? in
                     let reference = testableTarget.target
-                    // Xcode resolves native package test targets outside Tuist's target graph.
-                    if testPlan.kind == .referenced,
-                       testableTarget.isPackageContainer == true,
-                       localPackagePaths.contains(reference.projectPath)
-                    {
-                        return nil
-                    }
                     guard graphTraverser.target(path: reference.projectPath, name: reference.name) == nil else {
                         return nil
                     }

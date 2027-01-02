@@ -253,20 +253,18 @@ struct GraphLinterTests {
     @Test(
         .inTemporaryDirectory,
         .withMockedXcodeController
-    ) func lint_test_plan_allows_declared_native_package_but_warns_for_missing_project_target() async throws {
+    ) func lint_when_test_plan_references_package_target_sharing_directory_with_project() async throws {
+        // Given
         let path: AbsolutePath = "/project"
         let projectPath: AbsolutePath = "/project/App"
-        let unregisteredPath: AbsolutePath = "/project/Other"
-        var packageTest = TestableTarget.test(target: TargetReference(projectPath: projectPath, name: "FeatureTests"))
-        packageTest.isPackageContainer = true
-        var unregisteredTest = TestableTarget.test(target: TargetReference(projectPath: unregisteredPath, name: "OtherTests"))
-        unregisteredTest.isPackageContainer = true
         let testPlan = TestPlan(
             path: "/project/TestPlans/UnitTests.xctestplan",
             testTargets: [
-                packageTest,
-                .test(target: TargetReference(projectPath: projectPath, name: "MissingAppTests")),
-                unregisteredTest,
+                TestableTarget.test(
+                    target: TargetReference(projectPath: projectPath, name: "FeatureTests"),
+                    isPackageTarget: true
+                ),
+                TestableTarget.test(target: TargetReference(projectPath: projectPath, name: "AppTests")),
             ],
             isDefault: true,
             kind: .referenced
@@ -283,27 +281,35 @@ struct GraphLinterTests {
         let project = Project.test(
             path: projectPath,
             name: "TuistProject",
-            targets: [Target.test(name: "App")],
-            packages: [.local(path: projectPath)]
+            targets: [
+                Target.test(name: "App"),
+            ]
         )
-        let workspace = Workspace.test(path: path, name: "TuistWorkspace", projects: [projectPath], schemes: [scheme])
-        let graph = Graph.test(path: path, workspace: workspace, projects: [projectPath: project])
+        let workspace = Workspace.test(
+            path: path,
+            name: "TuistWorkspace",
+            projects: [projectPath],
+            schemes: [scheme]
+        )
+        let graph = Graph.test(
+            path: path,
+            workspace: workspace,
+            projects: [projectPath: project]
+        )
         let graphTraverser = GraphTraverser(graph: graph)
 
+        // When
         let result = try await subject.lint(graphTraverser: graphTraverser, configGeneratedProjectOptions: .test())
 
-        #expect(result == [
-            LintingIssue(
-                reason: "Test plan UnitTests.xctestplan references target 'MissingAppTests' in project at App, which does not exist",
-                severity: .warning,
-                category: .schemeTargetNotFound
-            ),
-            LintingIssue(
-                reason: "Test plan UnitTests.xctestplan references target 'OtherTests' in project at Other, which does not exist",
-                severity: .warning,
-                category: .schemeTargetNotFound
-            ),
-        ])
+        // Then
+        #expect(
+            result ==
+                [LintingIssue(
+                    reason: "Test plan UnitTests.xctestplan references target 'AppTests' in project at App, which does not exist",
+                    severity: .warning,
+                    category: .schemeTargetNotFound
+                )]
+        )
     }
 
     @Test(

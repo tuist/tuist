@@ -97,37 +97,30 @@ extension XcodeGraph.TestPlan {
         let fileSystem = FileSystem()
         let xcTestPlan: XCTestPlan = try await fileSystem.readJSONFile(at: path, decoder: JSONDecoder())
 
-        return try XcodeGraph.TestPlan(
-            path: path,
-            testTargets: xcTestPlan.testTargets.map { testTarget in
-                let relativeContainerPath = projectRelativePath(from: testTarget.target.containerPath)
-                let containerPath: AbsolutePath = if relativeContainerPath.isEmpty {
-                    generatorPaths.manifestDirectory
-                } else {
-                    try generatorPaths.resolve(path: .relativeToManifest(relativeContainerPath))
-                }
-                let isPackageContainer = !relativeContainerPath.isEmpty && containerPath.extension != "xcodeproj"
-                let projectPath: AbsolutePath = if relativeContainerPath.isEmpty {
-                    generatorPaths.manifestDirectory
-                } else if isPackageContainer {
-                    containerPath
-                } else {
-                    containerPath.removingLastComponent()
-                }
-                var target = TestableTarget(
+        var testTargets: [XcodeGraph.TestableTarget] = []
+        for testTarget in xcTestPlan.testTargets {
+            let containerPath = try generatorPaths.resolve(
+                path: .relativeToManifest(relativeContainerPath(from: testTarget.target.containerPath))
+            )
+            let isProject = containerPath.extension == "xcodeproj"
+            let isPackageTarget = if isProject {
+                false
+            } else {
+                try await fileSystem.exists(containerPath.appending(component: Constants.SwiftPackageManager.packageSwiftName))
+            }
+            testTargets.append(
+                TestableTarget(
                     target: TargetReference(
-                        projectPath: projectPath,
+                        projectPath: isProject ? containerPath.removingLastComponent() : containerPath,
                         name: testTarget.target.name
                     ),
-                    skipped: !(testTarget.enabled ?? true)
+                    skipped: !(testTarget.enabled ?? true),
+                    isPackageTarget: isPackageTarget
                 )
-                if isPackageContainer {
-                    target.isPackageContainer = true
-                }
-                return target
-            },
-            isDefault: isDefault
-        )
+            )
+        }
+
+        return XcodeGraph.TestPlan(path: path, testTargets: testTargets, isDefault: isDefault)
     }
 
     private static func appendPathEntry(
@@ -184,9 +177,9 @@ extension XcodeGraph.TestPlan {
     }
 
     /// Strips the `container:` prefix from an `.xctestplan` container path, returning the
-    /// project-relative portion that follows it. Returns the input unchanged when no prefix is
+    /// relative path that follows it. Returns the input unchanged when no prefix is
     /// present.
-    private static func projectRelativePath(from containerPath: String) -> String {
+    private static func relativeContainerPath(from containerPath: String) -> String {
         let prefix = "container:"
         guard containerPath.hasPrefix(prefix) else { return containerPath }
         return String(containerPath.dropFirst(prefix.count))
