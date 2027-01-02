@@ -1,0 +1,6 @@
+; Relative to each parked zone: tuist.app, tuist.build, tuist.sh,
+; tuistdev.com, tiust.dev, tusit.dev. Never import into a mail-enabled zone.
+; The Cloudflare operator does not reconcile BIND records.
+@       300 IN MX  0 .
+@       300 IN TXT "v=spf1 -all"
+_dmarc  300 IN TXT "v=DMARC1; p=reject; sp=reject; adkim=s; aspf=s"

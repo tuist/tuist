@@ -1,0 +1,4 @@
+; Import with proxying enabled in each zone listed in defensive-redirects.csv
+; after activating the Bulk Redirect rule. The reserved IP is not an origin.
+@   300 IN A 192.0.2.1 ; cf-proxied:true
+www 300 IN A 192.0.2.1 ; cf-proxied:true
