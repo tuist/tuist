@@ -273,6 +273,8 @@ GHCR pull secret block. Adding a new app secret means: add an item in
 | `atlas-inbox-webhook-secret`      | `password`      | Shared secret signing inbound emails from the Cloudflare inbox Worker; same value goes into the Worker via `wrangler secret put ATLAS_INBOX_WEBHOOK_SECRET` from `workers/inbox/` |
 | `atlas-domain-security-webhook`   | `url`           | Amp webhook URL for domain security alerts; see `atlas/domain-security-alerts.md` |
 | `atlas-domain-security-webhook`   | `secret`        | Secret signing domain security alerts; same value goes into the receiving thread owner's Amp secrets as `ATLAS_DOMAIN_SECURITY_WEBHOOK_SECRET` |
+| `atlas-sales-webhook`             | `url`           | Amp webhook URL for sales alerts; see `atlas/sales-alerts.md`        |
+| `atlas-sales-webhook`             | `secret`        | Secret signing sales alerts; same value goes into the receiving thread owner's Amp secrets as `ATLAS_SALES_WEBHOOK_SECRET` |
 | `atlas-postgres-backup`           | `username`      | Hetzner Object Storage access key ID                                 |
 | `atlas-postgres-backup`           | `credential`    | Hetzner Object Storage secret access key                             |
 | `atlas-object-storage`            | `username`      | Hetzner Object Storage access key ID for app-level object persistence |
