@@ -57,7 +57,7 @@ msgstr "모든 기능 제공, 신용카드 불필요"
 msgid "All members"
 msgstr "모든 멤버"
 
-#: lib/tuist_web/live/account_settings_live.ex:341
+#: lib/tuist_web/live/account_settings_live.ex:337
 #, elixir-autogen, elixir-format
 msgid "All regions"
 msgstr "모든 리전"
@@ -82,7 +82,7 @@ msgstr "결제"
 msgid "Billing email"
 msgstr "결제 이메일"
 
-#: lib/tuist_web/live/account_settings_live.ex:293 lib/tuist_web/live/account_settings_live.ex:413 lib/tuist_web/live/account_settings_live.ex:500 lib/tuist_web/live/account_settings_live.html.heex:92 lib/tuist_web/live/account_settings_live.html.heex:182 lib/tuist_web/live/account_token_live.html.heex:49 lib/tuist_web/live/account_tokens_live.html.heex:250 lib/tuist_web/live/authentication_settings_live.html.heex:1044 lib/tuist_web/live/cache_live.ex:381 lib/tuist_web/live/cache_live.ex:446 lib/tuist_web/live/create_organization_live.ex:84 lib/tuist_web/live/create_organization_live.ex:90 lib/tuist_web/live/images_live.html.heex:249 lib/tuist_web/live/images_live.html.heex:312 lib/tuist_web/live/images_live.html.heex:828 lib/tuist_web/live/members_live.ex:211 lib/tuist_web/live/members_live.ex:259 lib/tuist_web/live/members_live.ex:522 lib/tuist_web/live/organization_ai_settings_live.html.heex:465 lib/tuist_web/live/organization_ai_settings_live.html.heex:563 lib/tuist_web/live/organization_ai_settings_live.html.heex:677 lib/tuist_web/live/organization_ai_settings_live.html.heex:782 lib/tuist_web/live/user_settings_live.html.heex:390 lib/tuist_web/live/vault_live.ex:235 lib/tuist_web/live/vault_live.ex:318 lib/tuist_web/live/vault_live.ex:483 lib/tuist_web/live/vault_live.ex:613 lib/tuist_web/live/vaults_live.ex:156 lib/tuist_web/live/webhook_live.html.heex:339 lib/tuist_web/live/webhooks_live.html.heex:111
+#: lib/tuist_web/live/account_settings_live.ex:289 lib/tuist_web/live/account_settings_live.ex:409 lib/tuist_web/live/account_settings_live.ex:496 lib/tuist_web/live/account_settings_live.html.heex:92 lib/tuist_web/live/account_settings_live.html.heex:182 lib/tuist_web/live/account_token_live.html.heex:49 lib/tuist_web/live/account_tokens_live.html.heex:250 lib/tuist_web/live/authentication_settings_live.html.heex:1044 lib/tuist_web/live/cache_live.ex:381 lib/tuist_web/live/cache_live.ex:446 lib/tuist_web/live/create_organization_live.ex:84 lib/tuist_web/live/create_organization_live.ex:90 lib/tuist_web/live/images_live.html.heex:249 lib/tuist_web/live/images_live.html.heex:312 lib/tuist_web/live/images_live.html.heex:828 lib/tuist_web/live/members_live.ex:211 lib/tuist_web/live/members_live.ex:259 lib/tuist_web/live/members_live.ex:522 lib/tuist_web/live/organization_ai_settings_live.html.heex:465 lib/tuist_web/live/organization_ai_settings_live.html.heex:563 lib/tuist_web/live/organization_ai_settings_live.html.heex:677 lib/tuist_web/live/organization_ai_settings_live.html.heex:782 lib/tuist_web/live/user_settings_live.html.heex:398 lib/tuist_web/live/vault_live.ex:235 lib/tuist_web/live/vault_live.ex:318 lib/tuist_web/live/vault_live.ex:483 lib/tuist_web/live/vault_live.ex:613 lib/tuist_web/live/vaults_live.ex:156 lib/tuist_web/live/webhook_live.html.heex:339 lib/tuist_web/live/webhooks_live.html.heex:111
 #, elixir-autogen, elixir-format
 msgid "Cancel"
 msgstr "취소"
@@ -97,7 +97,7 @@ msgstr "구독 플랜 변경"
 msgid "Change your subscription to fit your needs."
 msgstr "필요에 맞게 구독을 변경하세요."
 
-#: lib/tuist_web/live/account_settings_live.ex:325
+#: lib/tuist_web/live/account_settings_live.ex:321
 #, elixir-autogen, elixir-format
 msgid "Choose where your artifacts, like module cache binaries, are stored for legal compliance."
 msgstr "법적 준수를 위해 모듈 캐시 바이너리와 같은 아티팩트가 저장될 위치를 선택하세요."
@@ -177,7 +177,7 @@ msgstr "사용자 정의 약관: 특정 요구 사항에 맞춘 맞춤형 계약
 msgid "Decline"
 msgstr "거절"
 
-#: lib/tuist_web/live/account_settings_live.ex:474 lib/tuist_web/live/account_settings_live.ex:508 lib/tuist_web/live/account_settings_live.ex:520 lib/tuist_web/live/account_settings_live.html.heex:190 lib/tuist_web/live/user_settings_live.html.heex:398 lib/tuist_web/live/vault_live.ex:215 lib/tuist_web/live/vault_live.ex:243 lib/tuist_web/live/vault_live.ex:361
+#: lib/tuist_web/live/account_settings_live.ex:470 lib/tuist_web/live/account_settings_live.ex:504 lib/tuist_web/live/account_settings_live.ex:516 lib/tuist_web/live/account_settings_live.html.heex:190 lib/tuist_web/live/user_settings_live.html.heex:406 lib/tuist_web/live/vault_live.ex:215 lib/tuist_web/live/vault_live.ex:243 lib/tuist_web/live/vault_live.ex:361
 #, elixir-autogen, elixir-format
 msgid "Delete"
 msgstr "삭제"
@@ -287,7 +287,7 @@ msgstr "이메일"
 msgid "Email"
 msgstr "이메일"
 
-#: lib/tuist_web/live/members_live.ex:489
+#: lib/tuist_web/live/members_live.ex:489 lib/tuist_web/live/user_settings_live.html.heex:388
 #, elixir-autogen, elixir-format
 msgid "Email address"
 msgstr "이메일 주소"
@@ -302,7 +302,7 @@ msgstr "이 조직의 이름을 입력하여 확인"
 msgid "Enterprise"
 msgstr "Enterprise"
 
-#: lib/tuist_web/live/account_settings_live.ex:342
+#: lib/tuist_web/live/account_settings_live.ex:338
 #, elixir-autogen, elixir-format
 msgid "Europe"
 msgstr "유럽"
@@ -532,7 +532,7 @@ msgstr "우선 지원: 공유 Slack 채널을 통해"
 msgid "Pro"
 msgstr "Pro"
 
-#: lib/tuist_web/live/account_settings_live.ex:338 lib/tuist_web/live/cache_live.ex:497
+#: lib/tuist_web/live/account_settings_live.ex:334 lib/tuist_web/live/cache_live.ex:497
 #, elixir-autogen, elixir-format
 msgid "Region"
 msgstr "지역"
@@ -547,7 +547,7 @@ msgstr "삭제"
 msgid "Remove member"
 msgstr "멤버 삭제"
 
-#: lib/tuist_web/live/account_settings_live.ex:301 lib/tuist_web/live/account_settings_live.html.heex:100
+#: lib/tuist_web/live/account_settings_live.ex:297 lib/tuist_web/live/account_settings_live.html.heex:100
 #, elixir-autogen, elixir-format
 msgid "Rename"
 msgstr "이름 변경"
@@ -562,7 +562,7 @@ msgstr "조직 이름 변경"
 msgid "Rename your organization?"
 msgstr "조직의 이름을 변경하시겠습니까?"
 
-#: lib/tuist_web/live/account_settings_live.ex:279 lib/tuist_web/live/account_settings_live.html.heex:78
+#: lib/tuist_web/live/account_settings_live.ex:275 lib/tuist_web/live/account_settings_live.html.heex:78
 #, elixir-autogen, elixir-format
 msgid "Renaming can have unexpected consequences"
 msgstr "이름 변경 시 예상치 못한 결과가 발생할 수 있습니다"
@@ -602,7 +602,7 @@ msgstr "저장"
 msgid "Search members..."
 msgstr "멤버 검색..."
 
-#: lib/tuist_web/live/account_settings_live.ex:333
+#: lib/tuist_web/live/account_settings_live.ex:329
 #, elixir-autogen, elixir-format
 msgid "Select region"
 msgstr "지역 선택"
@@ -637,7 +637,7 @@ msgstr "표준 지원: Slack 및 이메일을 통한 지원"
 msgid "Status"
 msgstr "상태"
 
-#: lib/tuist_web/live/account_settings_live.ex:322
+#: lib/tuist_web/live/account_settings_live.ex:318
 #, elixir-autogen, elixir-format
 msgid "Storage region"
 msgstr "스토리지 리전"
@@ -677,12 +677,12 @@ msgstr "검색어를 변경해 보세요"
 msgid "Tuist Logo"
 msgstr "Tuist 로고"
 
-#: lib/tuist_web/live/account_settings_live.ex:343
+#: lib/tuist_web/live/account_settings_live.ex:339
 #, elixir-autogen, elixir-format
 msgid "United States"
 msgstr "미국"
 
-#: lib/tuist/vcs.ex:1020 lib/tuist_web/live/account_token_helpers.ex:94
+#: lib/tuist/vcs.ex:1020 lib/tuist_web/live/account_token_helpers.ex:96
 #, elixir-autogen, elixir-format
 msgid "Unknown"
 msgstr "알 수 없음"
@@ -697,17 +697,17 @@ msgstr "무제한 프로젝트"
 msgid "Update payment method"
 msgstr "결제 수단 업데이트"
 
-#: lib/tuist_web/live/account_settings_live.ex:243 lib/tuist_web/live/account_settings_live.ex:267
+#: lib/tuist_web/live/account_settings_live.ex:239 lib/tuist_web/live/account_settings_live.ex:263
 #, elixir-autogen, elixir-format
 msgid "Update username"
 msgstr "사용자 이름 업데이트"
 
-#: lib/tuist_web/live/account_settings_live.ex:261
+#: lib/tuist_web/live/account_settings_live.ex:257
 #, elixir-autogen, elixir-format
 msgid "Update your username?"
 msgstr "사용자 이름을 업데이트하시겠습니까?"
 
-#: lib/tuist_web/live/account_settings_live.ex:246
+#: lib/tuist_web/live/account_settings_live.ex:242
 #, elixir-autogen, elixir-format
 msgid "Updating your username can have unintended consequences."
 msgstr "사용자 이름을 업데이트하면 의도하지 않은 결과가 발생할 수 있습니다."
@@ -772,7 +772,7 @@ msgstr "오픈 소스를 유지하는 한 모든 Tuist 기능을 사용할 수 �
 msgid "User"
 msgstr "사용자"
 
-#: lib/tuist_web/live/account_settings_live.ex:284 lib/tuist_web/live/user_settings_live.html.heex:381
+#: lib/tuist_web/live/account_settings_live.ex:280 lib/tuist_web/live/user_settings_live.html.heex:387
 #, elixir-autogen, elixir-format
 msgid "Username"
 msgstr "사용자 이름"
@@ -787,7 +787,7 @@ msgstr "Slack 및 이메일을 통해"
 msgid "Via shared Slack channel"
 msgstr "공유 Slack 채널을 통해"
 
-#: lib/tuist_web/components/workload_identities.ex:319 lib/tuist_web/live/account_settings_live.ex:28 lib/tuist_web/live/account_settings_live.ex:59 lib/tuist_web/live/account_settings_live.ex:213 lib/tuist_web/live/account_token_live.ex:19 lib/tuist_web/live/account_tokens_live.ex:28 lib/tuist_web/live/audit_log_live.ex:26 lib/tuist_web/live/authentication_settings_live.ex:94 lib/tuist_web/live/billing_live.ex:20 lib/tuist_web/live/cache_live.ex:19 lib/tuist_web/live/images_live.ex:408 lib/tuist_web/live/members_live.ex:20 lib/tuist_web/live/sandbox_settings_live.ex:61 lib/tuist_web/live/user_permissions_live.ex:40 lib/tuist_web/live/vault_live.ex:134 lib/tuist_web/live/vaults_live.ex:20 lib/tuist_web/live/vaults_live.ex:70 lib/tuist_web/live/webhook_event_live.ex:22 lib/tuist_web/live/webhook_live.ex:26 lib/tuist_web/live/webhooks_live.ex:15
+#: lib/tuist_web/components/workload_identities.ex:319 lib/tuist_web/live/account_settings_live.ex:28 lib/tuist_web/live/account_settings_live.ex:59 lib/tuist_web/live/account_settings_live.ex:209 lib/tuist_web/live/account_token_live.ex:19 lib/tuist_web/live/account_tokens_live.ex:28 lib/tuist_web/live/audit_log_live.ex:26 lib/tuist_web/live/authentication_settings_live.ex:94 lib/tuist_web/live/billing_live.ex:20 lib/tuist_web/live/cache_live.ex:19 lib/tuist_web/live/images_live.ex:408 lib/tuist_web/live/members_live.ex:20 lib/tuist_web/live/sandbox_settings_live.ex:61 lib/tuist_web/live/user_permissions_live.ex:40 lib/tuist_web/live/vault_live.ex:134 lib/tuist_web/live/vaults_live.ex:20 lib/tuist_web/live/vaults_live.ex:70 lib/tuist_web/live/webhook_event_live.ex:22 lib/tuist_web/live/webhook_live.ex:26 lib/tuist_web/live/webhooks_live.ex:15
 #, elixir-autogen, elixir-format
 msgid "You are not authorized to perform this action."
 msgstr "이 작업을 수행할 권한이 없습니다."
@@ -842,57 +842,57 @@ msgstr "%{next_charge_date}에 청구"
 msgid "xxxx xxxx xxxx %{card_number}"
 msgstr "xxxx xxxx xxxx %{card_number}"
 
-#: lib/tuist_web/live/account_settings_live.ex:421
+#: lib/tuist_web/live/account_settings_live.ex:417
 #, elixir-autogen, elixir-format
 msgid "Add"
 msgstr "추가"
 
-#: lib/tuist_web/live/account_settings_live.ex:383
+#: lib/tuist_web/live/account_settings_live.ex:379
 #, elixir-autogen, elixir-format
 msgid "Add cache endpoint"
 msgstr "캐시 엔드포인트 추가"
 
-#: lib/tuist_web/live/account_settings_live.ex:390 lib/tuist_web/live/webhooks_live.html.heex:35
+#: lib/tuist_web/live/account_settings_live.ex:386 lib/tuist_web/live/webhooks_live.html.heex:35
 #, elixir-autogen, elixir-format
 msgid "Add endpoint"
 msgstr "엔드포인트 추가"
 
-#: lib/tuist_web/live/account_settings_live.ex:403 lib/tuist_web/live/webhook_endpoint_form.ex:78 lib/tuist_web/live/webhook_live.html.heex:71
+#: lib/tuist_web/live/account_settings_live.ex:399 lib/tuist_web/live/webhook_endpoint_form.ex:78 lib/tuist_web/live/webhook_live.html.heex:71
 #, elixir-autogen, elixir-format
 msgid "Endpoint URL"
 msgstr "엔드포인트 URL"
 
-#: lib/tuist_web/live/account_settings_live.ex:460 lib/tuist_web/live/webhooks_live.html.heex:137
+#: lib/tuist_web/live/account_settings_live.ex:456 lib/tuist_web/live/webhooks_live.html.heex:137
 #, elixir-autogen, elixir-format
 msgid "URL"
 msgstr "URL"
 
-#: lib/tuist_web/live/account_settings_live.ex:467
+#: lib/tuist_web/live/account_settings_live.ex:463
 #, elixir-autogen, elixir-format
 msgid "Delete last cache endpoint?"
 msgstr "마지막 캐시 엔드포인트를 삭제하시겠습니까?"
 
-#: lib/tuist_web/live/account_settings_live.ex:487
+#: lib/tuist_web/live/account_settings_live.ex:483
 #, elixir-autogen, elixir-format
 msgid "Removing the last custom cache endpoint will switch your organization back to Tuist-hosted caching. This affects all builds across your organization."
 msgstr "마지막 사용자 정의 캐시 엔드포인트를 제거하면 조직의 캐싱이 Tuist 호스팅 캐시로 전환됩니다. 이는 조직의 모든 빌드에 영향을 미칩니다."
 
-#: lib/tuist_web/live/account_settings_live.ex:365
+#: lib/tuist_web/live/account_settings_live.ex:361
 #, elixir-autogen, elixir-format
 msgid "Cache endpoints"
 msgstr "캐시 엔드포인트"
 
-#: lib/tuist_web/live/account_settings_live.ex:369
+#: lib/tuist_web/live/account_settings_live.ex:365
 #, elixir-autogen, elixir-format
 msgid "Configure custom cache endpoints for self-hosted cache setups. When enabled, Tuist will read from and write to these endpoints instead of the default Tuist-hosted cache."
 msgstr "자체 호스팅 캐시 설정을 위한 사용자 정의 캐시 엔드포인트를 구성합니다. 활성화하면 Tuist는 기본 Tuist 호스팅 캐시 대신 이 엔드포인트에서 읽고 씁니다."
 
-#: lib/tuist_web/live/account_settings_live.ex:437
+#: lib/tuist_web/live/account_settings_live.ex:433
 #, elixir-autogen, elixir-format
 msgid "Custom cache endpoints are disabled. Tuist will use the default Tuist-hosted cache."
 msgstr "사용자 정의 캐시 엔드포인트가 비활성화되어 있습니다. Tuist는 기본 Tuist 호스팅 캐시를 사용합니다."
 
-#: lib/tuist_web/live/account_settings_live.ex:449
+#: lib/tuist_web/live/account_settings_live.ex:445
 #, elixir-autogen, elixir-format
 msgid "No custom cache endpoints configured. Tuist will use the default Tuist-hosted cache until endpoints are added."
 msgstr "구성된 사용자 정의 캐시 엔드포인트가 없습니다. 엔드포인트가 추가될 때까지 Tuist는 기본 Tuist 호스팅 캐시를 사용합니다."
@@ -1022,22 +1022,22 @@ msgstr "계속하려면 조직을 생성하세요. 조직을 사용하면 관련
 msgid "What's the name of your company or team? You can change this later in the settings"
 msgstr "회사 또는 팀 이름은 무엇인가요? 나중에 설정에서 변경할 수 있습니다."
 
-#: lib/tuist_web/live/user_settings_live.ex:236
+#: lib/tuist_web/live/user_settings_live.ex:271
 #, elixir-autogen, elixir-format
 msgid "Browser default"
 msgstr "브라우저 기본값"
 
-#: lib/tuist_web/live/user_settings_live.ex:246
+#: lib/tuist_web/live/user_settings_live.ex:281
 #, elixir-autogen, elixir-format
 msgid "Choose your preferred dashboard language."
 msgstr "선호하는 대시보드 언어를 선택하세요."
 
-#: lib/tuist_web/live/user_settings_live.ex:243
+#: lib/tuist_web/live/user_settings_live.ex:278
 #, elixir-autogen, elixir-format
 msgid "Dashboard language"
 msgstr "대시보드 언어"
 
-#: lib/tuist_web/live/user_settings_live.ex:251 lib/tuist_web/live/user_settings_live.ex:256
+#: lib/tuist_web/live/user_settings_live.ex:286 lib/tuist_web/live/user_settings_live.ex:291
 #, elixir-autogen, elixir-format
 msgid "Language"
 msgstr "언어"
@@ -1843,82 +1843,82 @@ msgstr "계정 토큰을 취소할 권한이 없습니다."
 msgid "Account"
 msgstr "계정"
 
-#: lib/tuist_web/live/account_token_helpers.ex:135
+#: lib/tuist_web/live/account_token_helpers.ex:139
 #, elixir-autogen, elixir-format
 msgid "Admin read"
 msgstr "관리자 읽기"
 
-#: lib/tuist_web/live/account_token_helpers.ex:136
+#: lib/tuist_web/live/account_token_helpers.ex:140
 #, elixir-autogen, elixir-format
 msgid "Admin write"
 msgstr "관리자 쓰기"
 
-#: lib/tuist_web/live/account_token_helpers.ex:138
+#: lib/tuist_web/live/account_token_helpers.ex:142
 #, elixir-autogen, elixir-format
 msgid "Builds read"
 msgstr "빌드 읽기"
 
-#: lib/tuist_web/live/account_token_helpers.ex:139
+#: lib/tuist_web/live/account_token_helpers.ex:143
 #, elixir-autogen, elixir-format
 msgid "Builds write"
 msgstr "빌드 쓰기"
 
-#: lib/tuist_web/live/account_token_helpers.ex:140
+#: lib/tuist_web/live/account_token_helpers.ex:144
 #, elixir-autogen, elixir-format
 msgid "Bundles read"
 msgstr "번들 읽기"
 
-#: lib/tuist_web/live/account_token_helpers.ex:141
+#: lib/tuist_web/live/account_token_helpers.ex:145
 #, elixir-autogen, elixir-format
 msgid "Bundles write"
 msgstr "번들 쓰기"
 
-#: lib/tuist_web/live/account_token_helpers.ex:112
+#: lib/tuist_web/live/account_token_helpers.ex:116
 #, elixir-autogen, elixir-format
 msgid "CI"
 msgstr "CI"
 
-#: lib/tuist_web/live/account_token_helpers.ex:142
+#: lib/tuist_web/live/account_token_helpers.ex:146
 #, elixir-autogen, elixir-format
 msgid "Cache read"
 msgstr "캐시 읽기"
 
-#: lib/tuist_web/live/account_token_helpers.ex:143
+#: lib/tuist_web/live/account_token_helpers.ex:147
 #, elixir-autogen, elixir-format
 msgid "Cache write"
 msgstr "캐시 쓰기"
 
-#: lib/tuist_web/live/account_token_helpers.ex:114
+#: lib/tuist_web/live/account_token_helpers.ex:118
 #, elixir-autogen, elixir-format
 msgid "Cache writes, previews, bundles, tests, builds, and runs for CI jobs."
 msgstr "CI 작업을 위한 캐시 쓰기, 프리뷰, 번들, 테스트, 빌드 및 실행"
 
-#: lib/tuist_web/live/account_token_helpers.ex:246
+#: lib/tuist_web/live/account_token_helpers.ex:250
 #, elixir-autogen, elixir-format
 msgid "Create and manage previews."
 msgstr "프리뷰 생성 및 관리"
 
-#: lib/tuist_web/live/account_token_helpers.ex:278
+#: lib/tuist_web/live/account_token_helpers.ex:282
 #, elixir-autogen, elixir-format
 msgid "Create and manage runs."
 msgstr "실행 생성 및 관리"
 
-#: lib/tuist_web/live/account_token_helpers.ex:183
+#: lib/tuist_web/live/account_token_helpers.ex:187
 #, elixir-autogen, elixir-format
 msgid "Manage organization members and invitations."
 msgstr "조직 구성원 및 초대 관리"
 
-#: lib/tuist_web/live/account_token_helpers.ex:230
+#: lib/tuist_web/live/account_token_helpers.ex:234
 #, elixir-autogen, elixir-format
 msgid "Manage project administration data."
 msgstr "프로젝트 관리 데이터 관리"
 
-#: lib/tuist_web/live/account_token_helpers.ex:144
+#: lib/tuist_web/live/account_token_helpers.ex:148
 #, elixir-autogen, elixir-format
 msgid "Members read"
 msgstr "구성원 읽기"
 
-#: lib/tuist_web/live/account_token_helpers.ex:145
+#: lib/tuist_web/live/account_token_helpers.ex:149
 #, elixir-autogen, elixir-format
 msgid "Members write"
 msgstr "구성원 쓰기"
@@ -1928,12 +1928,12 @@ msgstr "구성원 쓰기"
 msgid "Presets"
 msgstr "프리셋"
 
-#: lib/tuist_web/live/account_token_helpers.ex:147
+#: lib/tuist_web/live/account_token_helpers.ex:151
 #, elixir-autogen, elixir-format
 msgid "Previews read"
 msgstr "프리뷰 읽기"
 
-#: lib/tuist_web/live/account_token_helpers.ex:148
+#: lib/tuist_web/live/account_token_helpers.ex:152
 #, elixir-autogen, elixir-format
 msgid "Previews write"
 msgstr "Previews 쓰기"
@@ -1943,112 +1943,112 @@ msgstr "Previews 쓰기"
 msgid "Project"
 msgstr "프로젝트"
 
-#: lib/tuist_web/live/account_token_helpers.ex:195
+#: lib/tuist_web/live/account_token_helpers.ex:199
 #, elixir-autogen, elixir-format
 msgid "Publish packages to the account registry."
 msgstr "계정 Registry에 패키지를 게시합니다."
 
-#: lib/tuist_web/live/account_token_helpers.ex:171
+#: lib/tuist_web/live/account_token_helpers.ex:175
 #, elixir-autogen, elixir-format
 msgid "Read account-level cache entries."
 msgstr "계정 수준 캐시 항목을 읽습니다."
 
-#: lib/tuist_web/live/account_token_helpers.ex:175
+#: lib/tuist_web/live/account_token_helpers.ex:179
 #, elixir-autogen, elixir-format
 msgid "Read and write account-level cache entries."
 msgstr "계정 수준 캐시 항목을 읽고 씁니다."
 
-#: lib/tuist_web/live/account_token_helpers.ex:238
+#: lib/tuist_web/live/account_token_helpers.ex:242
 #, elixir-autogen, elixir-format
 msgid "Read and write project cache entries."
 msgstr "프로젝트 캐시 항목을 읽고 씁니다."
 
-#: lib/tuist_web/live/account_token_helpers.ex:266
+#: lib/tuist_web/live/account_token_helpers.ex:270
 #, elixir-autogen, elixir-format
 msgid "Read build analytics."
 msgstr "빌드 분석을 읽습니다."
 
-#: lib/tuist_web/live/account_token_helpers.ex:250
+#: lib/tuist_web/live/account_token_helpers.ex:254
 #, elixir-autogen, elixir-format
 msgid "Read bundle analytics."
 msgstr "번들 분석을 읽습니다."
 
-#: lib/tuist_web/live/account_token_helpers.ex:179
+#: lib/tuist_web/live/account_token_helpers.ex:183
 #, elixir-autogen, elixir-format
 msgid "Read organization members and invitations."
 msgstr "조직 구성원 및 초대를 읽습니다."
 
-#: lib/tuist_web/live/account_token_helpers.ex:191
+#: lib/tuist_web/live/account_token_helpers.ex:195
 #, elixir-autogen, elixir-format
 msgid "Read packages from the account registry."
 msgstr "계정 Registry에서 패키지를 읽습니다."
 
-#: lib/tuist_web/live/account_token_helpers.ex:242
+#: lib/tuist_web/live/account_token_helpers.ex:246
 #, elixir-autogen, elixir-format
 msgid "Read previews."
 msgstr "Previews를 읽습니다."
 
-#: lib/tuist_web/live/account_token_helpers.ex:226
+#: lib/tuist_web/live/account_token_helpers.ex:230
 #, elixir-autogen, elixir-format
 msgid "Read project administration data."
 msgstr "프로젝트 관리 데이터를 읽습니다."
 
-#: lib/tuist_web/live/account_token_helpers.ex:234
+#: lib/tuist_web/live/account_token_helpers.ex:238
 #, elixir-autogen, elixir-format
 msgid "Read project cache entries."
 msgstr "프로젝트 캐시 항목을 읽습니다."
 
-#: lib/tuist_web/live/account_token_helpers.ex:274
+#: lib/tuist_web/live/account_token_helpers.ex:278
 #, elixir-autogen, elixir-format
 msgid "Read runs."
 msgstr "실행을 읽습니다."
 
-#: lib/tuist_web/live/account_token_helpers.ex:258
+#: lib/tuist_web/live/account_token_helpers.ex:262
 #, elixir-autogen, elixir-format
 msgid "Read test analytics."
 msgstr "테스트 분석을 읽습니다."
 
-#: lib/tuist_web/live/account_token_helpers.ex:149
+#: lib/tuist_web/live/account_token_helpers.ex:153
 #, elixir-autogen, elixir-format
 msgid "Registry read"
 msgstr "레지스트리 읽기"
 
-#: lib/tuist_web/live/account_token_helpers.ex:150
+#: lib/tuist_web/live/account_token_helpers.ex:154
 #, elixir-autogen, elixir-format
 msgid "Registry write"
 msgstr "레지스트리 쓰기"
 
-#: lib/tuist_web/live/account_token_helpers.ex:152
+#: lib/tuist_web/live/account_token_helpers.ex:156
 #, elixir-autogen, elixir-format
 msgid "Runs read"
 msgstr "실행 읽기"
 
-#: lib/tuist_web/live/account_token_helpers.ex:153
+#: lib/tuist_web/live/account_token_helpers.ex:157
 #, elixir-autogen, elixir-format
 msgid "Runs write"
 msgstr "실행 쓰기"
 
-#: lib/tuist_web/live/account_token_helpers.ex:159
+#: lib/tuist_web/live/account_token_helpers.ex:163
 #, elixir-autogen, elixir-format
 msgid "Tests read"
 msgstr "테스트 읽기"
 
-#: lib/tuist_web/live/account_token_helpers.ex:160
+#: lib/tuist_web/live/account_token_helpers.ex:164
 #, elixir-autogen, elixir-format
 msgid "Tests write"
 msgstr "테스트 쓰기"
 
-#: lib/tuist_web/live/account_token_helpers.ex:270
+#: lib/tuist_web/live/account_token_helpers.ex:274
 #, elixir-autogen, elixir-format
 msgid "Upload and manage build data."
 msgstr "빌드 데이터를 업로드하고 관리합니다."
 
-#: lib/tuist_web/live/account_token_helpers.ex:254
+#: lib/tuist_web/live/account_token_helpers.ex:258
 #, elixir-autogen, elixir-format
 msgid "Upload and manage bundle data."
 msgstr "번들 데이터를 업로드하고 관리합니다."
 
-#: lib/tuist_web/live/account_token_helpers.ex:262
+#: lib/tuist_web/live/account_token_helpers.ex:266
 #, elixir-autogen, elixir-format
 msgid "Upload and manage test data."
 msgstr "테스트 데이터를 업로드하고 관리합니다."
@@ -2661,22 +2661,22 @@ msgstr "%{account_name} 구독 결제에 실패했으며 재시도 기간이 종
 msgid "Your account moved to the Air plan"
 msgstr "계정이 Air 플랜으로 변경되었습니다"
 
-#: lib/tuist_web/live/account_token_helpers.ex:207
+#: lib/tuist_web/live/account_token_helpers.ex:211
 #, elixir-autogen, elixir-format
 msgid "Manage runner profiles and clear runner volumes."
 msgstr "러너 프로파일을 관리하고 러너 볼륨을 비웁니다."
 
-#: lib/tuist_web/live/account_token_helpers.ex:203
+#: lib/tuist_web/live/account_token_helpers.ex:207
 #, elixir-autogen, elixir-format
 msgid "Read runner jobs, workflows, profiles, and volumes."
 msgstr "러너 작업, 워크플로, 프로파일 및 볼륨을 읽습니다."
 
-#: lib/tuist_web/live/account_token_helpers.ex:154
+#: lib/tuist_web/live/account_token_helpers.ex:158
 #, elixir-autogen, elixir-format
 msgid "Runners read"
 msgstr "러너 읽기"
 
-#: lib/tuist_web/live/account_token_helpers.ex:155
+#: lib/tuist_web/live/account_token_helpers.ex:159
 #, elixir-autogen, elixir-format
 msgid "Runners write"
 msgstr "러너 쓰기"
@@ -3021,7 +3021,7 @@ msgstr "제공자 세부 정보를 확인하고 유효한 API 키를 입력하�
 msgid "Choose a provider"
 msgstr "제공자 선택"
 
-#: lib/tuist_web/live/account_token_helpers.ex:211
+#: lib/tuist_web/live/account_token_helpers.ex:215
 #, elixir-autogen, elixir-format
 msgid "Create sandboxes and run commands in them."
 msgstr "샌드박스를 생성하고 그 안에서 명령어를 실행하세요."
@@ -3106,7 +3106,7 @@ msgstr "제공자 제거"
 msgid "Requests already sent may finish."
 msgstr "이미 전송된 요청은 완료될 수 있습니다."
 
-#: lib/tuist_web/live/account_token_helpers.ex:156
+#: lib/tuist_web/live/account_token_helpers.ex:160
 #, elixir-autogen, elixir-format
 msgid "Sandboxes write"
 msgstr "샌드박스 쓰기"
@@ -3181,12 +3181,12 @@ msgstr "%{account_name}의 Tuist 자격 증명 회전"
 msgid "We revoked the Tuist credentials of %{account_name}"
 msgstr "%{account_name}의 Tuist 자격 증명을 취소했습니다"
 
-#: lib/tuist_web/live/account_token_helpers.ex:146
+#: lib/tuist_web/live/account_token_helpers.ex:150
 #, elixir-autogen, elixir-format
 msgid "Pulse write"
 msgstr "Pulse 쓰기"
 
-#: lib/tuist_web/live/account_token_helpers.ex:187
+#: lib/tuist_web/live/account_token_helpers.ex:191
 #, elixir-autogen, elixir-format
 msgid "Send errors to the account's Pulse with a Sentry SDK."
 msgstr "Sentry SDK를 사용하여 계정의 Pulse로 오류를 전송합니다."
@@ -3551,12 +3551,12 @@ msgstr "접근 권한: MCP 서버를 통해 이 계정의 모든 현재 및 향�
 msgid "Agents from this platform get read-only access to this account's projects through the Tuist MCP server. On the platform's credential, set aud_tenant to %{handle}."
 msgstr "이 플랫폼의 에이전트는 Tuist MCP 서버를 통해 이 계정의 프로젝트에 읽기 전용으로 접근합니다. 플랫폼의 자격 증명에서 aud_tenant를 %{handle}로 설정하세요."
 
-#: lib/tuist_web/live/account_token_helpers.ex:151
+#: lib/tuist_web/live/account_token_helpers.ex:155
 #, elixir-autogen, elixir-format
 msgid "Remote builds write"
 msgstr "원격 빌드 쓰기"
 
-#: lib/tuist_web/live/account_token_helpers.ex:199
+#: lib/tuist_web/live/account_token_helpers.ex:203
 #, elixir-autogen, elixir-format
 msgid "Start, follow, and cancel remote builds of the account's projects."
 msgstr "계정 프로젝트의 원격 빌드를 시작하고, 추적하고, 취소합니다."
@@ -4228,7 +4228,7 @@ msgstr "캐시에 쓰기"
 msgid "Only %{name} can change single sign-on for their own organization."
 msgstr "%{name}만 자신의 조직에 대한 싱글 사인온을 변경할 수 있습니다."
 
-#: lib/tuist_web/live/user_settings_live.ex:85
+#: lib/tuist_web/live/user_settings_live.ex:111
 #, elixir-autogen, elixir-format
 msgid "Remove the other members before deleting your account."
 msgstr "계정을 삭제하기 전에 다른 멤버를 제거하세요."
@@ -4388,12 +4388,12 @@ msgstr "원격 빌드"
 msgid "Secrets"
 msgstr "시크릿"
 
-#: lib/tuist_web/live/account_token_helpers.ex:157
+#: lib/tuist_web/live/account_token_helpers.ex:161
 #, elixir-autogen, elixir-format
 msgid "Secrets read"
 msgstr "시크릿 읽기"
 
-#: lib/tuist_web/live/account_token_helpers.ex:158
+#: lib/tuist_web/live/account_token_helpers.ex:162
 #, elixir-autogen, elixir-format
 msgid "Secrets write"
 msgstr "시크릿 쓰기"
@@ -4518,7 +4518,7 @@ msgstr "원격 빌드는 이 볼트의 모든 시크릿을 수신하지만, 시�
 msgid "Letters, digits, hyphens and underscores."
 msgstr "문자, 숫자, 하이픈 및 밑줄."
 
-#: lib/tuist_web/live/account_token_helpers.ex:215
+#: lib/tuist_web/live/account_token_helpers.ex:219
 #, elixir-autogen, elixir-format
 msgid "List vaults, their secrets, what receives them and their activity, never the values."
 msgstr "볼트, 시크릿, 수신 대상 및 활동을 조회할 수 있지만 실제 값은 확인할 수 없습니다."
@@ -4593,7 +4593,7 @@ msgstr "볼트를 찾을 수 없습니다."
 msgid "Vaults"
 msgstr "볼트"
 
-#: lib/tuist_web/live/account_token_helpers.ex:219
+#: lib/tuist_web/live/account_token_helpers.ex:223
 #, elixir-autogen, elixir-format
 msgid "Create, disconnect and delete vaults, and change or delete their secrets. Only someone signed in can add a secret or connect a vault."
 msgstr "볼트를 생성, 연결 해제, 삭제하고 시크릿을 변경하거나 삭제할 수 있습니다. 로그인한 사용자만 시크릿을 추가하거나 볼트를 연결할 수 있습니다."
@@ -4703,7 +4703,7 @@ msgstr "리소스"
 msgid "Secret in %{vault}"
 msgstr "%{vault}의 시크릿"
 
-#: lib/tuist_web/live/account_token_helpers.ex:164 lib/tuist_web/live/user_permissions_live.ex:231
+#: lib/tuist_web/live/account_token_helpers.ex:168 lib/tuist_web/live/user_permissions_live.ex:231
 #, elixir-autogen, elixir-format
 msgid "See who changed the account's vaults, webhooks, trust policies, images and connections."
 msgstr "계정의 볼트, 웹훅, 신뢰 정책, 이미지 및 연결 변경 내역을 확인합니다."
@@ -4743,7 +4743,7 @@ msgstr "계정의 볼트, 웹훅, 신뢰 정책, 이미지 및 Amp 연결 변경
 msgid "Reset the User role to its default permissions? This applies to every member with the User role."
 msgstr "사용자 역할을 기본 권한으로 재설정하시겠습니까? 이 변경은 사용자 역할을 가진 모든 멤버에게 적용됩니다."
 
-#: lib/tuist_web/live/account_token_helpers.ex:137
+#: lib/tuist_web/live/account_token_helpers.ex:141
 #, elixir-autogen, elixir-format
 msgid "Audit log read"
 msgstr "감사 로그 읽기"
@@ -4753,27 +4753,12 @@ msgstr "감사 로그 읽기"
 msgid "Delete your account?"
 msgstr "계정을 삭제하시겠습니까?"
 
-#: lib/tuist_web/live/user_settings_live.ex:220
-#, elixir-autogen, elixir-format
-msgid "Deleting your account permanently deletes any previews you published in other workspaces."
-msgstr "계정을 삭제하면 다른 워크스페이스에 게시한 모든 미리보기가 영구적으로 삭제됩니다."
-
-#: lib/tuist_web/live/user_settings_live.ex:213
-#, elixir-autogen, elixir-format
-msgid "Deleting your account permanently deletes your organization %{name}, all its projects and any previews you published in other workspaces."
-msgstr "계정을 삭제하면 조직 %{name}, 해당 조직의 모든 프로젝트 및 다른 워크스페이스에 게시한 모든 미리보기가 영구적으로 삭제됩니다."
-
-#: lib/tuist_web/live/user_settings_live.ex:226
-#, elixir-autogen, elixir-format
-msgid "Deleting your account permanently deletes your personal projects and any previews you published in other workspaces."
-msgstr "계정을 삭제하면 개인 프로젝트 및 다른 워크스페이스에 게시한 모든 미리보기가 영구적으로 삭제됩니다."
-
 #: lib/tuist_web/live/user_settings_live.html.heex:375
 #, elixir-autogen, elixir-format
 msgid "Enter %{name} to confirm"
 msgstr "확인하려면 %{name}을(를) 입력하세요"
 
-#: lib/tuist_web/live/user_settings_live.ex:94
+#: lib/tuist_web/live/user_settings_live.ex:125
 #, elixir-autogen, elixir-format
 msgid "Enter your current username."
 msgstr "현재 사용자 이름을 입력하세요."
@@ -4872,3 +4857,48 @@ msgstr "워크플로"
 #, elixir-autogen, elixir-format
 msgid "Workflows of these repositories will receive it: %{repositories}."
 msgstr "다음 저장소의 워크플로가 이를 수신합니다: %{repositories}."
+
+#: lib/tuist_web/live/user_settings_live.ex:248
+#, elixir-autogen, elixir-format
+msgid "Deleting your account permanently deletes your organization %{name} and all its projects. Other organizations keep their previews."
+msgstr "계정을 삭제하면 %{name} 조직과 모든 프로젝트가 영구적으로 삭제됩니다. 다른 조직의 프리뷰는 유지됩니다."
+
+#: lib/tuist_web/live/user_settings_live.ex:261
+#, elixir-autogen, elixir-format
+msgid "Deleting your account permanently deletes your personal projects. Other organizations keep their previews."
+msgstr "계정을 삭제하면 개인 프로젝트가 영구적으로 삭제됩니다. 다른 조직의 프리뷰는 유지됩니다."
+
+#: lib/tuist_web/live/user_settings_live.ex:255
+#, elixir-autogen, elixir-format
+msgid "Deleting your account removes your sign-in. Other organizations keep their previews."
+msgstr "계정을 삭제하면 로그인 정보가 삭제됩니다. 다른 조직의 프리뷰는 유지됩니다."
+
+#: lib/tuist_web/live/user_settings_live.ex:81
+#, elixir-autogen, elixir-format
+msgid "Enter your email address to confirm."
+msgstr "확인하려면 이메일 주소를 입력하세요."
+
+#: lib/tuist_web/live/user_settings_live.ex:84
+#, elixir-autogen, elixir-format
+msgid "Make another member an admin in each organization first."
+msgstr "먼저 각 조직에서 다른 멤버를 관리자로 지정하세요."
+
+#: lib/tuist_web/live/user_settings_live.ex:87
+#, elixir-autogen, elixir-format
+msgid "Revoke your agent registrations and API tokens first."
+msgstr "먼저 에이전트 등록 및 API 토큰을 무효화하세요."
+
+#: lib/tuist_web/live/user_settings_live.ex:117
+#, elixir-autogen, elixir-format
+msgid "Rotate or revoke the API keys you created in other organizations first."
+msgstr "먼저 다른 조직에서 생성한 API 키를 교체하거나 무효화하세요."
+
+#: lib/tuist_web/live/user_settings_live.ex:90
+#, elixir-autogen, elixir-format
+msgid "Sign in again before deleting your account."
+msgstr "계정을 삭제하기 전에 다시 로그인하세요."
+
+#: lib/tuist_web/live/user_settings_live.ex:242
+#, elixir-autogen, elixir-format
+msgid "You will lose access to all organizations. Their projects and history will remain."
+msgstr "모든 조직에 대한 접근 권한을 잃게 됩니다. 조직의 프로젝트와 기록은 유지됩니다."

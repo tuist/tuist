@@ -56,6 +56,8 @@ Actualmente, los registros principales de compilaciones y tests de Xcode no tien
 | Métricas de la máquina de compilación | 90 días |
 | Registros del grafo del proyecto de Xcode | 30 días |
 
+Las ejecuciones de tests de Bazel y sus casos de test pueden incluir el nombre de usuario o identificador que reporta Bazel. Este identificador no verificado se conserva en los resultados de los tests después de que expire la invocación de Bazel.
+
 Estos registros son independientes de los archivos de compilación descargables, los result bundles y los archivos adjuntos de tests cubiertos por las [ventanas de retención de archivos de artefactos](#hosted-artifact-files). En Enterprise, estos archivos se conservan durante 30 días; los registros de compilación y tests asociados siguen disponibles después de que los archivos caduquen. Que un registro no tenga un programa de eliminación fijo basado en tiempo no es una garantía de disponibilidad permanente.
 
 ### Otros datos del panel y de actividad {#other-dashboard-and-activity-data}

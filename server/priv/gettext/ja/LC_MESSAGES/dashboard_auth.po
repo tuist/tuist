@@ -793,7 +793,7 @@ msgstr "パスキーを検証できませんでした。もう一度お試しく
 msgid "This passkey is already registered."
 msgstr "このパスキーはすでに登録されています。"
 
-#: lib/tuist_web/authentication.ex:963
+#: lib/tuist_web/authentication.ex:961
 #, elixir-autogen, elixir-format
 msgid "Your organizations each require their own single sign-on, so this session can't sign in to the Tuist CLI, app, or MCP clients. Ask an organization admin for help."
 msgstr "各組織で独自のシングルサインオンが要求されているため、このセッションではTuist CLI、アプリ、またはMCPクライアントにサインインできません。組織の管理者にお問い合わせください。"
@@ -1228,7 +1228,7 @@ msgstr "%{client}は、スレッドやAIサブスクリプションを含め、�
 msgid "Continue only if you just started signing in to %{client} yourself."
 msgstr "ご自身で%{client}へのサインインを開始した場合にのみ続行してください。"
 
-#: lib/tuist_web/controllers/oauth/authorize_controller.ex:248
+#: lib/tuist_web/controllers/oauth/authorize_controller.ex:251
 #, elixir-autogen, elixir-format
 msgid "Sign in to %{client} · Tuist"
 msgstr "%{client}にサインイン · Tuist"
@@ -1273,7 +1273,7 @@ msgstr "アプリケーション"
 msgid "Authorize"
 msgstr "認可"
 
-#: lib/tuist_web/controllers/oauth/authorize_controller.ex:247
+#: lib/tuist_web/controllers/oauth/authorize_controller.ex:250
 #, elixir-autogen, elixir-format
 msgid "Authorize application · Tuist"
 msgstr "アプリケーションの認可 · Tuist"
@@ -1298,7 +1298,7 @@ msgstr "アクセス権の送信先"
 msgid "Signed in as"
 msgstr "ログインユーザー:"
 
-#: lib/tuist_web/controllers/oauth/authorize_controller.ex:234
+#: lib/tuist_web/controllers/oauth/authorize_controller.ex:237
 #, elixir-autogen, elixir-format
 msgid "Unnamed application"
 msgstr "名前なしのアプリケーション"
@@ -1368,17 +1368,17 @@ msgstr "SSHキーを削除"
 msgid "Remove SSH key?"
 msgstr "SSHキーを削除しますか？"
 
-#: lib/tuist_web/live/user_settings_live.ex:161
+#: lib/tuist_web/live/user_settings_live.ex:192
 #, elixir-autogen, elixir-format
 msgid "SSH key added."
 msgstr "SSHキーが追加されました。"
 
-#: lib/tuist_web/live/user_settings_live.ex:189
+#: lib/tuist_web/live/user_settings_live.ex:220
 #, elixir-autogen, elixir-format
 msgid "SSH key removed."
 msgstr "SSHキーが削除されました。"
 
-#: lib/tuist_web/live/user_settings_live.ex:170
+#: lib/tuist_web/live/user_settings_live.ex:201
 #, elixir-autogen, elixir-format
 msgid "You can add up to %{count} SSH keys."
 msgstr "SSHキーは最大%{count}個まで追加できます。"
@@ -1473,12 +1473,12 @@ msgstr "別のアカウントでサインイン済み"
 msgid "This GitHub connection was started for the Tuist account %{handle}. Sign out, then sign in as %{handle} with email, Google or a passkey to connect GitHub."
 msgstr "この GitHub 接続は Tuist アカウント %{handle} に対して開始されました。サインアウトしてから、GitHub を接続するために %{handle} としてメール、Google、またはパスキーでサインインしてください。"
 
-#: lib/tuist_web/authentication.ex:1016
+#: lib/tuist_web/authentication.ex:1014
 #, elixir-autogen, elixir-format
 msgid "%{organization} requires two-factor authentication. Set up an authenticator app to continue."
 msgstr "%{organization} には二要素認証が必要です。続行するには認証アプリを設定してください。"
 
-#: lib/tuist_web/authentication.ex:985
+#: lib/tuist_web/authentication.ex:983
 #, elixir-autogen, elixir-format
 msgid "%{organization} requires two-factor authentication. Use your passkey to continue."
 msgstr "%{organization} には二要素認証が必要です。続行するにはパスキーを使用してください。"
@@ -1651,8 +1651,8 @@ msgstr "確認コードを取得"
 
 #: lib/tuist_web/live/ssh_connection_live.ex:41
 #, elixir-autogen, elixir-format
-msgid "Only continue if you started this connection. It can access this workspace’s sandboxes for up to eight hours."
-msgstr "この接続を開始した場合のみ続行してください。この接続は、最大8時間、このワークスペースのサンドボックスにアクセスできます。"
+msgid "Only continue if you started this connection. It can access this organization’s sandboxes for up to eight hours."
+msgstr "この接続を開始した場合のみ続行してください。この接続により、最大8時間、この組織のサンドボックスにアクセスできます。"
 
 #: lib/tuist_web/live/ssh_connection_live.ex:29
 #, elixir-autogen, elixir-format

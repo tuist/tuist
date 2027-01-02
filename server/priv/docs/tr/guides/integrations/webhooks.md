@@ -56,7 +56,7 @@ Her teslimat tek bir JSON nesnesidir. Kapsayıcı, olaya özgü bir kaynak anlı
 
 Her olay türü için kesin yük şeması [Tuist API referansı](https://tuist.dev/api/docs#section/Webhook-events) altındaki **Webhook olayları** - her olayın `components.schemas` altında, bir kod oluşturucudan `$ref` ile başvurabileceğiniz eşleşen bir `WebhookXxxEvent` şeması bulunur.
 
-Örneğin bir `test_case.updated` payload'ı, ayrıca yazma işlemini tetikleyen kanonik geçişleri listeleyen bir `events` dizisi de içerir (`marked_flaky`, `muted`, `unskipped`, …) ve alıcıların manuel düzenlemeleri otomasyon kaynaklı değişikliklerden ayırt edebilmesi için `actor_id` ve `alert_id` bilgilerini de içerir.
+Bir `test_case.updated` yükü ayrıca yazma işlemini tetikleyen geçişleri listeleyen bir `events` dizisi taşır (`marked_flaky`, `muted`, `unskipped`, …). `actor_user_id`, eski hesap kimliği (`actor_id`) null olsa bile manuel düzenlemeyi yapan kişiyi belirtir. Eski sunucular `actor_user_id` değerini atlayabilir.. `alert_id`, değişikliği tetikleyen otomasyon uyarısını belirtir.
 
 Test senaryosu anlık görüntüleri `account_handle`, `project_handle` ve panodaki test senaryosuna ait bir `url` içerir.
 

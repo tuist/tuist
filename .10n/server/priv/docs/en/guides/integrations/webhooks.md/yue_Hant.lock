@@ -1,8 +1,8 @@
 {
-  "hash": "0e34a8581e39f3ddd263ca3a319221c72fd6bd11d17c5ac414a1f4a64d81b1cf",
+  "hash": "a6ad952a75843bcc50cd68ad61e5cd6699af651351530eedc516d964db48a972",
   "source_path": "server/priv/docs/en/guides/integrations/webhooks.md",
   "output_path": "server/priv/docs/yue_Hant/guides/integrations/webhooks.md",
-  "output_hash": "ab6f47a6b1d1ee1a4c5b25a7a200f42f8eb082468a71090595bf1dabc4b9952b",
+  "output_hash": "461c395e6ca541d117a5061eef528f6945c2c172d421eac0df280f516888a266",
   "hash_tree": {
     "root": {
       "kind": "translation_input",
@@ -13,10 +13,10 @@
           "kind": "source",
           "label": "server/priv/docs/en/guides/integrations/webhooks.md",
           "metadata": {
-            "content_hash": "49fcc387aced76cfa90bf7f612709afea18199bff65c035c3fc47f3f965d45cf"
+            "content_hash": "ce7d6822e0c1c3793f83bf8e62d1fb732ef26ff250895176e2fc6b54470e85bd"
           },
           "children": [],
-          "hash": "884b56472e5adf390f8d4b5915c2dd5e6d6aeb26e5b73c53d79fe4c2b09502e0"
+          "hash": "862866ab4f4ca7cff51450bfcd11d785cdca2d8d79a40bf4741100ed12adea6c"
         },
         {
           "kind": "translation_config",
@@ -48,7 +48,7 @@
           "hash": "eb75b29e524115fb504e5516154358862e80c22088a6a92a418633cb6906a48e"
         }
       ],
-      "hash": "0e34a8581e39f3ddd263ca3a319221c72fd6bd11d17c5ac414a1f4a64d81b1cf"
+      "hash": "a6ad952a75843bcc50cd68ad61e5cd6699af651351530eedc516d964db48a972"
     }
   },
   "baseline_schema_version": 1,
@@ -56,7 +56,7 @@
   "protection_state": "recorded",
   "provider": "openai-compatible",
   "server_context": null,
-  "source_commit_sha": "6ed6a4b19504c545c9a78c1004c8ba4940de9c21",
-  "translated_at": "2026-12-26T18:46:00Z",
+  "source_commit_sha": "2245d93b697a89fdd0577aea83c12cfa3f7465bc",
+  "translated_at": "2027-01-02T17:39:26Z",
   "translation_session_id": null
 }

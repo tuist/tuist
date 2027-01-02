@@ -826,7 +826,7 @@ Cargo crate 會按準確記錄嘅 crate 根目錄、名稱同類型進行分組�
 | `list_test_case_runs` | 使用 `test_run_id` 同 `flaky: true` 尋找單次執行中標記為不穩定嘅執行，或使用 `test_case_id` 檢查單一測試嘅歷史記錄。. | `account_handle`, `project_handle` |
 | `get_test_case_run` | 取得特定測試案例執行的失敗詳情及重複情況，當其所屬執行的覆蓋率選擇保留該測試時，說明原因（`selective_testing`：決策、原因、相符的變更檔案，以及分片）。 | `test_case_run_id` |
 | `list_test_case_run_attachments` | 列出測試案例執行的附件。每個附件都包含一個臨時下載 URL。 | `test_case_run_id` |
-| `list_test_case_events` | 列出測試案例的狀態變更，例如將其靜音或跳過。 | `test_case_id` |
+| `list_test_case_events` | 列出測試案例嘅狀態變更，例如將其靜音或跳過。`actor_user_id` 喺記錄時會識別已驗證用戶，即使 `actor` 帳戶為 null。 | `test_case_id` |
 | `update_test_case` | 更新測試案例的狀態或不穩定分類。變更可以將事件分派到已設定的 webhook 端點，包括外部服務。 | `test_case_id` 或 `identifier` + `account_handle` + `project_handle` |
 | `list_xcode_test_targets` | 列出測試執行的選擇性測試目標結果。 | `test_run_id` |
 | `list_selective_testing_tests` | 列出測試執行的覆蓋率選擇所決定的測試（已選取和已跳過），包含每個決策的原因、選取它的變更檔案、其分片，以及其在執行中的結果。篩選條件包括 `decision`, `reason` 或 `search`。亦會返回執行嘅總數：已選取同跳過嘅測試、跳過比率同估計節省嘅時間。喺支援 MCP Apps 嘅客戶端中，會顯示一張卡片，包含呢啲總數同測試。 | `test_run_id` |

@@ -56,7 +56,7 @@ Tuist는 이벤트가 설명하는 리소스별로 이벤트를 그룹화합니�
 
 각 이벤트 유형에 대한 정확한 페이로드 스키마는 [Tuist API 레퍼런스](https://tuist.dev/api/docs#section/Webhook-events) 의 **웹훅 이벤트** - 모든 이벤트에는 코드 생성기에서 `$ref`로 참조할 수 있는 `components.schemas` 아래의 일치하는 `WebhookXxxEvent` 스키마가 있습니다.
 
-예를 들어 `test_case.updated` 페이로드는 쓰기를 유발한 표준 전환을 나열하는 `events` 배열(`marked_flaky`, `muted`, `unskipped`, …)과 함께 `actor_id` 및 `alert_id`를 포함하므로 수신 측은 수동 편집과 자동화 기반 변경을 구분할 수 있습니다.
+`test_case.updated` 페이로드에는 쓰기를 유발한 전환을 나열하는 `events` 배열도 포함되어 있습니다(`marked_flaky`, `muted`, `unskipped`, …). `actor_user_id`는 레거시 계정 ID(`actor_id`)가 null인 경우에도 수동으로 편집한 사용자를 식별합니다. 이전 서버에서는 `actor_user_id`가 생략될 수 있습니다.. `alert_id`는 변경을 트리거한 자동화 알림을 식별합니다.
 
 테스트 케이스 스냅샷에는 `account_handle`,, `project_handle`, 그리고 대시보드의 테스트 케이스로 연결되는 `url`이 포함됩니다.
 

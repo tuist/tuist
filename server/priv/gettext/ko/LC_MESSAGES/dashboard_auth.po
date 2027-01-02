@@ -792,7 +792,7 @@ msgstr "패스키를 확인할 수 없습니다. 다시 시도하세요."
 msgid "This passkey is already registered."
 msgstr "이미 등록된 패스키입니다."
 
-#: lib/tuist_web/authentication.ex:963
+#: lib/tuist_web/authentication.ex:961
 #, elixir-autogen, elixir-format
 msgid "Your organizations each require their own single sign-on, so this session can't sign in to the Tuist CLI, app, or MCP clients. Ask an organization admin for help."
 msgstr "각 조직마다 자체 단일 로그인이 필요하므로, 이 세션으로는 Tuist CLI, 앱 또는 MCP 클라이언트에 로그인할 수 없습니다. 조직 관리자에게 도움을 요청하세요."
@@ -1227,7 +1227,7 @@ msgstr "%{client}에서 여러분의 스레드 및 AI 구독을 포함해 Tuist 
 msgid "Continue only if you just started signing in to %{client} yourself."
 msgstr "%{client}에 직접 로그인을 시작한 경우에만 계속하세요."
 
-#: lib/tuist_web/controllers/oauth/authorize_controller.ex:248
+#: lib/tuist_web/controllers/oauth/authorize_controller.ex:251
 #, elixir-autogen, elixir-format
 msgid "Sign in to %{client} · Tuist"
 msgstr "%{client} 로그인 · Tuist"
@@ -1272,7 +1272,7 @@ msgstr "애플리케이션"
 msgid "Authorize"
 msgstr "권한 부여"
 
-#: lib/tuist_web/controllers/oauth/authorize_controller.ex:247
+#: lib/tuist_web/controllers/oauth/authorize_controller.ex:250
 #, elixir-autogen, elixir-format
 msgid "Authorize application · Tuist"
 msgstr "애플리케이션 권한 부여 · Tuist"
@@ -1297,7 +1297,7 @@ msgstr "접근 권한 부여 대상"
 msgid "Signed in as"
 msgstr "로그인 계정"
 
-#: lib/tuist_web/controllers/oauth/authorize_controller.ex:234
+#: lib/tuist_web/controllers/oauth/authorize_controller.ex:237
 #, elixir-autogen, elixir-format
 msgid "Unnamed application"
 msgstr "이름 없는 애플리케이션"
@@ -1367,17 +1367,17 @@ msgstr "SSH 키 제거"
 msgid "Remove SSH key?"
 msgstr "SSH 키를 제거하시겠습니까?"
 
-#: lib/tuist_web/live/user_settings_live.ex:161
+#: lib/tuist_web/live/user_settings_live.ex:192
 #, elixir-autogen, elixir-format
 msgid "SSH key added."
 msgstr "SSH 키가 추가되었습니다."
 
-#: lib/tuist_web/live/user_settings_live.ex:189
+#: lib/tuist_web/live/user_settings_live.ex:220
 #, elixir-autogen, elixir-format
 msgid "SSH key removed."
 msgstr "SSH 키가 제거되었습니다."
 
-#: lib/tuist_web/live/user_settings_live.ex:170
+#: lib/tuist_web/live/user_settings_live.ex:201
 #, elixir-autogen, elixir-format
 msgid "You can add up to %{count} SSH keys."
 msgstr "최대 %{count}개의 SSH 키를 추가할 수 있습니다."
@@ -1472,12 +1472,12 @@ msgstr "다른 계정에 로그인됨"
 msgid "This GitHub connection was started for the Tuist account %{handle}. Sign out, then sign in as %{handle} with email, Google or a passkey to connect GitHub."
 msgstr "이 GitHub 연결은 %{handle} Tuist 계정에 대해 시작되었습니다. GitHub를 연결하려면 로그아웃한 후 이메일, Google 또는 패스키로 %{handle} 계정에 다시 로그인하세요."
 
-#: lib/tuist_web/authentication.ex:1016
+#: lib/tuist_web/authentication.ex:1014
 #, elixir-autogen, elixir-format
 msgid "%{organization} requires two-factor authentication. Set up an authenticator app to continue."
 msgstr "%{organization}에서 2단계 인증을 요구합니다. 계속하려면 인증기 앱을 설정하세요."
 
-#: lib/tuist_web/authentication.ex:985
+#: lib/tuist_web/authentication.ex:983
 #, elixir-autogen, elixir-format
 msgid "%{organization} requires two-factor authentication. Use your passkey to continue."
 msgstr "%{organization}에서 2단계 인증을 요구합니다. 계속하려면 패스키를 사용하세요."
@@ -1650,8 +1650,8 @@ msgstr "확인 코드 받기"
 
 #: lib/tuist_web/live/ssh_connection_live.ex:41
 #, elixir-autogen, elixir-format
-msgid "Only continue if you started this connection. It can access this workspace’s sandboxes for up to eight hours."
-msgstr "이 연결을 직접 시작한 경우에만 계속하세요. 이 연결은 최대 8시간 동안 이 워크스페이스의 샌드박스에 접근할 수 있습니다."
+msgid "Only continue if you started this connection. It can access this organization’s sandboxes for up to eight hours."
+msgstr "이 연결을 직접 시작한 경우에만 진행하세요. 이 연결은 최대 8시간 동안 조직의 샌드박스에 접근할 수 있습니다."
 
 #: lib/tuist_web/live/ssh_connection_live.ex:29
 #, elixir-autogen, elixir-format

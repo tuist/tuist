@@ -132,32 +132,34 @@ Belirteç her komut için basılır ve yalnızca o komut çalışırken bir Tuis
 Düz `ssh` ve Tuist profilinizdeki SSH anahtarlarıyla sandbox'larınıza erişin. Tuist CLI'ına ihtiyacınız yok.
 
 ```bash
-ssh tuist.run
+ssh tuist@tuist.run
 ```
 
 İlk seferinde, kabul etmeden önce ssh'nin ana bilgisayar anahtarı parmak izini `SHA256:6VIg9iEeqjM+pdowZfik8EWTGog+OE4N5V8KL7m6DBQ` olarak gösterdiğini kontrol edin. Anahtarınız henüz profilinizde değilse, terminal bir bağlantı ve bir kod yazdırır. Bağlantıyı açın, Tuist'te oturum açın, sayfanın aynı kodu gösterdiğini kontrol edin ve onaylayın. Sayfa daha sonra bir onay kodu gösterir: bunu terminale yazın ve aynı SSH oturumu devam eder. Yalnızca kendi terminalinizin yazdırdığı bir bağlantıyı açın ve onay kodunu asla paylaşmayın. Anahtarları şuraya da ekleyebilirsiniz: **Kişisel ayarlar > SSH anahtarları**, ve bunları oradan veya `ssh-key rm` ile kaldırın. Güvenlik anahtarları (`sk-` anahtarları) desteklenmez.
 
-`ssh tuist.run` sandbox'larınızı yönetmek için bir komut istemi açar. Bu bir kabuk değildir:
+Sandbox yönetim istemini açmak için `ssh tuist@tuist.run` komutunu kullanın. `ssh tuist.run` komutu yerel kullanıcı adınızı gönderir; bu da hala bağlı bir kişisel hesabınız varsa bir sandbox seçebilir. İstemde, kuruluş tanıtıcınızı ve sandbox adınızı bulmak için `ls` komutunu çalıştırın:
 
 | Komut | Ne işe yarar |
 | --- | --- |
 | `ls` | Üyesi olduğunuz her hesaptaki sandbox'larınızı listeler |
-| `new` | Bir sandbox oluşturur; aşağıdaki seçeneklere bakın |
-| `ssh <name or id>` | Bir sandbox'ta kabuk açar |
+| `new --account my-org` | `my-org` içinde bir Linux sandbox'ı oluşturun |
+| `ssh my-org+my-app` | `my-org` içindeki `my-app`'te bir shell açın |
 | `whoami` | Anahtarınızın sizi kim olarak oturum açtırdığını gösterir |
 | `ssh-key ls`, `ssh-key rm <fingerprint or name>` | Profilinizdeki SSH anahtarlarını listeler veya kaldırır |
 | `help` | Komutları listeler |
 
-Her komut ayrıca kendi başına da çalışır, örneğin `ssh tuist.run ls` veya `ssh tuist.run new --macos`; makine tarafından okunabilir çıktı için `--json` ekleyin.
+Ayrıca terminalinizden sandbox'ları listeleyebilir veya oluşturabilirsiniz, örneğin `ssh tuist@tuist.run ls --json` veya `ssh tuist@tuist.run new --account my-org --macos`.
 
-`new` kişisel hesabınızda bir Linux sandbox'ı oluşturur. Mac için `--macos`, bir organizasyon için `--account <handle>` ve oluşturulan bir ad yerine kendi adınızı seçmek için `brisk-otter` gibi `--name <name>` ekleyin. `--repository <owner/name>` parametresi, projesi buna bağlı olan hesapta o depo için hazır bir ortam sağlar: `[sandbox.linux]` ön derlemesinden başlatılan bir Linux sandbox'ı ve `/workspace/amp/repo` dizininde checkout ile veya `--macos` ile bir [hazır Mac](#ready-macs), `~/work/<name>` dizinine klonlanmış.
+Oluşturulan `brisk-otter` gibi bir ad yerine bir ad seçmek için `--name my-app` kullanın. Bu kuruluşta bir projeye bağlı bir depo için `--repository <owner/name>` ekleyin. Linux, deponun `[sandbox.linux]` prebuild'inden başlar ve checkout `/workspace/amp/repo` dizinindedir. `--macos` ile bir [hazır Mac](#ready-macs) checkout `~/work/<name>` dizininde olacak şekilde.
 
-Kullanıcı adı olarak sandbox'ın adını veya ID'sini ya da ID'sinin ilk karakterlerini kullanarak doğrudan bir sandbox'a bağlanın:
+Doğrudan bağlanmak için kuruluş tanıtıcısını `+` işaretinden önce, sandbox adını, kimliğini veya benzersiz kimlik önekini (en az dört karakter) sonrasına yerleştirin. Bağlı bir kişisel hesap olmadan, yalın adlar bir sandbox seçmek yerine yönetim istemini açar. Betiklerde, `ls` ile yalın bir hedef, dosyalar yerine sandbox'ları listeler.
 
 ```bash
-ssh my-app@tuist.run                  # a shell, resuming the sandbox if it's paused
-ssh my-app@tuist.run make test        # one command; ssh exits with its status
-ssh my-org@tuist.run                  # the account's newest running, else paused, sandbox
+# Open a shell, resuming the sandbox if paused
+ssh my-org+my-app@tuist.run
+
+# Run one command and return its exit status
+ssh my-org+my-app@tuist.run make test
 ```
 
 Linux'ta `/workspace` içinde `user` olarak oturum açarsınız; macOS'ta ise sandbox komutlarının çalıştığı kullanıcı olarak oturum açarsınız. Bağlıyken bir sandbox uyanık kalır. Erişim, CLI ile aynı kuralları izler: sandbox içinde komut çalıştırmak için izne ihtiyacınız vardır ve anahtarınızı kaldırmak, organizasyondan ayrılmak veya organizasyonunuzun SSO ya da iki faktörlü doğrulama gereksinimlerinde bir değişiklik yapmak, açık oturumları iki dakika içinde kapatır. `scp` ve `sftp` henüz desteklenmiyor.
@@ -165,12 +167,12 @@ Linux'ta `/workspace` içinde `user` olarak oturum açarsınız; macOS'ta ise sa
 Bir geliştirme sunucusunun bağlantı noktası gibi bir sandbox bağlantı noktasını bilgisayarınızda açmak için onu `-L` ile yönlendirin:
 
 ```bash
-ssh -L 3000:localhost:3000 my-app@tuist.run   # then open http://localhost:3000
+ssh -L 3000:localhost:3000 my-org+my-app@tuist.run
 ```
 
-Yalnızca sandbox'ın kendi bağlantı noktaları yönlendirilebilir. Linux'ta, yönlendirilen bir bağlantı bir saat sonra sona erer ve istemciniz başka bir bağlantı açar.
+Ardından `http://localhost:3000` adresini açın. Yalnızca sandbox'ın kendi portları yönlendirilebilir. Linux'ta, yönlendirilen bir bağlantı bir saat sonra sona erer ve istemciniz başka bir bağlantı açar.
 
-Mac üzerinde kendi SSH anahtarınızla özel depoları klonlamak için `ssh -A` ile bağlanın. Sandbox, anahtar dizüstü bilgisayarınızdan ayrılmadan, siz bağlı olduğunuz sürece dizüstü bilgisayarınızın SSH aracısını kullanır, böylece `git clone git@github.com:owner/repo.git` çalışır. O sandbox'ta komut çalıştırabilen herkes, siz bağlıyken aracınızı kullanabilir, bu nedenle onu yalnızca güvendiğiniz sandbox'lara yönlendirin. Linux sandbox'ları henüz aracı yönlendirmeyi desteklemiyor. Bir dosyayı kopyalamak için onu bir komut üzerinden pipe edin, örneğin `ssh my-app@tuist.run 'cat > notes.txt' < notes.txt`.
+Mac'te kendi SSH anahtarınızla özel depoları klonlamak için `ssh -A` ile bağlanın. Sandbox daha sonra siz bağlıyken anahtarınız dizüstü bilgisayarınızdan ayrılmadan dizüstü bilgisayarınızın SSH agent'ını kullanır, böylece `git clone git@github.com:owner/repo.git` çalışır. O sandbox'ta komut çalıştırabilen herkes, siz bağlıyken agent'ınızı da kullanabilir, bu nedenle onu yalnızca güvendiğiniz sandbox'lara yönlendirin. Linux sandbox'ları henüz agent yönlendirmeyi desteklemiyor. Bir dosyayı kopyalamak için onu bir komuta pipe edin, örneğin `ssh my-org+my-app@tuist.run 'cat > notes.txt' < notes.txt`.
 
 OpenSSH 10 veya sonraki bir sürümle, `ssh <name>.tuist.run` ile de bağlanabilirsiniz. SSH sunucuya hangi ana bilgisayar adını yazdığınızı söylemez, bu nedenle bir `User` ayarlayan herhangi bir `Host *` bloğunun üzerine, onu kullanıcı adı olarak gönderen bir kural ekleyin:
 

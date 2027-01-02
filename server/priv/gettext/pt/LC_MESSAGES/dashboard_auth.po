@@ -792,7 +792,7 @@ msgstr "A chave de acesso não pôde ser verificada. Tente novamente."
 msgid "This passkey is already registered."
 msgstr "Esta chave de acesso já está registrada."
 
-#: lib/tuist_web/authentication.ex:963
+#: lib/tuist_web/authentication.ex:961
 #, elixir-autogen, elixir-format
 msgid "Your organizations each require their own single sign-on, so this session can't sign in to the Tuist CLI, app, or MCP clients. Ask an organization admin for help."
 msgstr "Cada uma das suas organizações exige seu próprio single sign-on, portanto, esta sessão não pode fazer login na CLI, no aplicativo ou nos clientes MCP do Tuist. Peça ajuda a um administrador da organização."
@@ -1227,7 +1227,7 @@ msgstr "%{client} poderá usar sua conta Tuist como você, incluindo suas thread
 msgid "Continue only if you just started signing in to %{client} yourself."
 msgstr "Continue apenas se você acabou de iniciar a sessão no %{client}."
 
-#: lib/tuist_web/controllers/oauth/authorize_controller.ex:248
+#: lib/tuist_web/controllers/oauth/authorize_controller.ex:251
 #, elixir-autogen, elixir-format
 msgid "Sign in to %{client} · Tuist"
 msgstr "Entrar no %{client} · Tuist"
@@ -1272,7 +1272,7 @@ msgstr "Aplicação"
 msgid "Authorize"
 msgstr "Autorizar"
 
-#: lib/tuist_web/controllers/oauth/authorize_controller.ex:247
+#: lib/tuist_web/controllers/oauth/authorize_controller.ex:250
 #, elixir-autogen, elixir-format
 msgid "Authorize application · Tuist"
 msgstr "Autorizar aplicação · Tuist"
@@ -1297,7 +1297,7 @@ msgstr "Concede acesso a"
 msgid "Signed in as"
 msgstr "Sessão iniciada como"
 
-#: lib/tuist_web/controllers/oauth/authorize_controller.ex:234
+#: lib/tuist_web/controllers/oauth/authorize_controller.ex:237
 #, elixir-autogen, elixir-format
 msgid "Unnamed application"
 msgstr "Aplicação sem nome"
@@ -1367,17 +1367,17 @@ msgstr "Remover chave SSH"
 msgid "Remove SSH key?"
 msgstr "Remover chave SSH?"
 
-#: lib/tuist_web/live/user_settings_live.ex:161
+#: lib/tuist_web/live/user_settings_live.ex:192
 #, elixir-autogen, elixir-format
 msgid "SSH key added."
 msgstr "Chave SSH adicionada."
 
-#: lib/tuist_web/live/user_settings_live.ex:189
+#: lib/tuist_web/live/user_settings_live.ex:220
 #, elixir-autogen, elixir-format
 msgid "SSH key removed."
 msgstr "Chave SSH removida."
 
-#: lib/tuist_web/live/user_settings_live.ex:170
+#: lib/tuist_web/live/user_settings_live.ex:201
 #, elixir-autogen, elixir-format
 msgid "You can add up to %{count} SSH keys."
 msgstr "Você pode adicionar até %{count} chaves SSH."
@@ -1472,12 +1472,12 @@ msgstr "Sessão iniciada em outra conta"
 msgid "This GitHub connection was started for the Tuist account %{handle}. Sign out, then sign in as %{handle} with email, Google or a passkey to connect GitHub."
 msgstr "Esta conexão do GitHub foi iniciada para a conta Tuist %{handle}. Encerre a sessão e, em seguida, inicie sessão como %{handle} com e-mail, Google ou uma chave de acesso para conectar o GitHub."
 
-#: lib/tuist_web/authentication.ex:1016
+#: lib/tuist_web/authentication.ex:1014
 #, elixir-autogen, elixir-format
 msgid "%{organization} requires two-factor authentication. Set up an authenticator app to continue."
 msgstr "%{organization} requer autenticação de dois fatores. Configure um aplicativo autenticador para continuar."
 
-#: lib/tuist_web/authentication.ex:985
+#: lib/tuist_web/authentication.ex:983
 #, elixir-autogen, elixir-format
 msgid "%{organization} requires two-factor authentication. Use your passkey to continue."
 msgstr "%{organization} requer autenticação de dois fatores. Use sua chave de acesso para continuar."
@@ -1651,8 +1651,8 @@ msgstr "Obter código de confirmação"
 
 #: lib/tuist_web/live/ssh_connection_live.ex:41
 #, elixir-autogen, elixir-format
-msgid "Only continue if you started this connection. It can access this workspace’s sandboxes for up to eight hours."
-msgstr "Continue apenas se você iniciou esta conexão. Ela pode acessar as sandboxes deste workspace por até oito horas."
+msgid "Only continue if you started this connection. It can access this organization’s sandboxes for up to eight hours."
+msgstr "Só continue se você iniciou esta conexão. Ela pode acessar as sandboxes desta organização por até oito horas."
 
 #: lib/tuist_web/live/ssh_connection_live.ex:29
 #, elixir-autogen, elixir-format

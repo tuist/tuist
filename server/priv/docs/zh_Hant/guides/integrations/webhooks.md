@@ -56,7 +56,7 @@ Tuist 根據事件所描述的資源進行分組。信封中的 `type` 欄位使
 
 每個事件類型確切的酬載結構描述記錄於 [Tuist API 參考文件](https://tuist.dev/api/docs#section/Webhook-events) 下的 **Webhook 事件** — 每個事件在 `components.schemas` 下皆有對應的 `WebhookXxxEvent` 結構描述，可從程式碼產生器進行 `$ref`。
 
-例如，`test_case.updated` 酬載還包含一個 `events` 陣列，列出導致寫入的標準轉換（`marked_flaky`, `muted`, `unskipped`、…），以及 `actor_id` 和 `alert_id`，以便接收者區分手動編輯與自動化驅動的變更。
+`test_case.updated` payload 也會攜帶一個 `events` 陣列，列出導致寫入的轉換（`marked_flaky`, `muted`, `unskipped`, …). `actor_user_id` 識別進行手動編輯的使用者，即使其舊版帳戶 ID（`actor_id`）為 null 亦然。較舊的伺服器可能會省略 `actor_user_id`. `alert_id` 識別觸發變更的自動化警示。
 
 測試案例快照包含 `account_handle`, `project_handle`，以及儀表板中測試案例的 `url`。
 

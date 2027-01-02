@@ -1,8 +1,8 @@
 {
-  "hash": "035ec9af6bdd42af602d9ba42e38944b0b1578c144088ef51db33a6863a8fcb6",
+  "hash": "0b825f8cd565ce4206b7d83aad763286191833b3ebf0c0f46cb1ac92f8635378",
   "source_path": "server/priv/gettext/dashboard_tests.pot",
   "output_path": "server/priv/gettext/tr/LC_MESSAGES/dashboard_tests.po",
-  "output_hash": "ba6ef6dd6fa5f7c4c6a3ad01d4235248538484aeed59191fe32f890dde3ba4c8",
+  "output_hash": "ec0681be03d3bb2372428e14070305d6b40e67f520ee655a683394f080bf6598",
   "hash_tree": {
     "root": {
       "kind": "translation_input",
@@ -13,10 +13,10 @@
           "kind": "source",
           "label": "server/priv/gettext/dashboard_tests.pot",
           "metadata": {
-            "content_hash": "f5dce36ddc57b5ca35533e296ee90ad57222b82416ed7c358b0b1ab87990be5f"
+            "content_hash": "16a2883130ff4d3574725ed853d45073c39b202d9f3ed57fd84ebc5005850cb2"
           },
           "children": [],
-          "hash": "1fceba6d46846702bf91c822d0696f4bf353ef803ca0faba89b99458715bcfc4"
+          "hash": "967e4f0bfba73817396c913149dd0483b98ea9161df66e32e919e9da133c89ee"
         },
         {
           "kind": "translation_config",
@@ -48,7 +48,7 @@
           "hash": "0a04b01c96d82631443d9cd65dcaf8c0e918226c35e14d60fe51cd57f1d95678"
         }
       ],
-      "hash": "035ec9af6bdd42af602d9ba42e38944b0b1578c144088ef51db33a6863a8fcb6"
+      "hash": "0b825f8cd565ce4206b7d83aad763286191833b3ebf0c0f46cb1ac92f8635378"
     }
   },
   "po_units": {
@@ -522,6 +522,7 @@
     "b4acf97ff8c3bf0ade9de0171e4cb9b52912f369cf9ce97efbd4af662925d424": "28959ca525afa37b92f94c27359fb62b18734b9a15757aa5cb8db21c3151d58d",
     "b532920991a6e9ad37d45246acb07020f2601b92a148c1b9363d3a39175837ef": "512cc43247aa806ab4835c280ca277a44168425c48f91763eca94965565bb3c8",
     "b66b70cbad3fb88393711abf9a6f39499dc9cff419381dc0a81840e8a97eb406": "6cdc6a96028235f87df90a6fc8f038a4d59807f18953395bab6470d73b64779c",
+    "b6833b1d9e17c01f33cd49ecfee3a3c9c86e05879fd43417fe8b7bec051cee34": "99df22293b63569a940b8f403217f0bbe184d7f957d3575e32b515eb295202ea",
     "b6ec3f51de3a13871298eef8aed244a03e2a9bd183afed4541572c5e888af853": "81f9a2781ec3acd1fadce4799abb1d9a6647af8f0ee296ab3a401775cbabf669",
     "b7b48373c997f311b232387c56f150d9e9a6d7dbc6e21677ee60f2ceb45c55fa": "c12760a8b97e2638e607142e32be3f27dc9216d2a4204569a9d258336429f535",
     "b7c7faefe815ca0f37ab1e884b691b249d9157e1a14457d231f8b7d94ebf2f76": "bdf26a9291b679213775627c70d2c03708fd60adce42892b81432afc1157bf98",
@@ -701,7 +702,7 @@
   "protection_state": "recorded",
   "provider": "openai-compatible",
   "server_context": null,
-  "source_commit_sha": "6ed6a4b19504c545c9a78c1004c8ba4940de9c21",
-  "translated_at": "2026-12-26T18:50:58Z",
+  "source_commit_sha": "2245d93b697a89fdd0577aea83c12cfa3f7465bc",
+  "translated_at": "2027-01-02T17:42:39Z",
   "translation_session_id": null
 }

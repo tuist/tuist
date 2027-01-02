@@ -48,7 +48,7 @@ msgstr "تطبيق"
 msgid "Attachments"
 msgstr "المرفقات"
 
-#: lib/tuist_web/live/test_case_live.ex:993
+#: lib/tuist_web/live/test_case_live.ex:999
 #, elixir-autogen, elixir-format
 msgid "Automatically by Tuist"
 msgstr "تلقائيًا بواسطة Tuist"
@@ -113,22 +113,22 @@ msgstr "CI"
 msgid "CI Run"
 msgstr "تشغيل CI"
 
-#: lib/tuist_web/helpers/failure_message.ex:46
+#: lib/tuist_web/helpers/failure_message.ex:44
 #, elixir-autogen, elixir-format
 msgid "Caught error"
 msgstr "تم اكتشاف خطأ"
 
-#: lib/tuist_web/helpers/failure_message.ex:71
+#: lib/tuist_web/helpers/failure_message.ex:69
 #, elixir-autogen, elixir-format
 msgid "Caught error at %{location}"
 msgstr "تم اكتشاف خطأ في %{location}"
 
-#: lib/tuist_web/helpers/failure_message.ex:74
+#: lib/tuist_web/helpers/failure_message.ex:72
 #, elixir-autogen, elixir-format
 msgid "Caught error at %{location}: %{message}"
 msgstr "تم اكتشاف خطأ في %{location}: %{message}"
 
-#: lib/tuist_web/helpers/failure_message.ex:49
+#: lib/tuist_web/helpers/failure_message.ex:47
 #, elixir-autogen, elixir-format
 msgid "Caught error: %{message}"
 msgstr "تم اكتشاف خطأ: %{message}"
@@ -178,7 +178,7 @@ msgstr "المدة"
 msgid "Environment:"
 msgstr "البيئة:"
 
-#: lib/tuist_web/live/test_case_live.ex:979
+#: lib/tuist_web/live/test_case_live.ex:982
 #, elixir-autogen, elixir-format
 msgid "Event"
 msgstr "الحدث"
@@ -193,27 +193,27 @@ msgstr "ستظهر الأحداث هنا عند تغير حالة الاختبا
 msgid "Exception"
 msgstr "استثناء"
 
-#: lib/tuist_web/helpers/failure_message.ex:41
+#: lib/tuist_web/helpers/failure_message.ex:39
 #, elixir-autogen, elixir-format
 msgid "Expectation failed"
 msgstr "فشل التوقع"
 
-#: lib/tuist_web/helpers/failure_message.ex:61
+#: lib/tuist_web/helpers/failure_message.ex:59
 #, elixir-autogen, elixir-format
 msgid "Expectation failed at %{location}"
 msgstr "فشل التوقع عند %{location}"
 
-#: lib/tuist_web/helpers/failure_message.ex:64
+#: lib/tuist_web/helpers/failure_message.ex:62
 #, elixir-autogen, elixir-format
 msgid "Expectation failed at %{location}: %{message}"
 msgstr "فشل التوقع عند %{location}: %{message}"
 
-#: lib/tuist_web/helpers/failure_message.ex:44
+#: lib/tuist_web/helpers/failure_message.ex:42
 #, elixir-autogen, elixir-format
 msgid "Expectation failed: %{message}"
 msgstr "فشل التوقع: %{message}"
 
-#: lib/tuist_web/live/once_test_case_run_live.ex:80 lib/tuist_web/live/once_test_case_run_live.html.heex:92 lib/tuist_web/live/once_test_run_live.html.heex:62 lib/tuist_web/live/once_test_run_live.html.heex:226 lib/tuist_web/live/once_test_run_live.html.heex:298 lib/tuist_web/live/once_tests_live.html.heex:497 lib/tuist_web/live/quarantined_tests_live.html.heex:410 lib/tuist_web/live/shards_live.ex:42 lib/tuist_web/live/shards_live.html.heex:587 lib/tuist_web/live/test_case_live.ex:217 lib/tuist_web/live/test_case_live.ex:393 lib/tuist_web/live/test_case_live.ex:425 lib/tuist_web/live/test_case_live.html.heex:298 lib/tuist_web/live/test_case_live.html.heex:850 lib/tuist_web/live/test_case_live.html.heex:899 lib/tuist_web/live/test_case_live.html.heex:1023 lib/tuist_web/live/test_case_run_live.html.heex:153 lib/tuist_web/live/test_case_run_live.html.heex:292 lib/tuist_web/live/test_case_run_live.html.heex:393 lib/tuist_web/live/test_case_run_live.html.heex:450 lib/tuist_web/live/test_case_run_live.html.heex:489 lib/tuist_web/live/test_case_run_live.html.heex:621 lib/tuist_web/live/test_case_run_live.html.heex:843 lib/tuist_web/live/test_case_run_live.html.heex:887 lib/tuist_web/live/test_case_run_live.html.heex:940 lib/tuist_web/live/test_case_run_live.html.heex:1039 lib/tuist_web/live/test_case_run_live.html.heex:1094 lib/tuist_web/live/test_case_run_live.html.heex:1131 lib/tuist_web/live/test_cases_live.ex:51 lib/tuist_web/live/test_cases_live.html.heex:725 lib/tuist_web/live/test_run_live.ex:1370 lib/tuist_web/live/test_run_live.ex:1436 lib/tuist_web/live/test_run_live.ex:1496 lib/tuist_web/live/test_run_live.html.heex:275 lib/tuist_web/live/test_run_live.html.heex:602 lib/tuist_web/live/test_run_live.html.heex:743 lib/tuist_web/live/test_run_live.html.heex:802 lib/tuist_web/live/test_run_live.html.heex:858 lib/tuist_web/live/test_run_live.html.heex:1097 lib/tuist_web/live/test_run_live.html.heex:1147 lib/tuist_web/live/test_run_live.html.heex:1368 lib/tuist_web/live/test_run_live.html.heex:1552 lib/tuist_web/live/test_run_live.html.heex:1774 lib/tuist_web/live/test_run_live.html.heex:2005 lib/tuist_web/live/test_run_live.html.heex:2244 lib/tuist_web/live/test_run_live.html.heex:2294 lib/tuist_web/live/test_runs_live.ex:52 lib/tuist_web/live/test_runs_live.html.heex:491 lib/tuist_web/live/tests_live.ex:520 lib/tuist_web/live/tests_live.html.heex:982
+#: lib/tuist_web/live/once_test_case_run_live.ex:80 lib/tuist_web/live/once_test_case_run_live.html.heex:92 lib/tuist_web/live/once_test_run_live.html.heex:62 lib/tuist_web/live/once_test_run_live.html.heex:226 lib/tuist_web/live/once_test_run_live.html.heex:298 lib/tuist_web/live/once_tests_live.html.heex:497 lib/tuist_web/live/quarantined_tests_live.html.heex:414 lib/tuist_web/live/shards_live.ex:42 lib/tuist_web/live/shards_live.html.heex:587 lib/tuist_web/live/test_case_live.ex:217 lib/tuist_web/live/test_case_live.ex:393 lib/tuist_web/live/test_case_live.ex:425 lib/tuist_web/live/test_case_live.html.heex:298 lib/tuist_web/live/test_case_live.html.heex:850 lib/tuist_web/live/test_case_live.html.heex:899 lib/tuist_web/live/test_case_live.html.heex:1023 lib/tuist_web/live/test_case_run_live.html.heex:153 lib/tuist_web/live/test_case_run_live.html.heex:292 lib/tuist_web/live/test_case_run_live.html.heex:393 lib/tuist_web/live/test_case_run_live.html.heex:450 lib/tuist_web/live/test_case_run_live.html.heex:489 lib/tuist_web/live/test_case_run_live.html.heex:621 lib/tuist_web/live/test_case_run_live.html.heex:843 lib/tuist_web/live/test_case_run_live.html.heex:887 lib/tuist_web/live/test_case_run_live.html.heex:940 lib/tuist_web/live/test_case_run_live.html.heex:1039 lib/tuist_web/live/test_case_run_live.html.heex:1094 lib/tuist_web/live/test_case_run_live.html.heex:1131 lib/tuist_web/live/test_cases_live.ex:51 lib/tuist_web/live/test_cases_live.html.heex:725 lib/tuist_web/live/test_run_live.ex:1370 lib/tuist_web/live/test_run_live.ex:1436 lib/tuist_web/live/test_run_live.ex:1496 lib/tuist_web/live/test_run_live.html.heex:275 lib/tuist_web/live/test_run_live.html.heex:602 lib/tuist_web/live/test_run_live.html.heex:743 lib/tuist_web/live/test_run_live.html.heex:802 lib/tuist_web/live/test_run_live.html.heex:858 lib/tuist_web/live/test_run_live.html.heex:1097 lib/tuist_web/live/test_run_live.html.heex:1147 lib/tuist_web/live/test_run_live.html.heex:1368 lib/tuist_web/live/test_run_live.html.heex:1552 lib/tuist_web/live/test_run_live.html.heex:1774 lib/tuist_web/live/test_run_live.html.heex:2005 lib/tuist_web/live/test_run_live.html.heex:2244 lib/tuist_web/live/test_run_live.html.heex:2294 lib/tuist_web/live/test_runs_live.ex:52 lib/tuist_web/live/test_runs_live.html.heex:491 lib/tuist_web/live/tests_live.ex:520 lib/tuist_web/live/tests_live.html.heex:982
 #, elixir-autogen, elixir-format
 msgid "Failed"
 msgstr "فشل"
@@ -268,7 +268,7 @@ msgstr "ملف"
 msgid "Filter"
 msgstr "تصفية"
 
-#: lib/tuist_web/live/test_case_live.ex:972
+#: lib/tuist_web/live/test_case_live.ex:975
 #, elixir-autogen, elixir-format
 msgid "First run of this test"
 msgstr "أول تشغيل لهذا الاختبار"
@@ -323,22 +323,22 @@ msgstr "إصابة"
 msgid "Image"
 msgstr "صورة"
 
-#: lib/tuist_web/helpers/failure_message.ex:51
+#: lib/tuist_web/helpers/failure_message.ex:49
 #, elixir-autogen, elixir-format
 msgid "Issue recorded"
 msgstr "تم تسجيل المشكلة"
 
-#: lib/tuist_web/helpers/failure_message.ex:81
+#: lib/tuist_web/helpers/failure_message.ex:79
 #, elixir-autogen, elixir-format
 msgid "Issue recorded at %{location}"
 msgstr "تم تسجيل المشكلة في %{location}"
 
-#: lib/tuist_web/helpers/failure_message.ex:84
+#: lib/tuist_web/helpers/failure_message.ex:82
 #, elixir-autogen, elixir-format
 msgid "Issue recorded at %{location}: %{message}"
 msgstr "تم تسجيل المشكلة في %{location}: %{message}"
 
-#: lib/tuist_web/helpers/failure_message.ex:54
+#: lib/tuist_web/helpers/failure_message.ex:52
 #, elixir-autogen, elixir-format
 msgid "Issue recorded: %{message}"
 msgstr "تم تسجيل المشكلة: %{message}"
@@ -378,12 +378,12 @@ msgstr "آخر تشغيل غير مستقر"
 msgid "Last ran at"
 msgstr "آخر تشغيل في"
 
-#: lib/tuist_web/live/quarantined_tests_live.html.heex:275 lib/tuist_web/live/quarantined_tests_live.html.heex:282 lib/tuist_web/live/quarantined_tests_live.html.heex:421
+#: lib/tuist_web/live/quarantined_tests_live.html.heex:275 lib/tuist_web/live/quarantined_tests_live.html.heex:282 lib/tuist_web/live/quarantined_tests_live.html.heex:425
 #, elixir-autogen, elixir-format
 msgid "Last run"
 msgstr "آخر تشغيل"
 
-#: lib/tuist_web/live/quarantined_tests_live.html.heex:402 lib/tuist_web/live/test_cases_live.html.heex:716
+#: lib/tuist_web/live/quarantined_tests_live.html.heex:406 lib/tuist_web/live/test_cases_live.html.heex:716
 #, elixir-autogen, elixir-format
 msgid "Last status"
 msgstr "آخر حالة"
@@ -413,7 +413,7 @@ msgstr "ملف السجل"
 msgid "Mac device"
 msgstr "جهاز Mac"
 
-#: lib/tuist_web/live/test_case_live.ex:995
+#: lib/tuist_web/live/test_case_live.ex:1001
 #, elixir-autogen, elixir-format
 msgid "Manually by @%{name}"
 msgstr "يدويًا بواسطة @%{name}"
@@ -423,7 +423,7 @@ msgstr "يدويًا بواسطة @%{name}"
 msgid "Mark as flaky"
 msgstr "تعليم كغير مستقر"
 
-#: lib/tuist_web/live/test_case_live.ex:973
+#: lib/tuist_web/live/test_case_live.ex:976
 #, elixir-autogen, elixir-format
 msgid "Marked as flaky"
 msgstr "مُعلَّم كغير مستقر"
@@ -488,7 +488,7 @@ msgstr "لا يتوفر أي سجل"
 msgid "No modules found"
 msgstr "لم يتم العثور على أي وحدات"
 
-#: lib/tuist_web/live/quarantined_tests_live.html.heex:447
+#: lib/tuist_web/live/quarantined_tests_live.html.heex:451
 #, elixir-autogen, elixir-format
 msgid "No quarantined tests"
 msgstr "لا توجد اختبارات معزولة"
@@ -533,7 +533,7 @@ msgstr "أخرى"
 msgid "Overview"
 msgstr "نظرة عامة"
 
-#: lib/tuist_web/live/once_test_case_run_live.ex:79 lib/tuist_web/live/once_test_case_run_live.html.heex:85 lib/tuist_web/live/once_test_run_live.html.heex:55 lib/tuist_web/live/once_test_run_live.html.heex:221 lib/tuist_web/live/once_test_run_live.html.heex:292 lib/tuist_web/live/once_tests_live.html.heex:492 lib/tuist_web/live/quarantined_tests_live.html.heex:405 lib/tuist_web/live/shards_live.ex:41 lib/tuist_web/live/shards_live.html.heex:582 lib/tuist_web/live/test_case_live.ex:216 lib/tuist_web/live/test_case_live.ex:424 lib/tuist_web/live/test_case_live.html.heex:843 lib/tuist_web/live/test_case_live.html.heex:892 lib/tuist_web/live/test_case_live.html.heex:1018 lib/tuist_web/live/test_case_run_live.html.heex:146 lib/tuist_web/live/test_case_run_live.html.heex:262 lib/tuist_web/live/test_case_run_live.html.heex:285 lib/tuist_web/live/test_case_run_live.html.heex:443 lib/tuist_web/live/test_case_run_live.html.heex:482 lib/tuist_web/live/test_case_run_live.html.heex:614 lib/tuist_web/live/test_case_run_live.html.heex:836 lib/tuist_web/live/test_case_run_live.html.heex:880 lib/tuist_web/live/test_case_run_live.html.heex:935 lib/tuist_web/live/test_case_run_live.html.heex:1032 lib/tuist_web/live/test_case_run_live.html.heex:1087 lib/tuist_web/live/test_case_run_live.html.heex:1124 lib/tuist_web/live/test_cases_live.ex:50 lib/tuist_web/live/test_cases_live.html.heex:720 lib/tuist_web/live/test_run_live.ex:1369 lib/tuist_web/live/test_run_live.ex:1435 lib/tuist_web/live/test_run_live.ex:1495 lib/tuist_web/live/test_run_live.html.heex:268 lib/tuist_web/live/test_run_live.html.heex:597 lib/tuist_web/live/test_run_live.html.heex:795 lib/tuist_web/live/test_run_live.html.heex:851 lib/tuist_web/live/test_run_live.html.heex:1090 lib/tuist_web/live/test_run_live.html.heex:1140 lib/tuist_web/live/test_run_live.html.heex:1363 lib/tuist_web/live/test_run_live.html.heex:1547 lib/tuist_web/live/test_run_live.html.heex:1769 lib/tuist_web/live/test_run_live.html.heex:1998 lib/tuist_web/live/test_run_live.html.heex:2237 lib/tuist_web/live/test_run_live.html.heex:2287 lib/tuist_web/live/test_runs_live.ex:51 lib/tuist_web/live/test_runs_live.html.heex:486 lib/tuist_web/live/tests_live.ex:519 lib/tuist_web/live/tests_live.html.heex:977
+#: lib/tuist_web/live/once_test_case_run_live.ex:79 lib/tuist_web/live/once_test_case_run_live.html.heex:85 lib/tuist_web/live/once_test_run_live.html.heex:55 lib/tuist_web/live/once_test_run_live.html.heex:221 lib/tuist_web/live/once_test_run_live.html.heex:292 lib/tuist_web/live/once_tests_live.html.heex:492 lib/tuist_web/live/quarantined_tests_live.html.heex:409 lib/tuist_web/live/shards_live.ex:41 lib/tuist_web/live/shards_live.html.heex:582 lib/tuist_web/live/test_case_live.ex:216 lib/tuist_web/live/test_case_live.ex:424 lib/tuist_web/live/test_case_live.html.heex:843 lib/tuist_web/live/test_case_live.html.heex:892 lib/tuist_web/live/test_case_live.html.heex:1018 lib/tuist_web/live/test_case_run_live.html.heex:146 lib/tuist_web/live/test_case_run_live.html.heex:262 lib/tuist_web/live/test_case_run_live.html.heex:285 lib/tuist_web/live/test_case_run_live.html.heex:443 lib/tuist_web/live/test_case_run_live.html.heex:482 lib/tuist_web/live/test_case_run_live.html.heex:614 lib/tuist_web/live/test_case_run_live.html.heex:836 lib/tuist_web/live/test_case_run_live.html.heex:880 lib/tuist_web/live/test_case_run_live.html.heex:935 lib/tuist_web/live/test_case_run_live.html.heex:1032 lib/tuist_web/live/test_case_run_live.html.heex:1087 lib/tuist_web/live/test_case_run_live.html.heex:1124 lib/tuist_web/live/test_cases_live.ex:50 lib/tuist_web/live/test_cases_live.html.heex:720 lib/tuist_web/live/test_run_live.ex:1369 lib/tuist_web/live/test_run_live.ex:1435 lib/tuist_web/live/test_run_live.ex:1495 lib/tuist_web/live/test_run_live.html.heex:268 lib/tuist_web/live/test_run_live.html.heex:597 lib/tuist_web/live/test_run_live.html.heex:795 lib/tuist_web/live/test_run_live.html.heex:851 lib/tuist_web/live/test_run_live.html.heex:1090 lib/tuist_web/live/test_run_live.html.heex:1140 lib/tuist_web/live/test_run_live.html.heex:1363 lib/tuist_web/live/test_run_live.html.heex:1547 lib/tuist_web/live/test_run_live.html.heex:1769 lib/tuist_web/live/test_run_live.html.heex:1998 lib/tuist_web/live/test_run_live.html.heex:2237 lib/tuist_web/live/test_run_live.html.heex:2287 lib/tuist_web/live/test_runs_live.ex:51 lib/tuist_web/live/test_runs_live.html.heex:486 lib/tuist_web/live/tests_live.ex:519 lib/tuist_web/live/tests_live.html.heex:977
 #, elixir-autogen, elixir-format
 msgid "Passed"
 msgstr "ناجح"
@@ -643,7 +643,7 @@ msgstr "الاختبار الانتقائي: لا توجد بيانات بعد"
 msgid "Signal"
 msgstr "إشارة"
 
-#: lib/tuist_web/live/once_test_case_run_live.ex:81 lib/tuist_web/live/once_test_case_run_live.html.heex:99 lib/tuist_web/live/once_test_run_live.html.heex:231 lib/tuist_web/live/quarantined_tests_live.ex:74 lib/tuist_web/live/quarantined_tests_live.html.heex:362 lib/tuist_web/live/quarantined_tests_live.html.heex:415 lib/tuist_web/live/shards_live.html.heex:597 lib/tuist_web/live/test_case_live.ex:408 lib/tuist_web/live/test_case_live.ex:426 lib/tuist_web/live/test_case_live.ex:943 lib/tuist_web/live/test_case_live.ex:977 lib/tuist_web/live/test_case_live.html.heex:107 lib/tuist_web/live/test_case_live.html.heex:1028 lib/tuist_web/live/test_case_run_live.html.heex:160 lib/tuist_web/live/test_cases_live.ex:52 lib/tuist_web/live/test_cases_live.ex:85 lib/tuist_web/live/test_cases_live.html.heex:608 lib/tuist_web/live/test_cases_live.html.heex:730 lib/tuist_web/live/test_run_live.ex:1371 lib/tuist_web/live/test_run_live.ex:1437 lib/tuist_web/live/test_run_live.html.heex:289 lib/tuist_web/live/test_run_live.html.heex:1373 lib/tuist_web/live/test_run_live.html.heex:1557 lib/tuist_web/live/test_runs_live.ex:53 lib/tuist_web/live/test_runs_live.html.heex:496 lib/tuist_web/live/test_selection/components.ex:42 lib/tuist_web/live/test_selection/run_tab.ex:1013 lib/tuist_web/live/tests_live.html.heex:987
+#: lib/tuist_web/live/once_test_case_run_live.ex:81 lib/tuist_web/live/once_test_case_run_live.html.heex:99 lib/tuist_web/live/once_test_run_live.html.heex:231 lib/tuist_web/live/quarantined_tests_live.ex:74 lib/tuist_web/live/quarantined_tests_live.html.heex:362 lib/tuist_web/live/quarantined_tests_live.html.heex:419 lib/tuist_web/live/shards_live.html.heex:597 lib/tuist_web/live/test_case_live.ex:408 lib/tuist_web/live/test_case_live.ex:426 lib/tuist_web/live/test_case_live.ex:946 lib/tuist_web/live/test_case_live.ex:980 lib/tuist_web/live/test_case_live.html.heex:107 lib/tuist_web/live/test_case_live.html.heex:1028 lib/tuist_web/live/test_case_run_live.html.heex:160 lib/tuist_web/live/test_cases_live.ex:52 lib/tuist_web/live/test_cases_live.ex:85 lib/tuist_web/live/test_cases_live.html.heex:608 lib/tuist_web/live/test_cases_live.html.heex:730 lib/tuist_web/live/test_run_live.ex:1371 lib/tuist_web/live/test_run_live.ex:1437 lib/tuist_web/live/test_run_live.html.heex:289 lib/tuist_web/live/test_run_live.html.heex:1373 lib/tuist_web/live/test_run_live.html.heex:1557 lib/tuist_web/live/test_runs_live.ex:53 lib/tuist_web/live/test_runs_live.html.heex:496 lib/tuist_web/live/test_selection/components.ex:42 lib/tuist_web/live/test_selection/run_tab.ex:1013 lib/tuist_web/live/tests_live.html.heex:987
 #, elixir-autogen, elixir-format
 msgid "Skipped"
 msgstr "تم التخطي"
@@ -873,7 +873,7 @@ msgstr "إصدار Tuist"
 msgid "Unknown"
 msgstr "غير معروف"
 
-#: lib/tuist_web/helpers/failure_message.ex:56
+#: lib/tuist_web/helpers/failure_message.ex:54
 #, elixir-autogen, elixir-format
 msgid "Unknown error"
 msgstr "خطأ غير معروف"
@@ -883,7 +883,7 @@ msgstr "خطأ غير معروف"
 msgid "Unmark as flaky"
 msgstr "إلغاء علامة غير مستقر"
 
-#: lib/tuist_web/live/test_case_live.ex:974
+#: lib/tuist_web/live/test_case_live.ex:977
 #, elixir-autogen, elixir-format
 msgid "Unmarked as flaky"
 msgstr "تم إلغاء علامة غير مستقر"
@@ -943,27 +943,27 @@ msgstr "مدة تشغيل حالة الاختبار p99"
 msgid "p99 test run duration"
 msgstr "مدة تشغيل الاختبار p99"
 
-#: lib/tuist_web/live/flaky_tests_live.ex:294 lib/tuist_web/live/quarantined_tests_live.ex:292 lib/tuist_web/live/shards_live.ex:350 lib/tuist_web/live/test_case_live.ex:256 lib/tuist_web/live/test_cases_live.ex:399 lib/tuist_web/live/test_runs_live.ex:374 lib/tuist_web/live/test_selections_live.ex:272 lib/tuist_web/live/tests_live.ex:435
+#: lib/tuist_web/live/flaky_tests_live.ex:294 lib/tuist_web/live/quarantined_tests_live.ex:301 lib/tuist_web/live/shards_live.ex:350 lib/tuist_web/live/test_case_live.ex:256 lib/tuist_web/live/test_cases_live.ex:399 lib/tuist_web/live/test_runs_live.ex:374 lib/tuist_web/live/test_selections_live.ex:272 lib/tuist_web/live/tests_live.ex:435
 #, elixir-autogen, elixir-format
 msgid "since last month"
 msgstr "منذ الشهر الماضي"
 
-#: lib/tuist_web/live/flaky_tests_live.ex:291 lib/tuist_web/live/flaky_tests_live.ex:296 lib/tuist_web/live/quarantined_tests_live.ex:289 lib/tuist_web/live/quarantined_tests_live.ex:294 lib/tuist_web/live/shards_live.ex:347 lib/tuist_web/live/shards_live.ex:352 lib/tuist_web/live/test_case_live.ex:253 lib/tuist_web/live/test_case_live.ex:258 lib/tuist_web/live/test_cases_live.ex:396 lib/tuist_web/live/test_cases_live.ex:401 lib/tuist_web/live/test_runs_live.ex:371 lib/tuist_web/live/test_runs_live.ex:376 lib/tuist_web/live/test_selections_live.ex:271 lib/tuist_web/live/test_selections_live.ex:273 lib/tuist_web/live/tests_live.ex:434 lib/tuist_web/live/tests_live.ex:436
+#: lib/tuist_web/live/flaky_tests_live.ex:291 lib/tuist_web/live/flaky_tests_live.ex:296 lib/tuist_web/live/quarantined_tests_live.ex:298 lib/tuist_web/live/quarantined_tests_live.ex:303 lib/tuist_web/live/shards_live.ex:347 lib/tuist_web/live/shards_live.ex:352 lib/tuist_web/live/test_case_live.ex:253 lib/tuist_web/live/test_case_live.ex:258 lib/tuist_web/live/test_cases_live.ex:396 lib/tuist_web/live/test_cases_live.ex:401 lib/tuist_web/live/test_runs_live.ex:371 lib/tuist_web/live/test_runs_live.ex:376 lib/tuist_web/live/test_selections_live.ex:271 lib/tuist_web/live/test_selections_live.ex:273 lib/tuist_web/live/tests_live.ex:434 lib/tuist_web/live/tests_live.ex:436
 #, elixir-autogen, elixir-format
 msgid "since last period"
 msgstr "منذ الفترة الماضية"
 
-#: lib/tuist_web/live/flaky_tests_live.ex:289 lib/tuist_web/live/quarantined_tests_live.ex:287 lib/tuist_web/live/shards_live.ex:345 lib/tuist_web/live/test_case_live.ex:251 lib/tuist_web/live/test_cases_live.ex:394 lib/tuist_web/live/test_runs_live.ex:369 lib/tuist_web/live/test_selections_live.ex:269 lib/tuist_web/live/tests_live.ex:432
+#: lib/tuist_web/live/flaky_tests_live.ex:289 lib/tuist_web/live/quarantined_tests_live.ex:296 lib/tuist_web/live/shards_live.ex:345 lib/tuist_web/live/test_case_live.ex:251 lib/tuist_web/live/test_cases_live.ex:394 lib/tuist_web/live/test_runs_live.ex:369 lib/tuist_web/live/test_selections_live.ex:269 lib/tuist_web/live/tests_live.ex:432
 #, elixir-autogen, elixir-format
 msgid "since last week"
 msgstr "منذ الأسبوع الماضي"
 
-#: lib/tuist_web/live/flaky_tests_live.ex:290 lib/tuist_web/live/quarantined_tests_live.ex:288 lib/tuist_web/live/shards_live.ex:346 lib/tuist_web/live/test_case_live.ex:252 lib/tuist_web/live/test_cases_live.ex:395 lib/tuist_web/live/test_runs_live.ex:370 lib/tuist_web/live/test_selections_live.ex:270 lib/tuist_web/live/tests_live.ex:433
+#: lib/tuist_web/live/flaky_tests_live.ex:290 lib/tuist_web/live/quarantined_tests_live.ex:297 lib/tuist_web/live/shards_live.ex:346 lib/tuist_web/live/test_case_live.ex:252 lib/tuist_web/live/test_cases_live.ex:395 lib/tuist_web/live/test_runs_live.ex:370 lib/tuist_web/live/test_selections_live.ex:270 lib/tuist_web/live/tests_live.ex:433
 #, elixir-autogen, elixir-format
 msgid "since last year"
 msgstr "منذ العام الماضي"
 
-#: lib/tuist_web/live/flaky_tests_live.ex:288 lib/tuist_web/live/quarantined_tests_live.ex:286 lib/tuist_web/live/shards_live.ex:344 lib/tuist_web/live/test_case_live.ex:250 lib/tuist_web/live/test_cases_live.ex:393 lib/tuist_web/live/test_runs_live.ex:368 lib/tuist_web/live/test_selections_live.ex:268 lib/tuist_web/live/tests_live.ex:431
+#: lib/tuist_web/live/flaky_tests_live.ex:288 lib/tuist_web/live/quarantined_tests_live.ex:295 lib/tuist_web/live/shards_live.ex:344 lib/tuist_web/live/test_case_live.ex:250 lib/tuist_web/live/test_cases_live.ex:393 lib/tuist_web/live/test_runs_live.ex:368 lib/tuist_web/live/test_selections_live.ex:268 lib/tuist_web/live/tests_live.ex:431
 #, elixir-autogen, elixir-format
 msgid "since yesterday"
 msgstr "منذ الأمس"
@@ -1144,7 +1144,7 @@ msgstr "تم الوصول إلى الحد الأقصى البالغ 10,000 إد�
 msgid "The 10,000 entry limit has been reached, data is only included up to %{date}. Try filtering to narrow down the dataset."
 msgstr "تم الوصول إلى الحد الأقصى البالغ 10,000 إدخال، تُضمَّن البيانات فقط حتى %{date}. حاول التصفية لتضييق مجموعة البيانات."
 
-#: lib/tuist_web/live/test_case_live.ex:944 lib/tuist_web/live/test_case_live.ex:976 lib/tuist_web/live/test_case_live.ex:978 lib/tuist_web/live/test_case_live.html.heex:89
+#: lib/tuist_web/live/test_case_live.ex:947 lib/tuist_web/live/test_case_live.ex:979 lib/tuist_web/live/test_case_live.ex:981 lib/tuist_web/live/test_case_live.html.heex:89
 #, elixir-autogen, elixir-format
 msgid "Enabled"
 msgstr "مُفعّل"
@@ -1159,7 +1159,7 @@ msgstr "عدد حالات الاختبار المتميزة التي لها تش
 msgid "Mode"
 msgstr "الوضع"
 
-#: lib/tuist_web/live/quarantined_tests_live.ex:73 lib/tuist_web/live/quarantined_tests_live.html.heex:355 lib/tuist_web/live/test_case_live.ex:942 lib/tuist_web/live/test_case_live.ex:975 lib/tuist_web/live/test_case_live.html.heex:98 lib/tuist_web/live/test_cases_live.ex:84 lib/tuist_web/live/test_cases_live.html.heex:601
+#: lib/tuist_web/live/quarantined_tests_live.ex:73 lib/tuist_web/live/quarantined_tests_live.html.heex:355 lib/tuist_web/live/test_case_live.ex:945 lib/tuist_web/live/test_case_live.ex:978 lib/tuist_web/live/test_case_live.html.heex:98 lib/tuist_web/live/test_cases_live.ex:84 lib/tuist_web/live/test_cases_live.html.heex:601
 #, elixir-autogen, elixir-format
 msgid "Muted"
 msgstr "مُكتَم"
@@ -1229,7 +1229,7 @@ msgstr "عدد حالات الاختبار المعزولة حاليًا في ن
 msgid "Skipped tests"
 msgstr "الاختبارات التي تم تخطيها"
 
-#: lib/tuist_web/live/test_case_live.ex:991
+#: lib/tuist_web/live/test_case_live.ex:994
 #, elixir-autogen, elixir-format
 msgid "By automation %{name}"
 msgstr "بواسطة الأتمتة %{name}"
@@ -1254,7 +1254,7 @@ msgstr "فشل الاختبارات"
 msgid "Marked flaky at"
 msgstr "صُنّف كاختبار غير مستقر في"
 
-#: lib/tuist_web/live/quarantined_tests_live.html.heex:274 lib/tuist_web/live/quarantined_tests_live.html.heex:294 lib/tuist_web/live/quarantined_tests_live.html.heex:387
+#: lib/tuist_web/live/quarantined_tests_live.html.heex:274 lib/tuist_web/live/quarantined_tests_live.html.heex:294 lib/tuist_web/live/quarantined_tests_live.html.heex:391
 #, elixir-autogen, elixir-format
 msgid "Quarantined at"
 msgstr "عُزل في"
@@ -3284,7 +3284,12 @@ msgstr "لم تُرسل قناة تغطية هذا الإيداع إشارة ا�
 msgid "This commit's coverage pipeline signalled it finished, or no run reported for two hours, so its figure is final and its gates are decided."
 msgstr "أرسلت قناة تغطية هذا الإيداع إشارة بانتهائها، أو لم تُبلّغ أي عملية تشغيل عن نتائجها لمدة ساعتين، لذا فإن قيمتها نهائية وقد حُسمت بواباتها."
 
-#: lib/tuist_web/live/test_case_live.ex:984
+#: lib/tuist_web/live/test_case_live.ex:987
 #, elixir-autogen, elixir-format
 msgid "By @%{name} using %{credential}"
 msgstr "بواسطة @%{name} باستخدام %{credential}"
+
+#: lib/tuist_web/live/test_case_live.ex:997
+#, elixir-autogen, elixir-format
+msgid "Manually by %{name}"
+msgstr "يدويًا بواسطة %{name}"

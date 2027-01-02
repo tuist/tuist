@@ -826,7 +826,7 @@ Cargo 크레이트는 정확히 기록된 크레이트 루트, 이름 및 종류
 | `list_test_case_runs` | `test_run_id` 및 `flaky: true`를 사용하여 한 번의 실행에서 불안정한 것으로 표시된 실행을 찾거나, `test_case_id`를 사용하여 단일 테스트의 기록을 검사합니다.. | `account_handle`, `project_handle` |
 | `get_test_case_run` | 특정 테스트 케이스 실행에 대한 실패 세부 정보 및 반복 횟수를 조회하고, 해당 실행의 커버리지 기반 선택에서 테스트가 유지된 경우 그 이유를 확인합니다(`selective_testing`: 결정, 이유, 일치한 변경 파일 및 샤드). | `test_case_run_id` |
 | `list_test_case_run_attachments` | 테스트 케이스 실행의 첨부 파일 목록을 조회합니다. 각 첨부 파일에는 임시 다운로드 URL이 포함됩니다. | `test_case_run_id` |
-| `list_test_case_events` | 테스트 케이스의 상태 변경(뮤트 또는 건너뛰기 등) 목록을 조회합니다. | `test_case_id` |
+| `list_test_case_events` | 테스트 케이스의 상태 변경(음소거 또는 건너뛰기 등)을 나열합니다. `actor_user_id`는 `actor` 계정이 null이어도 기록 시 인증된 사용자를 식별합니다. | `test_case_id` |
 | `update_test_case` | 테스트 케이스의 상태 또는 불안정한 테스트 분류를 업데이트합니다. 변경 시 구성된 웹훅 엔드포인트(외부 서비스 포함)로 이벤트가 전송될 수 있습니다. | `test_case_id` 또는 `identifier` + `account_handle` + `project_handle` |
 | `list_xcode_test_targets` | 테스트 실행에 대한 선택적 테스팅 타겟 결과 목록을 조회합니다. | `test_run_id` |
 | `list_selective_testing_tests` | 테스트 실행의 커버리지 기반 선택에서 결정된 테스트(선택 및 건너뛰기) 목록을 각 결정의 이유, 선택한 변경 파일, 샤드, 실행 결과와 함께 조회합니다. 필터링 기준: `decision`, `reason` 또는 `search`. 또한 실행에 대한 전체 통계인 선택 및 건너뛴 테스트 수, 건너뛰기 비율, 예상 절약 시간을 반환합니다. MCP Apps를 지원하는 클라이언트에서는 해당 통계와 테스트 정보가 포함된 카드를 렌더링합니다. | `test_run_id` |

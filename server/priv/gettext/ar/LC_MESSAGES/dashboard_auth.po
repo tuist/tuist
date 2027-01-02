@@ -792,7 +792,7 @@ msgstr "تعذر التحقق من مفتاح المرور. حاول مرة أخ
 msgid "This passkey is already registered."
 msgstr "مفتاح المرور هذا مسجل بالفعل."
 
-#: lib/tuist_web/authentication.ex:963
+#: lib/tuist_web/authentication.ex:961
 #, elixir-autogen, elixir-format
 msgid "Your organizations each require their own single sign-on, so this session can't sign in to the Tuist CLI, app, or MCP clients. Ask an organization admin for help."
 msgstr "تتطلب كل مؤسسة من مؤسساتك تسجيل دخول أحادي خاص بها، لذا لا يمكن لهذه الجلسة تسجيل الدخول إلى Tuist CLI أو التطبيق أو عملاء MCP. اطلب المساعدة من مسؤول المؤسسة."
@@ -1227,7 +1227,7 @@ msgstr "سيتمكن %{client} من استخدام حسابك في Tuist نيا�
 msgid "Continue only if you just started signing in to %{client} yourself."
 msgstr "تابع فقط إذا كنت قد بدأت للتو تسجيل الدخول إلى %{client} بنفسك."
 
-#: lib/tuist_web/controllers/oauth/authorize_controller.ex:248
+#: lib/tuist_web/controllers/oauth/authorize_controller.ex:251
 #, elixir-autogen, elixir-format
 msgid "Sign in to %{client} · Tuist"
 msgstr "تسجيل الدخول إلى %{client} · Tuist"
@@ -1272,7 +1272,7 @@ msgstr "التطبيق"
 msgid "Authorize"
 msgstr "تفويض"
 
-#: lib/tuist_web/controllers/oauth/authorize_controller.ex:247
+#: lib/tuist_web/controllers/oauth/authorize_controller.ex:250
 #, elixir-autogen, elixir-format
 msgid "Authorize application · Tuist"
 msgstr "تفويض التطبيق · Tuist"
@@ -1297,7 +1297,7 @@ msgstr "يرسل الوصول إلى"
 msgid "Signed in as"
 msgstr "مسجل الدخول كـ"
 
-#: lib/tuist_web/controllers/oauth/authorize_controller.ex:234
+#: lib/tuist_web/controllers/oauth/authorize_controller.ex:237
 #, elixir-autogen, elixir-format
 msgid "Unnamed application"
 msgstr "تطبيق بدون اسم"
@@ -1367,17 +1367,17 @@ msgstr "إزالة مفتاح SSH"
 msgid "Remove SSH key?"
 msgstr "إزالة مفتاح SSH؟"
 
-#: lib/tuist_web/live/user_settings_live.ex:161
+#: lib/tuist_web/live/user_settings_live.ex:192
 #, elixir-autogen, elixir-format
 msgid "SSH key added."
 msgstr "أُضيف مفتاح SSH."
 
-#: lib/tuist_web/live/user_settings_live.ex:189
+#: lib/tuist_web/live/user_settings_live.ex:220
 #, elixir-autogen, elixir-format
 msgid "SSH key removed."
 msgstr "أُزيل مفتاح SSH."
 
-#: lib/tuist_web/live/user_settings_live.ex:170
+#: lib/tuist_web/live/user_settings_live.ex:201
 #, elixir-autogen, elixir-format
 msgid "You can add up to %{count} SSH keys."
 msgstr "يمكنك إضافة ما يصل إلى %{count} مفاتيح SSH."
@@ -1472,12 +1472,12 @@ msgstr "تم تسجيل الدخول إلى حساب آخر"
 msgid "This GitHub connection was started for the Tuist account %{handle}. Sign out, then sign in as %{handle} with email, Google or a passkey to connect GitHub."
 msgstr "بدأ ربط GitHub هذا لحساب Tuist %{handle}. سجّل الخروج، ثم سجّل الدخول بصفتك %{handle} باستخدام البريد الإلكتروني أو Google أو مفتاح مرور لربط GitHub."
 
-#: lib/tuist_web/authentication.ex:1016
+#: lib/tuist_web/authentication.ex:1014
 #, elixir-autogen, elixir-format
 msgid "%{organization} requires two-factor authentication. Set up an authenticator app to continue."
 msgstr "تتطلب %{organization} المصادقة الثنائية. أعدّ تطبيق مصادقة للمتابعة."
 
-#: lib/tuist_web/authentication.ex:985
+#: lib/tuist_web/authentication.ex:983
 #, elixir-autogen, elixir-format
 msgid "%{organization} requires two-factor authentication. Use your passkey to continue."
 msgstr "تتطلب %{organization} المصادقة الثنائية. استخدم مفتاح المرور للمتابعة."
@@ -1655,8 +1655,8 @@ msgstr "الحصول على رمز التأكيد"
 
 #: lib/tuist_web/live/ssh_connection_live.ex:41
 #, elixir-autogen, elixir-format
-msgid "Only continue if you started this connection. It can access this workspace’s sandboxes for up to eight hours."
-msgstr "تابع فقط إذا كنت أنت من بدأ هذا الاتصال. يمكنه الوصول إلى صناديق الرمل في مساحة العمل هذه لمدة تصل إلى ثماني ساعات."
+msgid "Only continue if you started this connection. It can access this organization’s sandboxes for up to eight hours."
+msgstr "لا تُتابع إلا إذا بدأت هذا الاتصال. يمكن لهذا الاتصال الوصول إلى بيئات العزل الخاصة بهذه المؤسسة لمدة تصل إلى ثماني ساعات."
 
 #: lib/tuist_web/live/ssh_connection_live.ex:29
 #, elixir-autogen, elixir-format

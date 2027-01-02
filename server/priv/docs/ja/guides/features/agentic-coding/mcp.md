@@ -826,7 +826,7 @@ Cargoクレートは、正確に記録されたクレートルート、名前、
 | `list_test_case_runs` | `test_run_id` と `flaky: true` を使用して単一のテスト実行内で不安定とマークされた実行を検索するか、`test_case_id` を使用して単一のテストの履歴を確認します。. | `account_handle`, `project_handle` |
 | `get_test_case_run` | 特定のテストケース実行の失敗詳細と再現回数を取得します。また、その実行のカバレッジベースの選択によってテストが維持された場合は、その理由（`selective_testing`：判断、理由、一致した変更ファイル、およびシャード）。 | `test_case_run_id` |
 | `list_test_case_run_attachments` | テストケース実行の添付ファイルを一覧表示します。各添付ファイルには一時的なダウンロードURLが含まれます。 | `test_case_run_id` |
-| `list_test_case_events` | ミュートやスキップなど、テストケースの状態変更を一覧表示します。 | `test_case_id` |
+| `list_test_case_events` | テストケースのミュートやスキップなど、状態の変更を一覧表示します。`actor_user_id`は、`actor`アカウントがnullであっても、記録時に認証済みユーザーを特定します。 | `test_case_id` |
 | `update_test_case` | テストケースの状態や不安定なテスト（flaky）の分類を更新します。変更は、外部サービスを含む設定済みのWebhookエンドポイントにイベントを送出できます。 | `test_case_id` または `identifier` + `account_handle` + `project_handle` |
 | `list_xcode_test_targets` | テスト実行における選択的テストのターゲット結果を一覧表示します。 | `test_run_id` |
 | `list_selective_testing_tests` | テスト実行のカバレッジベースの選択によって決定されたテスト（選択およびスキップされたもの）を、それぞれの判断理由、選択のきっかけとなった変更ファイル、シャード、および実行結果とともに一覧表示します。フィルタリング条件： `decision`, `reason`、または `search`。また、実行の合計値（選択されたテストとスキップされたテスト、スキップ率、推定節約時間）も返します。MCP Appsをサポートするクライアントでは、それらの合計値とテストを表示するカードがレンダリングされます。 | `test_run_id` |

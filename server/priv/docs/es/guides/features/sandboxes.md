@@ -132,32 +132,34 @@ El token se genera para cada comando y solo se puede intercambiar por un token d
 Accede a tus sandboxes con `ssh` estándar y las claves SSH de tu perfil de Tuist. No necesitas la CLI de Tuist.
 
 ```bash
-ssh tuist.run
+ssh tuist@tuist.run
 ```
 
 La primera vez, comprueba que ssh muestra la huella digital de la clave del host `SHA256:6VIg9iEeqjM+pdowZfik8EWTGog+OE4N5V8KL7m6DBQ` antes de aceptarla. Si tu clave aún no está en tu perfil, la terminal imprime un enlace y un código. Abre el enlace, inicia sesión en Tuist, comprueba que la página muestra el mismo código y apruébalo. La página mostrará entonces un código de confirmación: escríbelo en la terminal y la misma sesión SSH continuará. Abre solo los enlaces que haya impreso tu propia terminal y no compartas nunca el código de confirmación. También puedes añadir claves en **Ajustes personales > Claves SSH**, y eliminarlas allí o con `ssh-key rm`. Las claves de seguridad (claves `sk-`) no son compatibles.
 
-`ssh tuist.run` abre un prompt para gestionar tus sandboxes. No es una shell:
+Usa `ssh tuist@tuist.run` para abrir el prompt de gestión de sandboxes. `ssh tuist.run` envía tu nombre de usuario local, lo que puede seleccionar un sandbox si todavía tienes una cuenta personal vinculada. En el prompt, ejecuta `ls` para encontrar el identificador de tu organización y el nombre del sandbox:
 
 | Comando | Qué hace |
 | --- | --- |
 | `ls` | Lista tus sandboxes en todas las cuentas a las que perteneces |
-| `new` | Crea un sandbox; consulta las flags a continuación |
-| `ssh <name or id>` | Abre una shell en un sandbox |
+| `new --account my-org` | Crea un sandbox de Linux en `my-org` |
+| `ssh my-org+my-app` | Abre una shell en `my-app` en `my-org` |
 | `whoami` | Muestra la identidad con la que tu clave inicia sesión |
 | `ssh-key ls`, `ssh-key rm <fingerprint or name>` | Lista o elimina las claves SSH de tu perfil |
 | `help` | Lista los comandos |
 
-Cada comando también se puede ejecutar de forma independiente, como `ssh tuist.run ls` o `ssh tuist.run new --macos`; añade `--json` para una salida legible por máquina.
+También puedes listar o crear sandboxes desde tu terminal, por ejemplo `ssh tuist@tuist.run ls --json` o `ssh tuist@tuist.run new --account my-org --macos`.
 
-`new` crea un sandbox de Linux en tu cuenta personal. Añade `--macos` para un Mac, `--account <handle>` para una organización y `--name <name>` para elegir su nombre en lugar de uno generado, como `brisk-otter`. `--repository <owner/name>` te da uno listo para ese repositorio, en la cuenta cuyo proyecto está conectado a él: un sandbox de Linux arrancado desde el prebuild `[sandbox.linux]` del repositorio, con el checkout en `/workspace/amp/repo`, o con `--macos` un [Mac listo](#ready-macs), clonado en `~/work/<name>`.
+Usa `--name my-app` para elegir un nombre en lugar de uno generado como `brisk-otter`. Añade `--repository <owner/name>` para un repositorio conectado a un proyecto en esa organización. Linux arranca desde el prebuild `[sandbox.linux]` del repositorio con el checkout en `/workspace/amp/repo`. Con `--macos`, obtienes un [Mac listo](#ready-macs) con el checkout en `~/work/<name>`.
 
-Conéctate a un sandbox directamente con su nombre o ID, o los primeros caracteres del ID, como nombre de usuario:
+Para conectarte directamente, pon el identificador de la organización antes de `+` y el nombre del sandbox, ID o prefijo de ID único (al menos cuatro caracteres) después. Sin una cuenta personal vinculada, los nombres simples abren el prompt de gestión en lugar de seleccionar un sandbox. En scripts, un objetivo simple con `ls` lista sandboxes en lugar de archivos.
 
 ```bash
-ssh my-app@tuist.run                  # a shell, resuming the sandbox if it's paused
-ssh my-app@tuist.run make test        # one command; ssh exits with its status
-ssh my-org@tuist.run                  # the account's newest running, else paused, sandbox
+# Open a shell, resuming the sandbox if paused
+ssh my-org+my-app@tuist.run
+
+# Run one command and return its exit status
+ssh my-org+my-app@tuist.run make test
 ```
 
 En Linux inicias sesión como `user` en `/workspace`; en macOS, como el usuario con el que se ejecutan los comandos del sandbox. Un sandbox se mantiene activo mientras estés conectado. El acceso sigue las mismas reglas que la CLI: necesitas permisos para ejecutar comandos en el sandbox, y eliminar tu clave, salir de la organización o un cambio en los requisitos de SSO o de autenticación de dos factores de tu organización cierra las sesiones abiertas en un plazo de dos minutos. `scp` y `sftp` aún no son compatibles.
@@ -165,12 +167,12 @@ En Linux inicias sesión como `user` en `/workspace`; en macOS, como el usuario 
 Para abrir un puerto del sandbox en tu equipo, como el de un servidor de desarrollo, reenvíalo con `-L`:
 
 ```bash
-ssh -L 3000:localhost:3000 my-app@tuist.run   # then open http://localhost:3000
+ssh -L 3000:localhost:3000 my-org+my-app@tuist.run
 ```
 
-Solo se pueden reenviar los puertos propios del sandbox. En Linux, una conexión reenviada termina después de una hora y tu cliente abre otra.
+Luego abre `http://localhost:3000`. Solo se pueden reenviar los puertos del propio sandbox. En Linux, una conexión reenviada termina después de una hora, y tu cliente abre otra.
 
-Para clonar repositorios privados con tu propia clave SSH en un Mac, conéctate con `ssh -A`. El sandbox usará entonces el agente SSH de tu portátil mientras estés conectado, sin que la clave salga de tu portátil, por lo que `git clone git@github.com:owner/repo.git` funciona. Cualquiera que pueda ejecutar comandos en ese sandbox también podrá usar tu agente mientras estés conectado, así que reenvíalo solo a sandboxes de confianza. Los sandboxes de Linux aún no admiten el reenvío de agentes. Para copiar un archivo, pásalo por un comando mediante una tubería, como `ssh my-app@tuist.run 'cat > notes.txt' < notes.txt`.
+Para clonar repositorios privados con tu propia clave SSH en un Mac, conéctate con `ssh -A`. El sandbox usará el agente SSH de tu portátil mientras estés conectado, sin que la clave salga de tu portátil, por lo que `git clone git@github.com:owner/repo.git` funciona. Cualquier persona que pueda ejecutar comandos en ese sandbox también podrá usar tu agente mientras estés conectado, así que reenvíalo solo a sandboxes de confianza. Los sandboxes de Linux aún no admiten el reenvío de agentes. Para copiar un archivo, pásalo a través de un comando, como `ssh my-org+my-app@tuist.run 'cat > notes.txt' < notes.txt`.
 
 Con OpenSSH 10 o posterior, también puedes conectarte con `ssh <name>.tuist.run`. SSH no le dice al servidor qué nombre de host escribiste, así que añade una regla que lo envíe como nombre de usuario, una sola vez, por encima de cualquier bloque `Host *` que establezca un `User`:
 

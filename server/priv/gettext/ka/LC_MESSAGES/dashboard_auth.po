@@ -792,7 +792,7 @@ msgstr "Passkey-ის გადამოწმება ვერ მოხე�
 msgid "This passkey is already registered."
 msgstr "ეს Passkey უკვე დარეგისტრირებულია."
 
-#: lib/tuist_web/authentication.ex:963
+#: lib/tuist_web/authentication.ex:961
 #, elixir-autogen, elixir-format
 msgid "Your organizations each require their own single sign-on, so this session can't sign in to the Tuist CLI, app, or MCP clients. Ask an organization admin for help."
 msgstr "თითოეულ თქვენს ორგანიზაციას აქვს საკუთარი ერთიანი შესვლა, ამიტომ ეს სესია ვერ ავტორიზდება Tuist CLI-ში, აპში ან MCP კლიენტებში. დახმარებისთვის მიმართეთ ორგანიზაციის ადმინისტრატორს."
@@ -1227,7 +1227,7 @@ msgstr "%{client}-ს შეეძლება გამოიყენოს �
 msgid "Continue only if you just started signing in to %{client} yourself."
 msgstr "გააგრძელეთ მხოლოდ მაშინ, თუ %{client}-ში შესვლა ახლახანს თავად დაიწყეთ."
 
-#: lib/tuist_web/controllers/oauth/authorize_controller.ex:248
+#: lib/tuist_web/controllers/oauth/authorize_controller.ex:251
 #, elixir-autogen, elixir-format
 msgid "Sign in to %{client} · Tuist"
 msgstr "შესვლა %{client}-ში · Tuist"
@@ -1272,7 +1272,7 @@ msgstr "აპლიკაცია"
 msgid "Authorize"
 msgstr "ავტორიზაცია"
 
-#: lib/tuist_web/controllers/oauth/authorize_controller.ex:247
+#: lib/tuist_web/controllers/oauth/authorize_controller.ex:250
 #, elixir-autogen, elixir-format
 msgid "Authorize application · Tuist"
 msgstr "აპლიკაციის ავტორიზაცია · Tuist"
@@ -1297,7 +1297,7 @@ msgstr "აგზავნის წვდომას"
 msgid "Signed in as"
 msgstr "შესული ხართ როგორც"
 
-#: lib/tuist_web/controllers/oauth/authorize_controller.ex:234
+#: lib/tuist_web/controllers/oauth/authorize_controller.ex:237
 #, elixir-autogen, elixir-format
 msgid "Unnamed application"
 msgstr "უსახელო აპლიკაცია"
@@ -1367,17 +1367,17 @@ msgstr "SSH გასაღების წაშლა"
 msgid "Remove SSH key?"
 msgstr "წავშალოთ SSH გასაღები?"
 
-#: lib/tuist_web/live/user_settings_live.ex:161
+#: lib/tuist_web/live/user_settings_live.ex:192
 #, elixir-autogen, elixir-format
 msgid "SSH key added."
 msgstr "SSH გასაღები დამატებულია."
 
-#: lib/tuist_web/live/user_settings_live.ex:189
+#: lib/tuist_web/live/user_settings_live.ex:220
 #, elixir-autogen, elixir-format
 msgid "SSH key removed."
 msgstr "SSH გასაღები წაშლილია."
 
-#: lib/tuist_web/live/user_settings_live.ex:170
+#: lib/tuist_web/live/user_settings_live.ex:201
 #, elixir-autogen, elixir-format
 msgid "You can add up to %{count} SSH keys."
 msgstr "შეგიძლიათ დაამატოთ %{count}-მდე SSH გასაღები."
@@ -1472,12 +1472,12 @@ msgstr "შესული ხართ სხვა ანგარიშით
 msgid "This GitHub connection was started for the Tuist account %{handle}. Sign out, then sign in as %{handle} with email, Google or a passkey to connect GitHub."
 msgstr "ეს GitHub-ის კავშირი დაიწყო Tuist ანგარიშისთვის %{handle}. გამოდით სისტემიდან, შემდეგ შედით %{handle}-ის სახელით ელფოსტით, Google-ით ან passkey-ით GitHub-ის დასაკავშირებლად."
 
-#: lib/tuist_web/authentication.ex:1016
+#: lib/tuist_web/authentication.ex:1014
 #, elixir-autogen, elixir-format
 msgid "%{organization} requires two-factor authentication. Set up an authenticator app to continue."
 msgstr "%{organization} მოითხოვს ორფაქტორიან ავთენტიფიკაციას. გასაგრძელებლად დააყენეთ ავთენტიფიკატორი აპი."
 
-#: lib/tuist_web/authentication.ex:985
+#: lib/tuist_web/authentication.ex:983
 #, elixir-autogen, elixir-format
 msgid "%{organization} requires two-factor authentication. Use your passkey to continue."
 msgstr "%{organization} მოითხოვს ორფაქტორიან ავთენტიფიკაციას. გასაგრძელებლად გამოიყენეთ თქვენი passkey."
@@ -1650,8 +1650,8 @@ msgstr "დადასტურების კოდის მიღება"
 
 #: lib/tuist_web/live/ssh_connection_live.ex:41
 #, elixir-autogen, elixir-format
-msgid "Only continue if you started this connection. It can access this workspace’s sandboxes for up to eight hours."
-msgstr "გააგრძელეთ მხოლოდ მაშინ, თუ თქვენ დაიწყეთ ეს კავშირი. მას შეუძლია ამ სამუშაო სივრცის სენდბოქსებზე წვდომა რვა საათის განმავლობაში."
+msgid "Only continue if you started this connection. It can access this organization’s sandboxes for up to eight hours."
+msgstr "გააგრძელეთ მხოლოდ იმ შემთხვევაში, თუ ეს კავშირი თქვენვე დაიწყეთ. მას ამ ორგანიზაციის სენდბოქსებზე წვდომა მაქსიმუმ რვა საათის განმავლობაში ექნება."
 
 #: lib/tuist_web/live/ssh_connection_live.ex:29
 #, elixir-autogen, elixir-format

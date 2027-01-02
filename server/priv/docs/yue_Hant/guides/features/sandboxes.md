@@ -132,32 +132,34 @@ macOS sandbox 內置 Tuist CLI。當你嘅專案透過 mise 固定 Tuist 版本�
 使用一般嘅 `ssh` 同你 Tuist profile 入面嘅 SSH keys 連接沙盒。你唔需要使用 Tuist CLI。
 
 ```bash
-ssh tuist.run
+ssh tuist@tuist.run
 ```
 
 第一次連接時，請先檢查 ssh 顯示嘅 host key fingerprint 係咪 `SHA256:6VIg9iEeqjM+pdowZfik8EWTGog+OE4N5V8KL7m6DBQ` 先好接受。如果你嘅 key 仲未加入 profile，terminal 會印出一條 link 同一個 code。打開條 link，登入 Tuist，確認頁面顯示相同嘅 code 然後批准。頁面其後會顯示一個 confirmation code：喺 terminal 輸入佢，同一個 SSH session 就會繼續。請只打開你自己 terminal 印出嘅 link，絕對唔好分享 confirmation code。你亦可以喺以下位置加入 keys： **個人設定 > SSH 金鑰**, 並喺嗰度或者用 `ssh-key rm` 移除佢哋。唔支援 Security keys（`sk-` keys）。
 
-`ssh tuist.run` 會打開一個管理沙盒嘅提示介面。佢唔係一個 shell：
+使用 `ssh tuist@tuist.run` 開啟 sandbox 管理提示符。`ssh tuist.run` 會傳送你嘅本機使用者名稱，如果你仲有連結嘅個人帳戶，就可以用佢嚟選擇 sandbox。喺提示符處，執行 `ls` 搵你嘅組織 handle 同 sandbox 名稱：
 
 | 指令 | 功能 |
 | --- | --- |
 | `ls` | 列出你屬於嘅所有帳戶入面嘅沙盒 |
-| `new` | 建立沙盒；請參閱下方嘅 flags |
-| `ssh <name or id>` | 喺沙盒入面開啟 shell |
+| `new --account my-org` | 喺 `my-org` 建立 Linux sandbox |
+| `ssh my-org+my-app` | 喺 `my-org` 嘅 `my-app` 開啟 shell |
 | `whoami` | 顯示你嘅 key 將你登入為邊個 |
 | `ssh-key ls`, `ssh-key rm <fingerprint or name>` | 列出或移除你 profile 上嘅 SSH keys |
 | `help` | 列出所有指令 |
 
-每個指令都可以獨立運行，例如 `ssh tuist.run ls` 或 `ssh tuist.run new --macos`；加上 `--json` 可以輸出機器可讀格式。
+你亦可以喺終端機列出或建立 sandbox，例如 `ssh tuist@tuist.run ls --json` 或 `ssh tuist@tuist.run new --account my-org --macos`.
 
-`new` 會喺你嘅個人帳戶建立一個 Linux 沙盒。加上 `--macos` 可以建立 Mac 沙盒，加上 `--account <handle>` 可以指定組織，加上 `--name <name>` 可以自訂名稱，而唔係使用自動生成嘅名稱（例如 `brisk-otter`）. `--repository <owner/name>` 會喺連接咗該項目嘅帳戶入面，提供一個為該 repo 準備好嘅沙盒：一個從 repo 嘅 `[sandbox.linux]` prebuild 啟動嘅 Linux 沙盒，checkout 位置喺 `/workspace/amp/repo`，或者如果加上 `--macos` 就係一個 [準備好嘅 Mac](#ready-macs)，clone 到 `~/work/<name>`.
+使用 `--name my-app` 嚟自訂名稱，而唔係使用系統產生嘅名稱例如 `brisk-otter`。加入 `--repository <owner/name>` 以連結該組織項目嘅 repository。Linux 會從 repository 嘅 `[sandbox.linux]` 預先建置開始，checkout 位於 `/workspace/amp/repo`。使用 `--macos` 嘅話，你會獲得一個 [準備好嘅 Mac](#ready-macs) checkout 位於 `~/work/<name>`.
 
-直接使用沙盒嘅名稱或 ID，或者 ID 嘅首幾個字元作為 user name 連接沙盒：
+若要直接連線，請將組織 handle 放喺 `+` 前面，sandbox 名稱、ID 或唯一 ID 前綴（至少四個字元）放喺後面。如果冇連結個人帳戶，單獨嘅名稱會開啟管理提示符，而唔係選擇 sandbox。喺腳本中，配合 `ls` 使用單獨嘅目標會列出 sandbox 而唔係檔案。
 
 ```bash
-ssh my-app@tuist.run                  # a shell, resuming the sandbox if it's paused
-ssh my-app@tuist.run make test        # one command; ssh exits with its status
-ssh my-org@tuist.run                  # the account's newest running, else paused, sandbox
+# Open a shell, resuming the sandbox if paused
+ssh my-org+my-app@tuist.run
+
+# Run one command and return its exit status
+ssh my-org+my-app@tuist.run make test
 ```
 
 喺 Linux 上，你會以 `/workspace` 入面嘅 `user` 身份登入；喺 macOS 上，則以沙盒指令執行時所用嘅用戶身份登入。沙盒會喺你連接期間保持運作。存取權限遵循同 CLI 一樣嘅規則：你需要權限先可以喺沙盒入面執行指令，而移除你嘅金鑰、離開組織，或者組織嘅 SSO 或雙重認證要求有所變更，都會喺兩分鐘內關閉所有開啟中嘅工作階段。目前仲未支援 `scp` 同 `sftp`。
@@ -165,12 +167,12 @@ ssh my-org@tuist.run                  # the account's newest running, else pause
 要喺你部電腦開啟沙盒嘅連接埠，例如開發伺服器嘅連接埠，請用 `-L` 轉發:
 
 ```bash
-ssh -L 3000:localhost:3000 my-app@tuist.run   # then open http://localhost:3000
+ssh -L 3000:localhost:3000 my-org+my-app@tuist.run
 ```
 
-只可以轉發沙盒本身嘅連接埠。喺 Linux 上，轉發嘅連接會喺一個鐘後結束，然後你嘅用戶端會開啟另一個。
+然後開啟 `http://localhost:3000`。只有 sandbox 本身嘅連接埠可以轉發。喺 Linux 上，轉發嘅連線會喺一個小時後結束，你嘅客戶端會開啟另一個連線。
 
-要喺 Mac 上用你自己嘅 SSH key clone 私有 repo，請用 `ssh -A` 連接。咁樣沙盒就會喺你連接期間使用你部電腦嘅 SSH agent，key 唔會離開你部電腦，所以 `git clone git@github.com:owner/repo.git` 可以正常運作。任何可以喺該沙盒運行指令嘅人，都可以喺你連接期間使用你嘅 agent，所以請只 forward 畀你信任嘅沙盒。Linux 沙盒暫時仲未支援 agent forwarding。要複製檔案，可以透過指令 pipe 過去，例如 `ssh my-app@tuist.run 'cat > notes.txt' < notes.txt`.
+若要在 Mac 上使用你自己嘅 SSH 金鑰複製私有 repository，請使用 `ssh -A` 連線。咁樣 sandbox 就會喺你連線期間使用你筆電嘅 SSH agent，金鑰唔會離開你嘅筆電，所以 `git clone git@github.com:owner/repo.git` 可以正常運作。任何可以喺該 sandbox 執行指令嘅人，都可以喺你連線期間使用你嘅 agent，所以請只將佢轉發畀你信任嘅 sandbox。Linux sandbox 暫時唔支援 agent 轉發。若要複製檔案，可以透過指令管道傳輸，例如 `ssh my-org+my-app@tuist.run 'cat > notes.txt' < notes.txt`.
 
 使用 OpenSSH 10 或之後嘅版本，你亦可以用 `ssh <name>.tuist.run` 連接。SSH 唔會話畀伺服器知你輸入咗邊個 hostname，所以要加一條規則，將佢作為 user name 發送，呢條規則要放喺任何設定咗 `User` 嘅 `Host *` block 上面:
 

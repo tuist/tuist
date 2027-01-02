@@ -56,7 +56,7 @@ Tuist 會按事件所描述嘅資源進行分組。信封中嘅 `type` 欄位使
 
 每個 event type 嘅準確 payload schema 記錄喺 [Tuist API reference](https://tuist.dev/api/docs#section/Webhook-events) 嘅 **Webhook events** — 每個 event 都有對應嘅 `WebhookXxxEvent` schema 喺 `components.schemas` 底下，你可以喺 code generator 入面 `$ref` 佢。
 
-例如，`test_case.updated` payload 亦都帶有一個 `events` array，列出導致寫入嘅標準 transition (`marked_flaky`, `muted`, `unskipped`, …)，加上 `actor_id` 同 `alert_id`，等 receiver 可以區分手動編輯同自動化驅動嘅更改。
+`test_case.updated` payload 亦會攜帶一個 `events` 陣列，列出導致寫入嘅狀態變更（`marked_flaky`, `muted`, `unskipped`, …). `actor_user_id` 識別作出人手編輯嘅用戶，即使佢嘅舊版帳戶 ID（`actor_id`）為 null 亦一樣。較舊嘅伺服器可能會省略 `actor_user_id`. `alert_id` 識別觸發變更嘅自動化警示。
 
 Test case snapshots 包括 `account_handle`, `project_handle`，以及儀表板中測試案例嘅 `url`。
 

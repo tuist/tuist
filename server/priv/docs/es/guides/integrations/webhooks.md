@@ -56,7 +56,7 @@ Cada entrega es un único objeto JSON. El envoltorio incluye una instantánea de
 
 El esquema exacto del payload para cada tipo de evento está documentado en la [referencia de la API de Tuist](https://tuist.dev/api/docs#section/Webhook-events) en **Eventos de webhook** , cada evento tiene un esquema `WebhookXxxEvent` correspondiente en `components.schemas` que puedes usar con `$ref` desde un generador de código.
 
-Un payload de `test_case.updated`, por ejemplo, también incluye un array `events` que enumera las transiciones canónicas que causaron la escritura (`marked_flaky`, `muted`, `unskipped`, …), además de `actor_id` y `alert_id` para que los receptores puedan distinguir las ediciones manuales de los cambios impulsados por automatización.
+Un payload de `test_case.updated` también incluye un array `events` que lista las transiciones que provocaron la escritura (`marked_flaky`, `muted`, `unskipped`, …). `actor_user_id` identifica a la persona que realizó una edición manual, incluso cuando su ID de cuenta heredado (`actor_id`) es null. Los servidores más antiguos pueden omitir `actor_user_id`. `alert_id` identifica la alerta de automatización que desencadenó un cambio.
 
 Las instantáneas de casos de test incluyen `account_handle`, `project_handle` y una `url` al caso de test en el panel de control.
 

@@ -1,8 +1,8 @@
 {
-  "hash": "5c92eb127937c2c9c9af423a52863267163db401e22fb7d910009168da7e00e3",
+  "hash": "519503582bbc391dab937212498f7207975d730334e978f4ead38641445fa251",
   "source_path": "server/priv/docs/en/guides/integrations/webhooks.md",
   "output_path": "server/priv/docs/ko/guides/integrations/webhooks.md",
-  "output_hash": "54db6f39f86bc464b2f4c0deb52ec43e0c021134f58fa44b9093e05c27819da5",
+  "output_hash": "9fa4ee257092569fd15621e135dde4783275b2ecfb29d48b4027fa3779f54c15",
   "hash_tree": {
     "root": {
       "kind": "translation_input",
@@ -13,10 +13,10 @@
           "kind": "source",
           "label": "server/priv/docs/en/guides/integrations/webhooks.md",
           "metadata": {
-            "content_hash": "49fcc387aced76cfa90bf7f612709afea18199bff65c035c3fc47f3f965d45cf"
+            "content_hash": "ce7d6822e0c1c3793f83bf8e62d1fb732ef26ff250895176e2fc6b54470e85bd"
           },
           "children": [],
-          "hash": "884b56472e5adf390f8d4b5915c2dd5e6d6aeb26e5b73c53d79fe4c2b09502e0"
+          "hash": "862866ab4f4ca7cff51450bfcd11d785cdca2d8d79a40bf4741100ed12adea6c"
         },
         {
           "kind": "translation_config",
@@ -48,7 +48,7 @@
           "hash": "239be4d529ac9fea3963388c3e92f19e6012fb06b3b7196187d6315d1622584a"
         }
       ],
-      "hash": "5c92eb127937c2c9c9af423a52863267163db401e22fb7d910009168da7e00e3"
+      "hash": "519503582bbc391dab937212498f7207975d730334e978f4ead38641445fa251"
     }
   },
   "baseline_schema_version": 1,
@@ -56,7 +56,7 @@
   "protection_state": "recorded",
   "provider": "openai-compatible",
   "server_context": null,
-  "source_commit_sha": "6ed6a4b19504c545c9a78c1004c8ba4940de9c21",
-  "translated_at": "2026-12-26T18:45:58Z",
+  "source_commit_sha": "2245d93b697a89fdd0577aea83c12cfa3f7465bc",
+  "translated_at": "2027-01-02T17:38:51Z",
   "translation_session_id": null
 }

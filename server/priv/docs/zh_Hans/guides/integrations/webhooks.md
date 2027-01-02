@@ -56,7 +56,7 @@ Tuist 根据事件描述的资源对事件进行分组。信封中的 `type` 字
 
 每种事件类型的精确负载架构记录在 [Tuist API 参考文档](https://tuist.dev/api/docs#section/Webhook-events) 下的 **Webhook 事件** ——每个事件都有一个匹配的 `WebhookXxxEvent` 架构位于 `components.schemas` 下，你可以从代码生成器中通过 `$ref` 引用它。
 
-例如，`test_case.updated` 负载还包含一个 `events` 数组，列出导致写入的标准转换（`marked_flaky`, `muted`, `unskipped` 等），以及 `actor_id` 和 `alert_id`，以便接收方区分手动编辑和自动化驱动更改。
+`test_case.updated` 负载还包含一个 `events` 数组，用于列出导致写入的状态变更（`marked_flaky`, `muted`, `unskipped`, …). `actor_user_id` 标识执行手动编辑的用户，即使其旧版账户 ID（`actor_id`）为 null。旧版服务器可能会省略 `actor_user_id`. `alert_id` 标识触发变更的自动化告警。
 
 测试用例快照包含 `account_handle`, `project_handle`，以及指向仪表板中测试用例的 `url`。
 

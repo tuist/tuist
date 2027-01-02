@@ -132,32 +132,34 @@ macOS 沙箱隨附 Tuist CLI。當你的專案透過 mise 固定 Tuist 版本時
 使用標準 `ssh` 及 Tuist 設定檔中的 SSH 金鑰存取你的沙箱。你不需要 Tuist CLI。
 
 ```bash
-ssh tuist.run
+ssh tuist@tuist.run
 ```
 
 首次連線時，請在接受前確認 ssh 顯示的主機金鑰指紋為 `SHA256:6VIg9iEeqjM+pdowZfik8EWTGog+OE4N5V8KL7m6DBQ`。如果你的金鑰尚未加入設定檔，終端機會印出連結與代碼。開啟連結、登入 Tuist、確認頁面顯示相同的代碼並核准。頁面接著會顯示確認代碼：將其輸入終端機，同一個 SSH 工作階段即可繼續。請僅開啟你自己終端機印出的連結，且絕對不要分享確認代碼。你也可以在以下位置新增金鑰： **個人設定 > SSH 金鑰**, ，或在那裡或使用 `ssh-key rm` 將其移除。不支援安全金鑰（`sk-` 金鑰）。
 
-`ssh tuist.run` 會開啟管理沙箱的提示介面。它不是 shell：
+使用 `ssh tuist@tuist.run` 開啟沙箱管理提示字元。`ssh tuist.run` 會傳送你的本機使用者名稱，如果你仍有連結的個人帳號，即可用來選擇沙箱。在提示字元中，執行 `ls` 以找出你的組織代號和沙箱名稱：
 
 | 指令 | 功能說明 |
 | --- | --- |
 | `ls` | 列出你所屬所有帳號中的沙箱 |
-| `new` | 建立沙箱；請參閱下方旗標 |
-| `ssh <name or id>` | 在沙箱中開啟 shell |
+| `new --account my-org` | 在 `my-org` 中建立 Linux 沙箱 |
+| `ssh my-org+my-app` | 在 `my-org` 的 `my-app` 中開啟 Shell |
 | `whoami` | 顯示你的金鑰以誰的身分登入 |
 | `ssh-key ls`, `ssh-key rm <fingerprint or name>` | 列出或移除設定檔中的 SSH 金鑰 |
 | `help` | 列出指令 |
 
-每個指令也可以單獨執行，例如 `ssh tuist.run ls` 或 `ssh tuist.run new --macos`；加入 `--json` 可輸出機器可讀格式。
+你也可以從終端機列出或建立沙箱，例如 `ssh tuist@tuist.run ls --json` 或 `ssh tuist@tuist.run new --account my-org --macos`.
 
-`new` 會在你的個人帳號中建立 Linux 沙箱。加入 `--macos` 可建立 Mac 沙箱，加入 `--account <handle>` 可指定組織，加入 `--name <name>` 可自訂名稱，而非使用自動產生的名稱（如 `brisk-otter`）. `--repository <owner/name>` 會提供一個為該儲存庫準備好的沙箱，位於其專案已連線的帳號中：這是一個從儲存庫的 `[sandbox.linux]` 預建置啟動的 Linux 沙箱，檢出位置在 `/workspace/amp/repo`，若加上 `--macos` 則為 [就緒的 Mac](#ready-macs)，複製到 `~/work/<name>`.
+使用 `--name my-app` 來選擇名稱，而非使用如 `brisk-otter` 等自動生成的名稱。新增 `--repository <owner/name>` 以指定連線至該組織專案的儲存庫。Linux 會從儲存庫的 `[sandbox.linux]` 預建置啟動，並將簽出目錄置於 `/workspace/amp/repo`。使用 `--macos` 時，你會獲得一個 [就緒的 Mac](#ready-macs) 並將簽出目錄置於 `~/work/<name>`.
 
-直接使用沙箱的名稱或 ID，或 ID 的前幾個字元作為使用者名稱來連線沙箱：
+若要直接連線，請將組織代號放在 `+` 之前，並將沙箱名稱、ID 或唯一 ID 前綴 (至少四個字元) 放在其後。若沒有連結的個人帳號，單獨的名稱會開啟管理提示字元，而不會選擇沙箱。在指令碼中，帶有 `ls` 的單獨目標會列出沙箱而非檔案。
 
 ```bash
-ssh my-app@tuist.run                  # a shell, resuming the sandbox if it's paused
-ssh my-app@tuist.run make test        # one command; ssh exits with its status
-ssh my-org@tuist.run                  # the account's newest running, else paused, sandbox
+# Open a shell, resuming the sandbox if paused
+ssh my-org+my-app@tuist.run
+
+# Run one command and return its exit status
+ssh my-org+my-app@tuist.run make test
 ```
 
 在 Linux 上，你以 `/workspace` 中的 `user` 身分登入；在 macOS 上，則以沙箱指令執行者的身分登入。沙箱在你連線期間會保持喚醒狀態。存取權限遵循與 CLI 相同的規則：你需要權限才能在沙箱中執行指令，而移除你的金鑰、離開組織，或是組織的 SSO 或雙重要素驗證需求變更，都會在兩分鐘內關閉所有開啟的工作階段。目前尚不支援 `scp` 和 `sftp`。
@@ -165,12 +167,12 @@ ssh my-org@tuist.run                  # the account's newest running, else pause
 若要在本機電腦上開啟沙箱的連接埠（例如開發伺服器的連接埠），請使用 `-L` 進行轉發:
 
 ```bash
-ssh -L 3000:localhost:3000 my-app@tuist.run   # then open http://localhost:3000
+ssh -L 3000:localhost:3000 my-org+my-app@tuist.run
 ```
 
-只能轉發沙箱自身的連接埠。在 Linux 上，轉發的連線會在一小時後結束，並由你的客戶端開啟另一個連線。
+接著開啟 `http://localhost:3000`。只能轉送沙箱本身的連接埠。在 Linux 上，轉送的連線會在一小時後結束，你的用戶端會開啟另一個連線。
 
-若要在 Mac 上使用你自己的 SSH 金鑰複製私人儲存庫，請使用 `ssh -A` 連線。沙箱會在連線期間使用你筆電的 SSH agent，金鑰不會離開你的筆電，因此 `git clone git@github.com:owner/repo.git` 可以正常運作。任何能在該沙箱執行指令的人，在你連線期間也能使用你的 agent，因此請僅將其轉送至你信任的沙箱。Linux 沙箱目前不支援 agent 轉送。若要複製檔案，可透過指令進行管道傳輸，例如 `ssh my-app@tuist.run 'cat > notes.txt' < notes.txt`.
+若要在 Mac 上使用自己的 SSH 金鑰複製私人儲存庫，請使用 `ssh -A` 連線。只要連線持續，沙箱就會使用你筆電的 SSH 代理程式，且金鑰不會離開你的筆電，因此 `git clone git@github.com:owner/repo.git` 可以正常運作。任何能在該沙箱中執行指令的人，在你連線期間也能使用你的代理程式，因此請僅將其轉送至你信任的沙箱。Linux 沙箱目前尚不支援代理程式轉送。若要複製檔案，請透過指令進行管道傳輸，例如 `ssh my-org+my-app@tuist.run 'cat > notes.txt' < notes.txt`.
 
 使用 OpenSSH 10 或更新版本時，你也可以使用 `ssh <name>.tuist.run` 連線。SSH 不會告訴伺服器你輸入的主機名稱，因此請在設定 `User` 的任何 `Host *` 區塊上方，新增一次將主機名稱作為使用者名稱傳送的規則:
 

@@ -792,7 +792,7 @@ msgstr "无法验证该通行密钥。请重试。"
 msgid "This passkey is already registered."
 msgstr "该通行密钥已注册。"
 
-#: lib/tuist_web/authentication.ex:963
+#: lib/tuist_web/authentication.ex:961
 #, elixir-autogen, elixir-format
 msgid "Your organizations each require their own single sign-on, so this session can't sign in to the Tuist CLI, app, or MCP clients. Ask an organization admin for help."
 msgstr "你的各个组织都需要各自的单点登录，因此此会话无法登录 Tuist CLI、应用或 MCP 客户端。请向组织管理员寻求帮助。"
@@ -1227,7 +1227,7 @@ msgstr "%{client} 将能够以你的身份使用你的 Tuist 账户，包括你�
 msgid "Continue only if you just started signing in to %{client} yourself."
 msgstr "仅当你刚刚亲自发起登录 %{client} 时才继续。"
 
-#: lib/tuist_web/controllers/oauth/authorize_controller.ex:248
+#: lib/tuist_web/controllers/oauth/authorize_controller.ex:251
 #, elixir-autogen, elixir-format
 msgid "Sign in to %{client} · Tuist"
 msgstr "登录 %{client} · Tuist"
@@ -1272,7 +1272,7 @@ msgstr "应用"
 msgid "Authorize"
 msgstr "授权"
 
-#: lib/tuist_web/controllers/oauth/authorize_controller.ex:247
+#: lib/tuist_web/controllers/oauth/authorize_controller.ex:250
 #, elixir-autogen, elixir-format
 msgid "Authorize application · Tuist"
 msgstr "授权应用 · Tuist"
@@ -1297,7 +1297,7 @@ msgstr "将访问权限授予"
 msgid "Signed in as"
 msgstr "当前登录身份："
 
-#: lib/tuist_web/controllers/oauth/authorize_controller.ex:234
+#: lib/tuist_web/controllers/oauth/authorize_controller.ex:237
 #, elixir-autogen, elixir-format
 msgid "Unnamed application"
 msgstr "未命名应用"
@@ -1367,17 +1367,17 @@ msgstr "移除 SSH 密钥"
 msgid "Remove SSH key?"
 msgstr "移除 SSH 密钥？"
 
-#: lib/tuist_web/live/user_settings_live.ex:161
+#: lib/tuist_web/live/user_settings_live.ex:192
 #, elixir-autogen, elixir-format
 msgid "SSH key added."
 msgstr "SSH 密钥已添加。"
 
-#: lib/tuist_web/live/user_settings_live.ex:189
+#: lib/tuist_web/live/user_settings_live.ex:220
 #, elixir-autogen, elixir-format
 msgid "SSH key removed."
 msgstr "SSH 密钥已移除。"
 
-#: lib/tuist_web/live/user_settings_live.ex:170
+#: lib/tuist_web/live/user_settings_live.ex:201
 #, elixir-autogen, elixir-format
 msgid "You can add up to %{count} SSH keys."
 msgstr "你最多可以添加 %{count} 个 SSH 密钥。"
@@ -1472,12 +1472,12 @@ msgstr "已登录其他账号"
 msgid "This GitHub connection was started for the Tuist account %{handle}. Sign out, then sign in as %{handle} with email, Google or a passkey to connect GitHub."
 msgstr "此 GitHub 连接是为 Tuist 账号 %{handle} 发起的。请先退出登录，然后使用邮箱、Google 或通行密钥以 %{handle} 身份重新登录以连接 GitHub。"
 
-#: lib/tuist_web/authentication.ex:1016
+#: lib/tuist_web/authentication.ex:1014
 #, elixir-autogen, elixir-format
 msgid "%{organization} requires two-factor authentication. Set up an authenticator app to continue."
 msgstr "%{organization} 要求双重身份验证。请设置身份验证器应用以继续。"
 
-#: lib/tuist_web/authentication.ex:985
+#: lib/tuist_web/authentication.ex:983
 #, elixir-autogen, elixir-format
 msgid "%{organization} requires two-factor authentication. Use your passkey to continue."
 msgstr "%{organization} 要求双重身份验证。请使用你的通行密钥以继续。"
@@ -1650,8 +1650,8 @@ msgstr "获取确认码"
 
 #: lib/tuist_web/live/ssh_connection_live.ex:41
 #, elixir-autogen, elixir-format
-msgid "Only continue if you started this connection. It can access this workspace’s sandboxes for up to eight hours."
-msgstr "仅在你发起此连接时才继续。此连接可在长达八小时内访问此工作区的沙盒。"
+msgid "Only continue if you started this connection. It can access this organization’s sandboxes for up to eight hours."
+msgstr "请仅在由你发起此连接时继续。此连接可在长达八小时内访问当前组织的沙盒。"
 
 #: lib/tuist_web/live/ssh_connection_live.ex:29
 #, elixir-autogen, elixir-format

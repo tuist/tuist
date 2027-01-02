@@ -56,6 +56,8 @@ Temel Xcode derleme ve test kayıtlarının şu anda sabit bir zamana dayalı si
 | Derleme makinesi ölçümleri | 90 gün |
 | Xcode proje grafiği kayıtları | 30 gün |
 
+Bazel test çalıştırmaları ve bunların test senaryoları, Bazel'in bildirdiği kullanıcı adını veya tanımlayıcıyı içerebilir. Bu doğrulanmamış tanımlayıcı, Bazel çağrısının süresi dolduğunda da test sonuçlarıyla birlikte kalır.
+
 Bu kayıtlar, ... kapsamındaki indirilebilir derleme arşivlerinden, sonuç paketlerinden ve test eklerinden ayrıdır [yapıt dosyası saklama pencereleri](#hosted-artifact-files). Enterprise'da bu dosyalar 30 gün saklanır; dosyaların süresi dolduktan sonra da ilişkili derleme ve test kayıtları kullanılabilir durumda kalır. Sabit zamana dayalı bir silme programına sahip olmamak, kalıcı kullanılabilirlik garantisi değildir.
 
 ### Diğer pano ve etkinlik verileri {#other-dashboard-and-activity-data}

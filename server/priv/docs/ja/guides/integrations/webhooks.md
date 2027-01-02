@@ -56,7 +56,7 @@ Tuistはイベントを、それらが記述するリソースごとにグルー
 
 各イベントタイプの正確なペイロードスキーマは、 [Tuist APIリファレンス](https://tuist.dev/api/docs#section/Webhook-events) の **Webhookイベント** — 各イベントには、コードジェネレーターから `$ref` できる `components.schemas` 配下に一致する `WebhookXxxEvent` スキーマがあります。
 
-例えば、`test_case.updated`ペイロードには、書き込みを引き起こした正規の遷移をリストする`events`配列（`marked_flaky`, `muted`, `unskipped`、…）、さらに`actor_id`と`alert_id`も含まれるため、受信側で手動による編集と自動化による変更を区別できます。
+`test_case.updated`ペイロードには、書き込みの原因となった遷移をリスト化した`events`配列（`marked_flaky`, `muted`, `unskipped`, …). `actor_user_id`は、レガシーアカウントID（`actor_id`）がnullの場合でも、手動で編集を行ったユーザーを識別します。古いサーバーでは`actor_user_id`が省略される場合があります。. `alert_id`は、変更をトリガーした自動化アラートを識別します。
 
 テストケースのスナップショットには、`account_handle`、, `project_handle`、およびダッシュボード内のテストケースへの `url` が含まれます。
 

@@ -132,32 +132,34 @@ macOSサンドボックスにはTuist CLIが同梱されています。プロジ
 通常の `ssh` とTuistプロファイルのSSHキーを使用してサンドボックスに接続します。Tuist CLIは不要です。
 
 ```bash
-ssh tuist.run
+ssh tuist@tuist.run
 ```
 
 初回接続時は、SSHがホストキーのフィンガープリント `SHA256:6VIg9iEeqjM+pdowZfik8EWTGog+OE4N5V8KL7m6DBQ` を表示していることを確認してから承認してください。まだキーがプロファイルにない場合、ターミナルにリンクとコードが表示されます。リンクを開いてTuistにサインインし、ページに同じコードが表示されていることを確認して承認します。その後、ページに確認コードが表示されるので、それをターミナルに入力すると、同じSSHセッションが継続します。自分のターミナルが表示したリンクのみを開き、確認コードは絶対に共有しないでください。キーの追加は以下の場所からも行えます: **個人設定 > SSHキー**, から削除できます。また、`ssh-key rm` コマンドでも削除可能です。セキュリティキー（`sk-` キー）はサポートされていません。
 
-`ssh tuist.run` を実行すると、サンドボックスを管理するためのプロンプトが開きます。これはシェルではありません:
+`ssh tuist@tuist.run` を使用してサンドボックス管理プロンプトを開きます。`ssh tuist.run` はローカルユーザー名を送信するため、リンク済みの個人アカウントがあればサンドボックスを選択できます。プロンプトで `ls` を実行し、組織のハンドルとサンドボックス名を確認します。
 
 | コマンド | できること |
 | --- | --- |
 | `ls` | 所属するすべてのアカウントのサンドボックスを一覧表示 |
-| `new` | サンドボックスを作成（以下のフラグを参照） |
-| `ssh <name or id>` | サンドボックスでシェルを開く |
+| `new --account my-org` | `my-org` にLinuxサンドボックスを作成する |
+| `ssh my-org+my-app` | `my-org` の `my-app` でシェルを開く |
 | `whoami` | キーでサインインしているユーザーを表示 |
 | `ssh-key ls`, `ssh-key rm <fingerprint or name>` | プロファイルのSSHキーを一覧表示または削除 |
 | `help` | コマンドを一覧表示 |
 
-各コマンドは単独でも実行できます。たとえば `ssh tuist.run ls` や `ssh tuist.run new --macos` などです。マシンリーダブルな出力を得るには `--json` を追加します。
+ターミナルからサンドボックスの一覧表示や作成も可能です。例: `ssh tuist@tuist.run ls --json` や `ssh tuist@tuist.run new --account my-org --macos`.
 
-`new` は個人アカウントにLinuxサンドボックスを作成します。Macを作成するには `--macos` を、組織用に作成するには `--account <handle>` を、`brisk-otter` のような生成される名前の代わりに任意の名前を付けるには `--name <name>` を追加します。. `--repository <owner/name>` を指定すると、そのリポジトリに接続されたプロジェクトのアカウントで、すぐに使用できる状態のサンドボックスが作成されます。Linuxサンドボックスはリポジトリの `[sandbox.linux]` プリビルドから起動され、チェックアウトは `/workspace/amp/repo` に配置されます。`--macos` を指定した場合は [準備済みのMac](#ready-macs), `~/work/<name>` にクローンされます.
+`brisk-otter` のような自動生成名ではなく任意の名前を指定するには `--name my-app` を使用します。その組織のプロジェクトに接続されたリポジトリを指定するには `--repository <owner/name>` を追加します。Linuxサンドボックスはリポジトリの `[sandbox.linux]` プリビルドから開始され、チェックアウトは `/workspace/amp/repo` に配置されます。`--macos` を指定すると、 [準備済みのMac](#ready-macs) チェックアウトは `~/work/<name>` に配置されます.
 
-ユーザー名として、サンドボックスの名前、ID、またはIDの最初の数文字を使用してサンドボックスに直接接続します:
+直接接続するには、`+` の前に組織のハンドルを、後にサンドボックス名、ID、または一意のIDプレフィックス（4文字以上）を配置します。リンク済みの個人アカウントがない場合、名前だけを指定するとサンドボックスの選択ではなく管理プロンプトが開きます。スクリプト内では、`ls` と共にターゲット名だけを指定すると、ファイルではなくサンドボックスが一覧表示されます。
 
 ```bash
-ssh my-app@tuist.run                  # a shell, resuming the sandbox if it's paused
-ssh my-app@tuist.run make test        # one command; ssh exits with its status
-ssh my-org@tuist.run                  # the account's newest running, else paused, sandbox
+# Open a shell, resuming the sandbox if paused
+ssh my-org+my-app@tuist.run
+
+# Run one command and return its exit status
+ssh my-org+my-app@tuist.run make test
 ```
 
 Linuxでは`/workspace`内の`user`としてサインインします。macOSでは、サンドボックスコマンドの実行ユーザーとしてサインインします。接続中はサンドボックスがアクティブな状態を維持します。アクセス権限はCLIと同じルールに従います。サンドボックスでコマンドを実行するには権限が必要であり、キーの削除、組織からの離脱、あるいは組織のSSOまたは二要素認証要件の変更が行われた場合、開いているセッションは2分以内に閉じられます。`scp`と`sftp`はまだサポートされていません。
@@ -165,12 +167,12 @@ Linuxでは`/workspace`内の`user`としてサインインします。macOSで�
 開発サーバーのポートなど、サンドボックスのポートをローカルコンピュータで開くには、`-L`オプションを使用してフォワードします。:
 
 ```bash
-ssh -L 3000:localhost:3000 my-app@tuist.run   # then open http://localhost:3000
+ssh -L 3000:localhost:3000 my-org+my-app@tuist.run
 ```
 
-フォワードできるのはサンドボックス自体のポートのみです。Linuxでは、フォワードされた接続は1時間後に切断され、クライアントが新しい接続を確立します。
+次に `http://localhost:3000` を開きます。フォワードできるのはサンドボックスのポートのみです。Linuxでは、フォワードされた接続は1時間後に切断され、クライアントが新たな接続を開きます。
 
-Macで独自のSSHキーを使用してプライベートリポジトリをクローンするには、`ssh -A` で接続します。すると、サンドボックスは接続中にラップトップのSSHエージェントを使用しますが、キーがラップトップから外出することはないため、`git clone git@github.com:owner/repo.git` が機能します。そのサンドボックスでコマンドを実行できるユーザーは、接続中にあなたのエージェントを使用できるため、信頼できるサンドボックスにのみフォワードしてください。Linuxサンドボックスではまだエージェントフォワーディングがサポートされていません。ファイルをコピーするには、`ssh my-app@tuist.run 'cat > notes.txt' < notes.txt` のようにコマンドを通じてパイプで渡します。.
+Macで自分のSSHキーを使用してプライベートリポジトリをクローンするには、`ssh -A` で接続します。接続中、サンドボックスは秘密鍵をローカルマシンから外に出すことなくSSHエージェントを利用するため、`git clone git@github.com:owner/repo.git` が正常に動作します。そのサンドボックスでコマンドを実行できるユーザーは接続中にあなたのエージェントを利用できてしまうため、信頼できるサンドボックスにのみフォワードしてください。Linuxサンドボックスはまだエージェントフォワーディングに対応していません。ファイルをコピーするには、`ssh my-org+my-app@tuist.run 'cat > notes.txt' < notes.txt` のようにコマンドにパイプして渡します。.
 
 OpenSSH 10以降では、`ssh <name>.tuist.run` で接続することもできます。SSHは入力したホスト名をサーバーに伝えないため、`User` を設定する `Host *` ブロックより上に、ホスト名をユーザー名として送信するルールを1つ追加します。:
 

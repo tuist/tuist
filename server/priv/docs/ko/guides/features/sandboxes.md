@@ -132,32 +132,34 @@ macOS 샌드박스에는 Tuist CLI가 함께 제공됩니다. 프로젝트에서
 일반 `ssh`와 Tuist 프로필의 SSH 키로 샌드박스에 연결할 수 있습니다. Tuist CLI는 필요 없습니다.
 
 ```bash
-ssh tuist.run
+ssh tuist@tuist.run
 ```
 
 처음 연결할 때는 수락하기 전에 ssh가 호스트 키 지문 `SHA256:6VIg9iEeqjM+pdowZfik8EWTGog+OE4N5V8KL7m6DBQ`를 표시하는지 확인하세요. 프로필에 키가 아직 없다면 터미널에 링크와 코드가 출력됩니다. 링크를 열고 Tuist에 로그인한 후 페이지에 동일한 코드가 표시되는지 확인하고 승인하세요. 그러면 페이지에 확인 코드가 표시됩니다. 이 코드를 터미널에 입력하면 동일한 SSH 세션이 계속됩니다. 본인 터미널에서 출력한 링크만 열고, 확인 코드는 절대 공유하지 마세요. 다음 위치에서 키를 추가할 수도 있습니다. **개인 설정 > SSH 키**, 및 해당 위치나 `ssh-key rm`으로 제거할 수 있습니다. 보안 키(`sk-` 키)는 지원되지 않습니다.
 
-`ssh tuist.run`은 샌드박스를 관리하기 위한 프롬프트를 엽니다. 셸은 아닙니다.
+`ssh tuist@tuist.run`을 사용해 샌드박스 관리 프롬프트를 엽니다. `ssh tuist.run`은 로컬 사용자 이름을 전송하므로, 연결된 개인 계정이 있다면 샌드박스를 선택할 수 있습니다. 프롬프트에서 `ls`를 실행해 조직 핸들과 샌드박스 이름을 확인하세요.
 
 | 명령 | 기능 |
 | --- | --- |
 | `ls` | 속해 있는 모든 계정의 샌드박스 목록 표시 |
-| `new` | 샌드박스 생성. 아래 플래그 참조 |
-| `ssh <name or id>` | 샌드박스에서 셸 열기 |
+| `new --account my-org` | `my-org`에 Linux 샌드박스 생성 |
+| `ssh my-org+my-app` | `my-org`의 `my-app`에서 셸 열기 |
 | `whoami` | 키로 로그인한 사용자 표시 |
 | `ssh-key ls`, `ssh-key rm <fingerprint or name>` | 프로필의 SSH 키 목록 표시 또는 제거 |
 | `help` | 명령 목록 표시 |
 
-각 명령은 `ssh tuist.run ls` 또는 `ssh tuist.run new --macos`와 같이 독립적으로도 실행할 수 있습니다. 머신이 읽을 수 있는 출력을 원하면 `--json`을 추가하세요.
+터미널에서 샌드박스를 나열하거나 생성할 수도 있습니다. 예를 들어 `ssh tuist@tuist.run ls --json`이나 `ssh tuist@tuist.run new --account my-org --macos` 명령을 사용할 수 있습니다..
 
-`new`는 개인 계정에 Linux 샌드박스를 생성합니다. Mac을 사용하려면 `--macos`를, 조직을 지정하려면 `--account <handle>`을, `brisk-otter`와 같이 생성된 이름 대신 직접 이름을 지정하려면 `--name <name>`을 추가하세요.. `--repository <owner/name>`은 해당 리포지토리에 연결된 프로젝트가 있는 계정에서 사용할 수 있는 준비된 환경을 제공합니다. 즉, 리포지토리의 `[sandbox.linux]` 프리빌드에서 부팅된 Linux 샌드박스를 생성하며 체크아웃은 `/workspace/amp/repo`에 위치합니다. 또는 `--macos`를 사용하면  [준비된 Mac](#ready-macs), `~/work/<name>`에 클론됩니다. .
+`brisk-otter` 같은 자동 생성 이름 대신 `--name my-app`을 사용해 직접 이름을 지정할 수 있습니다. 해당 조직의 프로젝트에 연결된 저장소를 사용하려면 `--repository <owner/name>`을 추가하세요. Linux는 `/workspace/amp/repo`에 체크아웃된 저장소의 `[sandbox.linux]` 프리빌드로 시작됩니다. `--macos` 플래그를 사용하면 [준비된 Mac](#ready-macs) `~/work/<name>`에 체크아웃됩니다.
 
-사용자 이름으로 샌드박스 이름, ID 또는 ID의 처음 몇 글자를 사용하여 샌드박스에 직접 연결합니다.
+직접 연결하려면 `+` 앞에 조직 핸들을, 뒤에 샌드박스 이름, ID 또는 고유 ID 접두사(최소 4자)를 입력하세요. 연결된 개인 계정이 없다면 이름만 입력할 경우 샌드박스가 선택되지 않고 관리 프롬프트가 열립니다. 스크립트에서 `ls`와 함께 대상만 지정하면 파일 대신 샌드박스가 나열됩니다.
 
 ```bash
-ssh my-app@tuist.run                  # a shell, resuming the sandbox if it's paused
-ssh my-app@tuist.run make test        # one command; ssh exits with its status
-ssh my-org@tuist.run                  # the account's newest running, else paused, sandbox
+# Open a shell, resuming the sandbox if paused
+ssh my-org+my-app@tuist.run
+
+# Run one command and return its exit status
+ssh my-org+my-app@tuist.run make test
 ```
 
 Linux에서는 `/workspace`의 `user`로 로그인하고, macOS에서는 샌드박스 명령이 실행되는 사용자로 로그인합니다. 연결된 동안에는 샌드박스가 활성 상태를 유지합니다. 접근 권한은 CLI와 동일한 규칙을 따릅니다. 샌드박스에서 명령을 실행하려면 권한이 필요하며, 키를 제거하거나 조직을 탈퇴하거나 조직의 SSO 또는 2단계 인증 요구 사항이 변경되면 열려 있는 세션이 2분 이내에 종료됩니다. `scp` 및 `sftp`는 아직 지원되지 않습니다.
@@ -165,12 +167,12 @@ Linux에서는 `/workspace`의 `user`로 로그인하고, macOS에서는 샌드�
 컴퓨터에서 개발 서버 포트와 같은 샌드박스 포트를 열려면 `-L`을 사용해 포워딩하세요:
 
 ```bash
-ssh -L 3000:localhost:3000 my-app@tuist.run   # then open http://localhost:3000
+ssh -L 3000:localhost:3000 my-org+my-app@tuist.run
 ```
 
-샌드박스 자체의 포트만 포워딩할 수 있습니다. Linux에서는 포워딩된 연결이 1시간 후에 종료되며, 클라이언트가 새로운 연결을 엽니다.
+그런 다음 `http://localhost:3000`을 엽니다. 샌드박스 자체의 포트만 포워딩할 수 있습니다. Linux에서는 포워딩된 연결이 1시간 후 종료되며, 클라이언트에서 자동으로 새 연결을 엽니다.
 
-Mac에서 자체 SSH 키로 비공개 리포지토리를 클론하려면 `ssh -A`로 연결하세요. 그러면 연결되어 있는 동안 키가 노트북을 떠나지 않은 상태에서 샌드박스가 노트북의 SSH 에이전트를 사용하므로 `git clone git@github.com:owner/repo.git`이 작동합니다. 해당 샌드박스에서 명령을 실행할 수 있는 모든 사용자가 연결된 동안 에이전트를 사용할 수 있으므로, 신뢰하는 샌드박스에만 전달하세요. Linux 샌드박스는 아직 에이전트 전달을 지원하지 않습니다. 파일을 복사하려면 `ssh my-app@tuist.run 'cat > notes.txt' < notes.txt`와 같이 명령을 통해 파이프하세요..
+Mac에서 개인 SSH 키로 비공개 저장소를 복제하려면 `ssh -A`로 연결하세요. 연결된 동안 키가 노트북 외부로 유출되지 않고 노트북의 SSH 에이전트를 샌드박스에서 사용하므로 `git clone git@github.com:owner/repo.git` 명령이 정상적으로 작동합니다. 해당 샌드박스에서 명령을 실행할 수 있는 모든 사용자가 연결 중에 에이전트를 사용할 수 있으므로, 반드시 신뢰하는 샌드박스에만 포워딩해야 합니다. Linux 샌드박스는 아직 에이전트 포워딩을 지원하지 않습니다. 파일을 복사하려면 `ssh my-org+my-app@tuist.run 'cat > notes.txt' < notes.txt`와 같이 명령어로 파이프하세요..
 
 OpenSSH 10 이상에서는 `ssh <name>.tuist.run`으로 연결할 수도 있습니다. SSH는 서버에 입력한 호스트 이름을 알려주지 않으므로, `User`를 설정하는 `Host *` 블록 위에 사용자 이름으로 전송하는 규칙을 한 번 추가하세요.:
 
