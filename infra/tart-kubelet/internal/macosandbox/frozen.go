@@ -68,10 +68,14 @@ stacks=$(/usr/bin/mktemp -d)/stacks
 /usr/bin/sudo -n /bin/rm -rf "${stacks%/stacks}"
 `
 
-// CaptureFrozen writes captureFrozen's output beside the VM's log. It outlives
-// the sandbox, whose delete is how a frozen guest is usually cleared.
+// frozenLogDir is where CI VMs log, not the sandboxes' own log directory: that
+// one is in the encrypted store, which diag SSH cannot read.
+const frozenLogDir = "/var/log/tart-vms"
+
+// CaptureFrozen writes captureFrozen's output to frozenLogDir. It outlives the
+// sandbox, whose delete is how a frozen guest is usually cleared.
 func (t *TartRuntime) CaptureFrozen(ctx context.Context, r *Record) (string, error) {
-	path := filepath.Join(t.Client.LogDir, r.VMName()+"-frozen-"+time.Now().UTC().Format("20060102T150405Z")+".txt")
+	path := filepath.Join(frozenLogDir, r.VMName()+"-frozen-"+time.Now().UTC().Format("20060102T150405Z")+".txt")
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 	if err != nil {
 		return "", err
