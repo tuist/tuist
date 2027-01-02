@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/tuist/tuist/infra/sandboxd/pkg/protocol"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 )
 
@@ -39,6 +40,8 @@ type fakeRuntime struct {
 	snapshots   map[string]protocol.DiskSnapshotInfo
 	// prepare, when set, runs as a restore's PrepareRestore.
 	prepare func(template, tag string) error
+	// guest, when set, runs as Recover's and a worker status's guest call.
+	guest func(context.Context) error
 }
 
 func (f *fakeRuntime) PrepareRestore(_ context.Context, template, tag string) error {
@@ -135,8 +138,11 @@ func (f *fakeRuntime) Delete(_ context.Context, r *Record) error {
 	delete(f.memory, r.SandboxID)
 	return nil
 }
-func (f *fakeRuntime) Recover(_ context.Context, r *Record) error {
+func (f *fakeRuntime) Recover(ctx context.Context, r *Record) error {
 	f.recovers++
+	if f.guest != nil {
+		return f.guest(ctx)
+	}
 	if f.errorRecovery != nil {
 		return f.errorRecovery
 	}
@@ -197,7 +203,10 @@ func (f *fakeRuntime) DiskSnapshots() ([]protocol.DiskSnapshotInfo, error) {
 	}
 	return out, nil
 }
-func (f *fakeRuntime) Worker(_ context.Context, r *Record, action string, env map[string]string) (WorkerStatus, error) {
+func (f *fakeRuntime) Worker(ctx context.Context, r *Record, action string, env map[string]string) (WorkerStatus, error) {
+	if action == "status" && f.guest != nil {
+		return WorkerStatus{}, f.guest(ctx)
+	}
 	if action == "start" {
 		f.worker = WorkerStatus{Running: true, ID: r.WorkerID}
 		f.workerEnv = env
@@ -342,7 +351,7 @@ func TestDeleteCancelsACreateWaitingForCapacity(t *testing.T) {
 		waitUntil(t, func() bool {
 			m.Gate.Lock()
 			defer m.Gate.Unlock()
-			return m.reserving[a.SandboxID].deleted
+			return m.waiting[a.SandboxID].deleted
 		})
 	}
 	err := m.Create(ctx, a)
@@ -372,7 +381,7 @@ func TestDeleteCancelsACreateQueuedBehindAnotherReservation(t *testing.T) {
 	waitUntil(t, func() bool {
 		m.Gate.Lock()
 		defer m.Gate.Unlock()
-		return m.reserving[a.SandboxID] != nil
+		return m.waiting[a.SandboxID] != nil
 	})
 	if err := m.Delete(ctx, a.SandboxID); err != nil {
 		t.Fatalf("delete of a queued create: %v", err)
@@ -730,6 +739,70 @@ func TestReportsAndCILaunchDoNotWaitForCheckpoint(t *testing.T) {
 	close(r.saveRelease)
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+}
+
+// On 2026-12-29 a frozen guest on larch-b09 held the gate for 30 seconds of
+// every 31, and the host refused every CI runner for four days. While
+// Reconcile waits on such a guest, CI launches, the sandbox keeps its charge,
+// and a delete ends the wait instead of sitting it out.
+func TestFrozenGuestBlocksNeitherCILaunchNorDelete(t *testing.T) {
+	for name, freeze := range map[string]func(*testing.T, *Manager, *fakeRuntime, string){
+		"failed eviction": func(t *testing.T, m *Manager, r *fakeRuntime, _ string) {
+			m.Grace = time.Nanosecond
+			r.saveErr = errors.New("guest returned no completion proof")
+			if m.Reconcile(t.Context()) == nil {
+				t.Fatal("expected the eviction to fail")
+			}
+		},
+		"running worker": func(t *testing.T, m *Manager, _ *fakeRuntime, id string) {
+			if _, err := m.Worker(t.Context(), id, "start", map[string]string{"ANTHROPIC_WORK_ID": "work-1"}); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, r, _, a := harness(t)
+			capacity, _, _ := capacityFixture()
+			m.Capacity = capacity
+			ctx := t.Context()
+			if err := m.Create(ctx, a); err != nil {
+				t.Fatal(err)
+			}
+			freeze(t, m, r, a.SandboxID)
+			waiting := make(chan struct{})
+			r.guest = func(ctx context.Context) error {
+				close(waiting)
+				<-ctx.Done()
+				return ctx.Err()
+			}
+			reconcileCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			done := make(chan error, 1)
+			go func() { done <- m.Reconcile(reconcileCtx) }()
+			<-waiting
+
+			s := &Service{manager: m, capacity: capacity, ready: true}
+			release, err := s.LaunchGuard(ctx, "ci")
+			if err != nil {
+				t.Fatalf("CI launch while the guest hangs: %v", err)
+			}
+			release()
+			pods := capacity.Kube.CoreV1().Pods(Namespace)
+			if _, err := pods.Get(ctx, reservationName(a.SandboxID, "mac-1"), metav1.GetOptions{}); err != nil {
+				t.Fatalf("the hung sandbox lost its charge: %v", err)
+			}
+
+			if err := m.Delete(ctx, a.SandboxID); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-done; err != nil || reconcileCtx.Err() != nil {
+				t.Fatalf("the delete waited for the guest: %v, %v", err, reconcileCtx.Err())
+			}
+			if len(m.Snapshot()) != 0 || len(r.states) != 0 {
+				t.Fatalf("after the delete: %+v, VMs %v", m.Snapshot(), r.states)
+			}
+		})
 	}
 }
 func TestRecoveryRefusesWrongOwnerAndNeverFreesUnknownVM(t *testing.T) {

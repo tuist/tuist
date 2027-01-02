@@ -244,6 +244,9 @@ final native and CI launches under one gate and rereads bound Pending, Running
 and Terminating Pods, enforcing CPU, RAM and Apple's two-VM limit. A resident
 pause retains the full Pod charge. The host repairs missing reservation Pods
 from its journals before CI launches; uncertain ownership fails closed.
+Recovery retries and worker status checks call the guest outside the gate, so a
+frozen guest keeps its own charge but does not refuse CI launches that fit
+beside it.
 
 The background controller checkpoints idle residents after the bounded
 30-second idle grace; a revoked grant does not shorten it. Ownership reconciliation and eviction
