@@ -68,7 +68,7 @@ Patch coverage needs no extra setup: Tuist works out the changed lines from the 
 
 ## Coverage Gate Rules {#coverage-gate-rules}
 
-Coverage gate rules turn those figures into a `tuist/coverage` check on each pull request, which you can make a [required status check](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches#require-status-checks-before-merging) in GitHub. Turn on **Code coverage gate** in **Project settings → Code coverage**, then set the rules. A project with it off, or without rules, gets no check.
+Coverage gate rules turn those figures into a `tuist/coverage` check on each pull request, which you can make a [required status check](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches#require-status-checks-before-merging) in GitHub. Turn on **Code coverage gate** in **Project settings → Code coverage**, then set the rules. A project with it off, or without rules, gets no check. The check is only available for repositories on GitHub.
 
 Each rule applies to **the project** or to **one module**, by its name as shown in Code Coverage, in upper or lower case. An Xcode module's name works with or without its extension, so a rule for `Core` covers `Core.framework`. The project and each module can have one rule. A rule checks any of these:
 
@@ -91,3 +91,5 @@ The check reports once your pipeline signals completion, as the comment does, or
 To merge despite a failed rule, press **Accept** on the check in GitHub. Anyone with write access to the repository can, or only the GitHub users you select in the settings. It applies to that commit: the next push is checked again.
 
 When several Tuist projects are connected to one repository, the first to set up its gate reports as `tuist/coverage` and the others as `tuist/coverage (project)`. The settings page shows the name to require.
+
+In a private repository, the check and patch coverage need the Tuist GitHub App to have read-only access to **Contents**. If the App was installed before it asked for that permission, an owner of the GitHub organization has to accept it in the App's installation settings. While the gate is on, the settings page warns you when it is missing. Once it's accepted, the next commit gets the check.

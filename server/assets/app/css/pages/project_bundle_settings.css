@@ -25,12 +25,6 @@
     font: var(--noora-font-weight-medium) var(--noora-font-heading-xlarge);
   }
 
-  & > [data-part="subtitle"] {
-    margin: 0;
-    color: var(--noora-surface-label-primary);
-    font: var(--noora-font-weight-medium) var(--noora-font-heading-large);
-  }
-
   & > [data-part="bundle-thresholds-card-section"],
   & > [data-part="bundle-approvals-card-section"],
   & > [data-part="coverage-rules-card-section"],

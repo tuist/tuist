@@ -1,6 +1,59 @@
 /* The page's layout, notice, cards and approvals are the Bundles tab's
-   (project_bundle_settings.css). Only the checks in a rule's dialog are its own. */
+   (project_bundle_settings.css). Only the gate's card,
+   laid out as the Integrations tab's GitHub card, and the checks in a rule's
+   dialog are its own. */
 #project-coverage-settings {
+  & > [data-part="coverage-gate-card-section"] {
+    display: flex;
+    flex-direction: row;
+    align-items: flex-start;
+    gap: var(--noora-spacing-7);
+
+    & > [data-part="header"] {
+      display: flex;
+      flex: 1 1 0;
+      flex-direction: column;
+      gap: var(--noora-spacing-2);
+
+      & > [data-part="title"] {
+        color: var(--noora-surface-label-primary);
+        font: var(--noora-font-weight-medium) var(--noora-font-heading-medium);
+      }
+
+      & > [data-part="subtitle"] {
+        color: var(--noora-surface-label-secondary);
+        font: var(--noora-font-weight-regular) var(--noora-font-body-medium);
+      }
+    }
+
+    & > [data-part="content"] {
+      width: 45%;
+    }
+
+    & [data-part="label"],
+    & [data-part="description"] {
+      display: block;
+    }
+
+    & [data-part="description"] {
+      color: var(--noora-surface-label-secondary);
+      font: var(--noora-font-weight-regular) var(--noora-font-body-medium);
+    }
+
+    @media (max-width: 768px) {
+      flex-direction: column;
+      align-items: stretch;
+
+      & > [data-part="header"] {
+        flex: none;
+      }
+
+      & > [data-part="content"] {
+        width: auto;
+      }
+    }
+  }
+
   /* The Bundles dialog spaces its form with a description this one doesn't have. */
   & .noora-modal[data-threshold-modal] [data-part="alert-form"] {
     padding-top: var(--noora-spacing-9);

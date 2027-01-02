@@ -40,28 +40,47 @@
     />
   </.tab_menu_horizontal>
 
-  <h2 data-part="subtitle">
-    {dgettext("dashboard_projects", "Code coverage")}
-  </h2>
-
-  <.alert
-    :if={!@has_vcs_connection}
-    status="information"
-    type="secondary"
-    size="medium"
-    data-part="github-connect-alert"
-    title={
+  <.github_only_notice
+    :if={@enabled}
+    connection={@vcs_connection}
+    account_name={@selected_account.name}
+    connect_title={
       dgettext(
         "dashboard_projects",
-        "Connect the Tuist GitHub App to enable coverage check runs on PRs."
+        "Coverage checks are only available on GitHub. Connect the Tuist GitHub App to get them on pull requests."
+      )
+    }
+    origin_title={
+      dgettext(
+        "dashboard_projects",
+        "Coverage checks are only available on GitHub, and this project is connected to %{repository} on Origin.",
+        repository: @vcs_connection && @vcs_connection.repository_full_handle
+      )
+    }
+  />
+
+  <.alert
+    :if={@enabled && @contents_refused.ok? && @contents_refused.result}
+    id="github-contents-alert"
+    status="warning"
+    type="secondary"
+    size="large"
+    data-part="github-connect-alert"
+    title={
+      dgettext("dashboard_projects", "The Tuist GitHub App can't read this repository's contents")
+    }
+    description={
+      dgettext(
+        "dashboard_projects",
+        "Pull requests get no coverage check or patch coverage until the App has read-only access to Contents. Ask an owner of the GitHub organization to accept the App's new permissions."
       )
     }
   >
-    <:action>
+    <:action :if={@vcs_connection.github_app_installation.html_url}>
       <.link_button
-        href={~p"/#{@selected_account.name}/settings/integrations"}
+        href={@vcs_connection.github_app_installation.html_url}
         target="_blank"
-        label={dgettext("dashboard_projects", "Connect GitHub")}
+        label={dgettext("dashboard_projects", "Review on GitHub")}
         variant="secondary"
       >
         <:icon_right><.external_link /></:icon_right>
@@ -69,18 +88,28 @@
     </:action>
   </.alert>
 
-  <.toggle
-    id="coverage-gate-toggle"
-    label={dgettext("dashboard_projects", "Code coverage gate")}
-    description={
-      dgettext(
-        "dashboard_projects",
-        "Check the coverage of every pull request. While off, pull requests get no coverage check and your rules are kept. If the check is required in GitHub, remove that requirement before turning this off."
-      )
-    }
-    checked={@enabled}
-    data-on-checked-change="toggle_gate"
-  />
+  <.card_section data-part="coverage-gate-card-section">
+    <div data-part="header">
+      <span data-part="title">{dgettext("dashboard_projects", "Code coverage gate")}</span>
+      <span data-part="subtitle">
+        {dgettext("dashboard_projects", "Check the coverage of every pull request.")}
+      </span>
+    </div>
+    <div data-part="content">
+      <.toggle
+        id="coverage-gate-toggle"
+        label={dgettext("dashboard_projects", "Check pull requests")}
+        description={
+          dgettext(
+            "dashboard_projects",
+            "If GitHub requires this check, remove the requirement before turning it off."
+          )
+        }
+        checked={@enabled}
+        data-on-checked-change="toggle_gate"
+      />
+    </div>
+  </.card_section>
 
   <.card_section :if={@enabled} data-part="coverage-rules-card-section">
     <div data-part="header">

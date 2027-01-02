@@ -375,6 +375,44 @@ defmodule Tuist.VCSTest do
     end
   end
 
+  describe "contents_refused?/1" do
+    setup do
+      %{
+        project:
+          ProjectsFixtures.project_fixture(
+            default_branch: "main",
+            vcs_connection: [repository_full_handle: "tuist/app"]
+          )
+      }
+    end
+
+    test "is true when the App lacks the permission to read the repository's contents", %{project: project} do
+      stub(Req, :get, fn opts ->
+        assert opts[:url] == "https://api.github.com/repos/tuist/app/git/matching-refs/heads/main"
+        {:ok, %Req.Response{status: 403, body: %{"message" => "Resource not accessible by integration"}}}
+      end)
+
+      assert VCS.contents_refused?(project)
+    end
+
+    test "is false when GitHub answers, or fails for another reason", %{project: project} do
+      for response <- [
+            %Req.Response{status: 200, body: []},
+            %Req.Response{status: 403, body: %{"message" => "You have exceeded a secondary rate limit"}},
+            %Req.Response{status: 403, body: %{"message" => "The organization has an IP allow list enabled"}},
+            %Req.Response{status: 404, body: %{"message" => "Not Found"}}
+          ] do
+        stub(Req, :get, fn _opts -> {:ok, response} end)
+        refute VCS.contents_refused?(project)
+      end
+    end
+
+    test "asks nothing of GitHub for a project that isn't connected to it" do
+      reject(&Req.get/1)
+      refute VCS.contents_refused?(ProjectsFixtures.project_fixture())
+    end
+  end
+
   describe "post_vcs_pull_request_comment/1 coverage" do
     setup do
       account = AccountsFixtures.user_fixture(preload: [:account]).account

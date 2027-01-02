@@ -10,6 +10,22 @@ defmodule TuistWeb.ProjectBundleSettingsLiveTest do
   alias Tuist.VCS
   alias TuistTestSupport.Fixtures.BundlesFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
+  alias TuistTestSupport.Fixtures.VCSFixtures
+
+  test "doesn't tell a project connected to Origin to connect GitHub", %{
+    conn: conn,
+    organization: organization,
+    project: project
+  } do
+    path = ~p"/#{organization.account.name}/#{project.name}/settings/bundles"
+    {:ok, lv, _html} = live(conn, path)
+    assert has_element?(lv, "#github-only-notice a", "Connect GitHub")
+
+    VCSFixtures.origin_connection_fixture(project, "acme/rocket")
+    {:ok, lv, _html} = live(conn, path)
+    assert has_element?(lv, "#github-only-notice", "acme/rocket")
+    refute has_element?(lv, "#github-only-notice a")
+  end
 
   describe "create threshold" do
     test "shows MB unit help below the input, only for absolute limits", %{

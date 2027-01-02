@@ -1081,6 +1081,34 @@ defmodule Tuist.VCS do
     end
   end
 
+  @doc """
+  Whether GitHub refuses the App the contents of the project's connected
+  repository, which the coverage check and patch coverage read. It does in a
+  private repository until the installation grants the App `contents: read`; a
+  public one needs no permission, so GitHub is asked for the default branch
+  rather than for the installation's permissions. Any other failure is false.
+  """
+  def contents_refused?(%Project{} = project) do
+    project = Repo.preload(project, vcs_connection: :github_app_installation)
+
+    with %VCSConnection{
+           provider: :github,
+           repository_full_handle: handle,
+           github_app_installation: %GitHubAppInstallation{} = installation
+         } <- project.vcs_connection,
+         {:error, "Unexpected status code: 403" <> body} <-
+           Client.list_matching_refs(%{
+             repository_full_handle: handle,
+             installation: installation,
+             prefix: "heads/#{project.default_branch}"
+           }) do
+      # GitHub also answers 403 for an IP allow list, which no permission fixes.
+      String.contains?(body, "Resource not accessible by integration")
+    else
+      _ -> false
+    end
+  end
+
   defp compare_changed_lines(installation, handle, base_sha, head_sha) do
     with {:ok, %{"files" => files}} <-
            Client.compare_commits(%{

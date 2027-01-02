@@ -39,9 +39,6 @@
       patch={~p"/#{@selected_account.name}/#{@selected_project.name}/settings/coverage"}
     />
   </.tab_menu_horizontal>
-  <h2 data-part="subtitle">
-    {dgettext("dashboard_projects", "General")}
-  </h2>
   <.card_section
     :if={Tuist.Projects.Project.xcode_project?(@selected_project)}
     data-part="preview-access-card-section"

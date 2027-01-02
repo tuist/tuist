@@ -40,10 +40,6 @@
     />
   </.tab_menu_horizontal>
 
-  <h2 data-part="subtitle">
-    {dgettext("dashboard_projects", "Bundles")}
-  </h2>
-
   <.card_section data-part="bundle-thresholds-card-section">
     <div data-part="header">
       <div data-part="title-group">
@@ -59,30 +55,23 @@
       </div>
     </div>
     <div data-part="content">
-      <.alert
-        :if={!@has_vcs_connection}
-        status="information"
-        type="secondary"
-        size="medium"
-        data-part="github-connect-alert"
-        title={
+      <.github_only_notice
+        connection={@vcs_connection}
+        account_name={@selected_account.name}
+        connect_title={
           dgettext(
             "dashboard_projects",
-            "Connect the Tuist GitHub App to enable bundle size check runs on PRs."
+            "Bundle size checks are only available on GitHub. Connect the Tuist GitHub App to get them on pull requests."
           )
         }
-      >
-        <:action>
-          <.link_button
-            href={~p"/#{@selected_account.name}/settings/integrations"}
-            target="_blank"
-            label={dgettext("dashboard_projects", "Connect GitHub")}
-            variant="secondary"
-          >
-            <:icon_right><.external_link /></:icon_right>
-          </.link_button>
-        </:action>
-      </.alert>
+        origin_title={
+          dgettext(
+            "dashboard_projects",
+            "Bundle size checks are only available on GitHub, and this project is connected to %{repository} on Origin.",
+            repository: @vcs_connection && @vcs_connection.repository_full_handle
+          )
+        }
+      />
       <div data-part="alert-section">
         <div data-part="subsection-header">
           <h3 data-part="subsection-title">

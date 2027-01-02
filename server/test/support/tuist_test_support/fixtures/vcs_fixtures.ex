@@ -1,6 +1,8 @@
 defmodule TuistTestSupport.Fixtures.VCSFixtures do
   @moduledoc false
 
+  alias Tuist.Origin.Installation, as: OriginInstallation
+  alias Tuist.Projects
   alias Tuist.Repo
   alias Tuist.VCS.GitHubAppInstallation
   alias TuistTestSupport.Fixtures.AccountsFixtures
@@ -39,5 +41,22 @@ defmodule TuistTestSupport.Fixtures.VCSFixtures do
     |> GitHubAppInstallation.changeset(attrs)
     |> Repo.insert!()
     |> Repo.preload(Keyword.get(opts, :preload, []))
+  end
+
+  def origin_connection_fixture(project, repository_full_handle) do
+    installation =
+      %{installation_id: "i_#{project.id}", app_id: "app_tuist", namespace_id: "ns_test", account_id: project.account_id}
+      |> OriginInstallation.changeset()
+      |> Repo.insert!()
+
+    {:ok, connection} =
+      Projects.create_vcs_connection(%{
+        provider: :origin,
+        repository_full_handle: repository_full_handle,
+        project_id: project.id,
+        origin_app_installation_id: installation.id
+      })
+
+    connection
   end
 end

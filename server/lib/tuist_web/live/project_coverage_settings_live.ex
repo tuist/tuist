@@ -8,12 +8,15 @@ defmodule TuistWeb.ProjectCoverageSettingsLive do
   use TuistWeb, :live_view
   use Noora
 
+  import TuistWeb.Components.GitHubNotices
+
   alias Tuist.Authorization
   alias Tuist.Projects
   alias Tuist.Repo
   alias Tuist.Tests.Coverage
   alias Tuist.Tests.Coverage.Gates
   alias Tuist.Tests.Coverage.Gates.Rule
+  alias Tuist.VCS
   alias TuistWeb.Helpers.OpenGraph
 
   require Logger
@@ -43,6 +46,8 @@ defmodule TuistWeb.ProjectCoverageSettingsLive do
        )
      )
      |> assign(:has_vcs_connection, Projects.has_vcs_connection?(connected))
+     |> assign(:vcs_connection, connected.vcs_connection)
+     |> assign_async(:contents_refused, fn -> {:ok, %{contents_refused: VCS.contents_refused?(connected)}} end)
      |> assign(:check_name, Gates.check_name(project))
      |> assign(:approval_policy, policy.approval_policy)
      |> assign(:approvers, Gates.list_approvers(project))

@@ -7,8 +7,11 @@ defmodule TuistWeb.ProjectCoverageSettingsLiveTest do
   import Mimic
   import Phoenix.LiveViewTest
 
+  alias Tuist.GitHub.Client
   alias Tuist.Tests.Coverage.Gates
   alias Tuist.VCS
+  alias TuistTestSupport.Fixtures.ProjectsFixtures
+  alias TuistTestSupport.Fixtures.VCSFixtures
 
   setup %{conn: conn, organization: organization, project: project} do
     {:ok, lv, _html} = live(conn, ~p"/#{organization.account.name}/#{project.name}/settings/coverage")
@@ -62,6 +65,63 @@ defmodule TuistWeb.ProjectCoverageSettingsLiveTest do
     {:ok, general, _html} = live(conn, settings)
     refute has_element?(general, tab)
     assert_raise TuistWeb.Errors.NotFoundError, fn -> live(conn, settings <> "/coverage") end
+  end
+
+  test "asks for the permission GitHub refuses the App, only while the gate is on", %{
+    conn: conn,
+    organization: organization
+  } do
+    project =
+      ProjectsFixtures.project_fixture(
+        account_id: organization.account.id,
+        default_branch: "main",
+        vcs_connection: [repository_full_handle: "tuist/app"]
+      )
+
+    installation_url = "https://github.com/organizations/tuist/settings/installations/1"
+
+    Tuist.Repo.update_all(VCS.GitHubAppInstallation, set: [html_url: installation_url])
+    path = ~p"/#{organization.account.name}/#{project.name}/settings/coverage"
+    alert = "#github-contents-alert"
+
+    stub(Client, :list_matching_refs, fn %{repository_full_handle: "tuist/app"} -> {:ok, []} end)
+    {:ok, lv, _html} = live(conn, path)
+    render_hook(lv, "toggle_gate", %{"checked" => true})
+    render_async(lv)
+    refute has_element?(lv, alert)
+    render_hook(lv, "toggle_gate", %{"checked" => false})
+
+    stub(Client, :list_matching_refs, fn _params ->
+      {:error, ~s(Unexpected status code: 403. Body: {"message":"Resource not accessible by integration"})}
+    end)
+
+    {:ok, lv, _html} = live(conn, path)
+    render_async(lv)
+    refute has_element?(lv, alert)
+
+    render_hook(lv, "toggle_gate", %{"checked" => true})
+    assert has_element?(lv, "#{alert} a[href='#{installation_url}']")
+  end
+
+  test "says the check needs GitHub only while the gate is on, without telling an Origin project to connect it", %{
+    conn: conn,
+    organization: organization,
+    project: project
+  } do
+    path = ~p"/#{organization.account.name}/#{project.name}/settings/coverage"
+    {:ok, lv, _html} = live(conn, path)
+    assert has_element?(lv, "#github-only-notice a", "Connect GitHub")
+
+    render_hook(lv, "toggle_gate", %{"checked" => false})
+    refute has_element?(lv, "#github-only-notice")
+
+    VCSFixtures.origin_connection_fixture(project, "acme/rocket")
+    {:ok, lv, _html} = live(conn, path)
+    refute has_element?(lv, "#github-only-notice")
+
+    render_hook(lv, "toggle_gate", %{"checked" => true})
+    assert has_element?(lv, "#github-only-notice", "acme/rocket")
+    refute has_element?(lv, "#github-only-notice a")
   end
 
   test "turning the gate off keeps the rules and hides them", %{lv: lv, project: project} do

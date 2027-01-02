@@ -15,12 +15,6 @@
     font: var(--noora-font-weight-medium) var(--noora-font-heading-xlarge);
   }
 
-  & > [data-part="subtitle"] {
-    margin: 0;
-    color: var(--noora-surface-label-primary);
-    font: var(--noora-font-weight-medium) var(--noora-font-heading-large);
-  }
-
   & > [data-part="preview-access-card-section"],
   & > [data-part="sandbox-prebuilds-card-section"] {
     & > [data-part="content"] {

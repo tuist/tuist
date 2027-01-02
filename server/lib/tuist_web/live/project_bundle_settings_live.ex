@@ -3,6 +3,7 @@ defmodule TuistWeb.ProjectBundleSettingsLive do
   use TuistWeb, :live_view
   use Noora
 
+  import TuistWeb.Components.GitHubNotices
   import TuistWeb.Helpers.TranslatedHTML
 
   alias Tuist.Authorization
@@ -34,6 +35,7 @@ defmodule TuistWeb.ProjectBundleSettingsLive do
         )
       )
       |> assign(:has_vcs_connection, has_vcs_connection)
+      |> assign(:vcs_connection, project.vcs_connection)
       |> assign(:approval_policies, @approval_policies)
       |> assign_threshold_defaults(selected_project)
       |> assign_approval_defaults(selected_project)
