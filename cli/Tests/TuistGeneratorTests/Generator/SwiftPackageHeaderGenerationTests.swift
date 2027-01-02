@@ -354,4 +354,53 @@ struct SwiftPackageHeaderGenerationTests {
         #expect(binary.projects[root]?.targets["Consumer"]?.settings?.base["OTHER_CFLAGS"] == nil)
         #expect(binary.projects[root]?.targets["Consumer"]?.settings?.base["HEADER_SEARCH_PATHS"] == nil)
     }
+
+    @Test(arguments: ["/Checkout", "/Users/ci/Other Checkout"] as [AbsolutePath])
+    func headerSearchPathsWithSpacesDoNotDependOnTheCheckoutPath(checkout: AbsolutePath) throws {
+        #expect(try consumerHeaderSearchPaths(
+            checkout: checkout,
+            packageSearchPaths: ["$(SRCROOT)/Sources/Kits", "\"$(SRCROOT)/Sources/Data Model\""]
+        ) == .array([
+            "$(inherited)",
+            "\"$(PROJECT_DIR)/../../Package/Sources/Data Model\"",
+            "\"$(PROJECT_DIR)/../../Package/Sources/Kits\"",
+        ]))
+    }
+
+    @Test func headerSearchPathsWithSeveralQuotedPathsAreKept() throws {
+        #expect(try consumerHeaderSearchPaths(
+            checkout: "/Checkout",
+            packageSearchPaths: ["\"/SDK/First Headers\" \"/SDK/Second Headers\""]
+        ) == .array(["$(inherited)", "\"/SDK/First Headers\" \"/SDK/Second Headers\""]))
+    }
+
+    private func consumerHeaderSearchPaths(
+        checkout: AbsolutePath,
+        packageSearchPaths: [String]
+    ) throws -> SettingValue? {
+        let root = checkout.appending(component: "Package")
+        let include = root.appending(component: "include")
+        let package = Target.test(
+            name: "CLib",
+            settings: .test(base: ["HEADER_SEARCH_PATHS": .array(packageSearchPaths)]),
+            headers: .test(sourceLayout: .init(
+                root: root, publicHeaders: include, moduleMap: include.appending(component: "module.modulemap"),
+                moduleName: "CLib", usesDirectoryModuleMap: false
+            ))
+        )
+        let consumer = Target.test(name: "Consumer")
+        let graph = Graph.test(
+            path: root,
+            projects: [root: .test(
+                path: root,
+                xcodeProjPath: checkout.appending(components: "Derived", "CLib", "CLib.xcodeproj"),
+                targets: [package, consumer]
+            )],
+            dependencies: [
+                .target(name: "Consumer", path: root): [.target(name: "CLib", path: root)],
+            ]
+        )
+        let (mapped, _, _) = try SwiftPackageSourceHeadersMapper().map(graph: graph, environment: MapperEnvironment())
+        return mapped.projects[root]?.targets["Consumer"]?.settings?.base["HEADER_SEARCH_PATHS"]
+    }
 }
