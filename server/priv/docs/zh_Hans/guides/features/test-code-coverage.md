@@ -68,7 +68,7 @@
 
 ## 覆盖率门禁规则 {#coverage-gate-rules}
 
-覆盖率门禁规则将这些数据转化为每个拉取请求上的 `tuist/coverage` 检查，你可以将其设为 [必需的状态检查](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches#require-status-checks-before-merging) 在 GitHub 中。开启 **代码覆盖率门禁** 于 **项目设置 → 代码覆盖率**, 然后设置规则。如果项目关闭此功能或未设置规则，则不会进行检查。
+覆盖率门禁规则将这些数据转化为每个拉取请求上的 `tuist/coverage` 检查，你可以将其设为 [必需的状态检查](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches#require-status-checks-before-merging) 在 GitHub 中。开启 **代码覆盖率门禁** 于 **项目设置 → 代码覆盖率**, 然后设置规则。关闭该功能或未设置规则的项目不会进行检查。该检查仅适用于 GitHub 上的仓库。
 
 每条规则适用于 **项目** 或 **单个模块**, 的名称，名称以“代码覆盖率”中显示的大小写为准。Xcode 模块的名称带或不带扩展名均可生效，因此针对 `Core` 的规则也会覆盖 `Core.framework`。项目和每个模块各可设置一条规则。规则可检查以下任意一项：
 
@@ -91,3 +91,5 @@
 若要在规则失败的情况下强制合并，请点击 **接受** 在 GitHub 的检查项上。任何拥有仓库写入权限的人都可以执行此操作，或者你也可以在设置中指定仅限特定的 GitHub 用户。该操作仅对当前提交有效：下一次推送将重新进行检查。
 
 当多个 Tuist 项目连接到同一个仓库时，第一个设置门禁的项目会报告为 `tuist/coverage`，其他项目则报告为 `tuist/coverage (project)`。设置页面会显示需要设为必需的准确名称。
+
+在私有仓库中，检查和补丁覆盖率需要 Tuist GitHub App 拥有对 **仓库内容**. 如果在该权限被请求之前就已安装了该 App，则 GitHub 组织的所有者必须在 App 的安装设置中接受该权限。启用此检查时，如果缺少该权限，设置页面会发出警告。接受权限后，下一次提交就会触发检查。

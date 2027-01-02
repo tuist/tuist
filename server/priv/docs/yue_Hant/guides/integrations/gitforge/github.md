@@ -43,23 +43,26 @@ Tuist 需要以下
 
 #### 儲存庫權限 {#github-app-permissions}
 
-用於 PR 留言同 bundle 大小檢查： **權限** 存取
+用於 PR 留言同 bundle 大小檢查： **權限** 用於 PR 評論、bundle 大小檢查同覆蓋率檢查：
 
 | 用途 | 存取 | 權限 |
 |---|---|---|
 | 元數據 (`metadata`) | 唯讀 | 基本儲存庫元數據；GitHub 規定每個 App 都必須具備 |
 | 拉取請求 (`pull_requests`) | 讀寫 | 讀取拉取請求（包括其 head commit SHA），以及列出、發佈和更新 PR 留言 |
-| 檢查 (`checks`) | 讀寫 | 建立和更新檢查執行，包括 bundle-size 通過/失敗檢查 |
+| 檢查 (`checks`) | 讀寫 | 建立及更新 check run，包括 bundle 大小與覆蓋率檢查 |
+| 內容 (`contents`) | 唯讀 | 讀取並比較 commit，用於私有儲存庫的覆蓋率檢查與 patch 覆蓋率 |
 
-Tuist 使用 `check_run` webhook 事件來處理 bundle-size 檢查動作。manifest 流程會自動設定此訂閱。
+Tuist 使用 `check_run` webhook 事件處理 bundle 大小與覆蓋率檢查嘅動作。manifest flow 會自動設定呢個訂閱。
 
-2026 年 11 月前註冊嘅 App 亦曾要求 **目錄** （讀取）、 **Issues** （讀寫），以及 `Pull request` 同 `Issue comment` 事件。Tuist 並冇使用呢啲權限。你可以喺 GitHub Enterprise Server 實例嘅 App 設定入面移除佢哋；移除權限會即時生效，唔使重新安裝 App。
+如果你嘅 App 註冊時未有 **目錄**, 私有儲存庫將無法進行覆蓋率檢查或 patch 覆蓋率，而且 **專案設定 → 程式碼覆蓋率** 喺覆蓋率 gate 開啟時會如此提示。請喺你嘅 GitHub Enterprise Server 實例嘅 App 設定中加入權限，然後喺安裝該 App 嘅位置接受授權。
+
+2026 年 11 月前註冊嘅 App 亦曾要求 **Issues** （讀取與寫入），以及 `Pull request` 與 `Issue comment` 事件。Tuist 唔會用佢哋生成報告同進行檢查。你可以喺 App 設定中移除佢哋；移除權限毋須重新安裝 App 即可生效。
 
 #### Workflows 應用程式權限 {#github-app-workflows}
 
 <.localized_link href="/guides/features/workflows">Workflows</.localized_link> 需要嘅權限比 manifest flow 請求嘅更多。請喺你 instance 嘅 App 設定入面加入呢啲權限，然後喺安裝 App 嘅地方接受新權限：
 
-- **目錄** (`contents`)，唯讀，用於接收推送及複製私人儲存庫。
+- **目錄** (`contents`)，唯讀，如果你嘅 App 尚未設定，用嚟接收 push 同 clone 私有儲存庫。
 - `Push` 同 `Pull request` 事件，會啟動執行。
 
 #### 輪換憑證 {#rotating-credentials}

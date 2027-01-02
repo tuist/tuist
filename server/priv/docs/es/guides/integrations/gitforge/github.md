@@ -43,23 +43,26 @@ No se necesita configuración adicional en el servidor de Tuist; el flujo de man
 
 #### Permisos de la app y eventos de webhook {#github-app-permissions}
 
-Tuist requiere los siguientes **permisos de repositorio** para comentarios en PR y comprobaciones de tamaño del paquete:
+Tuist requiere los siguientes **permisos de repositorio** para comentarios de PR, comprobaciones de tamaño del bundle y comprobaciones de cobertura:
 
 | Permiso | Acceso | Se usa para |
 |---|---|---|
 | Metadatos (`metadata`) | Solo lectura | Metadatos básicos del repositorio; requeridos por GitHub para cada App |
 | Pull requests (`pull_requests`) | Lectura y escritura | Lectura de pull requests, incluyendo el SHA de su commit head, y listado, publicación y actualización de comentarios de PR |
-| Checks (`checks`) | Lectura y escritura | Creación y actualización de check runs, incluyendo checks de aprobación o rechazo de tamaño de bundle |
+| Checks (`checks`) | Lectura y escritura | Creación y actualización de ejecuciones de comprobación, incluidas las comprobaciones de tamaño del bundle y de cobertura |
+| Contenido (`contents`) | Solo lectura | Lectura y comparación de commits, para comprobaciones de cobertura y cobertura de parches en repositorios privados |
 
-Tuist usa el evento de webhook `check_run` para gestionar las acciones de check de tamaño de bundle. El flujo de manifiesto configura esta suscripción automáticamente.
+Tuist utiliza el evento de webhook `check_run` para gestionar las acciones de las comprobaciones de tamaño del bundle y de cobertura. El flujo del manifiesto configura esta suscripción automáticamente.
 
-Las apps registradas antes de noviembre de 2026 también solicitaron **Contenido** (lectura), **Incidencias** (lectura y escritura), y los eventos `Pull request` e `Issue comment`. Tuist no los utiliza. Puedes eliminarlos en la configuración de la app en tu instancia de GitHub Enterprise Server; la eliminación de permisos surte efecto sin necesidad de reinstalar la app.
+Si tu App se registró sin **Contenido**, los repositorios privados no obtienen ninguna comprobación de cobertura ni cobertura de parches, y **Ajustes del proyecto → Cobertura de código** lo indica mientras la puerta de cobertura está activada. Añade el permiso en los ajustes de la App en tu instancia de GitHub Enterprise Server y, a continuación, acéptalo donde esté instalada la App.
+
+Las apps registradas antes de noviembre de 2026 también solicitaron **Incidencias** (lectura y escritura), y los eventos `Pull request` e `Issue comment`. Tuist no los utiliza para informes ni comprobaciones. Puedes eliminarlos en los ajustes de la App; la eliminación de permisos surte efecto sin necesidad de reinstalar la App.
 
 #### Permisos de la app para Workflows {#github-app-workflows}
 
 <.localized_link href="/guides/features/workflows">Workflows</.localized_link> requiere más permisos que los solicitados en el flujo del manifiesto. Añádelos en la configuración de la app en tu instancia y, a continuación, acepta los nuevos permisos donde está instalada la app:
 
-- **Contenido** (`contents`), de solo lectura, para recibir pushes y clonar repositorios privados.
+- **Contenido** (`contents`), de solo lectura, si tu App aún no lo tiene, para recibir pushes y clonar repositorios privados.
 - Los eventos `Push` y `Pull request`, que inician las ejecuciones.
 
 #### Rotación de credenciales {#rotating-credentials}

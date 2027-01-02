@@ -68,7 +68,7 @@
 
 ## カバレッジゲートルール {#coverage-gate-rules}
 
-カバレッジゲートルールは、これらの数値を各プルリクエストの`tuist/coverage`チェックに変換し、 [必須ステータスチェック](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches#require-status-checks-before-merging) にできます。 **Code coverage gate** を **プロジェクト設定 → Code coverage**, で有効にし、ルールを設定します。無効になっているプロジェクトやルールが設定されていないプロジェクトには、チェックは適用されません。
+カバレッジゲートルールは、これらの数値を各プルリクエストの`tuist/coverage`チェックに変換し、 [必須ステータスチェック](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches#require-status-checks-before-merging) にできます。 **Code coverage gate** を **プロジェクト設定 → Code coverage**, 次にルールを設定します。この機能をオフにしているか、ルールが設定されていないプロジェクトではチェックは実行されません。このチェックはGitHub上のリポジトリでのみ利用できます。
 
 各ルールは、 **プロジェクト** または **1つのモジュール**, に、Code Coverageに表示される名前で適用されます。大文字と小文字は区別されません。Xcodeモジュールの名前は拡張子の有無にかかわらず機能するため、`Core`のルールは`Core.framework`にも適用されます。プロジェクトと各モジュールには1つのルールを設定できます。ルールは以下のいずれかをチェックします。
 
@@ -91,3 +91,5 @@
 失敗したルールを無視してマージするには、GitHubのチェックで **Accept** をクリックします。リポジトリへの書き込みアクセス権を持つ誰でもこれを行えますが、設定で選択したGitHubユーザーのみに制限することもできます。これはそのコミットにのみ適用され、次のプッシュでは再度チェックされます。
 
 複数のTuistプロジェクトが1つのリポジトリに接続されている場合、最初にゲートを設定したプロジェクトが`tuist/coverage`として報告され、他のプロジェクトは`tuist/coverage (project)`として報告されます。設定ページには、必須にするための名前が表示されます。
+
+プライベートリポジトリでは、チェックとパッチカバレッジのために、Tuist GitHub Appが次の対象に対する読み取り専用アクセス権を持っている必要があります **コンテンツ**. その権限の追加前にAppがインストールされていた場合は、GitHub OrganizationのオーナーがAppのインストール設定で権限を承認する必要があります。このゲートが有効になっている間、設定ページには権限が不足しているという警告が表示されます。承認後、次のコミットからチェックが実行されるようになります。

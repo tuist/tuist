@@ -23,7 +23,7 @@
 npx --yes @tuist/t3-sandbox ssh --platform all
 ```
 
-该命令会创建一个名为 `t3-code` 的持久化 Linux 沙盒和一个名为 `t3-code-macos` 的 Mac 沙盒，将 `tuist-linux` 和 `tuist-macos` 主机添加到你的 `~/.ssh/config` 中，并分别连接它们以验证是否正常工作。首次运行时，`ssh` 会要求你接受主机密钥，如果你的 SSH 密钥尚未添加到 Tuist 配置中，还会显示一个添加链接；<.localized_link href="/guides/features/sandboxes#ssh">通过 SSH 连接</.localized_link> 页面提供了用于比对的指纹。
+它会创建一个名为 `t3-code-<your handle>` 的持久化 Linux 沙箱和一个名为 `t3-code-<your handle>-macos` 的 Mac 沙箱，将主机 `tuist-linux` 和 `tuist-macos` 添加到你的 `~/.ssh/config` 中，并连接到每个沙箱以检查其是否正常工作。首次连接时，`ssh` 会要求你接受主机密钥，如果你的 SSH 密钥尚未添加到 Tuist 个人资料中，还会显示一个添加链接；<.localized_link href="/guides/features/sandboxes#ssh">通过 SSH 连接</.localized_link> 页面提供了用于比对的指纹。
 
 然后，在 T3 Code 中打开 **设置 > 环境**, 选择 **添加环境 > SSH** 并选择 `tuist-linux` 或 `tuist-macos`。T3 Code 会在沙盒中安装并启动其服务，并通过 SSH 连接进行访问，因此没有任何公开内容，也无需配对链接。
 
@@ -41,13 +41,13 @@ npx --yes @tuist/t3-sandbox ssh --platform all
 npx --yes @tuist/t3-sandbox open --platform all
 ```
 
-首次运行时，会创建一个名为 `t3-code` 的持久化 Linux 沙盒和一个名为 `t3-code-macos` 的 Mac 沙盒，在两者中安装 T3 Code 并启动服务器，耗时约半分钟。随后打开与两者配对的 T3 Code 应用，并输出用于配对浏览器的链接。每个配对链接仅限使用一次。使用默认的 `--platform linux` 或 `--platform macos` 仅打开其中一个。
+首次运行时，它会创建一个名为 `t3-code-<your handle>` 的持久化 Linux 沙箱和一个名为 `t3-code-<your handle>-macos` 的 Mac 沙箱，在两者中安装 T3 Code 并启动其服务器，这大约需要半分钟。然后，它会打开与每个沙箱配对的 T3 Code 应用。它还会打印出用于在浏览器中配对的链接。每个配对链接仅可使用一次。使用默认的 `--platform linux` 或 `--platform macos` 则只打开其中一个。
 
 在另一台设备上再次运行，或在移除配对后重新运行以再次配对。它会复用相同的沙盒和服务器，耗时仅一两秒。
 
 如果你属于多个 Tuist 账号，请添加 `--account <handle>` 或设置 `TUIST_ACCOUNT_HANDLE`。其他选项：
 
-- `--name <name>` 使用另一个沙盒，例如每个项目一个。使用 `--platform all` 时，Mac 的名称会加上 `-macos` 后缀。
+- `--name <name>` 可使用其他沙箱，例如每个项目一个。使用 `--platform all` 时，Mac 沙箱的名称会加上 `-macos` 后缀。0.4.1 及更早版本将沙箱命名为 `t3-code` 和 `t3-code-macos`；传入该名称即可继续使用或删除你创建的沙箱。
 - `--retention-days <days>` 在 Linux 沙盒休眠达到指定天数且未被唤醒时将其删除。
 - `--restart` 重启正在运行的 T3 Code 服务器，例如为其提供新的代理凭证。已配对的客户端保持配对状态。
 - `--no-open` 仅打印链接，`--json` 则以 JSON 格式打印。
@@ -56,7 +56,7 @@ npx --yes @tuist/t3-sandbox open --platform all
 
 新沙盒没有登录任何代理，因此 T3 Code 会要求你设置一个。选择 **设置** 在 T3 Code 设置中 Claude、Codex 或其他代理旁边的选项进行设置并登录；在沙盒上的操作与在个人电脑上完全一致。
 
-若要在通过 `open` 启动 Claude 时跳过此步骤，请在运行 `open` 前设置 `ANTHROPIC_API_KEY`，或设置 `claude setup-token` 为 Claude 订阅打印的 `CLAUDE_CODE_OAUTH_TOKEN`。Tuist 会将其传递给启动的 T3 Code 服务，且不会存储该密钥。添加 `--restart` 可将其传递给已运行的服务。T3 Code 运行自己的 Codex 副本，该副本会忽略 `OPENAI_API_KEY`，因此请在 T3 Code 中登录 Codex。
+要在通过 `open` 启动 Claude 时跳过该步骤，请在运行 `open` 之前设置 `ANTHROPIC_API_KEY`，或设置 `claude setup-token` 为 Claude 订阅打印的 `CLAUDE_CODE_OAUTH_TOKEN`。Tuist 会将其传递给启动的 T3 Code 服务器且不会存储它，但 [你所在组织的其他成员可以在沙箱中读取它](#security) 默认情况下。添加 `--restart` 可将其传递给已运行的服务器。T3 Code 运行自己的 Codex 副本，该副本会忽略 `OPENAI_API_KEY`，因此请从 T3 Code 中登录 Codex。
 
 ## 通过链接休眠与唤醒 {#sleep}
 
@@ -73,6 +73,10 @@ npx --yes @tuist/t3-sandbox open --platform all
 - **运行 `open --platform macos` 将其唤醒。** 此过程耗时约一两分钟，并重新启动 T3 Code 服务器。T3 Code 保持配对状态，因此应用无需新链接即可重连。在此之前，T3 Code 会将 Tuist macOS 显示为离线：直接打开 T3 Code 无法唤醒 Mac。
 
 ## 安全性 {#security}
+
+**默认情况下，你所在组织中所有有权使用沙箱的成员都可以在你的沙箱中运行命令**, 从而读取其中的内容：`open` 传递给服务器的 Claude 凭据、你从 T3 Code 登录时使用的凭据、你的代码仓库和对话线程。他们还可以更改其中运行的内容。在将个人凭据放入沙箱之前，请让组织管理员启用<.localized_link href="/guides/features/sandboxes#creator-only">将沙箱访问权限限制为创建者</.localized_link>，或使用你的个人账户。如果你已经在未启用该设置的组织中使用了沙箱，请将这些凭据视为已共享并予以替换。
+
+`open` 和 `ssh` 仅使用你创建的沙箱，并拒绝使用他人创建的同名沙箱。使用账户令牌创建的沙箱被视为由持有该令牌的所有人共同创建，因此请使用 `tuist auth login` 登录，而不是共享令牌。在启动服务器之前，`open` 会安装一份全新的 T3 Code 副本，并根据发布版的校验和进行验证。
 
 通过 [SSH](#ssh)，只有能够访问沙盒的成员才能连接，且 T3 Code 没有 URL。
 

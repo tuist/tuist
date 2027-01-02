@@ -43,23 +43,26 @@ Ek Tuist sunucu yapılandırmasına gerek yoktur; manifest akışı her şeyi ot
 
 #### Uygulama izinleri ve webhook olayları {#github-app-permissions}
 
-Tuist, aşağıdaki **depo izinlerini** PR yorumları ve paket boyutu kontrolleri için gerektirir:
+Tuist, aşağıdaki **depo izinlerini** PR yorumları, paket boyutu kontrolleri ve kapsam kontrolleri için:
 
 | İzin | Erişim | Kullanım amacı |
 |---|---|---|
 | Meta veriler (`metadata`) | Salt okunur | Temel depo meta verileri; GitHub tarafından her Uygulama için gereklidir |
 | Çekme istekleri (`pull_requests`) | Okuma ve yazma | Çekme isteklerini, head commit SHA'ları dahil olmak üzere okuma ve PR yorumlarını listeleme, gönderme ve güncelleme |
-| Kontroller (`checks`) | Okuma ve yazma | Paket boyutu geçme/kalma kontrolleri dahil olmak üzere kontrol çalıştırmalarını oluşturma ve güncelleme |
+| Kontroller (`checks`) | Okuma ve yazma | Paket boyutu ve kapsam kontrolleri dahil olmak üzere kontrol çalıştırmalarını oluşturma ve güncelleme |
+| İçerikler (`contents`) | Salt okunur | Kapsam kontrolleri ve özel depolardaki yama kapsamı için commit'leri okuma ve karşılaştırma |
 
-Tuist, paket boyutu kontrol eylemlerini işlemek için `check_run` webhook olayını kullanır. Manifest akışı bu aboneliği otomatik olarak yapılandırır.
+Tuist, paket boyutu ve kapsam kontrollerinin işlemlerini yönetmek için `check_run` webhook olayını kullanır. Manifest akışı bu aboneliği otomatik olarak yapılandırır.
 
-Kasım 2026'dan önce kaydedilen Uygulamalar ayrıca şunları da talep etti **İçindekiler** (okuma), **Issues** (okuma ve yazma) ve `Pull request` ile `Issue comment` olayları. Tuist bunları kullanmaz. Bunları GitHub Enterprise Server örneğinizdeki Uygulama ayarlarından kaldırabilirsiniz; izinlerin kaldırılması Uygulamayı yeniden kurmanıza gerek kalmadan etkili olur.
+Uygulamanız şu olmadan kaydedildiyse **İçindekiler**, özel depolar kapsam kontrolü veya yama kapsamı almaz ve **Proje ayarları → Kod kapsamı** kapsam geçidi açıkken bunu belirtir. GitHub Enterprise Server örneğinizdeki Uygulama ayarlarından izni ekleyin, ardından Uygulamanın yüklü olduğu yerde kabul edin.
+
+Kasım 2026'dan önce kaydedilen Uygulamalar ayrıca şunları da talep etti **Issues** (okuma ve yazma) ve `Pull request` ile `Issue comment` olayları. Tuist bunları raporlar ve kontroller için kullanmaz. Bunları Uygulama ayarlarından kaldırabilirsiniz; izinleri kaldırmak Uygulamayı yeniden yüklemeye gerek kalmadan etkili olur.
 
 #### Workflows için Uygulama İzinleri {#github-app-workflows}
 
 <.localized_link href="/guides/features/workflows">Workflows</.localized_link>, manifest akışının talep ettiğinden daha fazla izin gerektirir. Bu izinleri örneğinizdeki Uygulama ayarlarından ekleyin, ardından Uygulamanın yüklü olduğu konumda yeni izinleri kabul edin:
 
-- **İçindekiler** (`contents`), push'ları almak ve özel depoları klonlamak için salt okunur.
+- **İçindekiler** (`contents`), henüz Uygulamanızda yoksa push'ları almak ve özel depoları klonlamak için salt okunur olarak,
 - Çalıştırmaları başlatan `Push` ve `Pull request` olayları.
 
 #### Kimlik bilgilerini döndürme {#rotating-credentials}

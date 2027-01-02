@@ -43,23 +43,26 @@ Tuist 还支持与自托管的 GitHub Enterprise Server (GHES) 实例集成。�
 
 #### App 权限和 Webhook 事件 {#github-app-permissions}
 
-Tuist 需要以下 **仓库权限** 用于 PR 评论和包体积检查：
+Tuist 需要以下 **仓库权限** 用于 PR 评论、包体积检查和覆盖率检查：
 
 | 权限 | 访问权限 | 用途 |
 |---|---|---|
 | 元数据（`metadata`) | 只读 | 基本仓库元数据；GitHub 要求每个 App 都必须具备 |
 | 拉取请求（`pull_requests`) | 读写 | 读取拉取请求（包括其 head commit SHA），以及列出、发布和更新 PR 评论 |
-| 检查（`checks`) | 读写 | 创建和更新检查运行，包括包大小通过/失败检查 |
+| 检查（`checks`) | 读写 | 创建和更新检查运行，包括包体积和覆盖率检查 |
+| 内容（`contents`) | 只读 | 读取和比较提交，用于私有仓库的覆盖率检查和补丁覆盖率 |
 
-Tuist 使用 `check_run` webhook 事件来处理包大小检查操作。清单流程会自动配置此订阅。
+Tuist 使用 `check_run` webhook 事件来处理包体积和覆盖率检查的操作。清单流程会自动配置此订阅。
 
-2026 年 11 月之前注册的应用还请求了 **内容** （只读）、 **议题** （读写）以及 `Pull request` 和 `Issue comment` 事件。Tuist 不会使用它们。你可以在 GitHub Enterprise Server 实例的应用设置中移除这些权限；移除权限无需重新安装应用即可生效。
+如果你的 App 注册时未包含 **内容**, 私有仓库将无法进行覆盖率检查或补丁覆盖率检查，并且 **项目设置 → 代码覆盖率** 在开启覆盖率门禁时会如此提示。请在你的 GitHub Enterprise Server 实例上的 App 设置中添加该权限，然后在安装该 App 的位置接受它。
+
+2026 年 11 月之前注册的应用还请求了 **议题** （读写），以及 `Pull request` 和 `Issue comment` 事件。Tuist 不会将其用于报告和检查。你可以在 App 设置中移除它们；移除权限无需重新安装 App 即可生效。
 
 #### 工作流的 App 权限 {#github-app-workflows}
 
 <.localized_link href="/guides/features/workflows">工作流</.localized_link>所需的权限超出了清单流程的请求范围。请在你的实例上的 App 设置中添加这些权限，然后在安装该 App 的位置接受新权限：
 
-- **内容** (`contents`），只读，用于接收推送和克隆私有仓库。
+- **内容** (`contents`），只读，如果你的 App 尚未配置此权限，用于接收推送和克隆私有仓库。
 - `Push` 和 `Pull request` 事件，用于启动运行。
 
 #### 轮换凭据 {#rotating-credentials}

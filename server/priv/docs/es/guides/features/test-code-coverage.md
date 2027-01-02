@@ -68,7 +68,7 @@ La cobertura del patch no requiere configuración adicional: Tuist determina las
 
 ## Reglas de la puerta de cobertura {#coverage-gate-rules}
 
-Las reglas de la puerta de cobertura convierten esas cifras en una comprobación de `tuist/coverage` en cada pull request, que puedes configurar como [comprobación de estado obligatoria](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches#require-status-checks-before-merging) en GitHub. Activa **Code coverage gate** en **Ajustes del proyecto → Code coverage**, y luego configura las reglas. Un proyecto con esta opción desactivada o sin reglas no recibirá ninguna comprobación.
+Las reglas de la puerta de cobertura convierten esas cifras en una comprobación de `tuist/coverage` en cada pull request, que puedes configurar como [comprobación de estado obligatoria](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches#require-status-checks-before-merging) en GitHub. Activa **Code coverage gate** en **Ajustes del proyecto → Code coverage**, luego establece las reglas. Un proyecto con esta opción desactivada o sin reglas no recibe ninguna comprobación. La comprobación solo está disponible para repositorios en GitHub.
 
 Cada regla se aplica a **el proyecto** o a **un módulo**, por su nombre tal como aparece en Code Coverage, en mayúsculas o minúsculas. El nombre de un módulo de Xcode funciona con o sin su extensión, por lo que una regla para `Core` cubre `Core.framework`. El proyecto y cada módulo pueden tener una regla. Una regla comprueba cualquiera de estos aspectos:
 
@@ -91,3 +91,5 @@ La comprobación informa una vez que tu pipeline señala su finalización, al ig
 Para hacer merge a pesar de una regla fallida, pulsa **Aceptar** en la comprobación de GitHub. Puede hacerlo cualquier persona con acceso de escritura al repositorio, o solo los usuarios de GitHub que selecciones en la configuración. Se aplica a ese commit: el siguiente push se vuelve a comprobar.
 
 Cuando varios proyectos de Tuist están conectados a un mismo repositorio, el primero en configurar su puerta informa como `tuist/coverage` y los demás como `tuist/coverage (project)`. La página de configuración muestra el nombre que se debe exigir.
+
+En un repositorio privado, la comprobación y la cobertura del parche requieren que la app de Tuist para GitHub tenga acceso de solo lectura a **Contenido**. Si la app se instaló antes de que solicitara ese permiso, un propietario de la organización de GitHub debe aceptarlo en la configuración de instalación de la app. Mientras la puerta esté activada, la página de configuración te avisa si falta este permiso. Una vez aceptado, el siguiente commit recibirá la comprobación.

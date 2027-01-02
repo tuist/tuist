@@ -23,7 +23,7 @@ Masaüstü uygulaması diğer makinelere SSH üzerinden bağlanır ve Tuist sand
 npx --yes @tuist/t3-sandbox ssh --platform all
 ```
 
-`t3-code` adında kalıcı bir Linux sandbox'ı ve `t3-code-macos` adında bir Mac oluşturur, `tuist-linux` ve `tuist-macos` ana bilgisayarlarını `~/.ssh/config` dosyanıza ekler ve çalıştıklarını kontrol etmek için her birine bağlanır. İlk seferinde, `ssh` ana bilgisayar anahtarını kabul etmenizi ister ve SSH anahtarınız henüz Tuist profilinizde değilse eklemek için bir bağlantı gösterir; <.localized_link href="/guides/features/sandboxes#ssh">SSH ile Bağlan</.localized_link> karşılaştırmak için parmak izini içerir.
+`t3-code-<your handle>` adında kalıcı bir Linux sandbox'ı ve `t3-code-<your handle>-macos` adında bir Mac oluşturur, `tuist-linux` ve `tuist-macos` ana bilgisayarlarını `~/.ssh/config` ayarlarınıza ekler ve her birine bağlanarak çalışıp çalışmadığını doğrular. İlk seferinde `ssh` ana bilgisayar anahtarını kabul etmenizi ister ve SSH anahtarınız henüz Tuist profilinizde değilse eklemeniz için bir bağlantı gösterir; <.localized_link href="/guides/features/sandboxes#ssh">SSH ile Bağlan</.localized_link> karşılaştırmanız gereken parmak izini içerir.
 
 Ardından, T3 Code'da **Ayarlar > Ortamlar**, seçin **Ortam ekle > SSH** ve `tuist-linux` veya `tuist-macos` seçin. T3 Code, sandbox'a sunucusunu kurar ve başlatır ve SSH bağlantısı üzerinden ona ulaşır, böylece hiçbir şey herkese açık değildir ve bir eşleştirme bağlantısı yoktur.
 
@@ -41,13 +41,13 @@ Bir tarayıcı, bir telefon veya T3 Code'dan çıktıktan sonra çalışmaya dev
 npx --yes @tuist/t3-sandbox open --platform all
 ```
 
-İlk seferinde, bu komut `t3-code` adında kalıcı bir Linux sandbox'ı ve `t3-code-macos` adında bir Mac oluşturur, her ikisine de T3 Code kurar ve sunucularını başlatır; bu işlem yaklaşık yarım dakika sürer. Ardından, her biriyle eşleştirilmiş T3 Code uygulamasını açar. Bunun yerine bir tarayıcı eşleştirmek için bağlantıları da yazdırır. Her eşleştirme bağlantısı yalnızca bir kez çalışır. Varsayılan olan `--platform linux` veya `--platform macos` yalnızca birini açar.
+İlk çalıştırmada, `t3-code-<your handle>` adında kalıcı bir Linux sandbox'ı ve `t3-code-<your handle>-macos` adında bir Mac oluşturur, her ikisine de T3 Code'u kurar ve sunucularını başlatır; bu işlem yaklaşık yarım dakika sürer. Ardından, her biriyle eşleştirilmiş T3 Code uygulamasını açar. Ayrıca bunun yerine bir tarayıcı eşleştirmek için bağlantıları yazdırır. Her eşleştirme bağlantısı yalnızca bir kez çalışır. Varsayılan olan `--platform linux` veya `--platform macos` yalnızca birini açar.
 
 Tekrar eşleştirmek için başka bir cihazda veya bir eşleştirmeyi kaldırdıktan sonra tekrar çalıştırın. Aynı sandbox'ları ve sunucuları yeniden kullanır ve bir iki saniye sürer.
 
 Birden fazla Tuist hesabına bağlıysanız `--account <handle>` ekleyin veya `TUIST_ACCOUNT_HANDLE` değişkenini ayarlayın. Diğer seçenekler:
 
-- `--name <name>` başka bir sandbox kullanır, örneğin proje başına bir tane. `--platform all` ile Mac, sonuna `-macos` eklenmiş adı alır.
+- `--name <name>`, proje başına bir tane gibi başka bir sandbox kullanır. `--platform all` ile Mac, sonuna `-macos` eklenmiş adı alır. 0.4.1'e kadar olan sürümler sandbox'lara `t3-code` ve `t3-code-macos` adlarını veriyordu; kullanmaya devam etmek için bu adı aktarın veya oluşturduğunuz birini silin.
 - `--retention-days <days>`, Linux sandbox'ı uyanmadan belirtilen gün sayısı kadar uyuduktan sonra siler.
 - `--restart`, çalışmakta olan bir T3 Code sunucusunu yeniden başlatır, örneğin yeni ajan kimlik bilgileri vermek için. Eşleştirilmiş istemciler eşleşik kalmaya devam eder.
 - `--no-open` yalnızca bağlantıları yazdırır ve `--json` bunları JSON olarak yazdırır.
@@ -56,7 +56,7 @@ Birden fazla Tuist hesabına bağlıysanız `--account <handle>` ekleyin veya `T
 
 Yeni bir sandbox'ta oturum açmış bir ajan bulunmadığından T3 Code sizden bir tane yapılandırmanızı ister. Şunu seçin: **Yapılandır** T3 Code ayarlarında Claude, Codex veya başka bir ajanın yanındaki seçeneği kullanın ve oradan oturum açın; bu, sandbox'ta da bilgisayarınızda olduğu gibi çalışır.
 
-`open` ile Claude için bunu atlamak için, `open` komutunu çalıştırmadan önce `ANTHROPIC_API_KEY` veya bir Claude aboneliği için `claude setup-token` komutunun yazdırdığı `CLAUDE_CODE_OAUTH_TOKEN` değerini ayarlayın. Tuist bunu başlattığı T3 Code sunucusuna iletir ve saklamaz. Zaten çalışan bir sunucuya iletmek için `--restart` ekleyin. T3 Code, `OPENAI_API_KEY` değerini yok sayan kendi Codex kopyasını çalıştırır, bu nedenle Codex'e T3 Code içinden giriş yapın.
+`open` ile Claude için bunu atlamak üzere, `open` komutunu çalıştırmadan önce `ANTHROPIC_API_KEY` veya bir Claude aboneliği için `claude setup-token` komutunun yazdırdığı `CLAUDE_CODE_OAUTH_TOKEN` değişkenini ayarlayın. Tuist bunu başlattığı T3 Code sunucusuna iletir ve saklamaz, ancak [kuruluşunuzdaki diğer üyeler bunu sandbox içinde okuyabilir](#security) varsayılan olarak. Zaten çalışmakta olan bir sunucuya iletmek için `--restart` ekleyin. T3 Code, `OPENAI_API_KEY` değişkenini yok sayan kendi Codex kopyasını çalıştırır, bu nedenle Codex'e T3 Code içinden giriş yapın.
 
 ## Bir bağlantıyla uyku ve uyanma {#sleep}
 
@@ -73,6 +73,10 @@ macOS için:
 - **Devam ettirmek için `open --platform macos` çalıştırın.** Bu işlem yaklaşık bir iki dakika sürer ve T3 Code sunucusunu tekrar başlatır. T3 Code eşleşik kaldığı için uygulama yeni bir bağlantı olmadan yeniden bağlanır. O zamana kadar T3 Code, Tuist macOS'u çevrimdışı olarak gösterir: T3 Code'u açmak bir Mac'i uyandırmaz.
 
 ## Güvenlik {#security}
+
+**Varsayılan olarak, kuruluşunuzun sandbox'larını kullanabilen her üye sizin sandbox'ınızda da komut çalıştırabilir**, ve dolayısıyla içindekileri okuyabilir: `open` komutunun sunucuya ilettiği Claude kimlik bilgileri, T3 Code ile giriş yaptığınız kimlik bilgileri, depolarınız ve sohbetleriniz. Ayrıca orada ne çalıştığını da değiştirebilirler. Bir sandbox'a kişisel kimlik bilgilerini koymadan önce, bir kuruluş yöneticisinden <.localized_link href="/guides/features/sandboxes#creator-only">Sandbox erişimini yalnızca oluşturucusuyla sınırla</.localized_link> ayarını açmasını isteyin veya kişisel hesabınızı kullanın. Bu ayarın olmadığı bir kuruluşta zaten kullandıysanız, kimlik bilgilerini paylaşılmış olarak kabul edin ve yenileriyle değiştirin.
+
+`open` ve `ssh` yalnızca sizin oluşturduğunuz sandbox'ları kullanır ve başkası tarafından oluşturulmuş aynı ada sahip olanları reddeder. Hesap belirteci ile oluşturulan bir sandbox, o belirtece sahip olan herkes tarafından oluşturulmuş sayılır; bu nedenle belirteç paylaşmak yerine `tuist auth login` ile oturum açın. Sunucu başlatmadan önce `open`, sürümün sağlama toplamlarıyla doğrulanmış yepyeni bir T3 Code kopyası kurar.
 
 Üzerinden [SSH](#ssh), yalnızca sandbox'a erişebilen üyeler bağlanır ve T3 Code'un bir URL'si yoktur.
 

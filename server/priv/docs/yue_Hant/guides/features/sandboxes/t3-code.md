@@ -23,7 +23,7 @@
 npx --yes @tuist/t3-sandbox ssh --platform all
 ```
 
-佢會建立一個名為 `t3-code` 嘅持久 Linux sandbox 同一個名為 `t3-code-macos` 嘅 Mac，將 `tuist-linux` 同 `tuist-macos` 主機加入你嘅 `~/.ssh/config`，並連接兩者嚟檢查是否正常運作。第一次執行時，`ssh` 會要求你接受主機金鑰，如果你嘅 SSH 金鑰仲未加入 Tuist 設定檔，佢會顯示一條連結幫你加入；<.localized_link href="/guides/features/sandboxes#ssh">Connect with SSH</.localized_link> 入面有指紋可以比對。
+佢會建立一個名為 `t3-code-<your handle>` 嘅持久 Linux sandbox 同一個名為 `t3-code-<your handle>-macos` 嘅 Mac sandbox，將 `tuist-linux` 同 `tuist-macos` 主機加到你嘅 `~/.ssh/config` 入面，然後連接每個 sandbox 嚟檢查運作是否正常。第一次連接時，`ssh` 會要求你接受主機金鑰，如果你嘅 SSH 金鑰仲未加到 Tuist 個人檔案，佢會顯示一條連結幫你加入；<.localized_link href="/guides/features/sandboxes#ssh">Connect with SSH</.localized_link> 入面有指紋可以比對。
 
 然後，喺 T3 Code 入面開啟 **設定 > 環境**, 選擇 **新增環境 > SSH** 然後揀 `tuist-linux` 或 `tuist-macos`。T3 Code 會喺 sandbox 入面安裝同啟動佢嘅伺服器，並透過 SSH 連接嚟存取，所以冇嘢係公開嘅，亦都冇配對連結。
 
@@ -41,13 +41,13 @@ npx --yes @tuist/t3-sandbox ssh --platform all
 npx --yes @tuist/t3-sandbox open --platform all
 ```
 
-第一次運行時，會建立一個名為 `t3-code` 嘅持久 Linux 沙盒同一個名為 `t3-code-macos` 嘅 Mac，喺兩者安裝 T3 Code 並啟動佢哋嘅伺服器，大約需要半分鐘。然後會開啟同每個配對嘅 T3 Code app。佢亦會印出用瀏覽器配對嘅連結。每個配對連結只能用一次。`--platform linux`（預設）或 `--platform macos` 只會開啟一個。
+第一次執行時，佢會建立一個名為 `t3-code-<your handle>` 嘅持久 Linux sandbox 同一個名為 `t3-code-<your handle>-macos` 嘅 Mac sandbox，喺兩個 sandbox 安裝 T3 Code 並啟動佢哋嘅伺服器，大概需要半分鐘。之後佢會開啟配對好嘅 T3 Code 應用程式。佢亦會印出可以用瀏覽器配對嘅連結。每個配對連結只可以使用一次。使用預設嘅 `--platform linux` 或者 `--platform macos` 就只會開啟其中一個。
 
 喺另一部裝置再次運行，或者移除配對後再運行，就可以重新配對。佢會重用相同嘅沙盒同伺服器，只需一兩秒。
 
 如果你屬於多過一個 Tuist 帳戶，請加上 `--account <handle>` 或設定 `TUIST_ACCOUNT_HANDLE`。其他選項：
 
-- `--name <name>` 會使用另一個沙盒，例如每個 project 一個。用 `--platform all` 時，Mac 會加上 `-macos` 後綴作為名稱。
+- 使用 `--name <name>` 可以改用另一個 sandbox，例如每個專案一個。使用 `--platform all` 時，Mac sandbox 會喺名稱後面加上 `-macos`。0.4.1 或之前嘅版本將 sandbox 命名為 `t3-code` 同 `t3-code-macos`；你可以傳入呢個名稱嚟繼續使用，或者刪除你自己建立嘅 sandbox。
 - `--retention-days <days>` 會喺 Linux 沙盒休眠咗指定日數且冇被喚醒後將其刪除。
 - `--restart` 會重新啟動運行中嘅 T3 Code 伺服器，例如為佢提供新嘅 agent 憑證。已配對嘅客戶端會保持配對。
 - `--no-open` 只會印出連結，而 `--json` 會將佢哋以 JSON 格式印出。
@@ -56,7 +56,7 @@ npx --yes @tuist/t3-sandbox open --platform all
 
 新沙盒冇任何 agent 登入，所以 T3 Code 會要求你設定一個。揀 **設定** 喺 T3 Code 設定入面 Claude、Codex 或其他 agent 旁邊，然後從嗰度登入；喺沙盒運作同喺你部電腦一樣。
 
-如果要用 `open` 略過 Claude 嘅呢個步驟，請喺執行 `open` 之前設定 `ANTHROPIC_API_KEY`，或者 `claude setup-token` 為 Claude 訂閱印出嘅 `CLAUDE_CODE_OAUTH_TOKEN`。Tuist 會將佢交俾佢啟動嘅 T3 Code 伺服器，並唔會儲存。加入 `--restart` 可以將佢交俾已經運行緊嘅伺服器。T3 Code 運行自己嘅 Codex 副本，佢會忽略 `OPENAI_API_KEY`，所以請從 T3 Code 登入 Codex。
+如果要喺用 `open` 執行 Claude 時略過呢個步驟，請喺執行 `open` 之前設定 `ANTHROPIC_API_KEY`，或者設定 `claude setup-token` 為 Claude 訂閱印出嘅 `CLAUDE_CODE_OAUTH_TOKEN`。Tuist 會將佢交畀佢啟動嘅 T3 Code 伺服器而唔會儲存，但係 [你機構嘅其他成員可以喺 sandbox 入面讀取佢](#security) 預設情況下。加入 `--restart` 可以將佢交畀已經運行緊嘅伺服器。T3 Code 會運行自己嘅 Codex 副本，佢會忽略 `OPENAI_API_KEY`，所以請喺 T3 Code 登入 Codex。
 
 ## 使用連結休眠同喚醒 {#sleep}
 
@@ -73,6 +73,10 @@ npx --yes @tuist/t3-sandbox open --platform all
 - **運行 `open --platform macos` 嚟恢復佢。** 大約需要一至兩分鐘，並會再次啟動 T3 Code 伺服器。T3 Code 保持配對，所以 app 會無需新連結即可重新連接。在此之前，T3 Code 會顯示 Tuist macOS 為離線：開啟 T3 Code 唔會喚醒 Mac。
 
 ## 安全性 {#security}
+
+**預設情況下，你機構入面任何可以使用 sandbox 嘅成員，都可以喺你嘅 sandbox 入面執行指令**, 從而讀取入面嘅內容：包括 `open` 交畀伺服器嘅 Claude 憑證、你喺 T3 Code 登入用嘅憑證、你嘅 repository 同 thread。佢哋仲可以改變入面運行嘅內容。喺將個人憑證放入 sandbox 之前，請要求機構管理員開啟 <.localized_link href="/guides/features/sandboxes#creator-only">Limit sandbox access to their creator</.localized_link>，或者使用你嘅個人帳戶。如果你已經喺未開啟呢個設定嘅機構入面用過，請將憑證視為已共享並更換佢哋。
+
+`open` 同 `ssh` 只會使用你自己建立嘅 sandbox，並會拒絕使用其他人建立嘅同名 sandbox。使用帳戶 token 建立嘅 sandbox 會被視為由所有持有該 token 嘅人共同建立，所以請使用 `tuist auth login` 登入，而唔好共用 token。喺啟動伺服器之前，`open` 會安裝全新嘅 T3 Code 副本，並核對發布版本嘅 checksum。
 
 透過 [SSH](#ssh)，只有可以存取 sandbox 嘅成員先可以連接，而且 T3 Code 冇 URL。
 

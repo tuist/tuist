@@ -68,7 +68,7 @@
 
 ## 커버리지 게이트 규칙 {#coverage-gate-rules}
 
-커버리지 게이트 규칙은 이러한 수치를 각 풀 리퀘스트의 `tuist/coverage` 체크로 변환하며, 이를  [필수 상태 체크](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches#require-status-checks-before-merging) GitHub에서  **코드 커버리지 게이트** 를  **프로젝트 설정 → 코드 커버리지**, 에서 켠 다음 규칙을 설정하세요. 이 기능이 꺼져 있거나 규칙이 없는 프로젝트는 체크되지 않습니다.
+커버리지 게이트 규칙은 이러한 수치를 각 풀 리퀘스트의 `tuist/coverage` 체크로 변환하며, 이를  [필수 상태 체크](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches#require-status-checks-before-merging) GitHub에서  **코드 커버리지 게이트** 를  **프로젝트 설정 → 코드 커버리지**, 그런 다음 규칙을 설정하세요. 기능을 끄거나 규칙이 없는 프로젝트는 검사를 받지 않습니다. 검사는 GitHub 저장소에서만 사용할 수 있습니다.
 
 각 규칙은  **프로젝트** 또는  **하나의 모듈**, 에 적용되며, 코드 커버리지에 표시된 이름과 대소문자를 구분하지 않고 일치합니다. Xcode 모듈의 이름은 확장자 유무와 관계없이 작동하므로 `Core`에 대한 규칙은 `Core.framework`에도 적용됩니다. 프로젝트와 각 모듈에는 하나의 규칙을 가질 수 있습니다. 규칙은 다음 중 하나를 확인합니다:
 
@@ -91,3 +91,5 @@
 실패한 규칙에도 불구하고 병합하려면 GitHub의 체크에서  **수락** 을 누르세요. 저장소에 쓰기 권한이 있는 누구나 누를 수 있으며, 설정에서 선택한 GitHub 사용자만 누를 수도 있습니다. 이는 해당 커밋에만 적용되며, 다음 푸시는 다시 체크됩니다.
 
 여러 Tuist 프로젝트가 하나의 저장소에 연결된 경우, 게이트를 처음 설정한 프로젝트는 `tuist/coverage`로 보고하고 나머지는 `tuist/coverage (project)`로 보고합니다. 설정 페이지에는 필수로 설정할 이름을 표시합니다.
+
+비공개 저장소에서는 검사와 패치 커버리지 확인을 위해 Tuist GitHub App이 다음에 대한 읽기 전용 접근 권한이 필요합니다 **콘텐츠**. 권한 요청 전에 App이 설치된 경우 GitHub 조직 소유자가 App 설치 설정에서 이를 수락해야 합니다. 게이트가 활성화된 동안 설정 페이지에서 해당 권한이 없으면 경고합니다. 수락되면 다음 커밋부터 검사가 적용됩니다.

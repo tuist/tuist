@@ -1,8 +1,8 @@
 {
-  "hash": "2ebaccd7bad22339d224cd55c85194a5b9da99df50d1591817c173d569f085be",
+  "hash": "521c99b5c4403c27e80b327f78a4ace69b8974d6ded1571b2b48005de24c006a",
   "source_path": "server/priv/docs/en/guides/features/test-code-coverage.md",
   "output_path": "server/priv/docs/zh_Hans/guides/features/test-code-coverage.md",
-  "output_hash": "37727e3195b30962c17daa40557b853fd77d337a3489b060bb1b258bf4e9bcaa",
+  "output_hash": "968e3553b46ff797fe15196cb2da2f145c3e4865fd2f3edbb04f6e9d78bee1c5",
   "hash_tree": {
     "root": {
       "kind": "translation_input",
@@ -13,10 +13,10 @@
           "kind": "source",
           "label": "server/priv/docs/en/guides/features/test-code-coverage.md",
           "metadata": {
-            "content_hash": "61c9ae315138e4683265b73e0d86a4fe0470a14a2fa74f05860454ffa6190f23"
+            "content_hash": "2a0d9f656c23f60f90dfc83d52083b3857a1788852c61403d4971aee9ff46ca7"
           },
           "children": [],
-          "hash": "edffd7e3838143aa909cf646f00e18b6323216e15c9858b384790b7ae3ca93ac"
+          "hash": "6141cab04eecd09e906bed82cf49f0913b8872d28447501295c54e1698669238"
         },
         {
           "kind": "translation_config",
@@ -48,7 +48,7 @@
           "hash": "b4954774398a5a5f5798388f80f1f5e527deb6373554099facd7680fde58f7e0"
         }
       ],
-      "hash": "2ebaccd7bad22339d224cd55c85194a5b9da99df50d1591817c173d569f085be"
+      "hash": "521c99b5c4403c27e80b327f78a4ace69b8974d6ded1571b2b48005de24c006a"
     }
   },
   "baseline_schema_version": 1,
@@ -56,7 +56,7 @@
   "protection_state": "recorded",
   "provider": "openai-compatible",
   "server_context": null,
-  "source_commit_sha": "6ed6a4b19504c545c9a78c1004c8ba4940de9c21",
-  "translated_at": "2026-12-26T18:44:16Z",
+  "source_commit_sha": "51334f8c7055b4a53096695518e30edf13bfced3",
+  "translated_at": "2027-01-02T14:01:32Z",
   "translation_session_id": null
 }

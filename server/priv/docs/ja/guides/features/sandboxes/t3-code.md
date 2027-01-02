@@ -23,7 +23,7 @@
 npx --yes @tuist/t3-sandbox ssh --platform all
 ```
 
-これにより、`t3-code`という名前の永続的なLinuxサンドボックスと`t3-code-macos`という名前のMacサンドボックスが作成され、`tuist-linux`と`tuist-macos`というホストが`~/.ssh/config`に追加され、それぞれに接続して動作確認を行います。初回実行時、`ssh`はホストキーの受け入れを求め、TuistプロファイルにまだSSHキーが登録されていない場合は、SSHキーを追加するためのリンクを表示します。<.localized_link href="/guides/features/sandboxes#ssh">Connect with SSH</.localized_link>に、比較用のフィンガープリントが記載されています。
+`t3-code-<your handle>` という名前の永続的な Linux サンドボックスと、`t3-code-<your handle>-macos` という名前の Mac サンドボックスを作成し、`~/.ssh/config` に `tuist-linux` と `tuist-macos` というホストを追加して、それぞれに接続し動作を確認します。初回実行時、`ssh` はホストキーの受け入れを求め、SSH キーが Tuist プロフィールにまだ登録されていない場合は登録用のリンクを表示します。<.localized_link href="/guides/features/sandboxes#ssh">Connect with SSH</.localized_link> には、比較用のフィンガープリントが記載されています。
 
 次に、T3 Codeで **Settings > Environments**, を選択し、 **Add environment > SSH** を選択して`tuist-linux`または`tuist-macos`を選びます。T3 Codeはサンドボックス内にサーバーをインストールして起動し、SSH接続経由でアクセスするため、公開されるものはなく、ペアリングリンクも存在しません。
 
@@ -41,13 +41,13 @@ npx --yes @tuist/t3-sandbox ssh --platform all
 npx --yes @tuist/t3-sandbox open --platform all
 ```
 
-初回実行時には、`t3-code`という名前の永続的なLinuxサンドボックスと`t3-code-macos`という名前のMacが作成され、両方にT3 Codeがインストールされてサーバーが起動します。これには約30秒かかります。その後、それぞれとペアリングされたT3 Codeアプリが開きます。代わりにブラウザとペアリングするためのリンクも表示されます。各ペアリングリンクは1回のみ有効です。`--platform linux`（デフォルト）または`--platform macos`を指定すると、どちらか一方のみが開きます。
+初回実行時、`t3-code-<your handle>` という名前の永続的な Linux サンドボックスと、`t3-code-<your handle>-macos` という名前の Mac サンドボックスを作成し、両方に T3 Code をインストールしてサーバーを起動します。これには約30秒かかります。その後、それぞれとペアリングされた T3 Code アプリを開きます。代わりにブラウザとペアリングするためのリンクも表示されます。各ペアリングリンクは1回のみ有効です。デフォルトの `--platform linux` または `--platform macos` を指定すると、どちらか一方だけを開きます。
 
 別のデバイスで再度実行するか、ペアリングを削除した後に再度実行して、再ペアリングを行います。同じサンドボックスとサーバーが再利用され、1、2秒で完了します。
 
 複数のTuistアカウントに所属している場合は、`--account <handle>`を追加するか、`TUIST_ACCOUNT_HANDLE`を設定します。その他のオプション:
 
-- `--name <name>`を使用すると、プロジェクトごとに1つずつなど、別のサンドボックスを使用できます。`--platform all`を指定すると、Macには`-macos`が追加された名前が付けられます。
+- `--name <name>` を使用すると、プロジェクトごとなど、別のサンドボックスを利用できます。`--platform all` を指定すると、Mac には `-macos` が追加された名前が付けられます。バージョン 0.4.1 まではサンドボックスの名前が `t3-code` および `t3-code-macos` でした。引き続き使用するにはその名前を渡し、作成したものを削除してください。
 - `--retention-days <days>`は、指定された日数の間スリープ状態のまま起動しなかった場合に、Linuxサンドボックスを削除します。
 - `--restart`は、実行中のT3 Codeサーバーを再起動します。たとえば、新しいエージェント認証情報を渡す場合などに使用します。ペアリングされたクライアントはペアリングされたままです。
 - `--no-open`はリンクのみを表示し、`--json`はそれらをJSONとして表示します。
@@ -56,7 +56,7 @@ npx --yes @tuist/t3-sandbox open --platform all
 
 新しいサンドボックスにはサインイン済みのエージェントがないため、T3 Codeからセットアップを求められます。 **セットアップ** をT3 Codeの設定でClaude、Codex、または他のエージェントの横で選択し、そこからサインインします。これはサンドボックス上でもコンピュータ上と同じように動作します。
 
-`open`でClaude向けのこの手順をスキップするには、`open`を実行する前に`ANTHROPIC_API_KEY`、またはClaudeサブスクリプション用に`claude setup-token`が出力する`CLAUDE_CODE_OAUTH_TOKEN`を設定します。Tuistはそれを起動するT3 Codeサーバーに渡すだけで、保存はしません。すでに実行中のサーバーに渡すには`--restart`を追加します。T3 Codeは独自のCodexのコピーを実行しますが、これは`OPENAI_API_KEY`を無視するため、T3 CodeからCodexにサインインしてください。
+`open` で Claude の認証をスキップするには、`open` を実行する前に `ANTHROPIC_API_KEY` または Claude サブスクリプション用に `claude setup-token` が出力する `CLAUDE_CODE_OAUTH_TOKEN` を設定します。Tuist はこれを起動する T3 Code サーバーに渡しますが、保存はしません。ただし、 [組織の他のメンバーがサンドボックス内でそれを読み取れる可能性があります](#security) デフォルトでは。すでに実行中のサーバーに渡すには `--restart` を追加します。T3 Code は独自の Codex コピーを実行しますが、これは `OPENAI_API_KEY` を無視するため、T3 Code から Codex にサインインしてください。
 
 ## リンクを使用したスリープと起動 {#sleep}
 
@@ -73,6 +73,10 @@ macOSの場合:
 - **再開するには`open --platform macos`を実行します。** これには1、2分ほどかかり、T3 Codeサーバーが再度起動します。T3 Codeはペアリングされたままなので、アプリは新しいリンクなしで再接続します。それまで、T3 CodeはTuist macOSをオフラインとして表示します。T3 Codeを開いてもMacは起動しません。
 
 ## セキュリティ {#security}
+
+**デフォルトでは、組織のサンドボックスを利用できるすべてのメンバーが、あなたのサンドボックスでコマンドを実行でき、**, その中身、つまり `open` がサーバーに渡す Claude の認証情報、T3 Code からサインインした認証情報、リポジトリ、スレッドを読み取ることができます。また、そこで実行される内容を変更することも可能です。個人用の認証情報をサンドボックスに保存する前に、組織の管理者に <.localized_link href="/guides/features/sandboxes#creator-only">Limit sandbox access to their creator</.localized_link> の有効化を依頼するか、個人アカウントを使用してください。この設定がない組織ですでに使用したことがある場合は、認証情報が共有されたとみなして置き換えてください。
+
+`open` と `ssh` は、自分で作成したサンドボックスのみを使用し、他のユーザーが同じ名前で作成したサンドボックスは拒否します。アカウントトークンで作成されたサンドボックスは、そのトークンを持つすべてのユーザーによって作成されたものとみなされるため、トークンを共有するのではなく `tuist auth login` でサインインしてください。サーバーを起動する前に、`open` はリリースのチェックサムで検証された、最新の T3 Code をインストールします。
 
 経由: [SSH](#ssh)では、サンドボックスにアクセスできるメンバーのみが接続し、T3 CodeにはURLが存在しません。
 

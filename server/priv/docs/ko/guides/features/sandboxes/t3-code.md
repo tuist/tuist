@@ -23,7 +23,7 @@
 npx --yes @tuist/t3-sandbox ssh --platform all
 ```
 
-이 명령은 `t3-code`라는 이름의 지속적 Linux 샌드박스와 `t3-code-macos`라는 이름의 Mac을 생성하고, `~/.ssh/config`에 `tuist-linux` 및 `tuist-macos` 호스트를 추가한 후 각 호스트에 연결하여 작동 여부를 확인합니다. 처음 실행 시 `ssh`는 호스트 키 수락을 요청하며, Tuist 프로필에 SSH 키가 아직 없는 경우 추가할 수 있는 링크를 표시합니다. <.localized_link href="/guides/features/sandboxes#ssh">SSH로 연결</.localized_link>에서 비교할 핑거프린트를 확인할 수 있습니다.
+`t3-code-<your handle>`이라는 이름의 영구 Linux 샌드박스 및 `t3-code-<your handle>-macos`라는 이름의 Mac을 생성하고, `~/.ssh/config`에 `tuist-linux` 및 `tuist-macos` 호스트를 추가한 후 각 호스트에 연결하여 작동 여부를 확인합니다. 처음 실행할 때 `ssh`는 호스트 키 수락을 요청하며, SSH 키가 아직 Tuist 프로필에 없는 경우 추가할 수 있는 링크를 표시합니다. <.localized_link href="/guides/features/sandboxes#ssh">Connect with SSH</.localized_link>에서 비교할 핑거프린트를 확인할 수 있습니다.
 
 그런 다음 T3 Code에서 **설정 > 환경**, 선택한 다음 **환경 추가 > SSH** 을 선택하고 `tuist-linux` 또는 `tuist-macos`를 선택합니다. T3 Code는 샌드박스 내에 서버를 설치하고 시작하며 SSH 연결을 통해 이를 사용하므로, 공개되는 정보가 없으며 페어링 링크도 없습니다.
 
@@ -41,13 +41,13 @@ npx --yes @tuist/t3-sandbox ssh --platform all
 npx --yes @tuist/t3-sandbox open --platform all
 ```
 
-처음 실행하면 `t3-code`라는 이름의 영구 Linux 샌드박스와 `t3-code-macos`라는 이름의 Mac 샌드박스가 생성되고, 두 샌드박스 모두에 T3 Code가 설치된 후 서버가 시작됩니다. 이 과정은 약 30초 정도 소요됩니다. 이후 각 샌드박스와 페어링된 T3 Code 앱이 열립니다. 대신 브라우저와 페어링할 수 있는 링크도 출력됩니다. 각 페어링 링크는 한 번만 사용할 수 있습니다. 기본값인 `--platform linux` 또는 `--platform macos`를 사용하면 하나만 열립니다.
+처음 실행하면 `t3-code-<your handle>`이라는 이름의 영구 Linux 샌드박스 및 `t3-code-<your handle>-macos`라는 이름의 Mac이 생성되고, 두 환경 모두에 T3 Code가 설치된 후 서버가 시작됩니다. 이 과정은 약 30초 정도 소요됩니다. 그 다음 각 환경과 페어링된 T3 Code 앱이 열립니다. 대신 브라우저와 페어링할 수 있는 링크도 출력됩니다. 각 페어링 링크는 한 번만 사용할 수 있습니다. 기본값인 `--platform linux` 또는 `--platform macos`를 지정하면 하나만 열립니다.
 
 다른 기기에서 다시 실행하거나 페어링을 제거한 후 다시 실행하여 재페어링할 수 있습니다. 동일한 샌드박스와 서버를 재사용하며 1~2초 정도 소요됩니다.
 
 둘 이상의 Tuist 계정에 속해 있는 경우 `--account <handle>`을 추가하거나 `TUIST_ACCOUNT_HANDLE`을 설정하세요. 기타 옵션:
 
-- `--name <name>`을 사용하면 프로젝트당 하나씩 등 다른 샌드박스를 사용할 수 있습니다. `--platform all`을 사용하면 Mac 샌드박스 이름 뒤에 `-macos`가 추가됩니다.
+- `--name <name>`을 사용하면 프로젝트당 하나와 같이 다른 샌드박스를 사용할 수 있습니다. `--platform all`을 사용하면 Mac에는 `-macos`가 추가된 이름이 부여됩니다. 0.4.1 이하 버전에서는 샌드박스 이름이 `t3-code` 및 `t3-code-macos`였습니다. 계속 사용하려면 해당 이름을 전달하거나, 생성한 샌드박스를 삭제하세요.
 - `--retention-days <days>`는 Linux 샌드박스가 지정된 일수 동안 깨지 않고 절전 상태를 유지하면 삭제합니다.
 - `--restart`는 실행 중인 T3 Code 서버를 재시작합니다. 예를 들어 에이전트에 새로운 자격 증명을 제공할 때 사용합니다. 페어링된 클라이언트는 페어링 상태가 유지됩니다.
 - `--no-open`은 링크만 출력하고, `--json`은 링크를 JSON 형식으로 출력합니다.
@@ -56,7 +56,7 @@ npx --yes @tuist/t3-sandbox open --platform all
 
 새 샌드박스에는 로그인된 에이전트가 없으므로 T3 Code에서 설정을 요청합니다. T3 Code 설정에서 Claude, Codex 또는 다른 에이전트 옆의 **설정** 을 선택한 후 로그인합니다. 이 과정은 여러분의 컴퓨터에서와 마찬가지로 샌드박스에서도 동일하게 작동합니다.
 
-`open`을 사용하여 Claude에 대해 이 단계를 건너뛰려면 `open`을 실행하기 전에 `ANTHROPIC_API_KEY` 또는 Claude 구독에 대해 `claude setup-token`이 출력하는 `CLAUDE_CODE_OAUTH_TOKEN`을 설정하세요. Tuist는 이를 시작하는 T3 Code 서버에 전달하며 저장하지 않습니다. 이미 실행 중인 서버에 전달하려면 `--restart`를 추가하세요. T3 Code는 자체 Codex 사본을 실행하며 이는 `OPENAI_API_KEY`를 무시하므로, T3 Code에서 Codex에 로그인하세요.
+`open` 명령으로 Claude에 대해 이 과정을 건너뛰려면 `open`을 실행하기 전에 `ANTHROPIC_API_KEY` 또는 Claude 구독을 위해 `claude setup-token`이 출력하는 `CLAUDE_CODE_OAUTH_TOKEN`을 설정하세요. Tuist는 이를 시작하는 T3 Code 서버에 전달하며 저장하지는 않지만, [조직의 다른 멤버가 샌드박스에서 이를 읽을 수 있습니다](#security) 기본적으로 적용됩니다. 이미 실행 중인 서버에 전달하려면 `--restart`를 추가하세요. T3 Code는 `OPENAI_API_KEY`를 무시하는 자체 Codex 사본을 실행하므로, T3 Code에서 Codex에 로그인하세요.
 
 ## 링크를 사용한 절전 및 깨우기 {#sleep}
 
@@ -73,6 +73,10 @@ macOS:
 - **다시 시작하려면 `open --platform macos`를 실행합니다.** 이 과정은 약 1~2분 정도 소요되며 T3 Code 서버를 다시 시작합니다. T3 Code는 페어링 상태가 유지되므로 새 링크 없이 앱이 다시 연결됩니다. 그전까지는 T3 Code에서 Tuist macOS가 오프라인으로 표시됩니다. T3 Code를 연다고 해서 Mac이 깨어나지는 않습니다.
 
 ## 보안 {#security}
+
+**기본적으로 샌드박스를 사용할 수 있는 조직의 모든 멤버는 여러분의 샌드박스에서 명령을 실행할 수 있으며**, 따라서 `open`이 서버에 전달하는 Claude 자격 증명, T3 Code에서 로그인한 자격 증명, 여러분의 저장소 및 스레드 등 샌드박스 내부의 모든 내용을 읽을 수 있습니다. 또한 해당 환경에서 실행되는 내용을 변경할 수도 있습니다. 샌드박스에 개인 자격 증명을 저장하기 전에, 조직 관리자에게 <.localized_link href="/guides/features/sandboxes#creator-only">Limit sandbox access to their creator</.localized_link> 설정을 활성화해 달라고 요청하거나 개인 계정을 사용하세요. 해당 설정이 없는 조직에서 이미 샌드박스를 사용했다면, 자격 증명이 공유된 것으로 간주하고 교체해야 합니다.
+
+`open` 및 `ssh`는 여러분이 생성한 샌드박스만 사용하며, 다른 사람이 생성한 동일한 이름의 샌드박스는 거부합니다. 계정 토큰으로 생성된 샌드박스는 해당 토큰을 보유한 모든 사용자가 생성한 것으로 간주되므로, 토큰을 공유하지 말고 `tuist auth login`으로 로그인하세요. `open`은 서버를 시작하기 전에 릴리스의 체크섬을 확인하여 T3 Code의 최신 사본을 설치합니다.
 
 다음 경로를 통해 [SSH](#ssh), 샌드박스에 연결할 수 있는 멤버만 연결되며 T3 Code에는 URL이 없습니다.
 

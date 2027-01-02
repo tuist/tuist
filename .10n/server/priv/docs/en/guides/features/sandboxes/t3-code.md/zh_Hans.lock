@@ -1,8 +1,8 @@
 {
-  "hash": "1161ce61206e926b25a11fdc7342ab736eba7e887ec730d415c79fcc173fb3d5",
+  "hash": "ceb1185fbf81693c3cea3f4c0d0d0e5abd1cb4dd027e6bcefe91fb6edb0f4ab8",
   "source_path": "server/priv/docs/en/guides/features/sandboxes/t3-code.md",
   "output_path": "server/priv/docs/zh_Hans/guides/features/sandboxes/t3-code.md",
-  "output_hash": "7f2095a751f2f86407aa72bc88a61b0ada2d20d26215ce8428ec12ec58a43d53",
+  "output_hash": "8db231246f395b06abe7f14d93633d51e58647ec006f2c27ede49d8d337894e4",
   "hash_tree": {
     "root": {
       "kind": "translation_input",
@@ -13,10 +13,10 @@
           "kind": "source",
           "label": "server/priv/docs/en/guides/features/sandboxes/t3-code.md",
           "metadata": {
-            "content_hash": "4368a53d96b225461a7da10a142434947070af2847ba9db85e8194d9fe299d8b"
+            "content_hash": "4e901ffc9adfa22c6cc873aebf3985a8411f042800c264bde5a2a4b5bf9560af"
           },
           "children": [],
-          "hash": "003df631e7bff2e6cb164cffda1a9ca02317058b9d9ce2d28f733a99dfd656da"
+          "hash": "96b7ee3f3fa915da01641c70be84fe4e20ac393ba327e8b09c7dd7adb5b32afc"
         },
         {
           "kind": "translation_config",
@@ -48,7 +48,7 @@
           "hash": "b4954774398a5a5f5798388f80f1f5e527deb6373554099facd7680fde58f7e0"
         }
       ],
-      "hash": "1161ce61206e926b25a11fdc7342ab736eba7e887ec730d415c79fcc173fb3d5"
+      "hash": "ceb1185fbf81693c3cea3f4c0d0d0e5abd1cb4dd027e6bcefe91fb6edb0f4ab8"
     }
   },
   "baseline_schema_version": 1,
@@ -56,7 +56,7 @@
   "protection_state": "recorded",
   "provider": "openai-compatible",
   "server_context": null,
-  "source_commit_sha": "6ed6a4b19504c545c9a78c1004c8ba4940de9c21",
-  "translated_at": "2026-12-26T18:43:49Z",
+  "source_commit_sha": "51334f8c7055b4a53096695518e30edf13bfced3",
+  "translated_at": "2027-01-02T14:01:20Z",
   "translation_session_id": null
 }

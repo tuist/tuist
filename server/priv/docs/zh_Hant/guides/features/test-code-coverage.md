@@ -68,7 +68,7 @@
 
 ## 覆蓋率門檻規則 {#coverage-gate-rules}
 
-覆蓋率門檻規則會將這些數據轉換為每個 PR 的 `tuist/coverage` 檢查，你可以將其設為 [必要狀態檢查](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches#require-status-checks-before-merging)  GitHub。啟用 **程式碼覆蓋率門檻** ，位於 **專案設定 → 程式碼覆蓋率**, ，然後設定規則。若專案關閉此功能或未設定規則，則不會進行檢查。
+覆蓋率門檻規則會將這些數據轉換為每個 PR 的 `tuist/coverage` 檢查，你可以將其設為 [必要狀態檢查](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches#require-status-checks-before-merging)  GitHub。啟用 **程式碼覆蓋率門檻** ，位於 **專案設定 → 程式碼覆蓋率**, 然後設定規則。若關閉此功能或未設定規則，專案將不會進行檢查。此檢查僅適用於 GitHub 上的儲存庫。
 
 每項規則適用於 **專案** 或 **單一模組**, ，名稱以「程式碼覆蓋率」中顯示的大小寫為準。Xcode 模組的名稱無論是否包含副檔名皆可運作，因此針對 `Core` 的規則也會涵蓋 `Core.framework`。專案和每個模組各可設定一項規則。規則會檢查以下任一項目：
 
@@ -91,3 +91,5 @@
 若要在規則失敗的情況下強制合併，請按下 **接受**  GitHub 中的檢查。任何具有儲存庫寫入權限的人都可以執行此操作，或者僅限你在設定中選取的 GitHub 使用者。此操作僅適用於該提交：下一次推送會再次接受檢查。
 
 當多個 Tuist 專案連線至同一個儲存庫時，第一個設定門檻的專案會以 `tuist/coverage` 名稱回報，其他專案則以 `tuist/coverage (project)` 名稱回報。設定頁面會顯示需要要求的名稱。
+
+在私有儲存庫中，檢查與修補程式碼覆蓋率需要 Tuist GitHub App 具備唯讀存取權限 **內容**. 如果 App 是在要求該權限之前安裝的，GitHub 組織的擁有者必須在 App 的安裝設定中接受該權限。在檢查機制啟用期間，若缺少此權限，設定頁面會發出警告。一旦接受該權限，下一次提交就會收到檢查結果。

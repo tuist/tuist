@@ -1,8 +1,8 @@
 {
-  "hash": "0347596bffdf4af7ada8961b80808a21e80faef86d4d390820675bdd4ca52088",
+  "hash": "b430cf030e562dd32cba89a84d6c893e77941cbda4c87ecd56b245d11f8193a5",
   "source_path": "server/priv/docs/en/guides/features/test-code-coverage.md",
   "output_path": "server/priv/docs/yue_Hant/guides/features/test-code-coverage.md",
-  "output_hash": "cb1426a6e5a7b4fd6892c2ce02a1a25193a52b8115c81f71ea9aa7e1de0cc3e0",
+  "output_hash": "bad20f1b94cc989fcdbc4a93599200d929cf1686322169701a25a895f0ff035b",
   "hash_tree": {
     "root": {
       "kind": "translation_input",
@@ -13,10 +13,10 @@
           "kind": "source",
           "label": "server/priv/docs/en/guides/features/test-code-coverage.md",
           "metadata": {
-            "content_hash": "61c9ae315138e4683265b73e0d86a4fe0470a14a2fa74f05860454ffa6190f23"
+            "content_hash": "2a0d9f656c23f60f90dfc83d52083b3857a1788852c61403d4971aee9ff46ca7"
           },
           "children": [],
-          "hash": "edffd7e3838143aa909cf646f00e18b6323216e15c9858b384790b7ae3ca93ac"
+          "hash": "6141cab04eecd09e906bed82cf49f0913b8872d28447501295c54e1698669238"
         },
         {
           "kind": "translation_config",
@@ -48,7 +48,7 @@
           "hash": "eb75b29e524115fb504e5516154358862e80c22088a6a92a418633cb6906a48e"
         }
       ],
-      "hash": "0347596bffdf4af7ada8961b80808a21e80faef86d4d390820675bdd4ca52088"
+      "hash": "b430cf030e562dd32cba89a84d6c893e77941cbda4c87ecd56b245d11f8193a5"
     }
   },
   "baseline_schema_version": 1,
@@ -56,7 +56,7 @@
   "protection_state": "recorded",
   "provider": "openai-compatible",
   "server_context": null,
-  "source_commit_sha": "6ed6a4b19504c545c9a78c1004c8ba4940de9c21",
-  "translated_at": "2026-12-26T18:44:16Z",
+  "source_commit_sha": "51334f8c7055b4a53096695518e30edf13bfced3",
+  "translated_at": "2027-01-02T14:01:32Z",
   "translation_session_id": null
 }

@@ -68,7 +68,7 @@ Yama kapsamı için ek bir kurulum gerekmez: Tuist, değişen satırları zaten 
 
 ## Kapsam Kapısı Kuralları {#coverage-gate-rules}
 
-Kapsam kapısı kuralları, bu değerleri her çekme isteğinde bir `tuist/coverage` kontrolüne dönüştürür ve bunu bir [zorunlu durum kontrolü](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches#require-status-checks-before-merging) GitHub'da. Şu ayarı açın: **Kod kapsamı kapısı** şurada **Proje Ayarları → Kod Kapsamı**, ve kuralları belirleyin. Bu özellik kapalı olan veya kuralı olmayan bir projede kontrol yapılmaz.
+Kapsam kapısı kuralları, bu değerleri her çekme isteğinde bir `tuist/coverage` kontrolüne dönüştürür ve bunu bir [zorunlu durum kontrolü](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches#require-status-checks-before-merging) GitHub'da. Şu ayarı açın: **Kod kapsamı kapısı** şurada **Proje Ayarları → Kod Kapsamı**, ardından kuralları belirleyin. Kapalıyken veya kurallar yokken proje hiçbir kontrol almaz. Bu kontrol yalnızca GitHub'daki depolar için kullanılabilir.
 
 Her kural şuna uygulanır: **proje** veya **bir modül**, Kod Kapsamı'nda gösterildiği şekliyle, büyük veya küçük harf duyarlı olmadan adıyla eşleşir. Bir Xcode modülünün adı uzantısıyla veya uzantısı olmadan çalışır, bu nedenle `Core` için bir kural `Core.framework` için de geçerlidir. Projenin ve her modülün bir kuralı olabilir. Bir kural şunlardan herhangi birini kontrol eder:
 
@@ -91,3 +91,5 @@ Kontrol, tıpkı yorumda olduğu gibi, pipeline'ınız tamamlandığını bildir
 Başarısız bir kurala rağmen birleştirmek için **Kabul Et** GitHub'daki kontrolde düğmesine basın. Bunu depoya yazma erişimi olan herkes veya ayarlarda seçtiğiniz GitHub kullanıcıları yapabilir. Bu, yalnızca o commit için geçerlidir: bir sonraki push tekrar kontrol edilir.
 
 Birden fazla Tuist projesi tek bir depoya bağlandığında, kapısını ilk kuran proje `tuist/coverage` olarak, diğerleri ise `tuist/coverage (project)` olarak rapor verir. Ayarlar sayfası zorunlu kılınacak adı gösterir.
+
+Özel bir depoda, kontrol ve yama kapsamı için Tuist GitHub Uygulamasının salt okunur erişime sahip olması gerekir **İçerik**. Uygulama bu izni istemeden önce kurulduysa, GitHub organizasyonunun bir sahibinin Uygulamanın kurulum ayarlarından bu izni kabul etmesi gerekir. Bu kontrol etkinken, ayarlar sayfası izin eksikse sizi uyarır. İzin onaylandıktan sonra, bir sonraki commit kontrol alır.
