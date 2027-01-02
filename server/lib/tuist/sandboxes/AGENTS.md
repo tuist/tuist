@@ -16,7 +16,9 @@ resource reservations survive errors until acknowledged VM deletion. An executor
 on a shared runner host connects as `<node>.remote-execution` with its own
 carve-out: execution placement uses memory its Pod holds without a grant and may
 grow past the grant's bytes, but never past a revoked or expired grant. Agent
-admission keeps requiring the grant. Both daemons on a host take the host's
+admission keeps requiring the grant for creates and resumes; a turn, command
+or exec on a running VM needs none and is refused only while CI reclaims its
+node (`Capacity.admit_turn/2`). Both daemons on a host take the host's
 lock, and each grant loses what the other carve-out was asked to grow by since
 the controller counted it (`allocation_sibling_memory_bytes`), so they cannot
 both grow into the same free memory. An execution placement skips a host whose
