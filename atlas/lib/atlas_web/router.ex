@@ -542,6 +542,14 @@ defmodule AtlasWeb.Router do
       live "/commercial/sales/licenses", LicensesLive, :index
     end
 
+    # Before the assets session, whose `/operations/hardware/:id` also matches `insurance`.
+    live_session :scoped_insurance,
+      on_mount: [{AtlasWeb.LayoutLive, {:scope, "insurance:read"}}],
+      layout: {AtlasWeb.Layouts, :dashboard} do
+      live "/operations/hardware/insurance", InsuranceLive, :index
+      live "/operations/hardware/insurance/:id", InsuranceShowLive, :show
+    end
+
     live_session :scoped_assets,
       on_mount: [{AtlasWeb.LayoutLive, {:scope, "assets:read"}}],
       layout: {AtlasWeb.Layouts, :dashboard} do
@@ -553,13 +561,6 @@ defmodule AtlasWeb.Router do
       live "/operations/hardware/data-centers", DataCentersLive, :index
       live "/operations/hardware/data-centers/:id", DataCenterShowLive, :show
       live "/operations/hardware/:id", HardwareShowLive, :show
-    end
-
-    live_session :scoped_insurance,
-      on_mount: [{AtlasWeb.LayoutLive, {:scope, "insurance:read"}}],
-      layout: {AtlasWeb.Layouts, :dashboard} do
-      live "/operations/hardware/insurance", InsuranceLive, :index
-      live "/operations/hardware/insurance/:id", InsuranceShowLive, :show
     end
 
     live_session :scoped_tuist_data,
