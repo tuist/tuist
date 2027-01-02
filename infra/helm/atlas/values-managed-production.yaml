@@ -323,6 +323,10 @@ externalSecrets:
       remoteRef: "atlas-ses/secret_access_key"
     ATLAS_INBOX_WEBHOOK_SECRET:
       remoteRef: "atlas-inbox-webhook-secret/password"
+    ATLAS_DOMAIN_SECURITY_WEBHOOK_URL:
+      remoteRef: "atlas-domain-security-webhook/url"
+    ATLAS_DOMAIN_SECURITY_WEBHOOK_SECRET:
+      remoteRef: "atlas-domain-security-webhook/secret"
     ATLAS_GITHUB_APP_ID:
       remoteRef: "atlas-github-app/app_id"
     ATLAS_GITHUB_APP_NAME:
