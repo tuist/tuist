@@ -581,6 +581,8 @@ defmodule AtlasWeb.Router do
 
       scope "/admin", Admin do
         live "/audit", AuditLive, :index
+        live "/domain-security", DomainSecurityLive, :index
+        live "/domain-security/:id", DomainSecurityLive, :show
         live "/users", UsersLive, :index
         live "/roles", RolesLive, :index
         live "/roles/new", RolesLive, :new

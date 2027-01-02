@@ -666,3 +666,11 @@ actor or `target_type = 'orbit_live_activity'` and registration UUID. Completed
 tombstones have no user reference; use audit records for attributed historical
 lifecycle events where required. Export run/message history from the Orbit
 tables under their existing rules, not from this native status projection.
+
+## Domain security monitoring
+
+`domain_monitors` is the company's domain inventory: domain name, profile, DKIM selectors, redirect target, expiry date, auto-renewal, trademark reference, dispute note, enabled flag and latest check result. `domain_observations` keeps one row per check with the changes found and a snapshot of public facts: DNS and mail policy results with record digests (never the raw records), HTTPS statuses, registry dates and registrar name, and the newest public certificate for watched domains. For watched third-party websites the snapshot also holds the final host, page title, up to 1,024 bytes of visible text and a SHA-256 of the page. That text can contain personal data its publisher made public. Registrant contacts and page files are never stored, and neither table references Atlas users or Tuist customers.
+
+Observations are evidence for disputes, so they have no automatic expiry and follow the existing backup policy. Atlas has no delete action for either table. When configured, the Amp webhook receives only the monitor ID, event ID and event kind. `domain_security.saved`, `.watch_added`, `.scan_requested` and `.checked` audit events keep the actor, domain name, changed field names or event kinds under existing audit retention.
+
+For a verified export, search `domain_monitors.trademark`, `domain_monitors.dispute` and `domain_observations.snapshot` for the person's name or domain, and select `audit_activities` by actor or `target_type = 'domain_monitor'`. There are no object-storage paths.

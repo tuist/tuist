@@ -14,6 +14,7 @@ alias Atlas.Accounts.Workers.ScheduleStripeInvoiceReconciliations
 alias Atlas.Automations.Workers.ScheduleRuns
 alias Atlas.Documents.Workers.EnsureDocumentClassifications
 alias Atlas.Documents.Workers.ExpirePendingUploads
+alias Atlas.DomainSecurity.Scan
 alias Atlas.Engineering.Alerts.Workers.EvaluateSpikes
 alias Atlas.FeatureUsage.Workers.ScheduleFeatureUsage
 alias Atlas.Finance.Workers.BackfillQontoInvoices
@@ -107,6 +108,7 @@ config :atlas, Oban,
     {Oban.Plugins.Cron,
      crontab: [
        {"@reboot", SyncPublicHolidays},
+       {"15 5 * * *", Scan},
        {"0 2 * * *", SyncPublicHolidays},
        {"0 3 * * *", ScheduleOverviewSummaries},
        {"17 * * * *", ReconcileSales},

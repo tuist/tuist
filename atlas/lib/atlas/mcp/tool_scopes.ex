@@ -71,6 +71,8 @@ defmodule Atlas.MCP.ToolScopes do
       unpublish_poc update_account update_account_term update_contact
       update_feature_interest_account_context update_poc update_poc_timeline_entry
     )},
+    {["admin:read"], ~w(get_domain_security list_domain_security)},
+    {["admin:read", "admin:write"], ~w(save_domain_security scan_domain_security watch_domain_brand)},
     {["admin:read", "audit:read"], ~w(
       get_audit_activity list_audit_activities
     )},

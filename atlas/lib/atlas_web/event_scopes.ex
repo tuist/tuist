@@ -26,6 +26,7 @@ defmodule AtlasWeb.EventScopes do
 
   alias Atlas.Users
   alias AtlasWeb.Admin.AuditLive
+  alias AtlasWeb.Admin.DomainSecurityLive
   alias AtlasWeb.Admin.InferenceLive
   alias AtlasWeb.Admin.InferenceProfileLive
   alias AtlasWeb.Admin.InferenceProvidersLive
@@ -66,6 +67,10 @@ defmodule AtlasWeb.EventScopes do
       :view => ~w(range_changed select_widget search_table add_filter update_filter)
     },
     AuditLive => %{:view => ~w(search add_filter update_filter)},
+    DomainSecurityLive => %{
+      "admin:write" => ~w(save watch scan),
+      :view => ~w(validate close_monitor_modal close_watch_modal search add_filter update_filter)
+    },
     InferenceLive => %{
       "inference:write" => ~w(create_profile),
       :view => ~w(

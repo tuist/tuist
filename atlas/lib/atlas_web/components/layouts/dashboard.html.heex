@@ -395,6 +395,12 @@
           selected={@current_path == ~p"/admin/audit"}
         />
         <.sidebar_item
+          label={gettext("Domain security")}
+          icon="world"
+          navigate={~p"/admin/domain-security"}
+          selected={String.starts_with?(@current_path, "/admin/domain-security")}
+        />
+        <.sidebar_item
           label={gettext("Users")}
           icon="users"
           navigate={~p"/admin/users"}

@@ -14,12 +14,14 @@ defmodule Atlas.Moodboard.SafeHTTP do
   carries the final `:url` and the number of `:redirects` followed. Options:
   `:max_bytes` (default 2 MB), `:timeout` in milliseconds (default 12 s), and
   `:media_bodies`, which reads image and video bodies instead of stopping at
-  their headers as previews do.
+  their headers as previews do. `:headers_only` stops at the first response's
+  headers without following redirects or reading a body.
   """
   def fetch(url, opts \\ []) do
     limits = %{
       max_bytes: Keyword.get(opts, :max_bytes, @max_bytes),
-      media_bodies: Keyword.get(opts, :media_bodies, false)
+      media_bodies: Keyword.get(opts, :media_bodies, false),
+      headers_only: Keyword.get(opts, :headers_only, false)
     }
 
     fetch(url, @max_redirects, System.monotonic_time(:millisecond) + Keyword.get(opts, :timeout, @timeout), limits)
@@ -74,7 +76,7 @@ defmodule Atlas.Moodboard.SafeHTTP do
   defp fetch(url, redirects_left, deadline, limits) do
     with {:ok, uri, address} <- destination(url, deadline),
          {:ok, response} <- request(uri, address, deadline, limits) do
-      if response.status in [301, 302, 303, 307, 308] do
+      if not limits.headers_only and response.status in [301, 302, 303, 307, 308] do
         with true <- redirects_left > 0,
              {_, location} <- List.keyfind(response.headers, "location", 0) do
           next_url = uri |> URI.merge(location) |> URI.to_string()
@@ -163,6 +165,10 @@ defmodule Atlas.Moodboard.SafeHTTP do
   defp consume(events, response, limits), do: Enum.reduce_while(events, {:ok, response}, &consume_event(&1, &2, limits))
 
   defp consume_event({:status, _ref, status}, {:ok, acc}, _limits), do: {:cont, {:ok, %{acc | status: status}}}
+
+  defp consume_event({:headers, _ref, headers}, {:ok, acc}, %{headers_only: true}) do
+    {:halt, {:ok, %{acc | headers: headers, done: true}}}
+  end
 
   defp consume_event({:headers, _ref, headers}, {:ok, acc}, limits) do
     encoding = List.keyfind(headers, "content-encoding", 0)

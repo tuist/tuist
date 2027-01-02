@@ -157,6 +157,7 @@ defmodule Atlas.MCP.Server do
   alias Atlas.MCP.Tools.GetDocument
   alias Atlas.MCP.Tools.GetDocumentDownloadUrl
   alias Atlas.MCP.Tools.GetDomainErrorDsn
+  alias Atlas.MCP.Tools.GetDomainSecurity
   alias Atlas.MCP.Tools.GetEmailAudience
   alias Atlas.MCP.Tools.GetEngineeringDomain
   alias Atlas.MCP.Tools.GetEngineeringProject
@@ -240,6 +241,7 @@ defmodule Atlas.MCP.Server do
   alias Atlas.MCP.Tools.ListCrossDomainClaims
   alias Atlas.MCP.Tools.ListDataCenters
   alias Atlas.MCP.Tools.ListDocuments
+  alias Atlas.MCP.Tools.ListDomainSecurity
   alias Atlas.MCP.Tools.ListEmailAudiences
   alias Atlas.MCP.Tools.ListEmailInbox
   alias Atlas.MCP.Tools.ListEmailOutbox
@@ -337,11 +339,13 @@ defmodule Atlas.MCP.Server do
   alias Atlas.MCP.Tools.RotateDomainErrorDsn
   alias Atlas.MCP.Tools.RotateProjectErrorDsn
   alias Atlas.MCP.Tools.RunGTMSignalSearch
+  alias Atlas.MCP.Tools.SaveDomainSecurity
   alias Atlas.MCP.Tools.SaveErrorAlertRule
   alias Atlas.MCP.Tools.SaveMemory
   alias Atlas.MCP.Tools.SaveMyGmailAttachment
   alias Atlas.MCP.Tools.SaveOVHInvoice
   alias Atlas.MCP.Tools.SaveSocialPublication
+  alias Atlas.MCP.Tools.ScanDomainSecurity
   alias Atlas.MCP.Tools.SearchApolloOutreach
   alias Atlas.MCP.Tools.SearchAtlas
   alias Atlas.MCP.Tools.SearchDocuments
@@ -403,6 +407,7 @@ defmodule Atlas.MCP.Server do
   alias Atlas.MCP.Tools.UpdateTuistRunnerConcurrencyLimits
   alias Atlas.MCP.Tools.UpdateTuistRunnerTrial
   alias Atlas.MCP.Tools.UploadPostalLetter
+  alias Atlas.MCP.Tools.WatchDomainBrand
   alias Atlas.MCP.ToolScopes
   alias Atlas.Users.BusinessProfile
 
@@ -641,6 +646,11 @@ defmodule Atlas.MCP.Server do
     CheckOutAirGappedLicense,
     ListAuditActivities,
     GetAuditActivity,
+    GetDomainSecurity,
+    ListDomainSecurity,
+    SaveDomainSecurity,
+    ScanDomainSecurity,
+    WatchDomainBrand,
     PreviewUnfinishedInboxEmails,
     ListBriefs,
     GetBrief,
@@ -809,6 +819,11 @@ defmodule Atlas.MCP.Server do
     CheckOutAirGappedLicense,
     ListAuditActivities,
     GetAuditActivity,
+    GetDomainSecurity,
+    ListDomainSecurity,
+    SaveDomainSecurity,
+    ScanDomainSecurity,
+    WatchDomainBrand,
     ListBriefs,
     GetBrief,
     ActOnBriefItem,

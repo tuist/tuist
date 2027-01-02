@@ -286,6 +286,9 @@ excluded =
         name == "send_test_push_notification" ->
           "Personal device consent and push-test delivery are not workflow capabilities; notification delivery requires an explicit durable adapter."
 
+        name in ~w(get_domain_security list_domain_security save_domain_security scan_domain_security watch_domain_brand) ->
+          "Admin monitor controls and untrusted evidence require a dedicated workflow adapter. Use the signed Amp alert and scoped MCP tools."
+
         name == "get_my_profile" ->
           "Personal self-description is private caller context, not a workflow capability; it must not be copied into shared execution inputs or outputs."
 

@@ -89,6 +89,11 @@
     }
   ],
   "excluded_tools": {
+    "get_domain_security": "Admin monitor controls and untrusted evidence require a dedicated workflow adapter. Use the signed Amp alert and scoped MCP tools.",
+    "list_domain_security": "Admin monitor controls and untrusted evidence require a dedicated workflow adapter. Use the signed Amp alert and scoped MCP tools.",
+    "save_domain_security": "Admin monitor controls and untrusted evidence require a dedicated workflow adapter. Use the signed Amp alert and scoped MCP tools.",
+    "scan_domain_security": "Admin monitor controls and untrusted evidence require a dedicated workflow adapter. Use the signed Amp alert and scoped MCP tools.",
+    "watch_domain_brand": "Admin monitor controls and untrusted evidence require a dedicated workflow adapter. Use the signed Amp alert and scoped MCP tools.",
     "capture_account_context": "Account evidence and derived sales histories are not bounded transactional workflow actions.",
     "get_sales_pipeline": "Account evidence and derived sales histories are not bounded transactional workflow actions.",
     "save_automation_workflow": "Control-plane lifecycle operation; recursive workflow authoring/control is not a business behavior.",

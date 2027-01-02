@@ -19,6 +19,24 @@ defmodule Atlas.Briefs.ComposerTest do
   # module-wide id cannot contend with itself the way a suite-wide one does.
   @slack_channel_id "C-COMPOSER"
 
+  test "a near expiry reaches restricted company briefs without copying website evidence" do
+    subscription = insert_subscription!("security", ["company"])
+    {:ok, domain} = Atlas.DomainSecurity.save(%{"name" => "example.dev", "profile" => "web"})
+
+    {:ok, _} =
+      Atlas.DomainSecurity.record(domain, %{
+        "expiry_band" => 7,
+        "alerts" => ["Registration expires soon"],
+        "signals" => [],
+        "failures" => [],
+        "evidence" => %{"text" => "untrusted"}
+      })
+
+    assert {:ok, brief} = Composer.compose(subscription)
+    item = Enum.find(brief.items, &(&1.source_id == domain.id))
+    assert %{severity: "critical", sensitivity: "restricted", detail: "Registration expires soon"} = item
+  end
+
   test "reuses the one combined brief for a subscription cadence and period" do
     subscription = insert_subscription!()
     period = %{start_at: ~U[2026-07-13 00:00:00Z], end_at: ~U[2026-07-20 00:00:00Z]}
