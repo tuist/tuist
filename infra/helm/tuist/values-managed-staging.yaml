@@ -1180,11 +1180,12 @@ buildersFleet:
 accountImages:
   enabled: true
   builderImage: ghcr.io/tuist/tuist-sandbox-template@sha256:388d46133a160346dbda478a1da7233eb5231ccc57aa88345ba191d458f62c5f
+  # Off until it has storage of its own (s3.bucket and s3.existingSecret: a
+  # bucket, or a key scoped to its rootDirectory): it held the server's keys
+  # to tuist-stag-storage.
   registry:
-    enabled: true
+    enabled: false
     host: images-staging.tuist.dev
-    s3:
-      bucket: tuist-stag-storage
     ingress:
       tlsSecretName: images-staging-tls
       annotations:

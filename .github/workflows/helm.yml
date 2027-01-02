@@ -404,6 +404,8 @@ jobs:
         run: python3 infra/helm/tuist/test-sandbox-ports.py
       - name: Test macOS sandboxes boot the runner images and defaults
         run: python3 infra/helm/tuist/test-macos-sandbox-images.py
+      - name: Test the account image registry never gets the server's storage keys when hosted
+        run: python3 infra/helm/tuist/test-account-image-registry-storage.py
       # A release a deploy waits on must not run pods on a rack node, or a dark
       # rack fails every deploy. See "Deploys and the rack's health" in
       # infra/rack-nodes/AGENTS.md.

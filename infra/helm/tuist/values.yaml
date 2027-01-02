@@ -3268,6 +3268,12 @@ accountImages:
     nodeSelector: {}
     # Shared across replicas so upload state validates on any of them.
     httpSecret: ""
+    # Required in hosted environments (server.hosted): existingSecret names
+    # keys (access-key-id, secret-access-key) for a bucket of the registry's
+    # own, or scoped to rootDirectory. Without it, self-hosted installs fall
+    # back to the server's object-storage keys. A key scoped to a prefix needs
+    # a rootDirectory other than the default: the server keeps every account's
+    # build artifacts under `account-images/` in its own bucket.
     s3:
       bucket: ""
       rootDirectory: account-images

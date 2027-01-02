@@ -7,6 +7,12 @@
 {{- if and $r.auth.existingSecret (not $r.auth.existingPullSecret) }}
 {{- fail "accountImages.registry.auth.existingSecret also needs auth.existingPullSecret in the runners namespace" }}
 {{- end }}
+{{- /* The server's object-storage keys cover its whole bucket, including
+every account's build artifacts. An internet-facing registry must not hold
+them. */}}
+{{- if and .Values.server.hosted (not $r.s3.existingSecret) }}
+{{- fail "accountImages.registry.s3.existingSecret is required in hosted environments: give the registry its own bucket, or a key scoped to its rootDirectory, never the server's object-storage keys" }}
+{{- end }}
 # Private registry for images Tuist builds for accounts. Runner nodes pull
 # them by digest like any public source; the converter pushes each one with a
 # token scoped to that image's repository. The Tuist server signs every token

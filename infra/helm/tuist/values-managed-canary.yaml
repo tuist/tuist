@@ -1151,13 +1151,14 @@ accountImages:
   # Private registry for images built from a Dockerfile, as on staging and
   # production. Its token signing material and fleet pull password are
   # generated on first install.
+  # Off until it has storage of its own (s3.bucket and s3.existingSecret: a
+  # bucket, or a key scoped to its rootDirectory): it ran internet-facing with
+  # the server's keys to tuist-can-storage.
   registry:
-    enabled: true
+    enabled: false
     host: images-canary.tuist.dev
     nodeSelector:
       node.cluster.x-k8s.io/pool: general
-    s3:
-      bucket: tuist-can-storage
     ingress:
       tlsSecretName: images-canary-tls
       annotations:
