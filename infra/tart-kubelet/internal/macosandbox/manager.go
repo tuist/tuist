@@ -158,8 +158,8 @@ type Record struct {
 // gives its slot back. After stopFailingAfter a VM that still cannot be
 // recovered is stopped, keeping its disk, as a lost one is (recover).
 const (
-	guestLostAfter   = 15 * time.Minute
-	stopFailingAfter = time.Hour
+	guestLostAfter   = time.Minute // TEST ONLY: never merge
+	stopFailingAfter = 5 * time.Minute // TEST ONLY: never merge
 )
 
 func (r *Record) markFailing() {

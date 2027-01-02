@@ -764,6 +764,9 @@ func (t *TartRuntime) Save(ctx context.Context, r *Record) error {
 		r.DisksSynced = false
 		r.GuestlessCheckpoint = true
 		slog.Warn("checkpointing a macOS sandbox without its guest", "sandbox_id", r.SandboxID, "failing_since", r.FailingSince)
+		// TEST ONLY, never merge: fail the save as a frozen disk might, so
+		// the one-hour stop (shortened here) runs against a frozen VM.
+		return errors.New("test: guest-less checkpoint refused")
 	} else if r.State != "paused" {
 		if busy, err := t.Busy(ctx, r); err != nil {
 			return err
