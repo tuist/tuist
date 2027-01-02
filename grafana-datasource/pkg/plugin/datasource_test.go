@@ -77,6 +77,29 @@ func TestCallResourceDimensionValuesUsesQueryParams(t *testing.T) {
 	}
 }
 
+func TestCallResourceDimensionValuesEscapesTheDimension(t *testing.T) {
+	var gotPath string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.EscapedPath()
+		_, _ = w.Write([]byte(`{"values":[]}`))
+	}))
+	defer server.Close()
+
+	sender := &captureSender{}
+	req := &backend.CallResourceRequest{
+		Method: http.MethodGet,
+		Path:   "dimension-values",
+		URL:    "plugins/tuist-metrics-datasource/resources/dimension-values?entity=builds&dimension=..%2F..%2F..%2F..%2F..%2Fother%2Fapp&project=acme/app",
+	}
+	if err := testDatasource(server).CallResource(context.Background(), req, sender); err != nil {
+		t.Fatalf("CallResource error: %v", err)
+	}
+	want := "/api/projects/acme/app/builds/metrics/dimensions/..%2F..%2F..%2F..%2F..%2Fother%2Fapp/values"
+	if gotPath != want {
+		t.Fatalf("expected the dimension to stay one path segment %q, got %q", want, gotPath)
+	}
+}
+
 // A token can list projects without the metric read scopes, so health must probe
 // a scoped endpoint and fail when it 403s.
 func TestCheckHealthErrorsWhenMetricScopesMissing(t *testing.T) {

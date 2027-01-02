@@ -122,9 +122,9 @@ func (c *tuistClient) dimensionValues(ctx context.Context, entity, dimension, pr
 	var out struct {
 		Values []string `json:"values"`
 	}
-	path := fmt.Sprintf("/api/projects/%s/%s/metrics/dimensions/%s/values", projectHandle, entity, dimension)
+	path := fmt.Sprintf("/api/projects/%s/%s/metrics/dimensions/%s/values", projectHandle, entity, url.PathEscape(dimension))
 	if entity == "build-health" {
-		path = fmt.Sprintf("/api/projects/%s/builds/metrics/health/dimensions/%s/values", projectHandle, dimension)
+		path = fmt.Sprintf("/api/projects/%s/builds/metrics/health/dimensions/%s/values", projectHandle, url.PathEscape(dimension))
 	}
 	if err := c.get(ctx, path, nil, &out); err != nil {
 		return nil, err
