@@ -53,6 +53,11 @@ public enum GroupFileElement: Hashable {
         case let .synchronizedFolder(_, group): return group
         }
     }
+
+    var isBuildFile: Bool {
+        if case .buildFile = self { return true }
+        return false
+    }
 }
 
 // swiftlint:disable:next type_body_length
@@ -111,8 +116,11 @@ class ProjectFileElements {
         let projectFileElements = projectFiles(project: project)
         files.formUnion(projectFileElements)
 
+        // The first element for a path wins, and sets iterate in a different order in every process. A file can be
+        // compile-only in one target and a regular file in another, like an asset catalog that a SwiftPM C-family
+        // module shares with its resource bundle, so the regular element always goes first.
         let sortedFiles = files.sorted { one, two -> Bool in
-            one.path < two.path
+            one.path == two.path ? !one.isBuildFile && two.isBuildFile : one.path < two.path
         }
 
         // Files
