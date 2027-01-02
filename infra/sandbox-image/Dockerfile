@@ -506,7 +506,7 @@ RUN mkdir -p /rootfs/dev /rootfs/proc /rootfs/sys /rootfs/run /rootfs/tmp /rootf
 # (e2fsprogs 1.47.1+ with libarchive, which Ubuntu 24.04's 1.47.0 lacks).
 # Build with --target imagebuild; scripts/imagebuild-parity.sh compares its
 # output with the rootfs stage's.
-FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS imagebuild
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS imagebuild
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates e2fsprogs libarchive13t64 \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=builder /out/sbx-init /out/sbx-agent /out/sbx-worker /out/sbx-executor /out/sbx-imagebuild /opt/sbx/
