@@ -46,22 +46,21 @@ defmodule Atlas.DomainSecurityTest do
     assert_enqueued(worker: Scan, args: %{domain_id: id})
   end
 
-  test "expiry escalates once per threshold and a good check recovers without erasing evidence", %{admin: admin} do
-    {:ok, domain} = DomainSecurity.save(%{"name" => "example.app", "profile" => "parked", "auto_renew" => true})
+  test "expiry escalates once per threshold until auto-renewal is on, without erasing evidence", %{admin: admin} do
+    {:ok, domain} = DomainSecurity.save(%{"name" => "example.app", "profile" => "parked"})
 
     stub(Health, :check, fn _, _, _, _ ->
       %{"alerts" => [], "checks" => %{"SPF" => "pass"}, "evidence" => %{"SPF" => "strict"}}
     end)
 
     for {days, kinds} <- [
-          {91, []},
+          {91, ["check_failed"]},
           {90, ["expiry"]},
           {89, []},
           {60, ["expiry"]},
           {30, ["expiry"]},
           {7, ["expiry"]},
-          {0, ["expiry"]},
-          {365, ["recovered"]}
+          {0, ["expiry"]}
         ] do
       stub(Watch, :registration, fn _ ->
         %{"status" => "registered", "expires" => Date.to_iso8601(Date.add(Date.utc_today(), days))}
@@ -71,10 +70,14 @@ defmodule Atlas.DomainSecurityTest do
       assert Map.values(events) == kinds
     end
 
+    {:ok, _} = DomainSecurity.save(%{"name" => "example.app", "auto_renew" => true})
+    assert {:ok, events} = perform_job(Scan, %{domain_id: domain.id})
+    assert Map.values(events) == ["recovered"]
+
     assert {:ok, %{observations: observations}} = execute_tool(GetDomainSecurity, admin, %{"domain_id" => domain.id})
     assert length(observations) == 8
     assert hd(observations).snapshot["alerts"] == []
-    assert length(all_enqueued(worker: Alert)) == 6
+    assert length(all_enqueued(worker: Alert)) == 7
   end
 
   test "DNS changes, failures and new certificates generate opaque events; repeated checks do not" do

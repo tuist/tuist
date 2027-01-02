@@ -48,7 +48,8 @@ defmodule Atlas.DomainSecurity.Scan do
     registry = Watch.registration(domain.name)
     expires = registry["expires"] || (domain.expires && Date.to_iso8601(domain.expires))
 
-    band = expiry_band(expires)
+    # The registrar renews these on its own, so a near expiry date needs nobody.
+    band = if domain.auto_renew != true, do: expiry_band(expires)
     renewal = %{true => "enabled", false => "disabled", nil => "unknown"}[domain.auto_renew]
     failures = snapshot["alerts"] ++ registration_failures(registry, expires, renewal)
 
