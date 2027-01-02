@@ -124,21 +124,27 @@ defmodule Atlas.Accounts.ShadowObligation do
       for chunk <- Enum.chunk_by(rows, &elem(&1, 0)),
           do: chunk |> hd() |> elem(0) |> Map.put(:steps, Enum.map(chunk, &elem(&1, 1)))
 
-    %{accounts: accounts, data_gaps: if(Date.day_of_week(date) == 1, do: contract_gaps(), else: [])}
+    %{accounts: accounts, data_gaps: if(Date.day_of_week(date) == 1, do: data_gaps(), else: [])}
   end
 
-  defp contract_gaps do
+  defp data_gaps do
+    exceptions = SalesReview.exceptions()
+
     rows =
       Repo.all(
-        from c in ShadowObligationCheck,
-          join: a in Account,
+        from a in Account,
+          left_join: c in ShadowObligationCheck,
           on: a.id == c.account_id,
-          where: fragment("? && ?", c.gaps, ^@contract_gaps) and is_nil(a.not_an_account_at),
+          where: fragment("? && ?", c.gaps, ^@contract_gaps) or a.id in ^Map.keys(exceptions),
+          where: is_nil(a.not_an_account_at),
           order_by: [a.name, a.id],
           select: %{account_id: a.id, name: a.name, gaps: c.gaps}
       )
 
-    for row <- rows, do: %{row | gaps: Enum.filter(row.gaps, &(&1 in @contract_gaps))}
+    for row <- rows do
+      contract = Enum.filter(row.gaps || [], &(&1 in @contract_gaps))
+      %{row | gaps: contract ++ Map.get(exceptions, row.account_id, [])}
+    end
   end
 
   def check(root, ids) do

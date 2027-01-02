@@ -21,7 +21,7 @@ defmodule Atlas.MCP.Tools.GetSalesNudge do
 
   @impl EMCP.Tool
   def description do
-    "Read the sales checks Atlas raised on one weekday that are still open, by account. On Mondays it adds customers whose contract data is missing or contradictory. Each step is an internal check, not approval to contact anyone."
+    "Read the sales checks Atlas raised on one weekday that are still open, by account. On Mondays it adds accounts whose contract data is missing or contradictory, or whose sales review has an open question or failed. Each step is an internal check, not approval to contact anyone."
   end
 
   def execute(_conn, %{"date" => date}) do

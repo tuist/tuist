@@ -9,7 +9,6 @@ defmodule Atlas.Accounts.SalesReview do
   alias Atlas.Accounts.Commitments
   alias Atlas.Accounts.Event
   alias Atlas.Accounts.SalesReviewCheckpoint
-  alias Atlas.Accounts.Workers.SalesAlert
   alias Atlas.Repo
   alias ReqLLM.Error.API.Timeout
 
@@ -53,6 +52,18 @@ defmodule Atlas.Accounts.SalesReview do
     |> order_by([r], desc: r.id)
     |> Repo.all()
     |> Map.new(&{&1.account_id, &1})
+  end
+
+  @doc "Returns the attention codes of each account group whose latest review still has a question or failed."
+  def exceptions do
+    reviews = latest(DateTime.utc_now())
+
+    for {id, members} <- groups(),
+        review = reviews[id],
+        review.result["members"] == Enum.map(members, & &1.id),
+        {[_ | _] = codes, _} <- [uncertainty(review.result)],
+        into: %{},
+        do: {id, codes}
   end
 
   def reconcile(account_id, extract \\ &SalesAgent.extract/1, final_attempt \\ false) do
@@ -313,7 +324,8 @@ defmodule Atlas.Accounts.SalesReview do
 
     current = Map.new(input.current, &{&1["id"], &1})
 
-    with true <- Enum.all?(deals, &valid_deal?(&1, ids, sources, current)) and Enum.uniq_by(deals, &deal_id/1) == deals,
+    with :ok <- check_question(question),
+         true <- Enum.all?(deals, &valid_deal?(&1, ids, sources, current)) and Enum.uniq_by(deals, &deal_id/1) == deals,
          {:ok, commitments} <-
            Commitments.apply_changes(input.open_commitments, Map.get(raw, "commitments", []), sources, input.accounts) do
       deals = check_stages(deals, sources)
@@ -344,6 +356,11 @@ defmodule Atlas.Accounts.SalesReview do
   end
 
   defp validate(_, _), do: {:error, :invalid_sales_result}
+
+  # A model can write its tool call markup into the question, which also loses the fields after it.
+  defp check_question(question) do
+    if question =~ ~r{</?(question|function|parameter|tool_call)\b}, do: {:error, :invalid_sales_result}, else: :ok
+  end
 
   # Cached reviews retain source IDs, not quotes. Apply the same check to the cited
   # source on a sweep so earlier false promotions don't require new customer mail.
@@ -560,7 +577,7 @@ defmodule Atlas.Accounts.SalesReview do
     scheduled =
       Enum.flat_map(result["deals"], &open_alerts(&1, Date.to_iso8601(today))) ++ Commitments.alerts(reminders, today)
 
-    {attention, _} = exception = uncertainty(result)
+    {attention, _} = uncertainty(result)
 
     result =
       Map.merge(result, %{
@@ -581,9 +598,6 @@ defmodule Atlas.Accounts.SalesReview do
           attention: attention,
           recorded_at: DateTime.utc_now()
         })
-
-      if attention != [] and exception != uncertainty(previous && previous.result),
-        do: SalesAlert.enqueue(input.id, Atlas.UUIDv7.generate())
 
       {:ok, saved}
     end

@@ -23,14 +23,14 @@ test('each signed alert opens one Space conversation with the findings and no to
 	let tool, handler, agent, hang = false
 	const ctx = {
 		signal: new AbortController().signal,
-		tools: { async call(name, { thread, space, domain_id }) {
+		tools: { async call(name, { thread, space, title, domain_id }) {
 			if (name === 'atlas.get_domain_security') {
 				if (domain_id !== alert.domain_id) throw new Error('not found')
 				const observations = ['missing', 'pass'].map(DMARC => ({ snapshot: { checks: { DMARC } } }))
 				return { structuredContent: { domain: { name: 'example.dev', profile: 'watch', dispute: null }, observations } }
 			}
 			assert.equal(name, 'amp.update_thread')
-			children.find(child => child.id === thread).space = space
+			Object.assign(children.find(child => child.id === thread), { space, title })
 			return { spaceThreadID: space }
 		} },
 		thread: { id: `T-${randomUUID()}`, createQuickAction() {}, appendUserMessage: () => assert.fail('posted to the receiver') },
@@ -63,6 +63,7 @@ test('each signed alert opens one Space conversation with the findings and no to
 	assert.equal(children.length, 1)
 	assert.deepEqual(agent.tools, { include: [], exclude: ['tool_search', 'code_exec'] })
 	assert.equal(children[0].space, route.space)
+	assert.equal(children[0].title, 'example.dev: possible threat')
 	const [message] = children[0].sent
 	assert.ok(message.includes(alert.domain_id))
 	const record = { name: 'example.dev', owner: 'someone else', latest: { checks: { DMARC: 'missing' } }, previous: { checks: { DMARC: 'pass' } } }
