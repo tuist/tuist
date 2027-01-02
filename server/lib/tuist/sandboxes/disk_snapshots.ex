@@ -141,8 +141,8 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
   busiest node: both production attempts on 2026-12-11 found no room on the
   first try. A refused save asks the node to free room
   (`Archives.make_node_room/1`, which drops snapshot copies and cached jails
-  at once) and tries again for up to `room_wait_ms:` (default none), then
-  answers `{:error, :snapshot_no_disk}`.
+  at once) and tries again at least once and for up to `room_wait_ms:`
+  (default none), then answers `{:error, :snapshot_no_disk}`.
   """
   def save_user(sandbox, attrs, opts \\ [])
 
@@ -165,17 +165,25 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
 
   def save_user(%Sandbox{state: state}, _attrs, _opts), do: {:error, {:invalid_state, state}}
 
-  defp save_user_making_room(sandbox, key, deadline) do
+  # Dropping a snapshot copy frees its disk before `make_node_room/1`
+  # returns, so the save always tries once more after freeing room, even
+  # when the wait ran out while the node dropped it.
+  defp save_user_making_room(sandbox, key, deadline, retried? \\ false) do
     case do_save(sandbox, key) do
       {:error, :no_capacity} ->
         Archives.make_node_room([sandbox.node_name])
         wait = min(@user_room_poll_ms, deadline - System.monotonic_time(:millisecond))
 
-        if wait > 0 do
-          Process.sleep(wait)
-          save_user_making_room(sandbox, key, deadline)
-        else
-          {:error, :snapshot_no_disk}
+        cond do
+          wait > 0 ->
+            Process.sleep(wait)
+            save_user_making_room(sandbox, key, deadline, true)
+
+          not retried? ->
+            save_user_making_room(sandbox, key, deadline, true)
+
+          true ->
+            {:error, :snapshot_no_disk}
         end
 
       result ->
