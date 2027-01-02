@@ -3,10 +3,12 @@ package macosandbox
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tuist/tuist/infra/tart-kubelet/internal/tart"
 )
@@ -107,5 +109,98 @@ func TestImageMirrorsPulls(t *testing.T) {
 	}
 	if got := mirrors.pulls("registry.example.com/x:1"); len(got) != 1 {
 		t.Fatalf("unmirrored registry under Only = %+v, want its upstream", got)
+	}
+}
+
+// An archive restore whose image the mirror lacks pulls it from the next
+// source on the following restore, instead of failing every restore the same
+// way, and a running pull through the mirror is seen as running. On
+// 2027-01-01 the rack cache answered MANIFEST_UNKNOWN for an archive's image
+// that ghcr.io still served, and every restore of it failed.
+func TestPrepareRestoreFallsBackWhenTheMirrorLacksTheArchivedImage(t *testing.T) {
+	const gib = uint64(1024 * 1024 * 1024)
+	size := filesystemSize
+	t.Cleanup(func() { filesystemSize = size })
+	filesystemSize = func(string) (uint64, uint64, error) { return 2000 * gib, 1000 * gib, nil }
+
+	const mirrorHost = "cache.rack.example:5000"
+	dir := t.TempDir()
+	store := filepath.Join(dir, "store")
+	if err := os.MkdirAll(store, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	repo := "ghcr.io/tuist/tuist-runner@sha256:"
+	current, archived := repo+strings.Repeat("1", 64), repo+strings.Repeat("2", 64)
+	// A mirror pull waits for "release", then fails as a missing manifest
+	// does; an upstream pull caches the image.
+	binary := filepath.Join(dir, "tart")
+	script := fmt.Sprintf(`#!/bin/sh
+case "$1" in
+list) if [ -f "$TART_HOME/pulled" ]; then echo '[{"Name":%q,"Source":"OCI"}]'; else echo '[]'; fi; exit 0;;
+pull) echo "$2" >> "$TART_HOME/pulls"
+  if [ "$2" = --insecure ]; then
+    while [ ! -f "$TART_HOME/release" ]; do sleep 0.05; done
+    echo "MANIFEST_UNKNOWN"; exit 1
+  fi
+  touch "$TART_HOME/pulled"; exit 0;;
+esac
+exit 1
+`, archived)
+	if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	r := &TartRuntime{
+		Client:       &tart.Client{Binary: binary, HomeDir: store},
+		CIStore:      filepath.Join(dir, "ci"),
+		Templates:    NewTemplates(map[string]string{"macos-bundle-27-xcode-27-2": current}),
+		ArchivePulls: filepath.Join(dir, "archive-pulls"),
+		Mirrors:      ImageMirrors{List: []ImageMirror{{Upstream: "ghcr.io", Host: mirrorHost, Insecure: true}}},
+	}
+	t.Cleanup(func() { writeFile(t, filepath.Join(store, "release"), "") })
+	prepare := func() error { return r.PrepareRestore(context.Background(), "macos-bundle-27-xcode-27-2", archived) }
+	pulls := func() []string {
+		data, _ := os.ReadFile(filepath.Join(store, "pulls"))
+		return strings.Fields(string(data))
+	}
+	waitDone := func() {
+		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+			r.archivePullsMu.Lock()
+			pull := r.readArchivePull(archived)
+			r.archivePullsMu.Unlock()
+			if pull != nil && !pull.running {
+				return
+			}
+		}
+		t.Fatal("the background pull did not finish")
+	}
+
+	if err := prepare(); !errors.Is(err, ErrArchivedImagePulling) {
+		t.Fatalf("error = %v, want downloading", err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); len(pulls()) < 1; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the mirror pull did not start")
+		}
+	}
+	if err := prepare(); !errors.Is(err, ErrArchivedImagePulling) {
+		t.Fatalf("error while the mirror pulls = %v, want downloading", err)
+	}
+	// A pull seen as lost would start again and log a second line.
+	for deadline := time.Now().Add(500 * time.Millisecond); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if got := pulls(); len(got) != 1 {
+			t.Fatalf("pulls while the mirror pulls = %v, want the one mirror pull: a running mirror pull was seen as lost", got)
+		}
+	}
+	writeFile(t, filepath.Join(store, "release"), "")
+	waitDone()
+	if err := prepare(); !errors.Is(err, ErrArchivedImagePulling) {
+		t.Fatalf("error after the mirror lacked the image = %v, want downloading from the upstream", err)
+	}
+	waitDone()
+	if err := prepare(); err != nil {
+		t.Fatalf("error once pulled from the upstream = %v", err)
+	}
+	if got := strings.Join(pulls(), " "); got != "--insecure "+archived {
+		t.Fatalf("pulls = %q, want the mirror's, then the upstream's", got)
 	}
 }

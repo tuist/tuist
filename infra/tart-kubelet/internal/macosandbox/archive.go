@@ -215,7 +215,9 @@ var ErrArchivedImagePulling = errors.New("macOS archived image downloading")
 // records it: running, or done with its error, and when it started or
 // finished.
 type archivePull struct {
-	dir     string
+	dir string
+	// source is the index of the source it pulls from (ImageMirrors.pulls).
+	source  int
 	pid     int
 	running bool
 	err     error
@@ -267,6 +269,19 @@ func (t *TartRuntime) PrepareRestore(ctx context.Context, template, tag string) 
 			slog.Warn("macOS archived image pull ended without finishing; pulling again", "image", image)
 			_ = os.RemoveAll(pull.dir)
 		case pull.err != nil:
+			// A mirror that lacks the image moves the pull on to the next
+			// source rather than failing every restore the same way: on
+			// 2027-01-01 the rack cache, whose only source is the VM image
+			// registry, answered MANIFEST_UNKNOWN for an archive's image
+			// ghcr.io still served.
+			if next := pull.source + 1; next < len(t.Mirrors.pulls(image)) {
+				slog.Warn("macOS archived image pull failed; pulling from the next source", "image", image, "error", pull.err)
+				if err := t.startArchivePull(image, pull.dir, next); err != nil {
+					_ = os.RemoveAll(pull.dir)
+					return archivePullError(image, err)
+				}
+				return fmt.Errorf("%w: %s", ErrArchivedImagePulling, image)
+			}
 			_ = os.RemoveAll(pull.dir)
 			return archivePullError(image, pull.err)
 		}
@@ -277,7 +292,7 @@ func (t *TartRuntime) PrepareRestore(ctx context.Context, template, tag string) 
 		return archivePullError(image, err)
 	}
 	dir := t.archivePullDir(image)
-	if err := t.startArchivePull(image, dir); err != nil {
+	if err := t.startArchivePull(image, dir, 0); err != nil {
 		_ = os.RemoveAll(dir)
 		return archivePullError(image, err)
 	}
@@ -285,10 +300,11 @@ func (t *TartRuntime) PrepareRestore(ctx context.Context, template, tag string) 
 	return fmt.Errorf("%w: %s", ErrArchivedImagePulling, image)
 }
 
-// startArchivePull starts image's pull, recorded in dir: the image, the
-// pull's process ID, then its output and exit status (tart.Client.StartPull).
-// While this process lives it logs the pull's end.
-func (t *TartRuntime) startArchivePull(image, dir string) error {
+// startArchivePull starts image's pull from its source-th source
+// (ImageMirrors.pulls), recorded in dir: the image, the source, the pull's
+// process ID, then its output and exit status (tart.Client.StartPull). While
+// this process lives it logs the pull's end.
+func (t *TartRuntime) startArchivePull(image, dir string, source int) error {
 	if err := os.RemoveAll(dir); err != nil {
 		return err
 	}
@@ -298,13 +314,14 @@ func (t *TartRuntime) startArchivePull(image, dir string) error {
 	if err := os.WriteFile(filepath.Join(dir, "image"), []byte(image), 0o600); err != nil {
 		return err
 	}
-	// Only the first source is tried: a failed pull answers the next
-	// restore, and the one after pulls again.
 	pulls := t.Mirrors.pulls(image)
 	if len(pulls) == 0 {
 		return fmt.Errorf("%s: %w", image, errUpstreamRefused)
 	}
-	pid, exited, err := t.Client.StartPull(pulls[0].ref, pulls[0].insecure, dir)
+	if err := os.WriteFile(filepath.Join(dir, "source"), []byte(strconv.Itoa(source)), 0o600); err != nil {
+		return err
+	}
+	pid, exited, err := t.Client.StartPull(pulls[source].ref, pulls[source].insecure, dir)
 	if err != nil {
 		return err
 	}
@@ -341,11 +358,14 @@ func (t *TartRuntime) readArchivePull(image string) *archivePull {
 	if t.ArchivePulls == "" {
 		return nil
 	}
-	return readArchivePullDir(t.archivePullDir(image), image)
+	return readArchivePullDir(t.archivePullDir(image))
 }
 
-func readArchivePullDir(dir, image string) *archivePull {
+func readArchivePullDir(dir string) *archivePull {
 	pull := &archivePull{dir: dir}
+	if source, err := os.ReadFile(filepath.Join(dir, "source")); err == nil {
+		pull.source, _ = strconv.Atoi(strings.TrimSpace(string(source)))
+	}
 	if status, err := os.Stat(filepath.Join(dir, "status")); err == nil {
 		pull.at = status.ModTime()
 		code, _ := os.ReadFile(filepath.Join(dir, "status"))
@@ -371,7 +391,7 @@ func readArchivePullDir(dir, image string) *archivePull {
 		pull.at = info.ModTime()
 	}
 	pull.pid, _ = strconv.Atoi(strings.TrimSpace(string(data)))
-	if pull.pid > 0 && pullRuns(pull.pid, image) {
+	if pull.pid > 0 && pullRuns(pull.pid, dir) {
 		pull.running = true
 	} else {
 		pull.err = errArchivePullLost
@@ -379,13 +399,15 @@ func readArchivePullDir(dir, image string) *archivePull {
 	return pull
 }
 
-// pullRuns reports whether pid is still image's pull, and not another
-// process given its ID since (after a reboot). -ww keeps ps from cutting
-// the line to a width, which would drop the image the pull's shell names
-// after its script.
-var pullRuns = func(pid int, image string) bool {
+// pullRuns reports whether pid is still the pull recorded in dir, and not
+// another process given its ID since (after a reboot). The pull's shell names
+// dir right after its script (tart.Client.StartPull); the image it names is
+// the source's, a mirror's host in place of the upstream's, so matching the
+// upstream image saw every running mirror pull as lost. -ww keeps ps from
+// cutting the line to a width.
+var pullRuns = func(pid int, dir string) bool {
 	out, err := exec.Command("ps", "-ww", "-o", "args=", "-p", strconv.Itoa(pid)).Output()
-	return err == nil && strings.Contains(string(out), image)
+	return err == nil && strings.Contains(string(out), dir)
 }
 
 // archivePulls reads every pull under ArchivePulls, by image.
@@ -402,7 +424,7 @@ func (t *TartRuntime) archivePulls() map[string]*archivePull {
 		if err != nil {
 			continue
 		}
-		if pull := readArchivePullDir(dir, string(image)); pull != nil {
+		if pull := readArchivePullDir(dir); pull != nil {
 			pulls[string(image)] = pull
 		}
 	}
