@@ -263,7 +263,7 @@ def token(url):
             raise AuthenticationError(
                 "Session expired; sign in with bazel run @rules_tuist//:login"
             )
-        oauth = claims(refresh).get("type") == "account"
+        oauth = claims(refresh).get("type") in ("account", "personal")
         body = {"refresh_token": refresh}
         if oauth:
             body.update(
@@ -276,6 +276,7 @@ def token(url):
             _, result = request(
                 url + ("/oauth2/token" if oauth else "/api/auth/refresh_token"),
                 body,
+                headers={"X-Tuist-Identity": "user-v1"},
                 retry=True,
                 form=oauth,
             )
@@ -332,6 +333,7 @@ def login(url, email=None, password=None):
                 "email": email or input("Email: "),
                 "password": password or getpass.getpass(),
             },
+            headers={"X-Tuist-Identity": "user-v1"},
         )
     elif "TUIST_OIDC_TOKEN" in os.environ or any(
         os.environ.get(name)
@@ -417,7 +419,11 @@ def login(url, email=None, password=None):
         print("Sign in in your browser: " + browser, flush=True)
         webbrowser.open(browser)
         for _ in range(attempts):
-            status, result = request(url + "/api/auth/device_code/" + code, retry=True)
+            status, result = request(
+                url + "/api/auth/device_code/" + code,
+                headers={"X-Tuist-Identity": "user-v1"},
+                retry=True,
+            )
             if status == 200:
                 break
             if status != 202:

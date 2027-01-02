@@ -315,7 +315,7 @@ class AuthTests(unittest.TestCase):
     def test_oauth_refresh_uses_issuing_client_not_environment_override(self):
         stored = {
             **self.old,
-            "refreshToken": jwt(type="account", exp=4102444800),
+            "refreshToken": jwt(type="personal", exp=4102444800),
             "oauthClientID": "issuing-client+with/reserved characters",
         }
         self.write(stored)
