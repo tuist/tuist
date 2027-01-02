@@ -2,7 +2,7 @@
 
 Tuist Mac and Linux sandboxes, and a live iOS simulator, in a [Rex](https://www.superlogical.com/rex) pane beside your agent.
 
-- **Tuist: Sandbox…** (Shift-Cmd-U, then O) opens a pane to the right of the focused one. That pane can hold a new Mac with Xcode, a new Linux machine, a shell in a sandbox you already have, or the Mac's iOS simulator.
+- **Tuist: Sandbox…** (Shift-Cmd-U, then O if enabled) opens a pane to the right of the focused one. That pane can hold a new Mac with Xcode, a new Linux machine, a shell in a sandbox you already have, or the Mac's iOS simulator.
 - **The simulator is live and touchable.** Click to tap, drag to swipe, `i` to type (Esc stops), `h` for Home, `q` to quit. The Mac streams frames into the pane as Kitty images.
 - **Agents open the same panes.** The bundled skill tells an agent in Rex to run `tuist-rex open sim` before it builds and launches an app, so you watch the app as it runs.
 - **Closing a pane pauses its sandbox** once no other tuist-rex pane uses it. Files and installed apps stay, and the next pane resumes the sandbox. tuist-rex refuses to pause or delete a sandbox it did not create.
@@ -19,6 +19,8 @@ Sign-in is the Tuist CLI's: run `tuist auth login` once, or set `TUIST_TOKEN`. S
 
 With [rexd](https://github.com/tornikegomareli/rexd), `rexd install ./rex` from a checkout uses `rex-plugin.toml` as the manifest. `tuist-rex update` reinstalls the newest release.
 
+By default, the actions are available in the command palette without binding any keys. Set `keys = true` to enable Shift-Cmd-U followed by O, M, L, S, or P. This replaces the Mac client’s Install Update shortcut.
+
 To load the actions yourself:
 
 ```lua
@@ -26,7 +28,7 @@ dofile(os.getenv("HOME") .. "/.local/share/tuist-rex/app/lua/tuist-rex/init.lua"
   account = "my-org",   -- default: the Tuist project in the pane's folder
   xcode = "26.1.1",     -- the Xcode a new Mac boots
   width = 0.42,         -- the new pane's share of the row
-  keys = { sim = "ctrl+alt+s" }, -- override single keys (defaults: Shift-Cmd-U then O, M, L, S, P), or false for none
+  -- keys = { sim = "ctrl+alt+s" }, -- enable shortcuts and override the simulator binding
 }
 ```
 
