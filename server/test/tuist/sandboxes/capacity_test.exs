@@ -1023,7 +1023,7 @@ defmodule Tuist.Sandboxes.CapacityTest do
       refute_received {:resized, "sandboxd-" <> ^free}
     end
 
-    test "pauses idle sandboxes before it grows", %{template: template} do
+    test "grows a carve-out before it pauses an idle sandbox", %{template: template} do
       node = connect_elastic(template)
 
       idle =
@@ -1032,7 +1032,28 @@ defmodule Tuist.Sandboxes.CapacityTest do
           state: :running,
           node_name: node,
           memory_mb: 4096,
-          last_active_at: DateTime.add(DateTime.utc_now(), -11, :second)
+          last_active_at: DateTime.add(DateTime.utc_now(), -3600, :second)
+        )
+
+      apply_resizes(node)
+      reject(&Nodes.call/4)
+
+      assert {:ok, ^node} = Capacity.place(new_sandbox(template))
+      assert %Sandbox{state: :running} = Repo.reload!(idle)
+      assert Repo.get(SandboxNode, node).memory_limit_bytes == 9 * @gib
+    end
+
+    test "pauses an idle sandbox when the grant offers no growth", %{template: template} do
+      node = connect_elastic(template)
+      set_grant(node, allocation_memory_bytes: 8 * @gib)
+
+      idle =
+        sandbox_fixture(
+          template: template,
+          state: :running,
+          node_name: node,
+          memory_mb: 4096,
+          last_active_at: DateTime.add(DateTime.utc_now(), -21, :second)
         )
 
       idle_id = idle.id
@@ -1044,24 +1065,25 @@ defmodule Tuist.Sandboxes.CapacityTest do
       assert %Sandbox{state: :paused, paused_for_room: true} = Repo.reload!(idle)
     end
 
-    test "grows instead of pausing a sandbox its client used in the last seconds", %{template: template} do
+    test "does not pause a sandbox its client used within its pause grace to make room", %{template: template} do
       node = connect_elastic(template)
+      set_grant(node, allocation_memory_bytes: 8 * @gib)
 
+      # A client calling every 15 s, between two calls.
       between_calls =
         sandbox_fixture(
           template: template,
           state: :running,
           node_name: node,
           memory_mb: 4096,
-          last_active_at: DateTime.add(DateTime.utc_now(), -2, :second)
+          last_active_at: DateTime.add(DateTime.utc_now(), -15, :second)
         )
 
-      apply_resizes(node)
-      reject(Nodes, :call, 4)
+      reject(&Nodes.call/4)
+      reject(&KubernetesClient.resize_sandbox_daemon_memory/3)
 
-      assert {:ok, ^node} = Capacity.place(new_sandbox(template))
+      assert {:error, :no_capacity} = Capacity.place(new_sandbox(template))
       assert %Sandbox{state: :running} = Repo.reload!(between_calls)
-      assert Repo.get(SandboxNode, node).memory_limit_bytes > 8 * @gib
     end
 
     test "refuses without resizing when the ceiling cannot hold the newcomer", %{template: template} do
@@ -1077,7 +1099,12 @@ defmodule Tuist.Sandboxes.CapacityTest do
     test "leaves a growth the kubelet defers asked for and refuses the placement meanwhile", %{template: template} do
       node = connect_elastic(template)
       resident(template, node)
-      expect(KubernetesClient, :resize_sandbox_daemon_memory, fn _namespace, _pod, _bytes -> {:ok, %{}} end)
+      # The short growth before pausing and the longer one after ask for the same limit.
+      stub(KubernetesClient, :resize_sandbox_daemon_memory, fn _namespace, _pod, bytes ->
+        assert bytes == 9 * @gib
+        {:ok, %{}}
+      end)
+
       stub(KubernetesClient, :get_pod, fn _namespace, _pod -> {:ok, %{"status" => deferred_status()}} end)
       sandbox = new_sandbox(template)
 

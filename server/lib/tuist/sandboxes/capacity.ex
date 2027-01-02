@@ -10,9 +10,9 @@ defmodule Tuist.Sandboxes.Capacity do
   that reports no capacity (an older daemon) is not budgeted.
 
   Idle running sandboxes, those with no residency, are reclaimable: when
-  nothing fits, the longest idle ones on the best candidate node are
-  paused until the newcomer fits. A sandbox with a resident worker is
-  never paused for room.
+  nothing fits and no carve-out grows within an admission's wait, the
+  longest idle ones on the best candidate node are paused until the
+  newcomer fits. A sandbox with a resident worker is never paused for room.
 
   Disk is reserved at the ceiling rather than at use. Everything a
   sandbox writes to the node is a fixed-size file (its rootfs clone, its
@@ -40,21 +40,22 @@ defmodule Tuist.Sandboxes.Capacity do
   A node whose daemon reports a memory ceiling above its floor has an
   elastic carve-out: the daemon's Pod starts at the floor, normally just
   the daemon's own memory so runners keep the node until a sandbox needs
-  it, and when nothing fits even after pausing idle sandboxes the Pod's
-  memory is grown in place, in whole GiB, up to the ceiling. The kubelet
-  applies a growth that fits the node at once and defers one that does
-  not; a deferred growth is given back and the next node tried, and only
-  the last one stays asked for, so the runners controller retires idle
-  warm runners there. The scheduler counts the requested size either
-  way, so runner Pods cannot take room a growth is waiting for. The size
-  the server asked for is a `Tuist.Sandboxes.SandboxNode` row, and
-  placements budget against the smaller of it and the limit the node
-  reports, so a growth is used only once the daemon reports it and a
-  shrink stops placements before the kubelet applies it. Grown carve-outs
-  shrink back toward what their running sandboxes hold a while after
-  their last growth (`shrink_carve_outs/0`), which hands the memory back
-  to the runner pools, keeping one default shape for a resume while an
-  agent sandbox runs on the node.
+  it, and when nothing fits the Pod's memory is grown in place, in whole
+  GiB, up to the ceiling: briefly before idle sandboxes are paused, and
+  for longer after. The kubelet applies a growth that fits the node at
+  once and defers one that does not; a deferred growth is given back and
+  the next node tried, and only the last one stays asked for, so the
+  runners controller retires idle warm runners there. The scheduler
+  counts the requested size either way, so runner Pods cannot take room
+  a growth is waiting for. The size the server asked for is a
+  `Tuist.Sandboxes.SandboxNode` row, and placements budget against the
+  smaller of it and the limit the node reports, so a growth is used only
+  once the daemon reports it and a shrink stops placements before the
+  kubelet applies it. Grown carve-outs shrink back toward what their
+  running sandboxes hold a while after their last growth
+  (`shrink_carve_outs/0`), which hands the memory back to the runner
+  pools, keeping one default shape for a resume while an agent sandbox
+  runs on the node.
 
   CPU is not admitted: guests burst into the node's idle cores. The
   daemon's CPU request follows what its sandboxes are guaranteed
@@ -164,6 +165,12 @@ defmodule Tuist.Sandboxes.Capacity do
   @resume_hold_seconds 1_800
   @allocation_ttl_seconds 15
   @ci_reclaim_idle_seconds 10
+  # A placement pauses only a sandbox idle past the grace after which it
+  # pauses itself on a shared node (`Tuist.Sandboxes`'
+  # `@shared_command_pause_grace_seconds`): one used more recently belongs to
+  # a client between two calls, whose next call waits for the pause and a
+  # resume (`place_by_reclaiming/3`).
+  @room_reclaim_idle_seconds 20
   # How long a placement or resume waits for a growth to be reported, and
   # how long the poller's admission check does before it leaves a work item
   # queued: it must still acknowledge within the queue's five seconds.
@@ -686,8 +693,8 @@ defmodule Tuist.Sandboxes.Capacity do
   # the pause and a resume, 5 to 7 seconds (staging, December 2026). The
   # pressure outlasts the window, so a later reconcile pauses it if the
   # others did not free enough.
-  defp settled_reclaimable(node_name) do
-    settled_before = DateTime.add(DateTime.utc_now(), -@ci_reclaim_idle_seconds, :second)
+  defp settled_reclaimable(node_name, idle_seconds \\ @ci_reclaim_idle_seconds) do
+    settled_before = DateTime.add(DateTime.utc_now(), -idle_seconds, :second)
 
     node_name
     |> reclaimable()
@@ -1441,10 +1448,11 @@ defmodule Tuist.Sandboxes.Capacity do
   with the template ready, disk for the sandbox and room for it that runs
   the most sandboxes already, so they burst into each other's idle cores
   and leave other nodes whole for runners.
-  When no node has room, idle sandboxes are paused on the node that can
-  free the most. When no node has disk, the oldest paused Orb on them is
-  archived (`Tuist.Sandboxes.Archives.make_node_room/1`), so a retry finds
-  room once the upload completes. Returns `{:error, :no_node}` when no
+  When no node has room and no carve-out grows within an admission's wait,
+  idle sandboxes are paused on the node that can free the most. When no
+  node has disk, the oldest paused Orb on them is archived
+  (`Tuist.Sandboxes.Archives.make_node_room/1`), so a retry finds room
+  once the upload completes. Returns `{:error, :no_node}` when no
   connected node has the template and `{:error, :no_capacity}` when none
   has room. A reservation that loses to deletion returns `{:error, :deleted}`.
   """
@@ -1648,9 +1656,13 @@ defmodule Tuist.Sandboxes.Capacity do
 
   # Preferred nodes go first: their room, then a growth of their carve-out
   # (waiting no longer than an admission does, since a preferred node saves
-  # seconds), and only then another node's room. Pausing idle sandboxes still
-  # goes where it frees the most, and the last growth tries preferred nodes
-  # first again.
+  # seconds), and only then another node's room and a growth as short.
+  # Pausing idle sandboxes comes after those growths: a pause snapshots the
+  # guest's memory while the create waits, 27.7 s for a 16 GiB guest on
+  # 2027-01-01, while a growth the grant offers lands in under a second, and
+  # CI pressure still pauses idle sandboxes and shrinks the carve-out when
+  # runners need the memory. Pausing still goes where it frees the most, and
+  # the last, longer growth tries preferred nodes first again.
   defp place_on(candidates, sandbox, prefer \\ []) do
     charge = charge_bytes(sandbox)
     ranked = pack(candidates)
@@ -1665,8 +1677,9 @@ defmodule Tuist.Sandboxes.Capacity do
     # Only a capacity refusal tries another strategy. Deletion ends placement.
     result =
       with {:error, :no_capacity} <- reserve_first(preferred, reserve),
-           {:error, :no_capacity} <- grow_preferred(preferred, charge, reserve),
+           {:error, :no_capacity} <- grow_quickly(preferred, charge, reserve),
            {:error, :no_capacity} <- reserve_first(others, reserve),
+           {:error, :no_capacity} <- grow_quickly(others, charge, reserve),
            {:error, :no_capacity} <- place_by_reclaiming(ranked, charge, reserve),
            {:error, :no_capacity} <- place_by_growing(ranked, charge, reserve, prefer) do
         spend_held_room(ranked, reserve, sandbox)
@@ -1713,10 +1726,10 @@ defmodule Tuist.Sandboxes.Capacity do
     end)
   end
 
-  defp grow_preferred([], _charge, _reserve), do: {:error, :no_capacity}
+  defp grow_quickly([], _charge, _reserve), do: {:error, :no_capacity}
 
-  defp grow_preferred(preferred, charge, reserve) do
-    with {:ok, grown} <- grow_somewhere(preferred, charge, wait_ms(:admission_grow_wait_ms), :reported),
+  defp grow_quickly(nodes, charge, reserve) do
+    with {:ok, grown} <- grow_somewhere(nodes, charge, wait_ms(:admission_grow_wait_ms), :reported),
          :ok <- reserve.(grown) do
       {:ok, grown.name, :grown}
     else
@@ -1725,13 +1738,15 @@ defmodule Tuist.Sandboxes.Capacity do
     end
   end
 
-  # Only settled sandboxes, as under CI pressure: a placement that paused one
-  # its client had used 0.1 s before waited 13.5 s for the pause, and that
-  # client's next call would have waited for a resume (production,
-  # 2026-12-11). With nothing settled, the placement grows a carve-out.
+  # Only sandboxes idle past their own pause grace: a placement that paused
+  # one its client had used 0.1 s before waited 13.5 s for the pause, and
+  # that client's next call would have waited for a resume (production,
+  # 2026-12-11). A client calling every 15 s looked idle at 10 s, so its
+  # sandbox was paused for 27.7 s to make room and resumed a second later
+  # (2027-01-01). With nothing that idle, the placement grows a carve-out.
   defp place_by_reclaiming(ranked, charge, reserve) do
     with {:ok, node} <- most_reclaimable(ranked, charge),
-         :ok <- reclaim(node, charge, settled_reclaimable(node.name)),
+         :ok <- reclaim(node, charge, settled_reclaimable(node.name, @room_reclaim_idle_seconds)),
          :ok <- reserve.(node) do
       {:ok, node.name, :reclaimed}
     else
@@ -3247,8 +3262,12 @@ defmodule Tuist.Sandboxes.Capacity do
 
   defp headroom(node) do
     case free_bytes(node) do
-      :unbounded -> :infinity
-      free -> free + (node.name |> settled_reclaimable() |> Enum.map(&charge_bytes/1) |> Enum.sum())
+      :unbounded ->
+        :infinity
+
+      free ->
+        free +
+          (node.name |> settled_reclaimable(@room_reclaim_idle_seconds) |> Enum.map(&charge_bytes/1) |> Enum.sum())
     end
   end
 
