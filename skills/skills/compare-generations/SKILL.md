@@ -30,11 +30,11 @@ tuist generate show <head-id> --json
 List recent generations on each branch:
 
 ```bash
-tuist generate list --git-branch <base-branch> --json --page-size 1
-tuist generate list --git-branch <head-branch> --json --page-size 1
+tuist generate list --git-branch <base-branch> --json
+tuist generate list --git-branch <head-branch> --json
 ```
 
-Then fetch full details with `tuist generate show <id> --json`.
+Pick the first generation in each list, which is the latest. Then fetch full details with `tuist generate show <id> --json`.
 
 ### Defaults
 

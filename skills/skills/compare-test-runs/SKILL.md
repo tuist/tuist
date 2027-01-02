@@ -11,7 +11,7 @@ You'll typically receive two test run identifiers. Follow these steps:
 
 1. Run `tuist test show <id> --json` for both base and head test runs.
 2. Run `tuist test module list <test-run-id> --json` and `tuist test suite list <test-run-id> --json` to get module and suite breakdowns.
-3. Run `tuist test case run list <identifier> --json` to get individual test case results.
+3. Run `tuist test case run list --test-run-id <test-run-id> --json` for both test runs to get individual test case results.
 4. Compare failures, flaky tests, durations, and overall status.
 5. Inspect failing test cases with `tuist test case run show <id> --json`.
 6. Summarize findings with actionable recommendations.
@@ -75,8 +75,11 @@ Match modules and suites by name across both runs to identify areas with new fai
 Fetch test case runs for both test runs:
 
 ```bash
-tuist test case run list <identifier> --json --page-size 100
+tuist test case run list --test-run-id <base-test-run-id> --json --page-size 100
+tuist test case run list --test-run-id <head-test-run-id> --json --page-size 100
 ```
+
+If a page returns 100 results, fetch the next one with `--page 2`, and so on.
 
 Match test cases by their `name` + `module_name` + `suite_name` across both runs.
 

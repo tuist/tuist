@@ -38,9 +38,9 @@ let target = Target(
 
 Use target tags to group areas of the project, for example:
 
-- `tag:team:*`
-- `tag:feature:*`
-- `tag:layer:*`
+- `team:*`
+- `feature:*`
+- `layer:*`
 
 These tags make it easier to scope generation and testing later.
 
@@ -50,14 +50,14 @@ Example target metadata with tags:
 let target = Target(
   name: "PaymentsUI",
   metadata: .metadata(tags: [
-    "tag:team:commerce",
-    "tag:feature:payments",
-    "tag:layer:ui",
+    "team:commerce",
+    "feature:payments",
+    "layer:ui",
   ])
 )
 ```
 
-When working on a focused area, generate only what you need:
+When working on a focused area, generate only what you need. Add the `tag:` prefix in the command, not in the tag itself:
 
 ```bash
 tuist generate tag:feature:payments
