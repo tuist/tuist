@@ -155,6 +155,13 @@ def test_install_skips_standard_library_modules(session):
     assert script.endswith("pip install --disable-pip-version-check -q numpy")
 
 
+def test_install_uses_the_top_level_package_of_authorized_import_patterns(session):
+    executor = _executor()
+    executor.install_packages(["numpy.*", "matplotlib.pyplot", "numpy", "*"])
+    script = session.request.call_args.kwargs["json"]["args"][1]
+    assert script.endswith("pip install --disable-pip-version-check -q numpy matplotlib")
+
+
 def test_cleanup_deletes_sandbox_once(session):
     executor = _executor()
     executor.cleanup()

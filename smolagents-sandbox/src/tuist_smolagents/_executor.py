@@ -254,7 +254,8 @@ class TuistExecutor(RemotePythonExecutor):
 
     def install_packages(self, additional_imports: list[str]) -> list[str]:
         # Authorized imports such as `subprocess` come from the standard library, which pip cannot install.
-        packages = [p for p in additional_imports if p.split(".")[0] not in sys.stdlib_module_names and p != "*"]
+        roots = dict.fromkeys(p.split(".")[0] for p in additional_imports)
+        packages = [p for p in roots if p not in sys.stdlib_module_names and p != "*"]
         if packages:
             self.logger.log(f"Installing packages: {', '.join(packages)}", level=LogLevel.INFO)
             exit_code, stdout, stderr = self._run_command(
