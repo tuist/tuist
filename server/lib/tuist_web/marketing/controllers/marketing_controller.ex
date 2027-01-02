@@ -958,17 +958,12 @@ defmodule TuistWeb.Marketing.MarketingController do
         &sitemap_entry(Tuist.Docs.Paths.public_path_from_slug(&1), nil)
       )
 
-    zero_to_bazel_entries =
-      if Tuist.BazelMigrations.launched?(),
-        do: [sitemap_entry(TuistWeb.ZeroToBazel.path(), nil)],
-        else: []
-
     entries =
       localized_entries ++
         [sitemap_entry("/wrapped", nil), sitemap_entry("/switch/develocity", nil)] ++
         case_study_entries ++
         page_entries ++
-        guide_entries ++ post_entries ++ newsletter_issue_entries ++ docs_entries ++ zero_to_bazel_entries
+        guide_entries ++ post_entries ++ newsletter_issue_entries ++ docs_entries
 
     conn
     |> assign(:entries, Enum.uniq_by(entries, & &1.loc))

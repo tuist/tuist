@@ -958,9 +958,7 @@ base_queues = [
   sandbox_snapshot_copies: 1,
   # Starts and advances check runs and reports them to GitHub, apart from the
   # webhooks that dispatch runner jobs. New queue, as above.
-  checks: 5,
-  # Zero to Bazel runs: each holds an executor for up to an hour and a half.
-  bazel_migrations: 2
+  checks: 5
 ]
 
 process_build_queue = {:process_build, Tuist.Environment.process_build_queue_concurrency()}
