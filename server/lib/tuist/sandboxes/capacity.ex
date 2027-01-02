@@ -550,26 +550,20 @@ defmodule Tuist.Sandboxes.Capacity do
   # so they take one lock.
   defp host_name(name), do: String.replace_suffix(name, Nodes.execution_daemon_suffix(), "")
 
-  @doc "Checks a new turn on an already-running VM under the node admission lock."
+  @doc """
+  Checks a new turn, command or exec on an already-running VM. The VM's
+  memory is already charged to its node, so the turn needs no fresh grant,
+  as on macOS: an expired grant refused the first command of two sandboxes
+  created a second earlier, and while the command retried, the idle pause
+  took one of them (production, 2026-12-30). Only a node CI reclaims
+  refuses it, so the VM moves off (`Sandboxes.prepare_residency/3`).
+  """
   def admit_turn(%Sandbox{platform: :darwin} = sandbox, apply), do: MacosCapacity.admit_turn(sandbox, apply)
 
   def admit_turn(%Sandbox{node_name: name}, apply) when is_binary(name) do
     case Nodes.lookup(name) do
       {:ok, _pid, info} ->
-        node = Map.put(info, :name, name)
-
-        fn ->
-          lock(name)
-
-          if allocation_allows?(node, reserved_bytes(name) + @daemon_reserve_bytes),
-            do: apply.(),
-            else: Repo.rollback(:no_capacity)
-        end
-        |> Repo.transaction()
-        |> case do
-          {:ok, result} -> result
-          {:error, reason} -> {:error, reason}
-        end
+        if elastic?(info) and ci_reclaim?(name), do: {:error, :no_capacity}, else: apply.()
 
       {:error, :not_connected} ->
         if shared_node?(name), do: {:error, :no_capacity}, else: apply.()

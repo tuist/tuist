@@ -51,31 +51,44 @@ defmodule Tuist.Sandboxes.AllocationTest do
     )
   end
 
-  test "missing, expired, revoked and wrong-Pod grants refuse new turns", %{node: node, row: row} do
-    sandbox = sandbox_fixture(node_name: node.name, state: :running)
+  test "missing, expired, revoked and wrong-Pod grants refuse growth", %{node: node, row: row} do
     reject(&KubernetesClient.resize_sandbox_daemon_memory/3)
-    assert {:error, :no_capacity} = Sandboxes.begin_residency(sandbox, "missing")
     assert {:error, :no_capacity} = Capacity.grow(node, @gib, 0)
 
     # Pre-migration rows have NULL allocation fields and must also fail closed.
     row |> Ecto.Changeset.change(allocation_reclaim: nil) |> Repo.update!()
-    assert {:error, :no_capacity} = Sandboxes.begin_residency(sandbox, "uninitialized")
     assert {:error, :no_capacity} = Capacity.grow(node, @gib, 0)
 
-    assert :ok = Capacity.update_allocation(grant(node))
-    assert {:ok, _} = Sandboxes.begin_residency(sandbox, "allowed")
+    assert :ok = Capacity.update_allocation(grant(node, %{"reclaim" => true, "memory_bytes" => 0}))
+    assert {:error, :no_capacity} = Capacity.grow(node, @gib, 0)
+    assert :ok = Capacity.update_allocation(grant(node, %{"pod" => "replacement"}))
+    assert {:error, :no_capacity} = Capacity.grow(node, @gib, 0)
+  end
+
+  # A running VM's memory is already charged to the node, so work on it
+  # needs no fresh grant; only a node CI reclaims turns it away.
+  test "a running sandbox takes turns and commands without a fresh grant, not while CI reclaims", %{
+    node: node,
+    row: row
+  } do
+    sandbox = sandbox_fixture(node_name: node.name, state: :running)
+
+    assert :ok = Capacity.update_allocation(grant(node, %{"memory_bytes" => 0}))
+    assert {:ok, _} = Sandboxes.begin_shared_residency(Repo.reload!(sandbox), "over_grant")
+    assert {:ok, _} = Sandboxes.end_residency(sandbox.id, "over_grant")
 
     row
     |> Repo.reload!()
     |> Ecto.Changeset.change(allocation_observed_at: DateTime.add(DateTime.utc_now(), -16))
     |> Repo.update!()
 
-    assert {:error, :no_capacity} = Sandboxes.begin_residency(sandbox, "expired")
+    assert {:ok, %{residency_work_id: "commands"}} = Sandboxes.begin_shared_residency(Repo.reload!(sandbox), "commands")
+    assert {:ok, _} = Sandboxes.end_residency(sandbox.id, "commands")
+
     assert :ok = Capacity.update_allocation(grant(node, %{"reclaim" => true, "memory_bytes" => 0}))
-    assert {:error, :no_capacity} = Sandboxes.begin_residency(sandbox, "revoked")
-    assert Repo.reload!(sandbox).residency_work_id == "allowed"
-    assert :ok = Capacity.update_allocation(grant(node, %{"pod" => "replacement"}))
-    assert {:error, :no_capacity} = Capacity.grow(node, @gib, 0)
+    assert {:error, :no_capacity} = Sandboxes.begin_shared_residency(Repo.reload!(sandbox), "revoked")
+    assert {:error, :no_capacity} = Sandboxes.begin_residency(Repo.reload!(sandbox), "revoked")
+    assert is_nil(Repo.reload!(sandbox).residency_work_id)
   end
 
   test "older observations cannot undo a reclaim, including after a publisher restart", %{node: node} do
