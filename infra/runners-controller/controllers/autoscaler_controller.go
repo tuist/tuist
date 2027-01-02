@@ -25,6 +25,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/manager"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
@@ -215,12 +216,8 @@ func (r *AutoscalerReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 
 	now := r.now()
 	knobs := policyKnobs(pool, now)
+	// Sandbox grants are renewed by renewSandboxGrants, not here.
 	desired, fleet := r.desiredForPool(ctx, pool, *signals, knobs, logger)
-	if err := r.publishSandboxAllocations(ctx, pool, fleet); err != nil {
-		// CI scaling continues. A failed publication cannot renew the server's
-		// short-lived grant, so sandbox admission fails closed independently.
-		logger.Error(err, "publish sandbox capacity allocation")
-	}
 	// Set explicitly on every requeue: the queue keeps an item's last
 	// priority, so a pool that stops reporting must give it up.
 	requeue := ctrl.Result{RequeueAfter: r.pollInterval(), Priority: new(0)}
@@ -1188,29 +1185,34 @@ func (r *AutoscalerReconciler) now() time.Time {
 
 // autoscalerWorkers is how many pools reconcile at once. One worker could not
 // keep the 5 s poll: in production 40 pools at ~0.3 s each kept it busy all
-// the time with 28 pools queued, so each pool ran about every 12 s. The macOS
-// sandbox grants, which the fleet's first pool renews and which expire after
-// 15 s, then went stale fleet-wide between renewals, and a sandbox waiting for
-// an idle runner's slot outlived its grant before that runner was retired.
-// The workqueue never runs one pool twice at once, and each reconcile writes
-// only its own pool and Pods, from preemption plans every pool computes the
-// same way. Grant publication keeps its own lock, and host reservations stay
-// in the RunnerPool reconciler's single worker. Four workers fell behind
-// once 20 darwin pools were added on 2026-11-26: 61 pools at a mean 0.9 to
-// 1.2 s kept all four busy, a pool waited 28 to 49 s for its turn, and that
-// mean was the manager's 500m CPU limit throttling 74 to 88% of periods.
-// Twelve keep the tick near 5 s with the limit raised to match.
+// the time with 28 pools queued, so each pool ran about every 12 s. A sandbox
+// waiting for an idle runner's slot outlived its grant before that runner was
+// retired. The workqueue never runs one pool twice at once, and each
+// reconcile writes only its own pool and Pods, from preemption plans every
+// pool computes the same way. Grant publication keeps its own lock, and host
+// reservations stay in the RunnerPool reconciler's single worker. Four
+// workers fell behind once 20 darwin pools were added on 2026-11-26: 61 pools
+// at a mean 0.9 to 1.2 s kept all four busy, a pool waited 28 to 49 s for its
+// turn, and that mean was the manager's 500m CPU limit throttling 74 to 88%
+// of periods. Twelve keep the tick near 5 s with the limit raised to match.
 const autoscalerWorkers = 12
 
-// sandboxReporterPriority puts the pool that renews its fleet's sandbox
-// grants ahead of the other pools in the queue, so the renewal waits for a
-// free worker, not for every queued pool. Four workers did not stay ahead: on
-// 2026-11-24 and 11-25 41 pools at 0.4 to 1.1 s each kept 25 to 41 pools
-// queued for an hour at a time, each waited 4 to 10 s, and every macOS host's
-// grant went stale together for many creates.
+// sandboxReporterPriority puts the pool that reports its fleet's sandbox
+// grants ahead of the other pools in the queue. Its reconcile renewed the
+// grants until renewSandboxGrants took them over; the pool keeps its place so
+// CI scaling is unchanged. Four workers did not stay ahead: on 2026-11-24 and
+// 11-25 41 pools at 0.4 to 1.1 s each kept 25 to 41 pools queued for an hour
+// at a time, each waited 4 to 10 s, and every macOS host's grant went stale
+// together for many creates.
 const sandboxReporterPriority = 100
 
 func (r *AutoscalerReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	if r.SandboxesNamespace != "" {
+		// Leader-only: a RunnableFunc joins the leader election group.
+		if err := mgr.Add(manager.RunnableFunc(r.renewSandboxGrants)); err != nil {
+			return err
+		}
+	}
 	b := ctrl.NewControllerManagedBy(mgr).
 		// Different controller name so it doesn't collide with
 		// the RunnerPoolReconciler — both watch the same For()

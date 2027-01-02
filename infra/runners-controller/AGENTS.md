@@ -67,12 +67,18 @@ cancellable and leaves the reserve intact. See
   manager stretches every reconcile instead. Read every Pod in the cluster
   only through `clusterPods`, which runs one uncached read at a time for all
   workers: twelve workers each holding the cluster's Pods OOM-killed the
-  manager. The fleet's first pool renews its sandbox grants, which expire
-  after 15 seconds, so its requeues carry `sandboxReporterPriority` and skip
-  the queue; every requeue sets its priority, because the queue keeps an
-  item's last one. A new macOS sandbox reservation queues the darwin pools
-  with runners on its host at the same priority (`reservationHandler`),
-  since the sandbox waits for one of them to retire an idle runner.
+  manager. Sandbox grants, which expire after 15 seconds, are not renewed
+  from the workqueue: `renewSandboxGrants`, a leader-only loop, computes each
+  fleet's allocation from fresh signals and reads every poll interval and
+  publishes it from the fleet's first pool, so a busy queue cannot age them.
+  Linux and macOS publication each have their own lock, shared only with
+  host reservations on that OS. The reporting pool's requeues still carry
+  `sandboxReporterPriority`, as when its reconcile renewed the grants, so CI
+  scaling is unchanged; every requeue sets its priority, because the queue
+  keeps an item's last one. A new macOS sandbox reservation queues the
+  darwin pools with runners on its host at the same priority
+  (`reservationHandler`), since the sandbox waits for one of them to retire
+  an idle runner.
 
   The server also learns a floor per pool (`learned_warm_floor`,
   `Tuist.Runners.LearnedWarmFloors`): the burst its jobs arrive in, while

@@ -604,7 +604,7 @@ func TestAutoscaler_TaintsNodesWhileASandboxGrowthWaits(t *testing.T) {
 	growth := fmt.Sprint([]corev1.Taint{tier, {Key: sandboxGrowthTaintKey, Value: "true", Effect: corev1.TaintEffectPreferNoSchedule}})
 	plain := fmt.Sprint([]corev1.Taint{tier})
 
-	reconcileOnce(t, r, pool.Name)
+	r.renewFleetGrants(context.Background(), []*tuistv1.RunnerPool{pool})
 	if got := taints(); got["node-a"] != growth || got["node-b"] != plain {
 		t.Fatalf("taints = %v, want the growth taint only on node-a, beside its other taints", got)
 	}
@@ -623,13 +623,13 @@ func TestAutoscaler_TaintsNodesWhileASandboxGrowthWaits(t *testing.T) {
 		t.Fatal(err)
 	}
 	now = preemptionNow.Add(sandboxGrowthTaintLinger - time.Second)
-	reconcileOnce(t, r, pool.Name)
+	r.renewFleetGrants(context.Background(), []*tuistv1.RunnerPool{pool})
 	if got := taints(); got["node-a"] != growth {
 		t.Fatalf("node-a taints = %s during the linger, want the growth taint kept", got["node-a"])
 	}
 
 	now = preemptionNow.Add(sandboxGrowthTaintLinger)
-	reconcileOnce(t, r, pool.Name)
+	r.renewFleetGrants(context.Background(), []*tuistv1.RunnerPool{pool})
 	if got := taints(); got["node-a"] != plain {
 		t.Fatalf("node-a taints = %s after the linger, want the growth taint lifted", got["node-a"])
 	}
