@@ -2794,6 +2794,10 @@ macosFleet:
   # VM image registry before ghcr.io, whose Xcode packages are going private.
   imageMirrors:
     - ghcr.io=http://tuist-vm-registry-production.taild6d7bb.ts.net:5000
+  # Every Mac host with mirrors pulls only through them, never from ghcr.io,
+  # whose Xcode packages are private. Every image a pool, archive or disk
+  # snapshot uses was copied into the registries first (2027-01-02).
+  imageMirrorOnly: true
   # Reload kvm_amd with AVIC on each runner host as it drains.
   kataAVIC: "on"
   # Two Kata runner boxes at a time for in-place host rollouts (kubelet config

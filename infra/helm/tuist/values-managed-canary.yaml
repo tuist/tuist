@@ -906,6 +906,10 @@ macosFleet:
   # Canary runs no registry of its own; its Macs' tag may reach production's.
   imageMirrors:
     - ghcr.io=http://tuist-vm-registry-production.taild6d7bb.ts.net:5000
+  # Every Mac host with mirrors pulls only through them, never from ghcr.io,
+  # whose Xcode packages are private. Every image a pool, archive or disk
+  # snapshot uses was copied into the registries first (2027-01-02).
+  imageMirrorOnly: true
   # Every Mac host this env runs, including the alder rack hosts production
   # lends it. Keep the three envs on one release. 2.41.1-tuist.5 is 2.41.1
   # with USB disk hot-plug (infra/tart-build), which block cache volumes
