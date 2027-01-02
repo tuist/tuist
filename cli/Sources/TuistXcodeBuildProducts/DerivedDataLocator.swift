@@ -17,9 +17,16 @@ public struct DerivedDataLocator: DerivedDataLocating {
     public func locate(
         for projectPath: AbsolutePath
     ) async throws -> AbsolutePath {
+        let derivedDataLocation: DerivedDataLocation
+        if let workspaceLocation = Self.workspaceDerivedDataLocation(for: projectPath) {
+            derivedDataLocation = workspaceLocation
+        } else {
+            derivedDataLocation = try await Environment.current.derivedDataLocation()
+        }
+
         let root: AbsolutePath
         let usesHash: Bool
-        switch try await Environment.current.derivedDataLocation() {
+        switch derivedDataLocation {
         case .default:
             root = try await Environment.current.derivedDataDirectory()
             usesHash = true
@@ -33,17 +40,21 @@ public struct DerivedDataLocator: DerivedDataLocating {
 
         // When `inspect` runs as an Xcode build/test post-action, these variables point directly
         // at the build's derived data and take precedence over the location inferred from Xcode's
-        // preferences.
+        // preferences. When a workspace custom location is configured, `DERIVED_DATA_DIR` points
+        // at the shared root while `BUILD_DIR` points inside the per-project subdirectory.
+        let buildRoot = Environment.current.variables["BUILD_DIR"]
+            .flatMap(Self.derivedDataRoot(from:))
+
         if let derivedDataDir = Environment.current.variables["DERIVED_DATA_DIR"] {
             let path = try AbsolutePath(validating: derivedDataDir)
             if path != root {
+                if let buildRoot, buildRoot.isDescendant(of: path) {
+                    return buildRoot
+                }
                 return path
             }
         }
-        if let buildDir = Environment.current.variables["BUILD_DIR"],
-           let buildRoot = Self.derivedDataRoot(from: buildDir),
-           buildRoot != root
-        {
+        if let buildRoot, buildRoot != root {
             return buildRoot
         }
 
@@ -53,6 +64,42 @@ public struct DerivedDataLocator: DerivedDataLocating {
             return root.appending(component: "\(name)-\(hash)")
         } else {
             return root.appending(component: name)
+        }
+    }
+
+    private static func workspaceDerivedDataLocation(for projectPath: AbsolutePath) -> DerivedDataLocation? {
+        let workspacePath: AbsolutePath
+        switch projectPath.extension {
+        case "xcworkspace":
+            workspacePath = projectPath
+        case "xcodeproj":
+            workspacePath = projectPath.appending(component: "project.xcworkspace")
+        default:
+            return nil
+        }
+
+        let username = ProcessInfo.processInfo.userName
+        let settingsPath = workspacePath.appending(
+            components: "xcuserdata",
+            "\(username).xcuserdatad",
+            "WorkspaceSettings.xcsettings"
+        )
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: settingsPath.pathString)),
+              let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let style = plist["DerivedDataLocationStyle"] as? String,
+              let customLocation = plist["DerivedDataCustomLocation"] as? String,
+              !customLocation.isEmpty
+        else {
+            return nil
+        }
+
+        switch style {
+        case "AbsolutePath":
+            return (try? AbsolutePath(validating: customLocation)).map(DerivedDataLocation.custom)
+        case "WorkspaceRelativePath":
+            return (try? RelativePath(validating: customLocation)).map(DerivedDataLocation.relativeToWorkspace)
+        default:
+            return nil
         }
     }
 
