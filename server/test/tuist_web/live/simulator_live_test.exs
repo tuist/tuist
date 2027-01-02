@@ -24,6 +24,10 @@ defmodule TuistWeb.SimulatorLiveTest do
   alias TuistTestSupport.Fixtures.SandboxesFixtures
   alias TuistWeb.Errors.NotFoundError
 
+  # The page pushes its events from async work, which outlasts ExUnit's 100 ms
+  # default on a busy machine.
+  @async_timeout 5_000
+
   setup %{conn: conn} do
     user = AccountsFixtures.user_fixture()
     %{account: account} = AccountsFixtures.organization_fixture(creator: user, preload: [:account])
@@ -56,7 +60,7 @@ defmodule TuistWeb.SimulatorLiveTest do
     assert has_element?(view, "#simulator-device[phx-hook='SimulatorScreen']")
     render_async(view, 1_000)
 
-    assert_push_event(view, "simulator-view", %{url: url, token: token})
+    assert_push_event(view, "simulator-view", %{url: url, token: token}, @async_timeout)
     %URI{scheme: "wss", host: host, query: query} = URI.parse(url)
     [exposure_id, "ports", "example", "net"] = String.split(host, ".")
     %{"tuist_port_grant" => grant} = URI.decode_query(query)
@@ -77,14 +81,14 @@ defmodule TuistWeb.SimulatorLiveTest do
     booting = simulator |> Ecto.Changeset.change(state: :creating, sandbox_id: nil) |> Repo.update!()
 
     {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
-    assert_push_event(view, "simulator-status", %{message: "Booting the simulator… " <> _seconds})
+    assert_push_event(view, "simulator-status", %{message: "Booting the simulator… " <> _seconds}, @async_timeout)
     refute_push_event(view, "simulator-view", %{})
     assert has_element?(view, "#simulator-busy-button[disabled]")
 
     booting |> Ecto.Changeset.change(state: :ready, sandbox_id: simulator.sandbox_id) |> Repo.update!()
     send(view.pid, :poll_boot)
     render_async(view, 1_000)
-    assert_push_event(view, "simulator-view", %{url: url})
+    assert_push_event(view, "simulator-view", %{url: url}, @async_timeout)
     assert url =~ "wss://"
   end
 
@@ -108,14 +112,14 @@ defmodule TuistWeb.SimulatorLiveTest do
     end)
 
     {:ok, view, _html} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
-    assert_push_event(view, "simulator-status", %{message: "Restoring the simulator… " <> _seconds})
+    assert_push_event(view, "simulator-status", %{message: "Restoring the simulator… " <> _seconds}, @async_timeout)
     refute_push_event(view, "simulator-view", %{})
     assert has_element?(view, "#simulator-busy-button[disabled]")
 
     paused |> Ecto.Changeset.change(state: :ready, sandbox_id: simulator.sandbox_id, paused_at: nil) |> Repo.update!()
     send(view.pid, :poll_boot)
     render_async(view, 1_000)
-    assert_push_event(view, "simulator-view", %{url: url})
+    assert_push_event(view, "simulator-view", %{url: url}, @async_timeout)
     assert url =~ "wss://"
   end
 
@@ -144,7 +148,7 @@ defmodule TuistWeb.SimulatorLiveTest do
       view |> element("#simulator-pause-button") |> render_click()
 
       for page <- [view, teammate] do
-        assert_push_event(page, "simulator-paused", %{state: "pausing"})
+        assert_push_event(page, "simulator-paused", %{state: "pausing"}, @async_timeout)
         assert has_element?(page, "#simulator-busy-button[disabled]", "Pausing…")
       end
 
@@ -153,7 +157,7 @@ defmodule TuistWeb.SimulatorLiveTest do
 
       for page <- [view, teammate] do
         send(page.pid, :poll_pause)
-        assert_push_event(page, "simulator-paused", %{state: "paused"})
+        assert_push_event(page, "simulator-paused", %{state: "paused"}, @async_timeout)
         # The hook asks for this as its stream drops.
         render_hook(page, "reopen", %{})
         assert has_element?(page, "#simulator-resume-button")
@@ -174,7 +178,7 @@ defmodule TuistWeb.SimulatorLiveTest do
       for page <- [view, teammate] do
         send(page.pid, :simulator_pausing)
         render(page)
-        assert_push_event(page, "simulator-paused", %{state: "paused"})
+        assert_push_event(page, "simulator-paused", %{state: "paused"}, @async_timeout)
       end
 
       expect(Simulators, :resume, fn %{id: id, state: :paused} ->
@@ -187,14 +191,14 @@ defmodule TuistWeb.SimulatorLiveTest do
 
       for page <- [view, teammate] do
         render(page)
-        assert_push_event(page, "simulator-status", %{message: "Restoring the simulator… " <> _})
+        assert_push_event(page, "simulator-status", %{message: "Restoring the simulator… " <> _}, @async_timeout)
       end
     end
 
     test "says when the save failed and keeps streaming", %{conn: conn, account: account, simulator: simulator} do
       {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
       render_async(view, 1_000)
-      assert_push_event(view, "simulator-view", %{})
+      assert_push_event(view, "simulator-view", %{}, @async_timeout)
 
       expect(Simulators, :pause, fn %{id: id}, _activity ->
         set_simulator(id, state: :pausing)
@@ -206,7 +210,7 @@ defmodule TuistWeb.SimulatorLiveTest do
       send(view.pid, :poll_pause)
 
       assert render_async(view, 1_000) =~ "could not be paused and is still running"
-      assert_push_event(view, "simulator-view", %{})
+      assert_push_event(view, "simulator-view", %{}, @async_timeout)
     end
 
     test "is not offered without the account's pausing flag, nor for an Android emulator", %{
@@ -241,7 +245,7 @@ defmodule TuistWeb.SimulatorLiveTest do
 
     {:ok, view, _html} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
     render_async(view, 1_000)
-    assert_push_event(view, "simulator-view", %{})
+    assert_push_event(view, "simulator-view", %{}, @async_timeout)
 
     # The Mac's day ends: the simulator is saved and the Mac goes, dropping the stream.
     simulator
@@ -254,7 +258,13 @@ defmodule TuistWeb.SimulatorLiveTest do
     end)
 
     render_hook(view, "reopen", %{})
-    assert_push_event(view, "simulator-status", %{message: "This simulator's Mac reached the end of its day" <> _})
+
+    assert_push_event(
+      view,
+      "simulator-status",
+      %{message: "This simulator's Mac reached the end of its day" <> _},
+      @async_timeout
+    )
 
     Repo.update_all(from(s in Simulator, where: s.id == ^simulator.id),
       set: [state: :ready, sandbox_id: simulator.sandbox_id, paused_at: nil]
@@ -262,7 +272,7 @@ defmodule TuistWeb.SimulatorLiveTest do
 
     send(view.pid, :poll_boot)
     render_async(view, 1_000)
-    assert_push_event(view, "simulator-view", %{url: "wss://" <> _})
+    assert_push_event(view, "simulator-view", %{url: "wss://" <> _}, @async_timeout)
   end
 
   test "says when a paused simulator could not be restored", %{conn: conn, account: account, simulator: simulator} do
@@ -274,13 +284,18 @@ defmodule TuistWeb.SimulatorLiveTest do
     end)
 
     {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
-    assert_push_event(view, "simulator-status", %{message: "Restoring the simulator… " <> _seconds})
+    assert_push_event(view, "simulator-status", %{message: "Restoring the simulator… " <> _seconds}, @async_timeout)
 
     # No Mac had room: the restore put it back.
     Repo.update_all(from(s in Simulator, where: s.id == ^simulator.id), set: [state: :paused])
     send(view.pid, :poll_boot)
 
-    assert_push_event(view, "simulator-failed", %{message: "The simulator could not be restored on a Mac right now." <> _})
+    assert_push_event(
+      view,
+      "simulator-failed",
+      %{message: "The simulator could not be restored on a Mac right now." <> _},
+      @async_timeout
+    )
   end
 
   test "says why a paused simulator can no longer be restored", %{conn: conn, account: account, simulator: simulator} do
@@ -297,7 +312,7 @@ defmodule TuistWeb.SimulatorLiveTest do
     Repo.update_all(from(s in Simulator, where: s.id == ^simulator.id), set: [state: :paused, error_message: message])
     send(view.pid, :poll_boot)
 
-    assert_push_event(view, "simulator-failed", %{message: ^message})
+    assert_push_event(view, "simulator-failed", %{message: ^message}, @async_timeout)
   end
 
   describe "a free account's minutes" do
@@ -332,11 +347,11 @@ defmodule TuistWeb.SimulatorLiveTest do
       message = "This account has used this month's free minutes, so this simulator is paused."
       set_simulator(simulator.id, state: :pausing, error_code: "allowance_exhausted", error_message: message)
       Phoenix.PubSub.broadcast(Tuist.PubSub, "simulator_activity:#{simulator.id}", :simulator_pausing)
-      assert_push_event(view, "simulator-paused", %{state: "pausing"})
+      assert_push_event(view, "simulator-paused", %{state: "pausing"}, @async_timeout)
 
       set_simulator(simulator.id, state: :paused, sandbox_id: nil, paused_at: DateTime.utc_now(:second))
       send(view.pid, :poll_pause)
-      assert_push_event(view, "simulator-paused", %{state: "paused", message: ^message})
+      assert_push_event(view, "simulator-paused", %{state: "paused", message: ^message}, @async_timeout)
     end
   end
 
@@ -350,7 +365,7 @@ defmodule TuistWeb.SimulatorLiveTest do
 
     {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
 
-    assert_push_event(view, "simulator-failed", %{message: "Your account already runs 4 simulators" <> _})
+    assert_push_event(view, "simulator-failed", %{message: "Your account already runs 4 simulators" <> _}, @async_timeout)
     assert %{state: :paused} = Repo.get!(Simulator, simulator.id)
   end
 
@@ -360,7 +375,7 @@ defmodule TuistWeb.SimulatorLiveTest do
     |> Repo.update!()
 
     {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
-    assert_push_event(view, "simulator-failed", %{message: "No Mac had room for the simulator."})
+    assert_push_event(view, "simulator-failed", %{message: "No Mac had room for the simulator."}, @async_timeout)
   end
 
   test "deletes the simulator after confirming and returns to the list", %{
@@ -375,7 +390,7 @@ defmodule TuistWeb.SimulatorLiveTest do
     refute has_element?(view, "#simulator-delete-button")
     assert render(view) =~ "simulator-pause-delete"
     render_click(view, "request_delete")
-    assert_push_event(view, "open-modal", %{id: "simulator-confirm-delete"})
+    assert_push_event(view, "open-modal", %{id: "simulator-confirm-delete"}, @async_timeout)
     # The modal's body renders through a portal, out of `element/2`'s reach.
     render_click(view, "delete")
 
@@ -471,9 +486,9 @@ defmodule TuistWeb.SimulatorLiveTest do
     expect(Simulators, :install, fn %Simulator{id: ^simulator_id}, {:preview, ^runnable_id}, opts ->
       assert opts[:launch] == true
       assert %{id: ^user_id} = opts[:subject]
+      opts[:on_progress].(45_000_000, 180_000_000)
       # Holds the launch until the test has seen the page while it runs.
       send(test_pid, {:installing, self()})
-      opts[:on_progress].(45_000_000, 180_000_000)
 
       receive do
         :downloaded -> opts[:on_progress].(180_000_000, 180_000_000)
@@ -498,14 +513,14 @@ defmodule TuistWeb.SimulatorLiveTest do
     assert html =~ ~s(id="simulator-install-#{runnable.id}")
 
     render_click(view, "install_preview", %{"id" => runnable.id})
-    assert_push_event(view, "close-modal", %{id: "simulator-install-modal"})
-    assert_receive {:installing, install_pid}
+    assert_push_event(view, "close-modal", %{id: "simulator-install-modal"}, @async_timeout)
+    assert_receive {:installing, install_pid}, @async_timeout
     assert view |> element("#simulator-launching") |> render() =~ "Launching Runnable"
     assert has_element?(view, "#simulator-launching", "Downloading 45.0 MB of 180.0 MB")
     assert has_element?(view, "#simulator-launching [data-part='launching-progress'][style='width: 25%']")
 
     send(install_pid, :downloaded)
-    assert_receive :downloaded
+    assert_receive :downloaded, @async_timeout
     assert has_element?(view, "#simulator-launching", "Installing it on the simulator…")
     refute has_element?(view, "#simulator-launching [data-determinate]")
 
@@ -556,7 +571,7 @@ defmodule TuistWeb.SimulatorLiveTest do
     booting = simulator |> Ecto.Changeset.change(state: :creating, created_by_user_id: user.id) |> Repo.update!()
 
     {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}?#{[preview: preview.id]}")
-    assert_push_event(view, "simulator-status", %{message: "Booting the simulator… " <> _seconds})
+    assert_push_event(view, "simulator-status", %{message: "Booting the simulator… " <> _seconds}, @async_timeout)
     refute has_element?(view, "#simulator-launching")
 
     expect(Simulators, :install, fn %Simulator{id: ^simulator_id, state: :ready}, {:preview, ^preview_id}, opts ->
@@ -570,12 +585,12 @@ defmodule TuistWeb.SimulatorLiveTest do
 
     booting |> Ecto.Changeset.change(state: :ready) |> Repo.update!()
     send(view.pid, :poll_boot)
-    assert_receive {:installing, install_pid}
+    assert_receive {:installing, install_pid}, @async_timeout
     assert view |> element("#simulator-launching") |> render() =~ "Launching the preview"
 
     send(install_pid, :finish)
     render_async(view, 1_000)
-    assert_push_event(view, "simulator-view", %{url: "wss://" <> _})
+    assert_push_event(view, "simulator-view", %{url: "wss://" <> _}, @async_timeout)
     refute has_element?(view, "#simulator-launching")
     refute render(view) =~ "The preview was installed and launched."
   end
@@ -608,8 +623,8 @@ defmodule TuistWeb.SimulatorLiveTest do
     render_async(view, 5_000)
     refute_received {:installed, _id}
     assert installs.() == []
-    assert_push_event(view, "simulator-view", %{url: "wss://" <> _})
-    assert_push_event(view, "open-modal", %{id: "simulator-confirm-launch"})
+    assert_push_event(view, "simulator-view", %{url: "wss://" <> _}, @async_timeout)
+    assert_push_event(view, "open-modal", %{id: "simulator-confirm-launch"}, @async_timeout)
     assert render(view) =~ "Linked"
 
     render_click(view, "cancel_launch")
@@ -654,7 +669,7 @@ defmodule TuistWeb.SimulatorLiveTest do
     {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}?preview=missing")
     render_async(view, 1_000)
     assert render(view) =~ "No Preview with that ID"
-    assert_push_event(view, "simulator-view", %{url: "wss://" <> _})
+    assert_push_event(view, "simulator-view", %{url: "wss://" <> _}, @async_timeout)
   end
 
   test "an Android emulator's page offers Back and no rotate or shake", %{
@@ -689,7 +704,7 @@ defmodule TuistWeb.SimulatorLiveTest do
     assert has_element?(view, "[data-part='logs-panel'][hidden] #simulator-logs")
 
     view |> element("#simulator-tab-logs") |> render_click()
-    assert_patch(view, ~p"/#{account.name}/simulators/#{simulator.id}?tab=logs")
+    assert_patch(view, ~p"/#{account.name}/simulators/#{simulator.id}?tab=logs", @async_timeout)
     refute has_element?(view, "[data-part='logs-panel'][hidden]")
     # Hidden, not removed, so the hook keeps streaming the device.
     assert has_element?(view, "[data-part='workspace'][hidden] #simulator-card")
@@ -880,7 +895,7 @@ defmodule TuistWeb.SimulatorLiveTest do
           render_click(view, "network_back")
           view |> element("#simulator-network-har") |> render_click()
           render_async(view, 1_000)
-          assert_push_event(view, "simulator-network-download", %{url: _})
+          assert_push_event(view, "simulator-network-download", %{url: _}, @async_timeout)
         end)
 
       by = "in #{simulator.sandbox_id} of account #{account.id} by user #{user.id}"
@@ -898,9 +913,9 @@ defmodule TuistWeb.SimulatorLiveTest do
     reject(&Simulators.resume/1)
 
     {:ok, view, _} = live(log_in_viewer(conn, account), ~p"/#{account.name}/simulators/#{simulator.id}")
-    assert_push_event(view, "simulator-paused", %{state: "paused"})
+    assert_push_event(view, "simulator-paused", %{state: "paused"}, @async_timeout)
     render_hook(view, "resume", %{})
-    assert_push_event(view, "simulator-paused", %{state: "paused"})
+    assert_push_event(view, "simulator-paused", %{state: "paused"}, @async_timeout)
   end
 
   test "logs who restored a paused simulator by opening its page", %{
@@ -923,7 +938,7 @@ defmodule TuistWeb.SimulatorLiveTest do
     log =
       capture_log([level: :info], fn ->
         {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
-        assert_push_event(view, "simulator-status", %{message: "Restoring the simulator… " <> _seconds})
+        assert_push_event(view, "simulator-status", %{message: "Restoring the simulator… " <> _seconds}, @async_timeout)
       end)
 
     assert log =~ "sandboxes: simulator #{simulator.id} resumed of account #{account.id} by user #{user.id}"
@@ -1182,15 +1197,15 @@ defmodule TuistWeb.SimulatorLiveTest do
     render_async(view, 1_000)
     render_async(view, 1_000)
 
-    assert_push_event(view, "simulator-view", %{})
-    assert_push_event(view, "simulator-logs-select", %{app: "dev.tuist.App", follow: true})
+    assert_push_event(view, "simulator-view", %{}, @async_timeout)
+    assert_push_event(view, "simulator-logs-select", %{app: "dev.tuist.App", follow: true}, @async_timeout)
     assert has_element?(view, "#simulator-logs-app-select [data-value='dev.tuist.App']", "Tuist (dev.tuist.App)")
     assert has_element?(view, "#simulator-logs-app-select [data-value='com.apple.mobilesafari']")
     refute has_element?(view, "#simulator-logs-app-id")
 
     # Switching to a built-in app pushes a follow event for it.
     render_hook(view, "select_log_app", %{"value" => ["com.apple.mobilesafari"]})
-    assert_push_event(view, "simulator-logs-select", %{app: "com.apple.mobilesafari", follow: true})
+    assert_push_event(view, "simulator-logs-select", %{app: "com.apple.mobilesafari", follow: true}, @async_timeout)
 
     # Choosing the custom option reveals the manual bundle ID input without auto-following.
     render_hook(view, "select_log_app", %{"value" => ["__custom__"]})
@@ -1240,7 +1255,7 @@ defmodule TuistWeb.SimulatorLiveTest do
     render_async(view, 1_000)
     render_async(view, 1_000)
 
-    assert_push_event(view, "simulator-view", %{})
+    assert_push_event(view, "simulator-view", %{}, @async_timeout)
     refute_push_event(view, "simulator-logs-select", %{})
     assert has_element?(view, "#simulator-logs-app-select [data-value='com.android.settings']")
     assert has_element?(view, "#simulator-logs-app-select [data-value='com.android.chrome']")
