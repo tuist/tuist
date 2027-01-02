@@ -1,0 +1,91 @@
+{{- /*
+Ingress fence for the Omada controller pod.
+
+The controller binds more than the tailnet and the rack switch controller ever
+need: on 6.3.0.45 it opened an internal cluster-coordination gRPC service on
+:9098, on all interfaces, unauthenticated, even standalone (the chart runs one
+controller, never a cluster). TP-Link bulletin 143607 rates the unsafe-reflection
+RCE reachable through that service (CVE-2026-126502) at CVSS 9.3. 6.4.0.53 stops
+that gRPC server when not clustered, but this cluster runs Cilium in policy mode
+`default` and nothing else selects this pod, so without a policy the pod is
+default-allow and every other pod in the cluster can reach whatever it binds.
+
+Selecting the pod here flips it to default-deny ingress. The rules admit only:
+  - the node, for the kubelet readiness/startup probes (HTTPS on the manage port);
+  - the rack switch controller in this namespace, on the Open API (manage) port,
+    which it reaches over the in-cluster Service, not the tailnet;
+  - the Tailscale operator's proxy Service pod, the single tailnet ingress, on
+    the admin UI / Open API and the switch device/discovery ports it forwards.
+:9098 is in no rule, so it is closed to the cluster whatever the image binds.
+Egress is not restricted: the controller needs DNS, NTP and, if ever turned on,
+TP-Link cloud access.
+*/ -}}
+{{- if .Values.networkPolicy.enabled }}
+{{- $svc := printf "%s-omada-controller" .Release.Name }}
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: omada-controller-ingress
+  namespace: {{ .Release.Namespace }}
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: omada-controller
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  ingress:
+    # kubelet readiness/startup probes, which Cilium gives the node identity.
+    - fromEntities: [host, remote-node]
+      toPorts:
+        - ports:
+            - port: "8043"
+              protocol: TCP
+    # The rack switch controller in this namespace, on the Open API only.
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Release.Namespace }}
+            app.kubernetes.io/name: {{ .Values.networkPolicy.rackSwitchControllerName }}
+      toPorts:
+        - ports:
+            - port: "8043"
+              protocol: TCP
+    # The Tailscale operator's proxy pod for this Service: the one tailnet
+    # ingress. It forwards the admin UI / Open API and the switch channels the
+    # Service publishes (not 9098, which the Service never carried).
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.networkPolicy.tailscaleNamespace }}
+            tailscale.com/managed: "true"
+            tailscale.com/parent-resource: {{ $svc }}
+            tailscale.com/parent-resource-ns: {{ .Release.Namespace }}
+            tailscale.com/parent-resource-type: svc
+      toPorts:
+        - ports:
+            - port: "8043"
+              protocol: TCP
+            - port: "8044"
+              protocol: TCP
+            - port: "8088"
+              protocol: TCP
+            - port: "8843"
+              protocol: TCP
+            - port: "29811"
+              protocol: TCP
+            - port: "29812"
+              protocol: TCP
+            - port: "29813"
+              protocol: TCP
+            - port: "29814"
+              protocol: TCP
+            - port: "29815"
+              protocol: TCP
+            - port: "29816"
+              protocol: TCP
+            - port: "29817"
+              protocol: TCP
+            - port: "27001"
+              protocol: UDP
+            - port: "29810"
+              protocol: UDP
+            - port: "19810"
+              protocol: UDP
+{{- end }}

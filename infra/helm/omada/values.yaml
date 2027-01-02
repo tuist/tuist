@@ -5,6 +5,13 @@ omada-controller-helm:
   # infra/rack-switch-fleet/omada-assessment.md. Switch write coverage changed
   # between releases (5.15 could not set RSTP or a LAG on a standalone switch),
   # so an upgrade means measuring again.
+  #
+  # SECURITY: this tag is vulnerable to TP-Link bulletin 143607 (CVE-2026-126502,
+  # the unauthenticated cluster gRPC RCE, and -126501/-126503/-126504/-126506).
+  # The fixed Linux floor is 6.4.0.53, staged but held until its Open API is
+  # re-measured per the assessment and the admin password is rotated. Until the
+  # bump lands, networkPolicy (below) is what keeps the vulnerable :9098 off the
+  # cluster. See the security note in README.md.
   image:
     repository: mbentley/omada-controller
     tag: "6.3.0.45"
@@ -47,3 +54,23 @@ omada-controller-helm:
 tls:
   # Names the certificate carries beyond the in-cluster Service's.
   extraDNSNames: []
+
+# Ingress to the controller pod. The cluster runs Cilium with policy mode
+# `default`, and nothing else here selects this pod, so without this it is
+# default-allow: any pod in the cluster can reach every port the controller
+# binds, which on 6.3 included the unauthenticated cluster gRPC service on
+# :9098 (templates/networkpolicy.yaml, README.md security note). This selects
+# the pod, which flips it to default-deny ingress, and admits only what needs
+# to reach it: the Tailscale operator's proxy (the single tailnet ingress, which
+# carries the switches' device traffic and the admin UI / Open API), the
+# in-cluster rack switch controller on the Open API port, and the node for the
+# kubelet health probes. 9098 is in no rule, so it is closed to the cluster
+# even if a future image opens it again. Egress is left unrestricted (the
+# controller needs DNS, NTP and, if ever enabled, TP-Link cloud access).
+networkPolicy:
+  enabled: true
+  # Namespace the Tailscale operator runs its per-Service proxy pods in.
+  tailscaleNamespace: tailscale-operator
+  # The rack switch controller reaches the Open API over the in-cluster
+  # Service, not the tailnet (infra/helm/rack-switch-controller, omada.url).
+  rackSwitchControllerName: rack-switch-controller

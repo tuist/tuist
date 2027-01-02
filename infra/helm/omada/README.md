@@ -65,6 +65,56 @@ Switches keep forwarding when the controller is unreachable; only changes wait.
 That is what makes running it in a cluster the switches carry acceptable, and it
 is why the console path and the fleet CLI stay whichever way this goes.
 
+## The cluster gRPC service, and why the image floor and the NetworkPolicy
+
+TP-Link bulletin 143607 (CVE-2026-126501 through -126506) is about the
+controller's internal cluster-coordination gRPC service. The serious one is
+CVE-2026-126502 (CVSS 9.3): it invokes Spring beans and static methods by name
+through that service, so an attacker who can reach it runs code on the
+controller, which on this rack manages the switches. -126504 is the same
+service answering cluster methods with no authentication; -126501 and -126506
+are its channel's weak, unauthenticated crypto; -126503 is the admin password
+hash stored unsalted.
+
+`6.3.0.45`, the pinned tag, opens that gRPC service on `:9098`, on all
+interfaces, plaintext and unauthenticated, **even though this chart runs one
+controller and never a cluster** (the controller logs `FailoverClusterEnable is
+false` and starts the server anyway). Proven by running that exact image
+locally: `:9098` listened, a neighbouring container reached it, gRPC reflection
+answered with no credentials, and a `cluster.service.*` method ran application
+code from an empty unauthenticated request. `6.4.0.53`, the Linux fix, stops the
+gRPC server when it is not clustered (`Stop grpc server.` in its log), so
+`:9098` no longer listens.
+
+Two layers, because the image is a vendor binary we do not control:
+
+- **The NetworkPolicy** (`templates/networkpolicy.yaml`) is the layer that is
+  deployed now. This cluster runs Cilium in policy mode `default`, and nothing
+  else selected the controller pod, so it was default-allow: any pod in the
+  cluster could reach `:9098` directly by pod IP (the tailnet could not —
+  `:9098` is not in the Service, and the Tailscale proxy only forwards the
+  Service). The policy selects the pod, which makes it default-deny ingress, and
+  admits only the node (kubelet probes), the rack switch controller (Open API),
+  and the Tailscale proxy (the switch channels and the UI). `:9098` is in no
+  rule, so it stays closed to the cluster whatever the image binds.
+- **The image floor**, bumping `values.yaml` to `6.4.0.53`, removes the
+  vulnerable service and the unsalted hash at the source. It is **staged but
+  held**: the bump crosses a major line, so the Open API write coverage must be
+  re-measured per `../../rack-switch-fleet/omada-assessment.md` before the
+  controller is trusted to drive the switches, and the admin password rotated
+  after the upgrade (the hash was stored unsalted). Both are human steps. Until
+  the bump lands, the NetworkPolicy is what keeps `:9098` off the cluster.
+
+If CVE-2026-126502 had been used, the controller log (shipped to the
+observability cluster by `k8s-monitoring-alloy-logs`, and kept on the pod's 1Gi
+log PVC, which the controller rolls at 50 MB up to a 512 MB cap) would show
+gRPC invocations of `cluster.service.*` or `omada.dispatcher.service.*` methods,
+for example the `ResolveSpringBeanCall` / `ResolveStaticCall` of
+`ResolveCallCrossInstanceForLocalService` or a `NodeGrpcDispatchService.Dispatch`.
+There is no authentication line to look for, because the service does not
+authenticate; the signal is a cluster/dispatch gRPC call existing at all on a
+controller that is not clustered.
+
 ## Standing it up
 
 `.github/workflows/omada-deployment.yml` deploys it on a merge that touches
