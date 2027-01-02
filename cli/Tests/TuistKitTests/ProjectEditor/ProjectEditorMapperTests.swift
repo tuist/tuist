@@ -42,6 +42,7 @@ struct ProjectEditorMapperTests {
     ) func edit_when_there_are_helpers_and_setup_and_config_and_dependencies_and_tasks_and_plugins() async throws {
         // Given
         let sourceRootPath = try #require(FileSystem.temporaryTestDirectory)
+        given(try #require(XcodeController.mocked)).selectedVersion().willReturn(.init(26, 4, 0))
         let projectManifestPaths = [sourceRootPath].map { $0.appending(component: "Project.swift") }
         let configPath = sourceRootPath.appending(components: Constants.tuistManifestFileName)
         let packageManifestPath = sourceRootPath.appending(components: Constants.tuistDirectoryName, "Package.swift")
@@ -109,10 +110,7 @@ struct ProjectEditorMapperTests {
         #expect(manifestsTarget.product == .staticFramework)
         #expect(
             manifestsTarget.settings ==
-                expectedManifestSettings(
-                    includePaths: [projectDescriptionPath, projectDescriptionPath.parentDirectory],
-                    sourcePaths: [projectManifestPaths[0]]
-                )
+                expectedScriptSettings(includePaths: [projectDescriptionPath, projectDescriptionPath.parentDirectory])
         )
         #expect(manifestsTarget.sources.map(\.path) == projectManifestPaths)
         #expect(manifestsTarget.filesGroup == projectsGroup)
@@ -208,10 +206,7 @@ struct ProjectEditorMapperTests {
         #expect(configTarget.product == .staticFramework)
         #expect(
             configTarget.settings ==
-                expectedManifestSettings(
-                    includePaths: [projectDescriptionPath, projectDescriptionPath.parentDirectory],
-                    sourcePaths: [configPath]
-                )
+                expectedScriptSettings(includePaths: [projectDescriptionPath, projectDescriptionPath.parentDirectory])
         )
         #expect(configTarget.sources.map(\.path) == [configPath])
         #expect(configTarget.filesGroup == projectsGroup)
@@ -232,7 +227,7 @@ struct ProjectEditorMapperTests {
             base: expectedPackagesSettings.base.merging(
                 [
                     "DEFINES_MODULE": "NO",
-                    "EXCLUDED_SOURCE_FILE_NAMES": .array([packageManifestPath.basename]),
+                    "SWIFT_DISABLE_PARSE_AS_LIBRARY": "YES",
                     "OTHER_SWIFT_FLAGS": .array([
                         "-package-description-version",
                         "5.5.0",
@@ -257,7 +252,7 @@ struct ProjectEditorMapperTests {
             packagesTarget.settings ==
                 expectedPackagesSettings
         )
-        #expect(packagesTarget.dependencies == [.target(name: "ProjectDescriptionHelpers")])
+        #expect(packagesTarget.dependencies == manifestsTarget.dependencies)
         #expect(packagesTarget.sources.map(\.path) == [packageManifestPath])
         #expect(packagesTarget.filesGroup == projectsGroup)
 
@@ -289,10 +284,12 @@ struct ProjectEditorMapperTests {
         .withMockedEnvironment(),
         .inTemporaryDirectory,
         .withMockedXcodeController,
-        .withMockedSwiftVersionProvider
-    ) func edit_when_there_are_no_helpers_and_no_setup_and_no_config_and_no_dependencies() async throws {
+        .withMockedSwiftVersionProvider,
+        arguments: [TSCUtility.Version(26, 3, 0), TSCUtility.Version(26, 4, 0)]
+    ) func edit_single_manifest(xcodeVersion: TSCUtility.Version) async throws {
         // Given
         let sourceRootPath = try #require(FileSystem.temporaryTestDirectory)
+        given(try #require(XcodeController.mocked)).selectedVersion().willReturn(xcodeVersion)
         let projectManifestPaths = [sourceRootPath].map { $0.appending(component: "Project.swift") }
         let helperPaths: [AbsolutePath] = []
         let templates: [AbsolutePath] = []
@@ -337,13 +334,12 @@ struct ProjectEditorMapperTests {
 
         #expect(manifestsTarget.destinations == .macOS)
         #expect(manifestsTarget.product == .staticFramework)
-        #expect(
-            manifestsTarget.settings ==
-                expectedManifestSettings(
-                    includePaths: [projectDescriptionPath, projectDescriptionPath.parentDirectory],
-                    sourcePaths: [projectManifestPaths[0]]
-                )
-        )
+        let includePaths = [projectDescriptionPath, projectDescriptionPath.parentDirectory]
+        if xcodeVersion >= TSCUtility.Version(26, 4, 0) {
+            #expect(manifestsTarget.settings == expectedScriptSettings(includePaths: includePaths))
+        } else {
+            #expect(manifestsTarget.settings == expectedManifestSettings(includePaths: includePaths, sourcePaths: projectManifestPaths))
+        }
         #expect(manifestsTarget.sources.map(\.path) == projectManifestPaths)
         #expect(manifestsTarget.filesGroup == projectsGroup)
         #expect(manifestsTarget.dependencies.isEmpty)
@@ -382,6 +378,7 @@ struct ProjectEditorMapperTests {
         let sourceRootPath = try #require(FileSystem.temporaryTestDirectory)
         let configPath = sourceRootPath.appending(components: Constants.tuistManifestFileName)
         let otherProjectPath = "Module"
+        given(try #require(XcodeController.mocked)).selectedVersion().willReturn(.init(26, 4, 0))
         let projectManifestPaths = [
             sourceRootPath.appending(component: "Project.swift"),
             sourceRootPath.appending(component: otherProjectPath).appending(component: "Workspace.swift"),
@@ -429,10 +426,7 @@ struct ProjectEditorMapperTests {
         #expect(manifestOneTarget.product == .staticFramework)
         #expect(
             manifestOneTarget.settings ==
-                expectedManifestSettings(
-                    includePaths: [projectDescriptionPath, projectDescriptionPath.parentDirectory],
-                    sourcePaths: [try #require(projectManifestPaths.last)]
-                )
+                expectedScriptSettings(includePaths: [projectDescriptionPath, projectDescriptionPath.parentDirectory])
         )
         #expect(manifestOneTarget.sources.map(\.path) == [try #require(projectManifestPaths.last)])
         #expect(manifestOneTarget.filesGroup == .group(name: projectName))
@@ -448,10 +442,7 @@ struct ProjectEditorMapperTests {
         #expect(manifestTwoTarget.product == .staticFramework)
         #expect(
             manifestTwoTarget.settings ==
-                expectedManifestSettings(
-                    includePaths: [projectDescriptionPath, projectDescriptionPath.parentDirectory],
-                    sourcePaths: [try #require(projectManifestPaths.first)]
-                )
+                expectedScriptSettings(includePaths: [projectDescriptionPath, projectDescriptionPath.parentDirectory])
         )
         #expect(manifestTwoTarget.sources.map(\.path) == [try #require(projectManifestPaths.first)])
         #expect(manifestTwoTarget.filesGroup == .group(name: projectName))
@@ -465,10 +456,7 @@ struct ProjectEditorMapperTests {
         #expect(configTarget.product == .staticFramework)
         #expect(
             configTarget.settings ==
-                expectedManifestSettings(
-                    includePaths: [projectDescriptionPath, projectDescriptionPath.parentDirectory],
-                    sourcePaths: [configPath]
-                )
+                expectedScriptSettings(includePaths: [projectDescriptionPath, projectDescriptionPath.parentDirectory])
         )
         #expect(configTarget.sources.map(\.path) == [configPath])
         #expect(configTarget.filesGroup == .group(name: projectName))
@@ -775,6 +763,7 @@ struct ProjectEditorMapperTests {
     ) func tuist_edit_project_with_plugin() async throws {
         // Given
         let sourceRootPath = try #require(FileSystem.temporaryTestDirectory)
+        given(try #require(XcodeController.mocked)).selectedVersion().willReturn(.init(26, 4, 0))
         let projectManifestPaths = [sourceRootPath].map { $0.appending(component: "Project.swift") }
         let helperPaths: [AbsolutePath] = [sourceRootPath].map { $0.appending(components: "Tuist", "ProjectDescriptionHelpers") }
         let templates: [AbsolutePath] = []
@@ -868,15 +857,12 @@ struct ProjectEditorMapperTests {
         )
         #expect(
             manifestsTarget.settings ==
-                expectedManifestSettings(
-                    includePaths: [
-                        projectDescriptionPath,
-                        projectDescriptionPath.parentDirectory,
-                        // Manifests can include plugins
-                        remotePlugin.path.parentDirectory,
-                    ],
-                    sourcePaths: [projectManifestPaths[0]]
-                )
+                expectedScriptSettings(includePaths: [
+                    projectDescriptionPath,
+                    projectDescriptionPath.parentDirectory,
+                    // Manifests can include plugins
+                    remotePlugin.path.parentDirectory,
+                ])
         )
 
         // Generated manifests Project
@@ -934,6 +920,14 @@ struct ProjectEditorMapperTests {
             configurations: Settings.default.configurations,
             defaultSettings: .recommended
         )
+    }
+
+    private func expectedScriptSettings(includePaths: [AbsolutePath]) -> Settings {
+        let settings = expectedSettings(includePaths: includePaths)
+        return settings.with(base: settings.base.merging(
+            ["DEFINES_MODULE": "NO", "SWIFT_DISABLE_PARSE_AS_LIBRARY": "YES"],
+            uniquingKeysWith: { _, new in new }
+        ))
     }
 
     private func expectedManifestSettings(includePaths: [AbsolutePath], sourcePaths: [AbsolutePath]) -> Settings {
