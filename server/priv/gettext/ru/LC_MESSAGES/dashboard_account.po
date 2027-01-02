@@ -3560,26 +3560,6 @@ msgstr "Доступ: только чтение через MCP-сервер ко
 msgid "Agents from this platform get read-only access to this account's projects through the Tuist MCP server. On the platform's credential, set aud_tenant to %{handle}."
 msgstr "Агенты этой платформы получают доступ только для чтения к проектам этой учетной записи через сервер Tuist MCP. В учетных данных платформы установите для aud_tenant значение %{handle}."
 
-#: lib/tuist_web/controllers/bazel_chatgpt_controller.ex:52
-#, elixir-autogen, elixir-format
-msgid "Tuist couldn't connect your ChatGPT account. Try again."
-msgstr "Tuist не смог подключить вашу учетную запись ChatGPT. Попробуйте еще раз."
-
-#: lib/tuist_web/controllers/bazel_model_keys_controller.ex:36 lib/tuist_web/controllers/bazel_model_keys_controller.ex:43
-#, elixir-autogen, elixir-format
-msgid "Tuist couldn't connect your OpenRouter account. Try again."
-msgstr "Tuist не смог подключить вашу учетную запись OpenRouter. Попробуйте еще раз."
-
-#: lib/tuist_web/controllers/bazel_model_keys_controller.ex:59
-#, elixir-autogen, elixir-format
-msgid "%{provider} didn't accept that API key. Check it and try again."
-msgstr "%{provider} не принял этот API-ключ. Проверьте его и повторите попытку."
-
-#: lib/tuist_web/controllers/bazel_model_keys_controller.ex:70
-#, elixir-autogen, elixir-format
-msgid "Tuist couldn't reach %{provider} to check the key. Try again."
-msgstr "Tuist не смог связаться с %{provider} для проверки ключа. Попробуйте еще раз."
-
 #: lib/tuist_web/live/account_token_helpers.ex:151
 #, elixir-autogen, elixir-format
 msgid "Remote builds write"
