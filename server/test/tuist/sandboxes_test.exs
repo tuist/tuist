@@ -15,6 +15,7 @@ defmodule Tuist.SandboxesTest do
   alias Tuist.Sandboxes.AgentEnvironment
   alias Tuist.Sandboxes.Archives
   alias Tuist.Sandboxes.Capacity
+  alias Tuist.Sandboxes.Concurrency
   alias Tuist.Sandboxes.Nodes
   alias Tuist.Sandboxes.ProviderEnvironment
   alias Tuist.Sandboxes.Query
@@ -2212,6 +2213,37 @@ defmodule Tuist.SandboxesTest do
       assert %Sandbox{state: :running, node_name: "node-away"} = Repo.reload!(away)
       assert %Sandbox{state: :running, node_name: "node-api-down"} = Repo.reload!(unknown)
       assert %Sandbox{state: :running, node_name: "node-live"} = Repo.reload!(live)
+    end
+  end
+
+  describe "fail_abandoned_creates/0" do
+    test "errors a create whose caller died before a host took it, and frees the account's limit" do
+      account = account_fixture()
+      account |> Ecto.Changeset.change(sandbox_macos_vcpus_limit: 8) |> Repo.update!()
+      mac = [account: account, state: :creating, platform: :darwin, vcpus: 8, node_name: nil]
+
+      abandoned = mac |> sandbox_fixture() |> backdate(660)
+      # Still inside the longest wait for room a create may ask for.
+      waiting = [state: :creating, node_name: nil] |> sandbox_fixture() |> backdate(330)
+      # Its node's report settles it, and the archive tier an interrupted restore.
+      placed = [state: :creating, node_name: "node-a"] |> sandbox_fixture() |> backdate(660)
+
+      restore =
+        [state: :creating, node_name: nil, archived_at: DateTime.utc_now(), archive_key: "sandbox-archives/x.sbxa"]
+        |> sandbox_fixture()
+        |> backdate(660)
+
+      execution = [state: :creating, node_name: nil, purpose: :remote_execution] |> sandbox_fixture() |> backdate(660)
+
+      requested = %Sandbox{platform: :darwin, vcpus: 8, memory_mb: 24_576}
+      admit = fn -> Concurrency.admit(account.id, requested, fn -> {:ok, :admitted} end) end
+      assert {:error, :sandbox_macos_concurrency_limit} = admit.()
+
+      Sandboxes.fail_abandoned_creates()
+
+      assert %Sandbox{state: :error, error_message: "the create was interrupted" <> _} = Repo.reload!(abandoned)
+      for sandbox <- [waiting, placed, restore, execution], do: assert(Repo.reload!(sandbox).state == :creating)
+      assert {:ok, :admitted} = admit.()
     end
   end
 

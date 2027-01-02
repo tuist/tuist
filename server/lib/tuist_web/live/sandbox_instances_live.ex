@@ -151,7 +151,13 @@ defmodule TuistWeb.SandboxInstancesLive do
       {:noreply,
        socket
        |> assign(creating: true, create_error: nil)
-       |> start_async(:create, fn -> SandboxQuery.run(:create, account, create_params, user) end)}
+       |> start_async(:create, fn ->
+         # Its own task, since leaving the page kills this one, which left a
+         # create waiting for a host `creating` for good (production, 2026-12-26).
+         Tuist.Sandboxes.Tasks
+         |> Task.Supervisor.async_nolink(fn -> SandboxQuery.run(:create, account, create_params, user) end)
+         |> Task.await(:infinity)
+       end)}
     else
       {:noreply, assign(socket, create_error: create_error_message(:forbidden))}
     end

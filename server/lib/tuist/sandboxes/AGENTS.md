@@ -1571,6 +1571,11 @@ socket, the poller and the caller share a replica:
   any errored row, counting from the failure. Every `failed` event keeps
   the error, node and template (`Events.record/3`), so the failure
   outlives the row when a retry, a delete or the retention removes it.
+- A create whose caller dies before a node takes it (a deploy, a page left
+  while it waited for room) names no node, so no report settles it. Every
+  minute `ExpireSandboxesWorker` (`Sandboxes.fail_abandoned_creates/0`)
+  errors those untouched for 10 minutes. A live create names the node working
+  on it, or touches its row at every attempt (`release_node/1`); keep both.
 - A node that left the cluster never reports again. Every minute
   `ReleaseRemovedNodesWorker` (`Sandboxes.release_removed_nodes/0`) errors
   the Linux agent rows of a node that is not connected and whose Kubernetes

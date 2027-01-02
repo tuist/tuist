@@ -514,6 +514,33 @@ defmodule TuistWeb.SandboxesLiveTest do
       assert_redirect(lv, 5_000)
     end
 
+    test "finishes a create whose page was left while it waited for a host", %{conn: conn, account: account} do
+      test_pid = self()
+
+      expect(Capacity, :place, fn sandbox ->
+        send(test_pid, {:placing, self()})
+        receive do: (:host_free -> :ok)
+        sandbox |> Ecto.Changeset.change(node_name: "node-a", node_uid: "node-uid") |> Repo.update!()
+        {:ok, "node-a"}
+      end)
+
+      expect(Nodes, :call, fn "node-a", "create", _args, _opts -> {:ok, %{}} end)
+
+      {:ok, lv, _html} = live(conn, ~p"/#{account.name}/sandboxes/instances")
+      page = Process.monitor(lv.pid)
+      lv |> element("#sandbox-create-modal [data-part=trigger]") |> render_click()
+      render_hook(lv, "create_sandbox", %{"name" => "left-behind"})
+      assert_receive {:placing, creator}, 5_000
+      create = Process.monitor(creator)
+
+      {:ok, _overview, _html} = live_redirect(lv, to: ~p"/#{account.name}/sandboxes")
+      assert_receive {:DOWN, ^page, :process, _pid, _reason}, 5_000
+      send(creator, :host_free)
+      assert_receive {:DOWN, ^create, :process, _pid, _reason}, 5_000
+
+      assert %Sandbox{state: :running, node_name: "node-a"} = Repo.get_by!(Sandbox, name: "left-behind")
+    end
+
     test "shows why a create was refused and keeps the form open", %{conn: conn, account: account} do
       sandbox_fixture(account: account, name: "taken", state: :paused)
       reject(&Capacity.place/1)

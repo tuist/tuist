@@ -130,6 +130,11 @@ defmodule Tuist.Sandboxes do
   # belongs to a caller that died mid-operation (a web pod stopped during a
   # deploy): the node's report decides what it is now.
   @stuck_after_seconds 150
+  # A create that names no node and was not touched for this long lost its
+  # caller. One waiting for room is touched at every attempt and one that
+  # leaves a node as it does (`release_node/1`), so only the seconds of a
+  # single placement go untouched.
+  @abandoned_create_after_seconds 600
   @report_settle_seconds 10
   # Sandboxes are bounded by the account's CPU and memory quota
   # (`Concurrency`) and by each node's disk budget, not by a count.
@@ -2306,8 +2311,10 @@ defmodule Tuist.Sandboxes do
 
   # Gives back the node `Capacity.place_on_node/2` reserved, so the sandbox
   # can be placed anew: the reservation is the row's `node_name`.
+  # Touches the row, which a node may have held for longer than
+  # `fail_abandoned_creates/0` leaves a create without one alone.
   defp release_node(%Sandbox{id: id} = sandbox) do
-    Repo.update_all(from(s in Sandbox, where: s.id == ^id), set: [node_name: nil])
+    Repo.update_all(from(s in Sandbox, where: s.id == ^id), set: [node_name: nil, updated_at: now()])
     %{sandbox | node_name: nil}
   end
 
@@ -4389,6 +4396,36 @@ defmodule Tuist.Sandboxes do
     |> Enum.reject(&Nodes.connected?/1)
     |> Enum.filter(&(KubernetesClient.get_node(&1, timeout: 5_000) == {:error, :not_found}))
     |> Enum.each(&release_removed_node/1)
+  end
+
+  @doc """
+  Errors the creates whose caller died before any node took them, such as one
+  a deploy stopped while it waited for room. They name no node, so no report
+  settles them, and they held the account's limit for as long as they stayed
+  `creating` (production, 2026-12-26: a week). A node keeps its name on the row
+  for as long as it works on the create, an image download included, and a wait
+  at the account's limit comes before the row. `Archives.run/0` reverts an
+  interrupted restore. Run every minute by `Workers.ExpireSandboxesWorker`.
+  """
+  def fail_abandoned_creates do
+    before = DateTime.add(now(), -@abandoned_create_after_seconds, :second)
+    message = "the create was interrupted before a host took the sandbox; create it again"
+
+    {_count, abandoned} =
+      Repo.update_all(
+        from(s in Sandbox,
+          where:
+            s.state == :creating and is_nil(s.node_name) and is_nil(s.archived_at) and s.purpose == :agent and
+              s.updated_at < ^before,
+          select: s
+        ),
+        set: [state: :error, error_message: message, updated_at: now()]
+      )
+
+    Enum.each(abandoned, fn sandbox ->
+      Logger.warning("sandboxes: failed a create whose caller died before a host took it", sandbox_id: sandbox.id)
+      Events.record(sandbox, "failed")
+    end)
   end
 
   @doc """

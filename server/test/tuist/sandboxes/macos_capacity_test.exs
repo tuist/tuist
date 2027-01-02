@@ -372,6 +372,36 @@ defmodule Tuist.Sandboxes.MacosCapacityTest do
     assert {:error, ^error} = Sandboxes.create_sandbox(account_fixture(), %{platform: :darwin})
   end
 
+  test "a create a host held for longer than an abandoned one may sit still boots on the next host", %{node: node} do
+    slow = %{node | name: "b-#{System.unique_integer([:positive])}"}
+    next = put_in(%{node | name: "a-#{System.unique_integer([:positive])}"}.admission["slots"], 1)
+    {slow_name, next_name} = {slow.name, next.name}
+
+    # Every placement reads the hosts, so this sweeps between the two as well.
+    stub(Nodes, :connected_nodes, fn ->
+      Sandboxes.fail_abandoned_creates()
+      [slow, next]
+    end)
+
+    stub(Nodes, :lookup, fn name -> {:ok, self(), if(name == slow_name, do: slow, else: next)} end)
+
+    expect(Nodes, :call, 2, fn
+      ^slow_name, "create", %{sandbox_id: id}, _opts ->
+        # The host downloaded an image for 40 minutes, then had no room.
+        long_ago = DateTime.add(DateTime.utc_now(:second), -40, :minute)
+        Repo.update_all(from(s in Sandbox, where: s.id == ^id), set: [updated_at: long_ago])
+        Sandboxes.fail_abandoned_creates()
+        assert %Sandbox{state: :creating, node_name: ^slow_name} = Repo.get!(Sandbox, id)
+        {:error, "macOS sandbox capacity unavailable: sandbox disk reserve"}
+
+      ^next_name, "create", _args, _opts ->
+        {:ok, %{}}
+    end)
+
+    assert {:ok, %Sandbox{state: :running, node_name: ^next_name}} =
+             Sandboxes.create_sandbox(account_fixture(), %{platform: :darwin})
+  end
+
   test "a create hands the host the Xcode its template boots, to select in the guest", %{node: node} do
     stub(Tuist.Environment, :macos_sandbox_xcode_versions, fn -> ["26.6", "26.1.1"] end)
     name = node.name
