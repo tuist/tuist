@@ -404,13 +404,14 @@ defmodule TuistWeb.API.SelectiveTestingCoverageController do
         %AuthenticatedAccount{token_id: token_id} -> {"account", to_string(token_id || "")}
       end
 
-    actor_account_id =
-      case Authentication.attributed_user(conn) do
-        nil -> 0
-        user -> user.account.id
-      end
+    user = Authentication.attributed_user(conn)
 
-    %{auth_subject: subject, actor_account_id: actor_account_id, auth_token_id: token_id}
+    %{
+      auth_subject: subject,
+      actor_account_id: (user && user.account && user.account.id) || 0,
+      actor_user_id: user && user.id,
+      auth_token_id: token_id
+    }
   end
 
   defp coverage_scope(%{policy: %{"coverage" => scope}}), do: scope

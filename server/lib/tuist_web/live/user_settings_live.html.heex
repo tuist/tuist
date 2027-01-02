@@ -335,7 +335,7 @@
           rename_account_form={@rename_account_form}
         />
         <.card_section
-          :if={@live_action == :general && @current_user.account}
+          :if={@live_action == :general}
           data-part="delete-user-card-section"
         >
           <div data-part="header">
@@ -373,12 +373,20 @@
                   <.text_input
                     label={
                       dgettext("dashboard_account", "Enter %{name} to confirm",
-                        name: @current_user.account.name
+                        name:
+                          if(@current_user.account,
+                            do: @current_user.account.name,
+                            else: @current_user.email
+                          )
                       )
                     }
                     field={@delete_user_form[:name]}
                     type="basic"
-                    placeholder={dgettext("dashboard_account", "Username")}
+                    placeholder={
+                      if @current_user.account,
+                        do: dgettext("dashboard_account", "Username"),
+                        else: dgettext("dashboard_account", "Email address")
+                    }
                   />
                 </div>
                 <.content_divider />

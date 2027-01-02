@@ -35,6 +35,7 @@ defmodule Tuist.Cargo.Build do
     field :started_at, Ch, type: "Nullable(DateTime64(6))"
     field :inserted_at, Ch, type: "DateTime"
     field :actor_account_id, Ch, type: "Int64", default: 0
+    field :actor_user_id, Ch, type: "Nullable(Int64)"
     field :claimed_actor_id, Ch, type: "String", default: ""
     field :submission_auth, Ch, type: "LowCardinality(String)", default: ""
     belongs_to :ran_by_account, Account, foreign_key: :account_id, define_field: false

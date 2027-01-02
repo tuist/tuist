@@ -43,6 +43,11 @@ defmodule TuistTestSupport.Fixtures.AccountsFixtures do
     Tuist.Repo.preload(user, Keyword.get(opts, :preload, [:account]))
   end
 
+  def unlink_user(user) do
+    user.account |> Ecto.Changeset.change(user_id: nil) |> Tuist.Repo.update!()
+    Accounts.get_user_by_id(user.id)
+  end
+
   @doc """
   A user whose account is not an organization, as sign-up created them before
   `Tuist.Accounts.convert_personal_account_to_organization/1`.

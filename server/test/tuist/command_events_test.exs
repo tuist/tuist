@@ -220,6 +220,7 @@ defmodule Tuist.CommandEventsTest do
 
       event =
         CommandEventsFixtures.command_event_fixture(
+          user_id: user.id,
           actor_account_id: user.account.id,
           claimed_actor_id: "workstation",
           submission_auth: "token"

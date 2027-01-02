@@ -38,6 +38,7 @@ defmodule Tuist.Mix.Build do
     field :project_id, Ch, type: "Int64"
     field :account_id, Ch, type: "Int64"
     field :actor_account_id, Ch, type: "Int64", default: 0
+    field :actor_user_id, Ch, type: "Nullable(Int64)"
     field :claimed_actor_id, Ch, type: "String", default: ""
     field :submission_auth, Ch, type: "LowCardinality(String)", default: ""
     belongs_to :actor_account, Account, foreign_key: :actor_account_id, define_field: false

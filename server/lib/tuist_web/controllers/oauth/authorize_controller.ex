@@ -59,6 +59,9 @@ defmodule TuistWeb.Oauth.AuthorizeController do
 
         authorize_code(conn, query, resource_owner)
     end
+  catch
+    :personal_issuance_disabled ->
+      conn |> put_status(:service_unavailable) |> json(%{error: "temporarily_unavailable"})
   end
 
   # Initiating User Registration via OpenID Connect 1.0: a relying party asks

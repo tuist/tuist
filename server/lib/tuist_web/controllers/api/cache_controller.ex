@@ -237,7 +237,7 @@ defmodule TuistWeb.API.CacheController do
   defp forbidden_endpoints_message(conn, account_handle) do
     case Authentication.authenticated_subject(conn) do
       %User{} = user ->
-        user_account_name = Accounts.get_account_from_user(user).name
+        user_account_name = Accounts.member_reference(user)
 
         "You are logged in as '#{user_account_name}', which is not a member of '#{account_handle}', so you can't access its remote cache. Log in with an account that has access to '#{account_handle}', or ask one of its admins to invite you."
 

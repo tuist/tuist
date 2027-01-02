@@ -47,6 +47,7 @@ defmodule Tuist.AppBuilds do
       from(p in Preview, as: :preview)
       |> where([p], p.project_id == ^project_id and p.track == ^track)
       |> where(^identity)
+      |> match_uploader(attrs)
       |> query_hiding_remote_builds([])
       |> limit(1)
       |> Repo.one()
@@ -59,6 +60,22 @@ defmodule Tuist.AppBuilds do
       reuse_preview_with_release_notes(preview, release_notes)
     end
   end
+
+  # During rolling upgrades an older writer only knows the linked account.
+  # A missing account must never turn the uploader into a wildcard.
+  defp match_uploader(query, %{created_by_user_id: nil, created_from_ci: true}) do
+    where(query, [p], is_nil(p.created_by_user_id) and (p.created_from_ci or is_nil(p.created_from_ci)))
+  end
+
+  defp match_uploader(query, %{created_by_user_id: id, created_by_account_id: account_id}) when is_integer(id) do
+    if is_nil(account_id) do
+      where(query, [p], p.created_by_user_id == ^id)
+    else
+      where(query, [p], p.created_by_user_id == ^id or is_nil(p.created_from_ci))
+    end
+  end
+
+  defp match_uploader(query, _attrs), do: query
 
   def app_build_by_id(id, opts \\ []) do
     if Tuist.UUIDv7.valid?(id) do

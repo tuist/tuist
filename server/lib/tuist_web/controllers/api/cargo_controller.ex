@@ -124,7 +124,10 @@ defmodule TuistWeb.API.CargoController do
     attrs =
       body
       |> RemoteURL.strip_credentials_from_params()
-      |> Map.merge(%{project_id: project.id, account_id: Authentication.authenticated_subject_account(conn).id})
+      |> Map.merge(%{
+        project_id: project.id,
+        account_id: get_in(Authentication.authenticated_subject_account(conn), [Access.key(:id)]) || 0
+      })
       |> Map.put(:tuist_version, TuistWeb.Headers.get_build_integration_version(conn, :cargo))
       |> Map.merge(Tuist.ReportActor.attributes(conn))
 

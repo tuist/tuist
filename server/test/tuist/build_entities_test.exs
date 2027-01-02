@@ -1335,6 +1335,35 @@ defmodule Tuist.BuildEntitiesTest do
   end
 
   describe "parent_actor_names/4" do
+    test "a detached verified user wins over a different account and an opaque claim", %{project: project} do
+      actor = AccountsFixtures.unlink_user(AccountsFixtures.user_fixture())
+      publisher = AccountsFixtures.user_fixture()
+
+      attrs = [
+        project_id: project.id,
+        actor_account_id: publisher.account.id,
+        submission_auth: "token",
+        claimed_actor_id: "someone"
+      ]
+
+      build = GradleFixtures.build_fixture([account_id: publisher.account.id, actor_user_id: actor.id] ++ attrs)
+      command = CommandEventsFixtures.command_event_fixture([name: "generate", user_id: actor.id] ++ attrs)
+
+      {:ok, run} =
+        OnceEvents.upsert_run(%{
+          project_id: project.id,
+          run_id: "once-detached",
+          account_id: publisher.account.id,
+          actor_user_id: actor.id
+        })
+
+      for {system, kind, id} <- [{:gradle, "task", build}, {:xcode, "module", command.id}, {:once, "action", run.run_id}] do
+        context = Map.fetch!(BuildEntities.parent_contexts(project.id, system, kind, [id]), id)
+        assert context.ran_by_name == "user:#{actor.id}"
+        assert %{source: :verified, verified_account_handle: nil} = ReportActor.actor(context)
+      end
+    end
+
     setup %{project: project} do
       actor = AccountsFixtures.user_fixture(preload: [:account])
       organization = AccountsFixtures.organization_fixture()
@@ -1366,7 +1395,11 @@ defmodule Tuist.BuildEntitiesTest do
 
             :xcode ->
               CommandEventsFixtures.command_event_fixture(
-                [project_id: project.id, name: "generate", user_id: publisher.id] ++ attrs
+                [
+                  project_id: project.id,
+                  name: "generate",
+                  user_id: if(attrs == [], do: publisher.id, else: attrs[:actor_account_id] && verified_actor.id)
+                ] ++ attrs
               ).id
           end
         end
@@ -1392,7 +1425,7 @@ defmodule Tuist.BuildEntitiesTest do
           case system do
             :gradle -> {"gradle_builds", "inserted_at", "account_id", publisher.account.id}
             :mix -> {"mix_builds", "inserted_at", "account_id", publisher.account.id}
-            :xcode -> {"command_events", "updated_at", "user_id", publisher.id}
+            :xcode -> {"command_events", "updated_at", "user_id", 0}
           end
 
         for id <- [verified, reported] do
@@ -1479,6 +1512,8 @@ defmodule Tuist.BuildEntitiesTest do
 
       ids = [ran.id, by_token.id, elsewhere.id]
       assert BuildEntities.parent_actor_names(project.id, :xcode, "module", ids) == %{ran.id => actor_name}
+      AccountsFixtures.unlink_user(actor)
+      assert BuildEntities.parent_actor_names(project.id, :xcode, "module", ids) == %{ran.id => "user:#{actor.id}"}
     end
 
     test "uses the latest command version even when it cleared the attributed user", %{project: project, actor: actor} do

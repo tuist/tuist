@@ -393,11 +393,19 @@ defmodule Tuist.MCP.Components.Tools.TestToolsTest do
            %{
              event_type: "marked_flaky",
              inserted_at: ~N[2024-06-15 10:30:00],
+             actor_user_id: 7,
              actor: %{id: 1, name: "alice"}
+           },
+           %{
+             event_type: "muted",
+             inserted_at: ~N[2024-06-10 09:00:00],
+             actor_user_id: 1,
+             actor: nil
            },
            %{
              event_type: "first_run",
              inserted_at: ~N[2024-06-01 08:00:00],
+             actor_user_id: nil,
              actor: nil
            }
          ],
@@ -406,7 +414,7 @@ defmodule Tuist.MCP.Components.Tools.TestToolsTest do
            has_previous_page?: false,
            current_page: 1,
            page_size: 20,
-           total_count: 2,
+           total_count: 3,
            total_pages: 1
          }}
       end)
@@ -421,11 +429,19 @@ defmodule Tuist.MCP.Components.Tools.TestToolsTest do
                  %{
                    "event_type" => "marked_flaky",
                    "inserted_at" => "2024-06-15T10:30:00Z",
+                   "actor_user_id" => 7,
                    "actor" => %{"id" => 1, "name" => "alice"}
+                 },
+                 %{
+                   "event_type" => "muted",
+                   "inserted_at" => "2024-06-10T09:00:00Z",
+                   "actor_user_id" => 1,
+                   "actor" => nil
                  },
                  %{
                    "event_type" => "first_run",
                    "inserted_at" => "2024-06-01T08:00:00Z",
+                   "actor_user_id" => nil,
                    "actor" => nil
                  }
                ],
@@ -434,7 +450,7 @@ defmodule Tuist.MCP.Components.Tools.TestToolsTest do
                  "has_previous_page" => false,
                  "current_page" => 1,
                  "page_size" => 20,
-                 "total_count" => 2,
+                 "total_count" => 3,
                  "total_pages" => 1
                }
              }

@@ -17,6 +17,17 @@ defmodule TuistWeb.SnapshotCommitLiveTest do
 
   setup :set_mimic_from_context
 
+  test "review metadata identifies detached reviewers for both verdicts" do
+    now = DateTime.utc_now()
+    build = %Build{approved_at: now, approved_by_account: nil, approved_by_user_id: 42}
+    commit = %Snapshots.Commit{rejected_at: now, rejected_by_account: nil, rejected_by_user_id: 73}
+    assert TuistWeb.SnapshotBuildLive.reviewer(build).name == "user:42"
+    assert TuistWeb.SnapshotBuildLive.reviewer(commit).name == "user:73"
+    renamed = %Tuist.Accounts.Account{name: "renamed", user: nil}
+    assert TuistWeb.SnapshotBuildLive.reviewer(%{build | approved_by_account: renamed}).name == "user:42"
+    assert TuistWeb.SnapshotBuildLive.reviewer(%{commit | rejected_by_account: renamed}).name == "user:73"
+  end
+
   test "a default-branch commit says how many screens it changed and links its Amp thread", %{
     conn: conn,
     organization: organization,

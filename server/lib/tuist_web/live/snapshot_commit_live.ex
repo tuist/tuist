@@ -81,8 +81,8 @@ defmodule TuistWeb.SnapshotCommitLive do
     if Authorization.authorize(:test_update, user, project) == :ok do
       _ =
         if event == "approve",
-          do: Snapshots.approve_commit(project, commit.git_commit_sha, user.account),
-          else: Snapshots.reject_commit(project, commit.git_commit_sha, user.account)
+          do: Snapshots.approve_commit(project, commit.git_commit_sha, user),
+          else: Snapshots.reject_commit(project, commit.git_commit_sha, user)
 
       {:noreply, socket |> load_commit(commit.git_commit_sha) |> assign_view(socket.assigns.params)}
     else

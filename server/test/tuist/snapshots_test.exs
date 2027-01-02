@@ -2,6 +2,7 @@ defmodule Tuist.SnapshotsTest do
   use TuistTestSupport.Cases.DataCase, async: true
   use Mimic
 
+  alias Tuist.Environment
   alias Tuist.Repo
   alias Tuist.Snapshots
   alias Tuist.Snapshots.Build
@@ -481,19 +482,57 @@ defmodule Tuist.SnapshotsTest do
   end
 
   describe "reviews" do
+    test "a GitHub review clears a reviewer backfilled after the build was read", %{project: project, user: user} do
+      stub(Environment, :identity_readers_ready?, fn -> false end)
+      processed_build(project, %{git_branch: "main"}, [{"a.png", png(5)}])
+      build = processed_build(project, %{git_branch: "feature", git_commit_sha: @b}, [{"a.png", png(50)}])
+      {:ok, approved} = Snapshots.approve_build(build, user)
+      Repo.update!(Ecto.Changeset.change(approved, approved_by_user_id: user.id))
+
+      {:ok, replaced} = Snapshots.approve_build(approved, github_handle: "octocat")
+      assert is_nil(Repo.reload!(replaced).approved_by_user_id)
+      assert {:ok, %{approved_by_user_id: nil, approved_by_github_handle: "octocat"}} = Snapshots.get_commit(project, @b)
+    end
+
+    test "a legacy writer can replace a linked review without leaving the first reviewer's ID", %{
+      project: project,
+      user: user
+    } do
+      stub(Environment, :identity_readers_ready?, fn -> false end)
+      processed_build(project, %{git_branch: "main"}, [{"a.png", png(5)}])
+      build = processed_build(project, %{git_branch: "feature", git_commit_sha: @b}, [{"a.png", png(50)}])
+
+      {:ok, approved} = Snapshots.approve_build(build, user)
+      assert approved.approved_by_account_id == user.account.id
+      assert {:ok, %{approved_by_user_id: nil}} = Snapshots.get_commit(project, @b)
+
+      # Older replicas only update the account and GitHub columns.
+      replaced =
+        Repo.update!(Ecto.Changeset.change(approved, approved_by_account_id: nil, approved_by_github_handle: "octocat"))
+
+      assert is_nil(replaced.approved_by_user_id)
+    end
+
     test "a build's changes can be rejected, then approved", %{project: project, user: user} do
+      stub(Environment, :identity_readers_ready?, fn -> true end)
       processed_build(project, %{git_branch: "main"}, [{"a.png", png(5)}])
 
       build =
         processed_build(project, %{git_branch: "feature", git_commit_sha: @b}, [{"a.png", png(50)}])
 
-      {:ok, rejected} = Snapshots.reject_build(build, user.account)
+      {:ok, rejected} = Snapshots.reject_build(build, user)
+      assert rejected.rejected_by_user_id == user.id
       assert Snapshots.status(rejected, project) == "rejected"
       assert rejected.rejected_by_account_id == user.account.id
-      assert {:ok, %{status: "rejected", rejected_by_account_id: account_id}} = Snapshots.get_commit(project, @b)
+
+      assert {:ok, %{status: "rejected", rejected_by_account_id: account_id, rejected_by_user_id: reviewer_id}} =
+               Snapshots.get_commit(project, @b)
+
+      assert reviewer_id == user.id
       assert account_id == user.account.id
 
       {:ok, approved} = Snapshots.approve_build(rejected, github_handle: "octocat")
+      assert is_nil(approved.rejected_by_user_id) and is_nil(approved.approved_by_user_id)
       assert Snapshots.status(approved, project) == "approved"
       assert %Build{rejected_at: nil, rejected_by_account_id: nil, approved_by_github_handle: "octocat"} = approved
     end

@@ -69,13 +69,39 @@ defmodule TuistWeb.UserSettingsLive do
   end
 
   @impl true
+  def handle_event("delete_user", %{"name" => name}, %{assigns: %{current_user: %{account: nil} = user}} = socket) do
+    with true <- name == user.email,
+         {:ok, _} <- Accounts.delete_identity(user, socket.assigns.current_user_session, transport_pid(socket)) do
+      {:noreply, redirect(socket, to: ~p"/")}
+    else
+      reason ->
+        message =
+          case reason do
+            false ->
+              dgettext("dashboard_account", "Enter your email address to confirm.")
+
+            {:error, :last_admin} ->
+              dgettext("dashboard_account", "Make another member an admin in each organization first.")
+
+            {:error, :dependent_credentials} ->
+              dgettext("dashboard_account", "Revoke your agent registrations and API tokens first.")
+
+            _ ->
+              dgettext("dashboard_account", "Sign in again before deleting your account.")
+          end
+
+        form = to_form(%{"name" => name}, id: "delete-user", errors: [name: {message, []}])
+        {:noreply, assign(socket, delete_user_form: form)}
+    end
+  end
+
   def handle_event("delete_user", %{"name" => name}, socket) do
     user = socket.assigns.current_user
 
     with %Account{id: id} <- user.account,
          %Account{id: ^id, name: ^name} = account <- Accounts.get_account_from_user(user),
          :ok <- Authentication.authorize_personal_deletion(socket, account),
-         {:ok, _} <- Accounts.delete_user(user) do
+         {:ok, _} <- Accounts.delete_user(%{user | account: account}) do
       {:noreply, redirect(socket, to: ~p"/")}
     else
       {:error, :organization_has_members} ->
@@ -86,6 +112,11 @@ defmodule TuistWeb.UserSettingsLive do
 
       {:error, :sign_in_required} ->
         {:noreply, redirect(socket, to: ~p"/#{user.account.name}/settings")}
+
+      {:error, :dependent_credentials} ->
+        message = dgettext("dashboard_account", "Rotate or revoke the API keys you created in other organizations first.")
+        form = to_form(%{"name" => name}, id: "delete-user", errors: [name: {message, []}])
+        {:noreply, assign(socket, delete_user_form: form)}
 
       _ ->
         form =
@@ -207,25 +238,29 @@ defmodule TuistWeb.UserSettingsLive do
     end
   end
 
+  defp deletion_warning(nil) do
+    dgettext("dashboard_account", "You will lose access to all organizations. Their projects and history will remain.")
+  end
+
   defp deletion_warning(account) do
     cond do
       Accounts.organization?(account) ->
         dgettext(
           "dashboard_account",
-          "Deleting your account permanently deletes your organization %{name}, all its projects and any previews you published in other workspaces.",
+          "Deleting your account permanently deletes your organization %{name} and all its projects. Other organizations keep their previews.",
           name: account.name
         )
 
       Accounts.organization_deleted?(account) ->
         dgettext(
           "dashboard_account",
-          "Deleting your account permanently deletes any previews you published in other workspaces."
+          "Deleting your account removes your sign-in. Other organizations keep their previews."
         )
 
       true ->
         dgettext(
           "dashboard_account",
-          "Deleting your account permanently deletes your personal projects and any previews you published in other workspaces."
+          "Deleting your account permanently deletes your personal projects. Other organizations keep their previews."
         )
     end
   end

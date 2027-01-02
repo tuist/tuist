@@ -344,7 +344,8 @@ defmodule TuistWeb.API.BundlesController do
              git_ref: Map.get(bundle_params, :git_ref),
              custom_tags: get_in(bundle_params, [:custom_metadata, :tags]) || [],
              type: type,
-             uploaded_by_account_id: Authentication.credited_account_id(conn)
+             uploaded_by_account_id: Authentication.credited_account_id(conn),
+             uploaded_by_user_id: get_in(Authentication.attributed_user(conn), [Access.key(:id)])
            },
            preload: [:uploaded_by_account, project: [:account]]
          ) do
@@ -401,8 +402,9 @@ defmodule TuistWeb.API.BundlesController do
 
   # Uploads nobody is credited for (`Authentication.credited_account_id/1`)
   # keep answering with the project's account, as the API requires a name.
-  defp uploader_name(%{uploaded_by_account: nil, project: project}), do: project.account.name
-  defp uploader_name(%{uploaded_by_account: account}), do: account.name
+  defp uploader_name(bundle) do
+    Bundles.Bundle.uploader_name(bundle) || (bundle.uploaded_by_account || bundle.project.account).name
+  end
 
   defp bundle_to_map(bundle) do
     artifacts =

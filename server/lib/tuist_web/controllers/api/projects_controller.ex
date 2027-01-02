@@ -69,15 +69,16 @@ defmodule TuistWeb.API.ProjectsController do
       if is_nil(project_handle) do
         Projects.get_project_and_account_handles_from_full_handle(full_handle)
       else
-        if is_nil(organization_handle) do
-          {:ok,
-           %{project_handle: project_handle, account_handle: Authentication.authenticated_subject_account(conn).name}}
-        else
-          {:ok, %{project_handle: project_handle, account_handle: organization_handle}}
+        case organization_handle || Map.get(Authentication.authenticated_subject_account(conn) || %{}, :name) do
+          nil -> {:error, :missing_organization}
+          handle -> {:ok, %{project_handle: project_handle, account_handle: handle}}
         end
       end
 
     case handles do
+      {:error, :missing_organization} ->
+        conn |> put_status(:bad_request) |> json(%Error{message: "Specify an organization to create a project."})
+
       {:error, :invalid_full_handle} ->
         conn
         |> put_status(:bad_request)

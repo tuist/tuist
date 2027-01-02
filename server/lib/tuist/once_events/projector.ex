@@ -192,11 +192,14 @@ defmodule Tuist.OnceEvents.Projector do
 
   def project(_other, _project_id, _run_id), do: :ok
 
-  def project(%RunEvent{payload: {:run_started, %RunStarted{} = started}} = ev, project_id, run_id, account_id) do
+  def project(%RunEvent{payload: {:run_started, %RunStarted{} = started}} = ev, project_id, run_id, actor) do
+    {account_id, user_id} = actor || {nil, nil}
+
     OnceEvents.upsert_run(%{
       run_id: run_id,
       project_id: project_id,
       account_id: account_id,
+      actor_user_id: user_id,
       once_version: started.once_version,
       protocol_version: started.protocol_version,
       host_class: started.host_class,

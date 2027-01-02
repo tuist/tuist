@@ -920,6 +920,12 @@ defmodule Tuist.Sandboxes do
   def guest_actor(%User{id: id}, _bearer), do: "user #{id}"
   def guest_actor(%Project{id: id}, _bearer), do: "project token of project #{id}"
 
+  def guest_actor(%AuthenticatedAccount{personal: true, issued_by: %User{id: id}} = subject, bearer) do
+    "personal grant of user #{id}" <>
+      if(subject.agent_registration_id, do: " through registration #{subject.agent_registration_id}", else: "") <>
+      oauth_client(subject, bearer)
+  end
+
   def guest_actor(%AuthenticatedAccount{} = subject, bearer) do
     "account token #{subject.token_id || "(exchanged)"} of account #{subject.account.id}" <>
       if(subject.issued_by, do: " issued by user #{subject.issued_by.id}", else: "") <>

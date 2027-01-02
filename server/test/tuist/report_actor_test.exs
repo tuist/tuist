@@ -4,6 +4,22 @@ defmodule Tuist.ReportActorTest do
   alias Tuist.Accounts.Account
   alias Tuist.ReportActor
 
+  test "a renamed workspace cannot replace a verified report or command author" do
+    account = %Account{name: "renamed", user_id: nil}
+
+    for record <- [
+          %{actor_account: account, actor_user_id: 87},
+          %Tuist.CommandEvents.Event{actor_account: account, user_id: 87, submission_auth: "token"}
+        ] do
+      assert %{name: "user:87", verified_account_handle: nil, source: :verified} = ReportActor.actor(record)
+    end
+  end
+
+  test "a verified user without a workspace takes precedence over a reported handle" do
+    record = %{actor_user_id: 87, claimed_actor_id: "impersonation", submission_auth: "token"}
+    assert %{name: "user:87", source: :verified, verified_account_handle: nil} = ReportActor.actor(record)
+  end
+
   test "verified identity wins over a reported identifier" do
     record = %{actor_account: %Account{name: "verified"}, claimed_actor_id: "someone-else", submission_auth: "token"}
     assert %{name: "verified", source: :verified} = ReportActor.actor(record)

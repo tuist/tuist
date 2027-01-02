@@ -22,9 +22,14 @@ defmodule Tuist.Authentication do
 
   def authenticated_subject_snapshot(token) do
     case PersonalGrant.read(token) do
-      :legacy -> legacy_snapshot(token)
-      {:ok, %{subject: subject, claims: claims}} -> snapshot(reject_if_inactive_account_user(subject), claims["exp"])
-      {:error, :invalid_personal_grant} -> nil
+      :legacy ->
+        legacy_snapshot(token)
+
+      {:ok, %{subject: subject, claims: claims}} ->
+        snapshot(reject_if_inactive_account_user(subject, not is_nil(subject.agent_registration_id)), claims["exp"])
+
+      {:error, :invalid_personal_grant} ->
+        nil
     end
   end
 
@@ -54,10 +59,9 @@ defmodule Tuist.Authentication do
   defp legacy_snapshot(token) do
     case resource_from_access_token(token) do
       {:ok, %AuthenticatedAccount{} = resource, claims} ->
-        if Accounts.agent_registration_credential_revoked?(claims) do
-          nil
-        else
-          snapshot(reject_if_inactive_account_user(resource), Map.get(claims, "exp"))
+        case Accounts.agent_registration_credential_status(claims) do
+          :revoked -> nil
+          status -> snapshot(reject_if_inactive_account_user(resource, status == :agent), Map.get(claims, "exp"))
         end
 
       {:ok, resource, claims} ->
@@ -103,18 +107,22 @@ defmodule Tuist.Authentication do
   defp reject_if_inactive_user(%User{} = user), do: Accounts.touch_last_sign_in(user)
   defp reject_if_inactive_user(other), do: other
 
-  defp reject_if_inactive_account_user(%AuthenticatedAccount{account: %Account{} = account} = resource) do
+  defp reject_if_inactive_account_user(%AuthenticatedAccount{account: %Account{} = account} = resource, agent?) do
     account = Tuist.Repo.preload(account, :user)
 
     if inactive_issuer?(resource) or Accounts.account_owner_inactive?(account) do
       nil
     else
-      touch_issuer_sign_in(resource, account)
+      if !agent?, do: touch_issuer_sign_in(resource, account)
       %{resource | account: account}
     end
   end
 
-  defp reject_if_inactive_account_user(resource), do: resource
+  defp reject_if_inactive_account_user(%AuthenticatedAccount{personal: true, issued_by: %User{} = user} = resource, false) do
+    %{resource | issued_by: Accounts.touch_last_sign_in(user)}
+  end
+
+  defp reject_if_inactive_account_user(resource, _agent?), do: resource
 
   defp inactive_issuer?(%AuthenticatedAccount{issued_by: %User{active: false}}), do: true
   defp inactive_issuer?(_resource), do: false
@@ -129,25 +137,13 @@ defmodule Tuist.Authentication do
 
   defp touch_issuer_sign_in(_resource, _account), do: :ok
 
-  # A token somebody made on their own account is how most operators actually
-  # reach the API, so authenticating with one is activity. Without this an
-  # operator who only ever uses the command line looks dormant to the inactivity
-  # sweep and is eventually retired while working every day. A token another
-  # member made on the account says nothing about its person.
-  defp touch_account_owner_sign_in(%AccountToken{account: %Account{} = account} = token) do
-    with true <- token.created_by_account_id in [nil, account.id],
-         %Account{user: %User{} = user} <- Tuist.Repo.preload(account, :user) do
-      Accounts.touch_last_sign_in(user)
-    end
-  end
-
   defp account_or_project_token(token) do
     project_token = Projects.get_project_by_full_token(token)
 
     if is_nil(project_token) do
       case Accounts.account_token(token, preload: [:account]) do
         {:ok, account_token} ->
-          touch_account_owner_sign_in(account_token)
+          Accounts.touch_token_creator(account_token)
 
           snapshot(
             %AuthenticatedAccount{
@@ -156,6 +152,7 @@ defmodule Tuist.Authentication do
               all_projects: account_token.all_projects,
               project_ids: Enum.map(account_token.account_token_projects, & &1.project_id),
               token_id: account_token.id,
+              created_by_user_id: account_token.created_by_user_id,
               created_by_account_id: account_token.created_by_account_id
             },
             account_token.expires_at
@@ -173,12 +170,26 @@ defmodule Tuist.Authentication do
   # `refresh_token` grants and their client checks.
   def refresh_resource(token, opts \\ []) do
     case Tuist.Guardian.resource_from_token(token, %{}, opts) do
-      {:ok, %User{active: false}, %{"typ" => "refresh"}} -> {:error, :inactive_user}
-      {:ok, %User{}, %{"typ" => "refresh"}} = result -> result
-      {:ok, %AuthenticatedAccount{}, %{"typ" => "refresh"}} = result -> result
-      {:ok, nil, _} -> {:error, "The token user doesn't exist"}
-      {:ok, _, _} -> {:error, :invalid_token_type}
-      {:error, _} = error -> error
+      {:ok, %User{active: false}, %{"typ" => "refresh"}} ->
+        {:error, :inactive_user}
+
+      {:ok, %User{}, %{"typ" => "refresh"}} = result ->
+        result
+
+      {:ok, %AuthenticatedAccount{} = subject, %{"typ" => "refresh"} = claims} = result ->
+        if claims["client_id"] || claims["agent_registration_id"] || inactive_issuer?(subject) ||
+             Accounts.account_owner_inactive?(Tuist.Repo.preload(subject.account, :user)),
+           do: {:error, :invalid_token_type},
+           else: result
+
+      {:ok, nil, _} ->
+        {:error, "The token user doesn't exist"}
+
+      {:ok, _, _} ->
+        {:error, :invalid_token_type}
+
+      {:error, _} = error ->
+        error
     end
   end
 
@@ -189,6 +200,7 @@ defmodule Tuist.Authentication do
     # `:sso_claims` replaces the old token's (see `Tuist.Accounts.refresh_sso_claims/2`).
     {sso_claims, opts} = Keyword.pop(opts, :sso_claims)
     {origin, opts} = Keyword.pop(opts, :origin)
+    {personal?, opts} = Keyword.pop(opts, :personal_identity, false)
 
     with {:ok, subject, old_claims} <- refresh_resource(old_token, opts),
          new_claims =
@@ -203,7 +215,10 @@ defmodule Tuist.Authentication do
            # its cache traffic where it used to be.
            |> Map.delete("cache_origin")
            |> Map.merge(origin_claims(origin))
-           |> Map.put("preferred_username", subject.account.name),
+           |> Map.drop(["user_v1", "user_v1_jti"])
+           |> Map.merge(identity_claims(subject, personal?))
+           |> Map.delete("preferred_username")
+           |> Map.merge(handle_claims(subject)),
          {:ok, new_token, new_claims} <- __MODULE__.encode_and_sign(subject, new_claims, opts),
          {:ok, _} <- Tuist.Guardian.on_revoke(old_claims, old_token) do
       {:ok, {old_token, old_claims}, {new_token, new_claims}}
@@ -221,6 +236,22 @@ defmodule Tuist.Authentication do
   """
   def origin_claims(nil), do: %{}
   def origin_claims(origin), do: %{"cache_origin" => origin}
+
+  def handle_claims(%{account: %Account{name: name}}), do: %{"preferred_username" => name}
+  def handle_claims(%User{account: nil}), do: %{}
+
+  # A different client may rotate a shared credentials file. Replace this
+  # declaration on every rotation; it never contributes to authorization.
+  def identity_claims(%User{}, true), do: %{"user_v1" => true}
+
+  def identity_claims(%User{}, false) do
+    case Tuist.Environment.cli_update_version() do
+      nil -> %{}
+      version -> %{"cli_update_suggested" => to_string(version)}
+    end
+  end
+
+  def identity_claims(_, _), do: %{}
 
   @doc """
   Names the shared credential behind a change, for audit logs: the GitHub

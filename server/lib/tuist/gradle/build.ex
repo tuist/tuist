@@ -18,6 +18,7 @@ defmodule Tuist.Gradle.Build do
       :root_project_name,
       :account_id,
       :verified_actor,
+      :verified_user,
       :claimed_actor_id,
       :gradle_version,
       :java_version,
@@ -31,6 +32,11 @@ defmodule Tuist.Gradle.Build do
     },
     adapter_opts: [
       custom_fields: [
+        verified_user: [
+          filter: {Tuist.ReportActor, :verified_user_filter, []},
+          ecto_type: :integer,
+          operators: [:==, :!=]
+        ],
         verified_actor: [
           filter: {Tuist.ReportActor, :verified_account_filter, []},
           ecto_type: :integer,
@@ -47,6 +53,7 @@ defmodule Tuist.Gradle.Build do
     field :project_id, Ch, type: "Int64"
     field :account_id, Ch, type: "Int64"
     field :actor_account_id, Ch, type: "Int64", default: 0
+    field :actor_user_id, Ch, type: "Nullable(Int64)"
     field :claimed_actor_id, Ch, type: "String", default: ""
     field :submission_auth, Ch, type: "LowCardinality(String)", default: ""
     belongs_to :actor_account, Account, foreign_key: :actor_account_id, define_field: false

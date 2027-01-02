@@ -26,6 +26,21 @@ defmodule TuistWeb.API.CacheControllerTest do
     %{cache: cache}
   end
 
+  test "denies unrelated cache access without a linked handle", %{conn: conn} do
+    stub(Tuist.Environment, :tuist_hosted?, fn -> true end)
+    user = AccountsFixtures.unlink_user(AccountsFixtures.user_fixture())
+    org = AccountsFixtures.organization_fixture()
+
+    response =
+      conn
+      |> Authentication.put_current_user(user)
+      |> Headers.put_cli_version("4.211.0")
+      |> get("/api/cache/endpoints?account_handle=#{org.account.name}")
+      |> json_response(403)
+
+    assert response["message"] =~ "user:#{user.id}"
+  end
+
   describe "GET /api/cache/endpoint" do
     setup do
       stub(Tuist.Environment, :tuist_hosted?, fn -> false end)

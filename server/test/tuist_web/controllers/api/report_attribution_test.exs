@@ -123,7 +123,8 @@ defmodule TuistWeb.API.ReportAttributionTest do
       assert Enum.all?(tests, fn test ->
                Enum.any?(
                  records,
-                 &(Map.take(&1, Tuist.ReportActor.fields()) == Map.take(test, Tuist.ReportActor.fields()))
+                 &(&1.user_id == test.actor_user_id and
+                     Map.take(&1, Tuist.ReportActor.fields()) == Map.take(test, Tuist.ReportActor.fields()))
                )
              end)
     end
@@ -138,6 +139,61 @@ defmodule TuistWeb.API.ReportAttributionTest do
     assert child.submission_auth == parent.submission_auth
     assert [child_response] = response["test_case_runs"]
     assert child_response["actor"] == response["actor"]
+  end
+
+  for timing <- [:before, :after] do
+    test "case rows show the verified author when published #{timing} detachment", %{
+      conn: conn,
+      organization: org,
+      user: user
+    } do
+      project = ProjectsFixtures.project_fixture(account_id: org.account.id)
+      {:ok, token, _} = Tuist.Authentication.encode_and_sign(user)
+      if unquote(timing) == :after, do: AccountsFixtures.unlink_user(user)
+
+      conn
+      |> put_req_header("authorization", "Bearer #{token}")
+      |> put_req_header("x-tuist-actor-id", "someone-else")
+      |> publish(project, :test, "/tests", Map.put(body(:test), :is_ci, false))
+      |> json_response(200)
+
+      [parent] = reports(project, :test)
+
+      if unquote(timing) == :before do
+        assert parent.actor_account_id == user.account.id
+        AccountsFixtures.unlink_user(user)
+        Repo.update!(Ecto.Changeset.change(user.account, name: "renamed-#{user.id}"))
+      end
+
+      filters = [%{field: :project_id, op: :==, value: project.id}, Tuist.ReportActor.filter("user:#{user.id}", :==)]
+      {[row], _} = Tuist.Tests.list_test_case_runs(%{filters: filters})
+      {:ok, detail} = Tuist.Tests.get_test_case_run_by_id(row.id, project_id: project.id)
+      {:ok, %{test_case_runs: [child]}} = Tuist.Tests.get_test(parent.id, preload: [:test_case_runs])
+
+      for run <- [row, detail, child] do
+        assert Tuist.ReportActor.actor(run).name == "user:#{user.id}"
+        assert Tuist.ReportActor.actor(run).source == :verified
+        assert is_nil(Tuist.ReportActor.actor(run).verified_account_handle)
+      end
+    end
+  end
+
+  test "a detached command author takes precedence over the reported label", %{conn: conn, organization: org, user: user} do
+    project = ProjectsFixtures.project_fixture(account_id: org.account.id)
+    {:ok, token, _} = Tuist.Authentication.encode_and_sign(user)
+    Repo.update!(Ecto.Changeset.change(user.account, user_id: nil))
+
+    response =
+      conn
+      |> put_req_header("authorization", "Bearer #{token}")
+      |> put_req_header("x-tuist-actor-id", "someone-else")
+      |> publish(project, :event, "/analytics", %{body(:event) | is_ci: false})
+      |> json_response(200)
+
+    assert response["actor"]["source"] == "verified"
+    assert response["actor"]["name"] == "user:#{user.id}"
+    [event] = reports(project, :event)
+    assert Tuist.ReportActor.actor(event).source == :verified
   end
 
   test "API reads distinguish historical publishers, new unknown actors, and verified individuals", %{
@@ -197,6 +253,7 @@ defmodule TuistWeb.API.ReportAttributionTest do
         Map.merge(body(@kind), %{
           account_id: foreign.account.id,
           actor_account_id: foreign.account.id,
+          actor_user_id: foreign.id,
           claimed_actor_id: "body-claim",
           submission_auth: "forged",
           user_id: user.id
@@ -211,6 +268,7 @@ defmodule TuistWeb.API.ReportAttributionTest do
 
       [stored] = reports(project, @kind)
       assert stored.actor_account_id == 0
+      assert is_nil(Map.get(stored, :actor_user_id, Map.get(stored, :user_id)))
       assert stored.claimed_actor_id == foreign.account.name
       assert stored.submission_auth == "token"
       if @kind not in [:event, :event_test], do: assert(stored.account_id == organization.account.id)
@@ -246,6 +304,7 @@ defmodule TuistWeb.API.ReportAttributionTest do
 
       [stored] = reports(project, @kind)
       assert stored.actor_account_id == user.account.id
+      assert Map.get(stored, :actor_user_id, Map.get(stored, :user_id)) == user.id
       assert stored.claimed_actor_id == "someone-else"
       assert stored.submission_auth == "token"
       if @kind not in [:event, :event_test], do: assert(stored.account_id == organization.account.id)

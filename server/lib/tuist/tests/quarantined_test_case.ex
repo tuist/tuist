@@ -10,6 +10,7 @@ defmodule Tuist.Tests.QuarantinedTestCase do
     :module_name,
     :suite_name,
     :quarantined_by_account_id,
+    :quarantined_by_user_id,
     :quarantined_by_account_name,
     :quarantined_at,
     :last_ran_at,

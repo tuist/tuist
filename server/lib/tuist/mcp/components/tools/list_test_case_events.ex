@@ -35,8 +35,13 @@ defmodule Tuist.MCP.Components.Tools.ListTestCaseEvents do
             "properties" => %{
               "event_type" => %{"type" => "string"},
               "inserted_at" => %{"type" => "string"},
+              "actor_user_id" => %{
+                "type" => ["integer", "null"],
+                "description" => "The verified user's ID, even when no account is linked. Null when no user was recorded."
+              },
               "actor" => %{
                 "type" => ["object", "null"],
+                "description" => "The actor's account, or null when unavailable.",
                 "properties" => %{
                   "id" => %{"type" => "integer"},
                   "name" => %{"type" => "string"}
@@ -45,7 +50,7 @@ defmodule Tuist.MCP.Components.Tools.ListTestCaseEvents do
                 "additionalProperties" => false
               }
             },
-            "required" => ["event_type", "inserted_at", "actor"],
+            "required" => ["event_type", "inserted_at", "actor_user_id", "actor"],
             "additionalProperties" => false
           }
         },
@@ -90,6 +95,7 @@ defmodule Tuist.MCP.Components.Tools.ListTestCaseEvents do
                 %{
                   event_type: event.event_type,
                   inserted_at: Formatter.iso8601(event.inserted_at, naive: :utc),
+                  actor_user_id: event.actor_user_id,
                   actor: if(event.actor, do: %{id: event.actor.id, name: event.actor.name})
                 }
               end),

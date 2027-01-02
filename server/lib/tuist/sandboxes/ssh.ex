@@ -9,7 +9,8 @@ defmodule Tuist.Sandboxes.SSH do
   they may reach inside (`Ports.authorize/2`), and the organization's
   current SSO and two-factor policy met by the session confirmed for this connection.
 
-  The SSH user picks the target: none opens the lobby, an account handle
+  Users without a personal account select `org+sandbox` or enter the
+  lobby. For linked users, an account handle selects
   the newest running or paused sandbox there, a sandbox's name that sandbox,
   and an id prefix that sandbox. A target of hex digits and `-` is only ever
   an id prefix (no name takes that form), and ambiguous when an account
@@ -109,8 +110,8 @@ defmodule Tuist.Sandboxes.SSH do
   @doc """
   Resolves the SSH user to `:lobby`, `{:ok, sandbox}`, `{:none, account}`
   (an account without a sandbox to attach to) or an error. `ssh tuist.run`
-  sends the local username, so a user that is neither an account the member
-  reaches nor an id prefix opens the lobby.
+  sends the local username, indistinguishable from an explicit bare target.
+  Without a personal account only `org+sandbox` selects a destination.
   """
   def resolve(_key, target) when target in [nil, "", "tuist"], do: :lobby
 
@@ -128,6 +129,9 @@ defmodule Tuist.Sandboxes.SSH do
             do: by_prefix(key, [account], nil, String.downcase(guest)),
             else: by_name(key, [account], guest) || {:error, :not_found}
         end
+
+      [_target] when is_nil(key.user.account) ->
+        :lobby
 
       [target] ->
         resolve_unqualified(key, accounts, blocked, target)
@@ -246,7 +250,7 @@ defmodule Tuist.Sandboxes.SSH do
   Unlike the API, a repository no project of the account connects is
   `{:error, :repository_not_connected}` rather than a sandbox without a checkout,
   and only members with a personal account can omit `account_name` to use
-  the single matching account when every eligible workspace is confirmed.
+  the single matching account when every eligible organization is confirmed.
   """
   def create(key, account_name, platform, opts \\ [])
 
@@ -274,8 +278,8 @@ defmodule Tuist.Sandboxes.SSH do
   defp target_account(key, account_name, repository) when account_name in [nil, ""] and is_binary(repository) do
     {accounts, blocked} = access(key)
 
-    # Do not query a protected workspace's integrations before sign-in,
-    # or silently charge a different workspace when its proof expires.
+    # Do not query a protected organization's integrations before sign-in,
+    # or silently charge a different organization when its proof expires.
     # GitLab discovery needs a remote call that cannot distinguish a
     # disconnected repository from a temporarily unavailable project.
     normalized = Repositories.normalize(repository)

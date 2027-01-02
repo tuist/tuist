@@ -38,6 +38,7 @@ defmodule Tuist.Tests.TestCaseEvent do
     field :project_id, Ch, type: "Int64"
     field :event_type, Ch, type: "LowCardinality(String)"
     field :actor_id, Ch, type: "Nullable(Int64)"
+    field :actor_user_id, Ch, type: "Nullable(Int64)"
     field :alert_id, Ch, type: "Nullable(UUID)"
     # The shared credential the actor's account acted through
     # (`Tuist.Authentication.credential_label/1`); null for a person.
@@ -54,7 +55,17 @@ defmodule Tuist.Tests.TestCaseEvent do
 
   def changeset(event, attrs) do
     event
-    |> cast(attrs, [:id, :test_case_id, :project_id, :event_type, :actor_id, :alert_id, :credential, :inserted_at])
+    |> cast(attrs, [
+      :id,
+      :test_case_id,
+      :project_id,
+      :event_type,
+      :actor_id,
+      :actor_user_id,
+      :alert_id,
+      :credential,
+      :inserted_at
+    ])
     |> validate_required([:id, :test_case_id, :event_type])
   end
 

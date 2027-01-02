@@ -123,8 +123,6 @@ defmodule TuistWeb.API.InvitationsController do
         |> json(%{message: "The invitee email address is not a valid email address."})
 
       true ->
-        inviter_account = Accounts.get_account_from_user(inviter)
-
         result =
           Accounts.invite_user_to_organization(
             invitee_email,
@@ -146,7 +144,7 @@ defmodule TuistWeb.API.InvitationsController do
               inviter: %{
                 id: inviter.id,
                 email: inviter.email,
-                name: inviter_account.name
+                name: Accounts.member_reference(inviter)
               },
               token: invitation.token,
               organization_id: invitation.organization_id,
@@ -248,6 +246,10 @@ defmodule TuistWeb.API.InvitationsController do
 
   defp inviter_from_subject(%User{} = user), do: user
   defp inviter_from_subject(%AuthenticatedAccount{issued_by: %User{} = user}), do: user
+
+  defp inviter_from_subject(%AuthenticatedAccount{created_by_user_id: id}) when is_integer(id),
+    do: Accounts.get_user_by_id(id)
+
   defp inviter_from_subject(%AuthenticatedAccount{created_by_account_id: nil}), do: nil
 
   defp inviter_from_subject(%AuthenticatedAccount{created_by_account_id: created_by_account_id}) do

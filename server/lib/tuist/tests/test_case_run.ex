@@ -7,6 +7,7 @@ defmodule Tuist.Tests.TestCaseRun do
   use Tuist.Ingestion.Bufferable
 
   import Ecto.Changeset
+  import Ecto.Query, only: [from: 2]
 
   alias Tuist.Accounts.Account
 
@@ -26,6 +27,7 @@ defmodule Tuist.Tests.TestCaseRun do
       :is_ci,
       :account_id,
       :verified_actor,
+      :verified_user,
       :claimed_actor_id,
       :scheme,
       :git_branch,
@@ -35,6 +37,11 @@ defmodule Tuist.Tests.TestCaseRun do
     sortable: [:inserted_at, :duration, :name, :ran_at, :id],
     adapter_opts: [
       custom_fields: [
+        verified_user: [
+          filter: {Tuist.ReportActor, :verified_user_filter, [case_run: true]},
+          ecto_type: :integer,
+          operators: [:==, :!=]
+        ],
         verified_actor: [
           filter: {Tuist.ReportActor, :verified_account_filter, []},
           ecto_type: :integer,
@@ -56,6 +63,7 @@ defmodule Tuist.Tests.TestCaseRun do
     field :scheme, Ch, type: "String"
     field :account_id, Ch, type: "Nullable(Int64)"
     field :actor_account_id, Ch, type: "Int64", default: 0
+    field :actor_user_id, :integer, virtual: true
     field :claimed_actor_id, Ch, type: "String", default: ""
     field :submission_auth, Ch, type: "LowCardinality(String)", default: ""
     field :ran_at, Ch, type: "DateTime64(6)"
@@ -75,6 +83,9 @@ defmodule Tuist.Tests.TestCaseRun do
     field :suite_name, Ch, type: "String"
     field :shard_id, Ch, type: "Nullable(UUID)"
     field :shard_index, Ch, type: "Nullable(Int32)"
+    # Only physical history rows expose the fact set. The current-report view
+    # already selects one execution per shard and omits this column.
+    field :shard_report_id, Ecto.UUID, virtual: true
 
     belongs_to :ran_by_account, Account, foreign_key: :account_id, define_field: false
     belongs_to :actor_account, Account, foreign_key: :actor_account_id, define_field: false
@@ -94,6 +105,10 @@ defmodule Tuist.Tests.TestCaseRun do
   end
 
   def query, do: Ecto.Queryable.to_query({"reported_test_case_runs", __MODULE__})
+
+  def history_query do
+    from(r in __MODULE__, select_merge: %{shard_report_id: fragment("toString(shard_report_id)")})
+  end
 
   def create_changeset(test_case_run, attrs) do
     test_case_run

@@ -6,6 +6,8 @@ defmodule Tuist.Artifacts.Publication do
   schema "artifact_publications" do
     belongs_to :project, Tuist.Projects.Project
     belongs_to :created_by_account, Tuist.Accounts.Account
+    field :created_by_user_id, :integer
+    field :created_from_ci, :boolean
     field :key, :string
     field :intent, :map
     field :contents, :map

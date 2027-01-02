@@ -192,6 +192,30 @@ defmodule TuistWeb.API.AccountControllerTest do
       assert Accounts.get_user_by_id(user.id) == nil
     end
 
+    test "keeps the user and another organization's active key until rotation", %{conn: conn, user: user} do
+      user = Repo.preload(user, :account)
+      organization = organization_fixture(creator: user)
+
+      {:ok, {key, secret}} =
+        Accounts.create_account_token(%{
+          account: organization.account,
+          created_by_user: user,
+          name: "cache",
+          scopes: ["project:cache:read"]
+        })
+
+      response =
+        conn
+        |> assign(:current_user, user)
+        |> delete("/api/accounts/#{user.account.name}")
+        |> json_response(:forbidden)
+
+      assert response["message"] == "Rotate or revoke the API keys you created in other organizations first."
+      assert Accounts.get_user_by_id(user.id).account.id == user.account.id
+      assert {:ok, surviving_key} = Accounts.account_token(secret)
+      assert surviving_key.id == key.id
+    end
+
     test "deletes an organization account", %{conn: conn, user: user} do
       # Given
       organization = organization_fixture(creator: user)

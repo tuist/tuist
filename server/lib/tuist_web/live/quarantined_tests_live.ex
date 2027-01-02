@@ -213,8 +213,7 @@ defmodule TuistWeb.QuarantinedTestsLive do
   end
 
   defp assign_quarantined_tests(%{assigns: %{selected_project: project}} = socket, params) do
-    filters =
-      Filter.Operations.decode_filters_from_query(params, socket.assigns.available_filters)
+    filters = TuistWeb.RunFilters.decode(params, socket.assigns.available_filters)
 
     page = parse_page(params["page"])
     sort_by = validate_sort_by(params["sort_by"])
@@ -255,7 +254,17 @@ defmodule TuistWeb.QuarantinedTestsLive do
   defp validate_sort_by(_invalid), do: @default_sort_field
 
   defp build_flop_filters(filters, search) do
-    flop_filters = Filter.Operations.convert_filters_to_flop(filters)
+    flop_filters =
+      Enum.flat_map(filters, fn
+        %{id: "quarantined_by", value: id, operator: op, options_display_names: names} when is_integer(id) ->
+          # A current account option selects only its own actions. An old bookmark
+          # with no corresponding option selects the account recorded on the event.
+          value = if Map.has_key?(names, id), do: id, else: {:historical_account, id}
+          [%{field: :quarantined_by, op: op, value: value}]
+
+        filter ->
+          Filter.Operations.to_flop_filter(filter)
+      end)
 
     if search == "" do
       flop_filters

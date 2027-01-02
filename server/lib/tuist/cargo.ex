@@ -57,6 +57,7 @@ defmodule Tuist.Cargo do
           project_id: attrs.project_id,
           account_id: attrs.account_id,
           actor_account_id: Map.get(attrs, :actor_account_id, 0),
+          actor_user_id: Map.get(attrs, :actor_user_id),
           claimed_actor_id: Map.get(attrs, :claimed_actor_id, ""),
           submission_auth: Map.get(attrs, :submission_auth, ""),
           status: attrs.status,

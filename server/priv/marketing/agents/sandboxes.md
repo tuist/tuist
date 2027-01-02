@@ -22,7 +22,7 @@ Tuist Sandboxes are persistent Linux and macOS virtual machines for coding agent
 
 - **Run your coding agent.** From a configured Tuist project, `tuist exec -- claude -p "Fix the failing tests"` syncs your checkout to a new Linux sandbox and runs Claude Code there.
 - **Give your agent a Mac.** From a configured Tuist project, `tuist sandbox create --platform macos` starts a Mac. The [agent on Linux](/en/docs-markdown/guides/features/sandboxes#coding-agents) can sync changes and run Xcode builds and simulator tests there.
-- **Run your own code.** With an [SSH key on your profile](/en/docs-markdown/guides/features/sandboxes#ssh), `ssh my-app@tuist.run make test` runs the test target in an existing sandbox named `my-app` with the project set up.
+- **Run your own code.** With an [SSH key on your profile](/en/docs-markdown/guides/features/sandboxes#ssh), `ssh my-org+my-app@tuist.run make test` runs the test target in the `my-app` sandbox owned by the `my-org` organization with the project set up.
 
 ## Your agent starts where CI left off
 

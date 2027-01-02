@@ -350,9 +350,9 @@ defmodule Tuist.OnceEvents.RunEventService do
     end
   end
 
-  defp actor_account_id(%User{account: account}), do: account.id
-  defp actor_account_id(%AuthenticatedAccount{account: account}), do: account.id
-  defp actor_account_id(_subject), do: nil
+  defp actor(%User{account: account, id: id}), do: {account && account.id, id}
+  defp actor(%AuthenticatedAccount{account: account, issued_by: user}), do: {account && account.id, user && user.id}
+  defp actor(_subject), do: nil
 
   defp resolve_identity(stream, hint_project_id) do
     headers =
@@ -370,7 +370,7 @@ defmodule Tuist.OnceEvents.RunEventService do
       subject = snapshot.subject
 
       case project_for(subject, present(hint_project_id) || present(header_value(headers, @project_header))) do
-        {:ok, project} -> {:ok, project, actor_account_id(subject), snapshot}
+        {:ok, project} -> {:ok, project, actor(subject), snapshot}
         error -> error
       end
     else

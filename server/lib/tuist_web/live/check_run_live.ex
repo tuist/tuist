@@ -488,7 +488,7 @@ defmodule TuistWeb.CheckRunLive do
             <div :if={@run.created_by_user} data-part="metadata-row">
               <div data-part="metadata">
                 <div data-part="title">{dgettext("dashboard_checks", "Started by")}</div>
-                <span data-part="label">{@run.created_by_user.account.name}</span>
+                <span data-part="label">{Tuist.Accounts.member_reference(@run.created_by_user)}</span>
               </div>
             </div>
           </div>

@@ -132,32 +132,34 @@ The token is minted for each command and can only be exchanged for a Tuist token
 Reach your sandboxes with plain `ssh` and the SSH keys on your Tuist profile. You don't need the Tuist CLI.
 
 ```bash
-ssh tuist.run
+ssh tuist@tuist.run
 ```
 
 The first time, check that ssh shows the host key fingerprint `SHA256:6VIg9iEeqjM+pdowZfik8EWTGog+OE4N5V8KL7m6DBQ` before you accept it. If your key isn't on your profile yet, the terminal prints a link and a code. Open the link, sign in to Tuist, check that the page shows the same code, and approve. The page then shows a confirmation code: type it into the terminal, and the same SSH session continues. Only open a link your own terminal printed, and never share the confirmation code. You can also add keys under **Personal settings > SSH keys**, and remove them there or with `ssh-key rm`. Security keys (`sk-` keys) aren't supported.
 
-`ssh tuist.run` opens a prompt for managing your sandboxes. It isn't a shell:
+Use `ssh tuist@tuist.run` to open the sandbox management prompt. `ssh tuist.run` sends your local username, which can select a sandbox if you still have a linked personal account. At the prompt, run `ls` to find your organization handle and sandbox name:
 
 | Command | What it does |
 | --- | --- |
 | `ls` | List your sandboxes in every account you belong to |
-| `new` | Create a sandbox; see the flags below |
-| `ssh <name or id>` | Open a shell in a sandbox |
+| `new --account my-org` | Create a Linux sandbox in `my-org` |
+| `ssh my-org+my-app` | Open a shell in `my-app` in `my-org` |
 | `whoami` | Show who your key signs you in as |
 | `ssh-key ls`, `ssh-key rm <fingerprint or name>` | List or remove the SSH keys on your profile |
 | `help` | List the commands |
 
-Each command also runs on its own, such as `ssh tuist.run ls` or `ssh tuist.run new --macos`; add `--json` for machine-readable output.
+You can also list or create sandboxes from your terminal, for example `ssh tuist@tuist.run ls --json` or `ssh tuist@tuist.run new --account my-org --macos`.
 
-`new` creates a Linux sandbox in your personal account. Add `--macos` for a Mac, `--account <handle>` for an organization and `--name <name>` to choose its name instead of a generated one, such as `brisk-otter`. `--repository <owner/name>` gives one ready for that repository, in the account whose project is connected to it: a Linux sandbox booted from the repository's `[sandbox.linux]` prebuild, with the checkout in `/workspace/amp/repo`, or with `--macos` a [ready Mac](#ready-macs), cloned to `~/work/<name>`.
+Use `--name my-app` to choose a name instead of a generated one such as `brisk-otter`. Add `--repository <owner/name>` for a repository connected to a project in that organization. Linux starts from the repository's `[sandbox.linux]` prebuild with the checkout in `/workspace/amp/repo`. With `--macos`, you get a [ready Mac](#ready-macs) with the checkout in `~/work/<name>`.
 
-Connect to a sandbox directly with its name or ID, or the first characters of the ID, as the user name:
+To connect directly, put the organization handle before `+` and the sandbox name, ID or unique ID prefix (at least four characters) after it. Without a linked personal account, bare names open the management prompt instead of selecting a sandbox. In scripts, a bare target with `ls` lists sandboxes instead of files.
 
 ```bash
-ssh my-app@tuist.run                  # a shell, resuming the sandbox if it's paused
-ssh my-app@tuist.run make test        # one command; ssh exits with its status
-ssh my-org@tuist.run                  # the account's newest running, else paused, sandbox
+# Open a shell, resuming the sandbox if paused
+ssh my-org+my-app@tuist.run
+
+# Run one command and return its exit status
+ssh my-org+my-app@tuist.run make test
 ```
 
 On Linux you sign in as `user` in `/workspace`; on macOS, as the user sandbox commands run as. A sandbox stays awake while you're connected. Access follows the same rules as the CLI: you need permission to run commands in the sandbox, and removing your key, leaving the organization or a change to your organization's SSO or two-factor requirements closes open sessions within two minutes. `scp` and `sftp` aren't supported yet.
@@ -165,12 +167,12 @@ On Linux you sign in as `user` in `/workspace`; on macOS, as the user sandbox co
 To open a port of the sandbox on your computer, such as a dev server's, forward it with `-L`:
 
 ```bash
-ssh -L 3000:localhost:3000 my-app@tuist.run   # then open http://localhost:3000
+ssh -L 3000:localhost:3000 my-org+my-app@tuist.run
 ```
 
-Only the sandbox's own ports can be forwarded. On Linux, a forwarded connection ends after an hour, and your client opens another.
+Then open `http://localhost:3000`. Only the sandbox's own ports can be forwarded. On Linux, a forwarded connection ends after an hour, and your client opens another.
 
-To clone private repositories with your own SSH key on a Mac, connect with `ssh -A`. The sandbox then uses your laptop's SSH agent for as long as you're connected, without the key leaving your laptop, so `git clone git@github.com:owner/repo.git` works. Anyone who can run commands in that sandbox can also use your agent while you're connected, so forward it only to sandboxes you trust. Linux sandboxes don't support agent forwarding yet. To copy a file, pipe it through a command, such as `ssh my-app@tuist.run 'cat > notes.txt' < notes.txt`.
+To clone private repositories with your own SSH key on a Mac, connect with `ssh -A`. The sandbox then uses your laptop's SSH agent for as long as you're connected, without the key leaving your laptop, so `git clone git@github.com:owner/repo.git` works. Anyone who can run commands in that sandbox can also use your agent while you're connected, so forward it only to sandboxes you trust. Linux sandboxes don't support agent forwarding yet. To copy a file, pipe it through a command, such as `ssh my-org+my-app@tuist.run 'cat > notes.txt' < notes.txt`.
 
 With OpenSSH 10 or later, you can also connect with `ssh <name>.tuist.run`. SSH doesn't tell the server which hostname you typed, so add a rule that sends it as the user name, once, above any `Host *` block that sets a `User`:
 

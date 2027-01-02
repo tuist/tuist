@@ -1046,6 +1046,12 @@ defmodule TuistWeb.Router do
     post "/workspace-capabilities", WorkspaceCapabilitiesController, :call_capability, log: false
   end
 
+  scope "/api/me", TuistWeb.API do
+    pipe_through [:threads_no_store, :open_api, :authenticated_api, :on_premise_api]
+
+    get "/luft-context", LuftContextController, :personal, log: false
+  end
+
   # Sentry's envelope endpoint, which SDKs derive from a DSN ending in
   # /pulse/sentry/:service/:project_id.
   scope "/api/accounts/:account_handle/pulse/sentry", TuistWeb.API do

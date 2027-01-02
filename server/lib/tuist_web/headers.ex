@@ -10,6 +10,9 @@ defmodule TuistWeb.Headers do
   def gradle_plugin_version_header, do: @gradle_plugin_version_header
   def client_feature_flags_header, do: @client_feature_flags_header
 
+  # Token representation only. Never infer this from a client ID or version.
+  def personal_identity?(conn), do: Plug.Conn.get_req_header(conn, "x-tuist-identity") == ["user-v1"]
+
   # Reporting versions are optional, opaque metadata, not a protocol version.
   # Keep prerelease/future formats without allowing metadata to reject a report.
   def get_build_integration_version(conn, build_system) do

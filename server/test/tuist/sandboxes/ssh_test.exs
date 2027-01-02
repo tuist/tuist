@@ -37,7 +37,7 @@ defmodule Tuist.Sandboxes.SSHTest do
     assert {:error, :unauthorized} = SSH.authenticate(@line)
   end
 
-  test "a full UUID reaches an older personal sandbox without probing a protected workspace", %{user: user, key: key} do
+  test "a full UUID reaches an older personal sandbox without probing a protected organization", %{user: user, key: key} do
     org = AccountsFixtures.organization_fixture(preload: [:account])
     :ok = Accounts.add_user_to_organization(user, org, role: :user)
     {:ok, _} = Accounts.update_organization_mfa_requirement(org, Tuist.Time.utc_now())
@@ -133,6 +133,28 @@ defmodule Tuist.Sandboxes.SSHTest do
     assert {:ok, %{id: prefixed_id}} = SSH.resolve(key, "aaaa")
     assert prefixed_id == prefixed.id
     assert {:ok, %{id: ^prefixed_id}} = SSH.resolve(key, "AAAA")
+  end
+
+  test "without a personal account the local login cannot select an organization or sandbox", %{user: user, key: key} do
+    org = AccountsFixtures.organization_fixture(name: "northwind", preload: [:account])
+    :ok = Accounts.add_user_to_organization(user, org, role: :user)
+    %{id: id} = SandboxesFixtures.sandbox_fixture(account: org.account, name: "brisk", state: :paused)
+    assert {:ok, %{id: ^id}} = SSH.resolve(key, "northwind")
+
+    Repo.delete!(user.account)
+    {:ok, unlinked} = SSH.authenticate(@line)
+    unlinked = %{unlinked | connection_token: key.connection_token}
+
+    for target <- ["northwind", "brisk", String.slice(id, 0, 8)] do
+      assert :lobby = SSH.resolve(unlinked, target)
+      assert {:error, :not_found} = SSH.forward(unlinked, target, 8080)
+    end
+
+    assert {:ok, %{id: ^id}} = SSH.resolve(unlinked, "northwind+brisk")
+    assert {:ok, %{id: ^id}} = SSH.resolve(unlinked, "northwind+" <> id)
+    {:ok, _} = Accounts.update_organization_mfa_requirement(org, Tuist.Time.utc_now())
+    assert :lobby = SSH.resolve(unlinked, "northwind")
+    assert {:error, {:sign_in_required, _}} = SSH.resolve(unlinked, "northwind+brisk")
   end
 
   test "a protected handle cannot redirect a shell or port to another workspace's guest", %{user: user, key: key} do

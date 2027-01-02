@@ -79,6 +79,8 @@ defmodule Tuist.OAuth.ResourceOwners do
     %{"email" => user.email, "email_verified" => not is_nil(user.confirmed_at)}
   end
 
+  defp profile_claims(%User{account: nil}), do: %{}
+
   defp profile_claims(%User{account: account}) do
     %{"preferred_username" => account.name, "name" => account.name}
   end

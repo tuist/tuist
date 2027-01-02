@@ -30,7 +30,7 @@ msgid "%{percentage}%"
 msgstr ""
 
 #: lib/tuist_web/live/generate_runs_live.html.heex:99
-#: lib/tuist_web/live/run_detail_live.html.heex:180
+#: lib/tuist_web/live/run_detail_live.html.heex:183
 #, elixir-autogen, elixir-format
 msgid "%{run_duration}s"
 msgstr ""
@@ -385,7 +385,7 @@ msgstr ""
 #: lib/tuist_web/live/cargo_build_runs_live.html.heex:84
 #: lib/tuist_web/live/mix_build_runs_live.html.heex:41
 #: lib/tuist_web/live/once_runs_live.ex:905
-#: lib/tuist_web/live/run_detail_live.html.heex:171
+#: lib/tuist_web/live/run_detail_live.html.heex:174
 #: lib/tuist_web/live/xcode_build_runs_live.html.heex:108
 #, elixir-autogen, elixir-format
 msgid "Commit SHA"
@@ -979,8 +979,8 @@ msgstr ""
 #: lib/tuist_web/live/build_run_live.html.heex:325
 #: lib/tuist_web/live/cargo_build_runs_live.html.heex:79
 #: lib/tuist_web/live/mix_build_live.html.heex:442
-#: lib/tuist_web/live/run_detail_live.html.heex:167
-#: lib/tuist_web/live/run_detail_live.html.heex:173
+#: lib/tuist_web/live/run_detail_live.html.heex:170
+#: lib/tuist_web/live/run_detail_live.html.heex:176
 #, elixir-autogen, elixir-format
 msgid "None"
 msgstr ""
@@ -1071,7 +1071,7 @@ msgstr ""
 #: lib/tuist_web/live/mix_build_runs_live.html.heex:76
 #: lib/tuist_web/live/once_runs_live.ex:993
 #: lib/tuist_web/live/remote_execution_live.ex:711
-#: lib/tuist_web/live/run_detail_live.html.heex:156
+#: lib/tuist_web/live/run_detail_live.html.heex:159
 #: lib/tuist_web/live/xcode_build_runs_live.html.heex:15
 #: lib/tuist_web/live/xcode_build_runs_live.html.heex:34
 #: lib/tuist_web/live/xcode_build_runs_live.html.heex:143
@@ -1130,7 +1130,7 @@ msgstr ""
 msgid "Run"
 msgstr ""
 
-#: lib/tuist_web/live/run_detail_live.html.heex:177
+#: lib/tuist_web/live/run_detail_live.html.heex:180
 #, elixir-autogen, elixir-format
 msgid "Run duration"
 msgstr ""
@@ -1213,7 +1213,7 @@ msgstr ""
 #: lib/tuist_web/live/build_run_live.html.heex:321
 #: lib/tuist_web/live/cargo_build_live.html.heex:96
 #: lib/tuist_web/live/mix_build_live.html.heex:438
-#: lib/tuist_web/live/run_detail_live.html.heex:164
+#: lib/tuist_web/live/run_detail_live.html.heex:167
 #, elixir-autogen, elixir-format
 msgid "Source"
 msgstr ""
@@ -1267,7 +1267,7 @@ msgstr ""
 msgid "Summary"
 msgstr ""
 
-#: lib/tuist_web/live/run_detail_live.html.heex:195
+#: lib/tuist_web/live/run_detail_live.html.heex:198
 #, elixir-autogen, elixir-format
 msgid "Swift version"
 msgstr ""
@@ -1417,7 +1417,7 @@ msgstr ""
 msgid "Try updating your search"
 msgstr ""
 
-#: lib/tuist_web/live/run_detail_live.html.heex:188
+#: lib/tuist_web/live/run_detail_live.html.heex:191
 #, elixir-autogen, elixir-format
 msgid "Tuist version"
 msgstr ""
@@ -1628,7 +1628,7 @@ msgid "Xcode version"
 msgstr ""
 
 #: lib/tuist_web/live/build_run_live.html.heex:343
-#: lib/tuist_web/live/run_detail_live.html.heex:202
+#: lib/tuist_web/live/run_detail_live.html.heex:205
 #: lib/tuist_web/live/xcode_build_runs_live.ex:278
 #: lib/tuist_web/live/xcode_build_runs_live.html.heex:160
 #: lib/tuist_web/live/xcode_builds_live.ex:408

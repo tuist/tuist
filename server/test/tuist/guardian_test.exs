@@ -101,6 +101,25 @@ defmodule Tuist.GuardianTest do
       assert issued_by.id == user.id
     end
 
+    test "an unknown credential never becomes a session and a lost issuer never becomes a workspace credential" do
+      user = AccountsFixtures.user_fixture()
+
+      assert {:error, :invalid_token_type} =
+               Guardian.resource_from_claims(%{"type" => "future", "sub" => to_string(user.id)})
+
+      other = AccountsFixtures.user_fixture()
+
+      for issuer <- [nil, "bad", -1, 9_223_372_036_854_775_807, other.id] do
+        assert {:error, :resource_not_found} =
+                 Guardian.resource_from_claims(%{
+                   "sub" => to_string(user.account.id),
+                   "type" => "account",
+                   "user_id" => issuer,
+                   "scopes" => ["mcp"]
+                 })
+      end
+    end
+
     test "issued_by is nil when user_id claim is absent" do
       account = AccountsFixtures.organization_fixture(preload: [:account]).account
 

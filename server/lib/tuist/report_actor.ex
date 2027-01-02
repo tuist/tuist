@@ -9,7 +9,10 @@ defmodule Tuist.ReportActor do
   import Ecto.Query
 
   alias Tuist.Accounts.Account
+  alias Tuist.CommandEvents.Event
   alias Tuist.Repo
+  alias Tuist.Shards.TestReport
+  alias Tuist.Tests.Test
 
   @fields [:actor_account_id, :claimed_actor_id, :submission_auth]
 
@@ -33,6 +36,61 @@ defmodule Tuist.ReportActor do
 
   def attributes(conn), do: Map.fetch!(conn.assigns, :report_actor)
 
+  def filter_key(%{account: %Account{id: id}}), do: id
+  def filter_key(%{account: nil, id: id}), do: "user:#{id}"
+
+  def filter("user:" <> id, op), do: %{field: :verified_user, op: op, value: String.to_integer(id)}
+  def filter(id, op), do: %{field: :verified_actor, op: op, value: id}
+
+  def verified_user_filter(query, %Flop.Filter{op: op, value: id}, opts) do
+    predicate =
+      case {opts[:case_run], query.from.source} do
+        {true, {"reported_test_case_runs", _}} ->
+          selected =
+            from(t in {"latest_shard_test_reports", TestReport},
+              where: ^opts[:report_scope],
+              where: t.actor_user_id == ^id,
+              select: fragment("tuple(?, ?, ?)", t.project_id, t.id, t.shard_index)
+            )
+
+          dynamic(
+            [r],
+            fragment("tuple(?, ?, ifNull(?, -1))", r.project_id, r.test_run_id, r.shard_index) in subquery(selected)
+          )
+
+        {true, _} ->
+          legacy =
+            from(t in Test,
+              hints: ["FINAL"],
+              where: ^opts[:report_scope],
+              where: t.actor_user_id == ^id,
+              select: fragment("tuple(?, ?)", t.project_id, t.id)
+            )
+
+          reports =
+            from(t in TestReport,
+              where: ^opts[:report_scope],
+              where: t.actor_user_id == ^id,
+              select: fragment("tuple(?, ?, ?)", t.project_id, t.id, t.fact_set_id)
+            )
+
+          # ClickHouse evaluates both tuple lookups even for legacy cases,
+          # whose nullable fact-set UUID cannot be cast to a non-null set key.
+          dynamic(
+            [r],
+            (is_nil(fragment("shard_report_id")) and
+               fragment("tuple(?, ?)", r.project_id, r.test_run_id) in subquery(legacy)) or
+              (not is_nil(fragment("shard_report_id")) and
+                 fragment("tuple(?, ?, assumeNotNull(shard_report_id))", r.project_id, r.test_run_id) in subquery(reports))
+          )
+
+        _ ->
+          dynamic([r], fragment("ifNull(?, 0)", r.actor_user_id) == ^id)
+      end
+
+    if op == :==, do: where(query, ^predicate), else: where(query, ^dynamic(not (^predicate)))
+  end
+
   def verified_account_filter(query, %Flop.Filter{op: :==, value: value}, _opts) do
     from(r in query, where: fragment("if(? = '', ?, ?)", r.submission_auth, r.account_id, r.actor_account_id) == ^value)
   end
@@ -41,19 +99,35 @@ defmodule Tuist.ReportActor do
     from(r in query, where: fragment("if(? = '', ?, ?)", r.submission_auth, r.account_id, r.actor_account_id) != ^value)
   end
 
-  def actor(record, legacy_name \\ nil) do
+  def claimed_actor_id(record) do
     claimed =
       case Map.get(record, :claimed_actor_id, "") do
         "" -> Map.get(Map.get(record, :custom_values) || %{}, "tuist.reported_user", "")
         value -> value
       end
 
-    claimed = if valid_identifier?(claimed), do: claimed, else: ""
+    if valid_identifier?(claimed), do: claimed, else: ""
+  end
+
+  def actor(record, legacy_name \\ nil) do
+    claimed = claimed_actor_id(record)
     submission = Map.get(record, :submission_auth, "")
 
-    case Map.get(record, :actor_account) do
-      %Account{name: name} -> presentation(name, :verified, submission, claimed, name)
-      _ -> fallback_actor(record, claimed, submission, legacy_name)
+    user_id =
+      case record do
+        %Event{user_id: id} when submission == "token" -> id
+        _ -> Map.get(record, :actor_user_id)
+      end
+
+    case Tuist.Accounts.author_account(Map.get(record, :actor_account), user_id) do
+      %Account{name: name} ->
+        presentation(name, :verified, submission, claimed, name)
+
+      _ when is_integer(user_id) and user_id > 0 ->
+        presentation("user:#{user_id}", :verified, submission, claimed)
+
+      _ ->
+        fallback_actor(record, claimed, submission, legacy_name)
     end
   end
 

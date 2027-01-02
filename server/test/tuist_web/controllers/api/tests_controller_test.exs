@@ -1480,6 +1480,7 @@ defmodule TuistWeb.API.TestsControllerTest do
 
       [job] = all_enqueued(worker: ProcessXcresultWorker)
       assert job.meta["attrs"]["actor_account_id"] == user.account.id
+      assert job.meta["attrs"]["actor_user_id"] == user.id
       assert job.meta["attrs"]["claimed_actor_id"] == "developer-123"
       assert job.meta["attrs"]["submission_auth"] == "token"
       expect(Tuist.Storage, :download_to_file, fn _, _, _ -> {:ok, :done} end)
@@ -1516,6 +1517,7 @@ defmodule TuistWeb.API.TestsControllerTest do
       TestReports.write_all()
       {:ok, run} = Tests.get_test(id, preload: [:test_case_runs])
       assert run.actor_account_id == user.account.id
+      assert run.actor_user_id == user.id
       assert run.claimed_actor_id == "developer-123"
       assert run.submission_auth == "token"
 

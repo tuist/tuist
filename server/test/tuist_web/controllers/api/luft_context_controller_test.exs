@@ -39,6 +39,31 @@ defmodule TuistWeb.API.LuftContextControllerTest do
     end
   end
 
+  test "personal Luft access requires an eligible person but no organization handle", %{member: member} do
+    bearer = token(member)
+    AccountsFixtures.unlink_user(member)
+
+    request = fn ->
+      build_conn() |> put_req_header("authorization", "Bearer #{bearer}") |> get("/api/me/luft-context")
+    end
+
+    conn = request.()
+    assert get_resp_header(conn, "cache-control") == ["no-store"]
+    assert json_response(conn, 200) == %{"user_id" => member.id}
+    stub(FeatureFlags, :luft_enabled?, fn _ -> false end)
+    assert json_response(request.(), 403)
+  end
+
+  test "an unlinked member still has a string reference for older Luft readers", %{
+    user: user,
+    member: member,
+    account: account
+  } do
+    Repo.update!(Ecto.Changeset.change(member.account, user_id: nil))
+    %{"people" => people} = user |> token() |> request(account.name) |> json_response(200)
+    assert %{"id" => member.id, "handle" => "user:#{member.id}", "active" => true} in people
+  end
+
   test "a member allowed to manage organization settings still cannot create threads", %{
     member: member,
     organization: organization,
@@ -96,6 +121,7 @@ defmodule TuistWeb.API.LuftContextControllerTest do
 
     Repo.update!(Ecto.Changeset.change(user, active: true, disabled_at: DateTime.utc_now(:second)))
     assert_not_found(LuftContextController.show(build_conn(), %{"account_handle" => account.name}))
+    assert json_response(LuftContextController.personal(build_conn(), %{}), 403)
   end
 
   test "deleted users cannot use a stale authenticated snapshot", %{user: user, account: account} do
@@ -156,6 +182,11 @@ defmodule TuistWeb.API.LuftContextControllerTest do
       })
 
     assert bearer |> request(account.name) |> json_response(403)
+
+    assert build_conn()
+           |> put_req_header("authorization", "Bearer #{bearer}")
+           |> get("/api/me/luft-context")
+           |> json_response(403)
   end
 
   defp request(token, handle) do

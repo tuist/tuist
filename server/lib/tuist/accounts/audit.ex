@@ -175,9 +175,11 @@ defmodule Tuist.Accounts.Audit do
     end
 
     users =
-      from a in Account,
-        where: a.user_id in ^Enum.uniq(ids.("id", "user") ++ ids.("issued_by_user_id", nil)),
-        select: {{"user", a.user_id}, a.name}
+      from u in User,
+        left_join: a in Account,
+        on: a.user_id == u.id,
+        where: u.id in ^Enum.uniq(ids.("id", "user") ++ ids.("issued_by_user_id", nil)),
+        select: {{"user", u.id}, coalesce(a.name, fragment("'User #' || ?", u.id))}
 
     tokens = from t in AccountToken, where: t.id in ^ids.("token_id", nil), select: {{"account_token", t.id}, t.name}
     projects = from p in Project, where: p.id in ^ids.("id", "project"), select: {{"project", p.id}, p.name}

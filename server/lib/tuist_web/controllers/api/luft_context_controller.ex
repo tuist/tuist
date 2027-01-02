@@ -9,14 +9,31 @@ defmodule TuistWeb.API.LuftContextController do
   alias Tuist.FeatureFlags
   alias TuistWeb.Authentication
 
+  def personal(conn, _params) do
+    conn = put_resp_header(conn, "cache-control", "no-store")
+
+    case eligible_user(conn) do
+      %User{} = user -> json(conn, %{user_id: user.id})
+      _ -> conn |> put_status(:forbidden) |> json(%{message: "Luft is not available."})
+    end
+  end
+
+  # Authentication may carry a snapshot. Always check the current person.
+  defp eligible_user(conn) do
+    with %User{} = authenticated_user <- Authentication.app_user(conn) || {:error, :app_required},
+         %User{active: true, disabled_at: nil} = user <- Accounts.get_user_by_id(authenticated_user.id),
+         true <- FeatureFlags.luft_enabled?(user) do
+      user
+    else
+      {:error, :app_required} -> {:error, :app_required}
+      _ -> {:error, :not_found}
+    end
+  end
+
   def show(conn, %{"account_handle" => handle}) do
     conn = put_resp_header(conn, "cache-control", "no-store")
 
-    with %User{} = authenticated_user <- Authentication.app_user(conn) || {:error, :app_required},
-         # Authentication may carry a snapshot. Membership and deactivation must
-         # reflect the authority's current state, not that snapshot's roles.
-         %User{active: true, disabled_at: nil} = user <- Accounts.get_user_by_id(authenticated_user.id),
-         true <- FeatureFlags.luft_enabled?(user),
+    with %User{} = user <- eligible_user(conn),
          %Account{} = account <- Accounts.get_account_by_handle(handle),
          {:ok, people} <- people(user, account) do
       json(conn, %{
@@ -24,7 +41,7 @@ defmodule TuistWeb.API.LuftContextController do
         account_id: account.id,
         organization_id: if(personal?(user, account), do: nil, else: account.organization_id),
         can_create_threads: Authorization.authorize(:account_luft_update, user, account) == :ok,
-        people: Enum.map(people, &%{id: &1.id, handle: &1.account.name, active: &1.active})
+        people: Enum.map(people, &%{id: &1.id, handle: Accounts.member_reference(&1), active: &1.active})
       })
     else
       {:error, :app_required} ->

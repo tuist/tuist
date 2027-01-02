@@ -313,7 +313,7 @@ defmodule TuistWeb.BuildEntityLive do
       context = Map.get(contexts, row.parent_id, %{})
 
       row
-      |> Map.merge(Map.take(context, [:submission_auth, :claimed_actor_id, :actor_account]))
+      |> Map.merge(Map.take(context, [:submission_auth, :claimed_actor_id, :actor_account, :actor_user_id]))
       |> Map.merge(%{
         parent_available: row.parent_id != "",
         parent_label: context_label(resource, context),

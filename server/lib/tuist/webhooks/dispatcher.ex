@@ -64,6 +64,7 @@ defmodule Tuist.Webhooks.Dispatcher do
         "object" => object,
         "events" => Enum.map(event_types, &Atom.to_string/1),
         "actor_id" => actor_id,
+        "actor_user_id" => opts[:actor_user_id],
         "alert_id" => alert_id
       }
 

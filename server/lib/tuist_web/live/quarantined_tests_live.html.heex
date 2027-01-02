@@ -366,7 +366,7 @@
             />
           </:col>
           <:col :let={test_case} label={dgettext("dashboard_tests", "Quarantined by")}>
-            <%= if is_nil(test_case.quarantined_by_account_id) do %>
+            <%= if is_nil(test_case.quarantined_by_account_id) and is_nil(test_case.quarantined_by_user_id) do %>
               <.badge
                 label={dgettext("dashboard_tests", "Tuist")}
                 color="primary"
@@ -375,7 +375,11 @@
               />
             <% else %>
               <.badge
-                label={"@#{test_case.quarantined_by_account_name || "unknown"}"}
+                label={
+                  if test_case.quarantined_by_account_id,
+                    do: "@#{test_case.quarantined_by_account_name || "unknown"}",
+                    else: "user:#{test_case.quarantined_by_user_id}"
+                }
                 color="information"
                 style="light-fill"
                 size="medium"

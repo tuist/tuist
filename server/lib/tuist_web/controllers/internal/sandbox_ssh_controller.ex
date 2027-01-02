@@ -220,7 +220,7 @@ defmodule TuistWeb.Internal.SandboxSSHController do
 
   defp run(conn, _operation, _key, _params), do: send_resp(conn, :bad_request, "")
 
-  # A retry after confirmation must still reach the workspace the user approved.
+  # A retry after confirmation must still reach the organization the user approved.
   defp check_destination(result, nil), do: result
 
   defp check_destination(result, expected) do
@@ -280,12 +280,18 @@ defmodule TuistWeb.Internal.SandboxSSHController do
   defp sandbox_error(conn, :not_found), do: refuse(conn, :not_found, "not_found", "Sandbox not found.")
 
   defp sandbox_error(conn, :workspace_required),
-    do: refuse(conn, :conflict, "workspace_required", "Use <workspace>+<sandbox name or id> to choose the workspace.")
+    do:
+      refuse(
+        conn,
+        :conflict,
+        "workspace_required",
+        "Use <organization handle>+<sandbox name or id> to choose the organization."
+      )
 
   defp sandbox_error(conn, {:sign_in_required, _}), do: sandbox_error(conn, :sign_in_required)
 
   defp sandbox_error(%{body_params: params} = conn, :sign_in_required) when not is_map_key(params, "connection_token"),
-    do: refuse(conn, :forbidden, "sign_in_required", "This key does not meet the workspace sign-in requirements.")
+    do: refuse(conn, :forbidden, "sign_in_required", "This key does not meet the organization's sign-in requirements.")
 
   defp sandbox_error(conn, :sign_in_required),
     do:
@@ -293,11 +299,11 @@ defmodule TuistWeb.Internal.SandboxSSHController do
         conn,
         :forbidden,
         "sign_in_required",
-        "Sign in from an interactive SSH session first. Use login <handle> in the lobby on the same connection."
+        "Sign in from an interactive SSH session first. Use login <org> in the lobby on the same connection."
       )
 
   defp sandbox_error(conn, :account_required),
-    do: refuse(conn, :unprocessable_entity, "account_required", "Choose a workspace with --account <handle>.")
+    do: refuse(conn, :unprocessable_entity, "account_required", "Choose an organization with --account <org>.")
 
   defp sandbox_error(conn, :pty_unsupported),
     do: refuse(conn, :conflict, "pty_unsupported", "This sandbox's node does not support SSH yet.")

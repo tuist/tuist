@@ -150,8 +150,8 @@ defmodule TuistWeb.SnapshotBuildLive do
     if Authorization.authorize(:test_update, user, project) == :ok do
       {:ok, _} =
         if event == "approve",
-          do: Snapshots.approve_build(build, user.account),
-          else: Snapshots.reject_build(build, user.account)
+          do: Snapshots.approve_build(build, user),
+          else: Snapshots.reject_build(build, user)
 
       {:ok, build} = Snapshots.get_build(project, build.id)
       {:noreply, assign(socket, :build, build)}
@@ -789,23 +789,27 @@ defmodule TuistWeb.SnapshotBuildLive do
 
   @doc """
   Who reviewed the build, with what verdict and when, for the avatars on the
-  list and review pages: a Tuist account (its Gravatar) or a GitHub user who
+  list and review pages: a Tuist user (with or without an account) or a GitHub user who
   pressed the check run's button (their GitHub avatar). Nil without a review.
   """
   def reviewer(%{rejected_at: %DateTime{} = at} = build),
-    do: reviewer_of(build.rejected_by_account, build.rejected_by_github_handle, "rejected", at)
+    do: reviewer_of(build.rejected_by_account, build.rejected_by_github_handle, build.rejected_by_user_id, "rejected", at)
 
   def reviewer(%{approved_at: %DateTime{} = at} = build),
-    do: reviewer_of(build.approved_by_account, build.approved_by_github_handle, "approved", at)
+    do: reviewer_of(build.approved_by_account, build.approved_by_github_handle, build.approved_by_user_id, "approved", at)
 
   def reviewer(_build), do: nil
 
-  defp reviewer_of(%Account{} = account, _handle, verdict, at) do
+  defp reviewer_of(account, handle, user_id, verdict, at) do
+    reviewer_metadata(Accounts.author_account(account, user_id), handle, user_id, verdict, at)
+  end
+
+  defp reviewer_metadata(%Account{} = account, _handle, _user_id, verdict, at) do
     image = with %User{} = user <- account.user, do: User.gravatar_url(user)
     %{name: account.name, image_href: image, color: Accounts.avatar_color(account), verdict: verdict, at: at}
   end
 
-  defp reviewer_of(_account, handle, verdict, at) when is_binary(handle) do
+  defp reviewer_metadata(_account, handle, nil, verdict, at) when is_binary(handle) do
     %{
       name: "@#{handle}",
       image_href: "https://github.com/#{URI.encode(handle)}.png?size=64",
@@ -815,8 +819,10 @@ defmodule TuistWeb.SnapshotBuildLive do
     }
   end
 
-  defp reviewer_of(_account, _handle, verdict, at),
-    do: %{name: "?", image_href: nil, color: "gray", verdict: verdict, at: at}
+  defp reviewer_metadata(_account, _handle, user_id, verdict, at) do
+    name = if user_id, do: "user:#{user_id}", else: "?"
+    %{name: name, image_href: nil, color: "gray", verdict: verdict, at: at}
+  end
 
   attr :id, :string, required: true
   attr :reviewer, :map, required: true

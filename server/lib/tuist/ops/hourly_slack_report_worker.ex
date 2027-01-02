@@ -88,7 +88,7 @@ defmodule Tuist.Ops.HourlySlackReportWorker do
     line =
       case account do
         %Organization{account: account} -> "• Organization: #{account.name}"
-        %User{account: account} = user -> "• User: #{account.name} - #{user.email}"
+        %User{} = user -> "• User: #{Accounts.member_reference(user)} - #{user.email}"
       end
 
     # The score goes after the cut, so that a long handle or email cannot hide it.

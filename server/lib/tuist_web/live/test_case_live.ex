@@ -470,11 +470,11 @@ defmodule TuistWeb.TestCaseLive do
             display_name: dgettext("dashboard_tests", "Ran by"),
             type: :option,
             searchable: true,
-            options: [:ci] ++ Enum.map(users, fn user -> user.account.id end),
+            options: [:ci] ++ Enum.map(users, &Tuist.ReportActor.filter_key/1),
             options_display_names:
               Map.merge(
                 %{ci: dgettext("dashboard_tests", "CI")},
-                Map.new(users, fn user -> {user.account.id, user.account.name} end)
+                Map.new(users, &{Tuist.ReportActor.filter_key(&1), Accounts.member_reference(&1)})
               ),
             operator: :==,
             value: nil
@@ -629,7 +629,8 @@ defmodule TuistWeb.TestCaseLive do
       Tests.update_test_case(
         test_case_id,
         %{is_flaky: false},
-        actor_id: current_user.account.id
+        actor_id: current_user.account && current_user.account.id,
+        actor_user_id: current_user.id
       )
 
     {:noreply,
@@ -649,7 +650,8 @@ defmodule TuistWeb.TestCaseLive do
       Tests.update_test_case(
         test_case_id,
         %{is_flaky: true},
-        actor_id: current_user.account.id
+        actor_id: current_user.account && current_user.account.id,
+        actor_user_id: current_user.id
       )
 
     test_case_detail = Map.merge(test_case_detail, Map.take(updated_test_case, [:is_flaky, :state]))
@@ -672,7 +674,8 @@ defmodule TuistWeb.TestCaseLive do
       Tests.update_test_case(
         test_case_id,
         %{state: new_state},
-        actor_id: current_user.account.id
+        actor_id: current_user.account && current_user.account.id,
+        actor_user_id: current_user.id
       )
 
     test_case_detail =
@@ -860,7 +863,7 @@ defmodule TuistWeb.TestCaseLive do
     sort_by = params["sort_by"] || "ran_at"
     sort_order = params["sort_order"] || "desc"
 
-    filters = Filter.Operations.decode_filters_from_query(params, available_filters)
+    filters = TuistWeb.RunFilters.decode(params, available_filters)
     flop_filters = build_flop_filters(filters, search)
 
     order_directions = [if(sort_order == "asc", do: :asc, else: :desc)]
@@ -897,11 +900,11 @@ defmodule TuistWeb.TestCaseLive do
         %{id: "ran_by", value: value, operator: :==} when not is_nil(value) ->
           [
             %{field: :is_ci, op: :==, value: false},
-            %{field: :verified_actor, op: :==, value: value}
+            Tuist.ReportActor.filter(value, :==)
           ]
 
         %{id: "ran_by", value: value, operator: op} when not is_nil(value) ->
-          [%{field: :verified_actor, op: op, value: value}]
+          [Tuist.ReportActor.filter(value, op)]
 
         %{field: field, operator: op, value: value} when not is_nil(value) and value != "" ->
           [%{field: field, op: op, value: value}]
@@ -989,6 +992,9 @@ defmodule TuistWeb.TestCaseLive do
 
   defp format_event_subtitle(%{alert: %{name: name}}),
     do: dgettext("dashboard_tests", "By automation %{name}", name: name)
+
+  defp format_event_subtitle(%{actor: nil, actor_user_id: id}) when is_integer(id),
+    do: dgettext("dashboard_tests", "Manually by %{name}", name: "user:#{id}")
 
   defp format_event_subtitle(%{actor: nil}), do: dgettext("dashboard_tests", "Automatically by Tuist")
 

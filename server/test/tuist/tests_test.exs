@@ -753,6 +753,25 @@ defmodule Tuist.TestsTest do
   end
 
   describe "list_test_case_runs/1" do
+    test "the actor filter bounds both historical membership sets by project" do
+      project = ProjectsFixtures.project_fixture()
+
+      queries =
+        capture_clickhouse_queries(fn ->
+          Tests.list_test_case_runs(%{
+            filters: [
+              %{field: :project_id, op: :==, value: project.id},
+              %{field: :verified_user, op: :==, value: 123}
+            ]
+          })
+        end)
+
+      # The outer project predicate alone gives correct rows but builds global sets.
+      for table <- ["test_runs", "shard_test_reports"] do
+        assert Enum.any?(queries, &Regex.match?(~r/FROM "#{table}"[^)]*WHERE[^)]*"project_id" =/, &1))
+      end
+    end
+
     test "lists test case runs with pagination" do
       # Given
       {:ok, test} =
@@ -5786,6 +5805,16 @@ defmodule Tuist.TestsTest do
 
       # When
       assert :ok = perform_job(CorrectTestCaseRunFlakyStateWorker, correction_job.args, meta: correction_job.meta)
+
+      # The original and corrected versions can still be in separate parts.
+      assert {[%{is_flaky: true}], %{total_count: 1}} =
+               Tests.list_test_case_runs(%{
+                 filters: [
+                   %{field: :project_id, op: :==, value: project.id},
+                   %{field: :claimed_actor_id, op: :==, value: "developer-123"}
+                 ]
+               })
+
       RunsFixtures.optimize_test_case_runs()
 
       # Then
@@ -11625,6 +11654,7 @@ defmodule Tuist.TestsTest do
 
       RunsFixtures.test_case_event_fixture(
         test_case_id: test_case.id,
+        project_id: project.id,
         event_type: "muted",
         actor_id: nil
       )
@@ -11684,6 +11714,7 @@ defmodule Tuist.TestsTest do
 
       RunsFixtures.test_case_event_fixture(
         test_case_id: test_case.id,
+        project_id: project.id,
         event_type: "muted",
         actor_id: user.account.id
       )
@@ -11710,6 +11741,7 @@ defmodule Tuist.TestsTest do
 
         RunsFixtures.test_case_event_fixture(
           test_case_id: test_case.id,
+          project_id: project.id,
           event_type: "muted",
           actor_id: user.account.id
         )
@@ -11738,6 +11770,7 @@ defmodule Tuist.TestsTest do
 
       RunsFixtures.test_case_event_fixture(
         test_case_id: test_case1.id,
+        project_id: project.id,
         event_type: "muted",
         actor_id: user1.account.id
       )
@@ -11754,6 +11787,7 @@ defmodule Tuist.TestsTest do
 
       RunsFixtures.test_case_event_fixture(
         test_case_id: test_case2.id,
+        project_id: project.id,
         event_type: "muted",
         actor_id: user2.account.id
       )
@@ -11782,6 +11816,7 @@ defmodule Tuist.TestsTest do
 
       RunsFixtures.test_case_event_fixture(
         test_case_id: test_case.id,
+        project_id: project1.id,
         event_type: "muted",
         actor_id: user.account.id
       )

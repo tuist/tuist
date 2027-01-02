@@ -312,7 +312,7 @@ defmodule Tuist.Accounts.UserNotifier do
         title: dgettext("dashboard_account", "Did you request to reset your password?"),
         paragraphs: [
           dgettext("dashboard_account", "Hola %{name}, you can reset your password by clicking the button below:",
-            name: user.account.name
+            name: if(user.account, do: user.account.name, else: user.email)
           )
         ],
         button: {dgettext("dashboard_account", "Reset your password"), reset_password_url},

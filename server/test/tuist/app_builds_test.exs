@@ -3,6 +3,7 @@ defmodule Tuist.AppBuildsTest do
 
   alias Tuist.AppBuilds
   alias Tuist.AppBuilds.Preview
+  alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.AppBuildsFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
 
@@ -21,6 +22,33 @@ defmodule Tuist.AppBuildsTest do
   end
 
   describe "create_preview/1" do
+    test "deleting an uploader's detached workspace preserves another project's preview and uploader" do
+      user = AccountsFixtures.user_fixture()
+      project = ProjectsFixtures.project_fixture()
+
+      attrs = %{
+        project_id: project.id,
+        created_by_account_id: user.account.id,
+        created_by_user_id: user.id,
+        created_from_ci: false
+      }
+
+      assert {:ok, preview, :created} = AppBuilds.find_or_create_preview(attrs)
+      user.account |> Ecto.Changeset.change(user_id: nil) |> Repo.update!() |> Repo.delete!()
+      saved = Repo.get!(Preview, preview.id)
+      assert is_nil(saved.created_by_account_id)
+      assert saved.created_by_user_id == user.id
+      refute Preview.created_from_ci?(saved)
+      detached = %{attrs | created_by_account_id: nil}
+      assert {:ok, ^saved, :reused} = AppBuilds.find_or_create_preview(detached)
+
+      assert {:ok, _, :created} =
+               AppBuilds.find_or_create_preview(%{detached | created_by_user_id: AccountsFixtures.user_fixture().id})
+
+      assert {:ok, _, :created} =
+               AppBuilds.find_or_create_preview(%{detached | created_by_user_id: nil, created_from_ci: true})
+    end
+
     test "creates a bundle preview" do
       # Given
       project = ProjectsFixtures.project_fixture()

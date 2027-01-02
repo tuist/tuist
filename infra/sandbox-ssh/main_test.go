@@ -304,7 +304,7 @@ func run(t *testing.T, client *ssh.Client, command, stdin string) (string, int) 
 	return string(out), 0
 }
 
-func TestProtectedWorkspaceUsesOnlyTheRequestingTransport(t *testing.T) {
+func TestProtectedOrganizationUsesOnlyTheRequestingTransport(t *testing.T) {
 	signer := newSigner(t)
 	var confirmed atomic.Bool
 	var transport string
@@ -605,12 +605,12 @@ func TestLobbyListsSandboxesAsJSON(t *testing.T) {
 
 // A shell command sent to the lobby, the usual first try, comes back as the
 // command that runs it in a sandbox.
-func TestHelpAndNewShowWorkspaceQualifiedTargets(t *testing.T) {
+func TestHelpAndNewShowOrganizationQualifiedTargets(t *testing.T) {
 	member := newSigner(t)
 	addr := startGateway(t, &fakeControl{known: keyLine(member.PublicKey())}, time.Minute)
 
 	out, code := run(t, dial(t, addr, "", member), "help", "")
-	if code != 0 || !strings.Contains(out, "ssh <account>+<name or id>@tuist.run") || !strings.Contains(out, "ssh <name or id prefix>.tuist.run") || !strings.Contains(out, "`tuist sandbox ssh-config`") {
+	if code != 0 || !strings.Contains(out, "ssh <org>+<name or id>@tuist.run") || !strings.Contains(out, "ssh <name or id prefix>.tuist.run") || !strings.Contains(out, "`tuist sandbox ssh-config`") {
 		t.Fatalf("code %d, output %q", code, out)
 	}
 	out, code = run(t, dial(t, addr, "", member), "new", "")
@@ -655,6 +655,9 @@ func TestNewDistinguishesPersonalAndExplicitAccounts(t *testing.T) {
 		addr := startGateway(t, &fakeControl{known: keyLine(member.PublicKey()), calls: calls, unlinked: unlinked}, time.Minute)
 		conn := dial(t, addr, "", member)
 		if unlinked {
+			if out, code := run(t, conn, "help", ""); code != 0 || !strings.Contains(out, "ssh <org>+<name or id>@tuist.run") || strings.Contains(out, "ssh <org>@") {
+				t.Fatalf("unlinked help: %d %q", code, out)
+			}
 			if out, code := run(t, conn, "whoami", ""); code != 0 || !strings.Contains(out, "Signed in (sandboxes in: tuist)") {
 				t.Fatalf("whoami: %d %q", code, out)
 			}
@@ -694,7 +697,7 @@ func TestUnknownLobbyCommandPointsToTheSandbox(t *testing.T) {
 	addr := startGateway(t, &fakeControl{known: keyLine(member.PublicKey())}, time.Minute)
 
 	out, code := run(t, dial(t, addr, "", member), "echo hello world", "")
-	if code != 1 || !strings.Contains(out, `Unknown command "echo"`) || !strings.Contains(out, "ssh <id>@tuist.run echo hello world") {
+	if code != 1 || !strings.Contains(out, `Unknown command "echo"`) || !strings.Contains(out, "ssh <org>+<id>@tuist.run echo hello world") {
 		t.Fatalf("code %d, output %q", code, out)
 	}
 }
@@ -1055,18 +1058,20 @@ func TestProxyHeaderGivesTheClientAddress(t *testing.T) {
 func TestQualifiedNameKeepsHostnameSuffix(t *testing.T) {
 	member := newSigner(t)
 	calls := make(chan map[string]string, 16)
-	addr := startGateway(t, &fakeControl{known: keyLine(member.PublicKey()), calls: calls}, time.Minute)
+	addr := startGateway(t, &fakeControl{known: keyLine(member.PublicKey()), calls: calls, unlinked: true}, time.Minute)
 	target := "team+build." + hostName
-	run(t, dial(t, addr, target, member), "whoami", "")
-	for len(calls) > 0 {
-		if call := <-calls; call["operation"] == "resolve" {
-			if call["target"] != target {
-				t.Fatalf("resolved %q instead of %q", call["target"], target)
+	for _, user := range []string{target, "+" + target + "." + hostName} {
+		run(t, dial(t, addr, user, member), "whoami", "")
+		var got string
+		for len(calls) > 0 {
+			if call := <-calls; call["operation"] == "resolve" {
+				got = call["target"]
 			}
-			return
+		}
+		if got != target {
+			t.Fatalf("resolved %q as %q instead of %q", user, got, target)
 		}
 	}
-	t.Fatal("missing resolve request")
 }
 
 func TestHostnameFormReachesTheSandbox(t *testing.T) {

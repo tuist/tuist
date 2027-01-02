@@ -107,6 +107,77 @@ defmodule TuistWeb.QuarantinedTestsLiveTest do
       assert has_element?(lv, "#quarantined-tests-table", "Tuist")
     end
 
+    test "quarantine and history follow the verified actor after detachment", %{
+      conn: conn,
+      organization: org,
+      project: project
+    } do
+      actor = TuistTestSupport.Fixtures.AccountsFixtures.user_fixture(preload: [:account])
+      test_case = create_quarantined_test_case(project, "testCheckout")
+
+      RunsFixtures.test_case_event_fixture(
+        test_case_id: test_case.id,
+        project_id: project.id,
+        actor_id: actor.account.id,
+        actor_user_id: actor.id
+      )
+
+      path = ~p"/#{org.account.name}/#{project.name}/tests/quarantined-tests"
+      automatic = create_quarantined_test_case(project, "autoCheck")
+      RunsFixtures.test_case_event_fixture(test_case_id: automatic.id, project_id: project.id)
+
+      {:ok, linked, _} = live(conn, path)
+      assert has_element?(linked, "#quarantined-tests-table", "@#{actor.account.name}")
+      Tuist.Repo.update!(Ecto.Changeset.change(actor.account, user_id: nil, name: "renamed-team"))
+      {:ok, detached, _} = live(conn, path)
+      assert has_element?(detached, "#quarantined-tests-table", "user:#{actor.id}")
+      refute has_element?(detached, "#quarantined-tests-table", "renamed-team")
+      assert Tuist.Tests.get_quarantine_actors(project.id) == [%{id: "user:#{actor.id}", name: "user:#{actor.id}"}]
+
+      for op <- ["==", "!="] do
+        params = %{filter_quarantined_by_op: op, filter_quarantined_by_val: actor.account.id}
+        {:ok, bookmarked, _} = live(conn, path <> "?" <> URI.encode_query(params))
+        assert has_element?(bookmarked, "#quarantined-tests-table", "testCheckout") == (op == "==")
+        assert has_element?(bookmarked, "#quarantined-tests-table", "autoCheck") == (op == "!=")
+      end
+
+      legacy = create_quarantined_test_case(project, "legacyAction")
+      RunsFixtures.test_case_event_fixture(test_case_id: legacy.id, project_id: project.id, actor_id: actor.account.id)
+
+      for {value, expected} <- [{"user:#{actor.id}", true}, {actor.account.id, false}], op <- ["==", "!="] do
+        params = %{filter_quarantined_by_op: op, filter_quarantined_by_val: value}
+        {:ok, filtered, _} = live(conn, path <> "?" <> URI.encode_query(params))
+        assert has_element?(filtered, "#quarantined-tests-table", "testCheckout") == (expected == (op == "=="))
+        assert has_element?(filtered, "#quarantined-tests-table", "legacyAction") == (expected != (op == "=="))
+      end
+
+      {:ok, _, html} = live(conn, ~p"/#{org.account.name}/#{project.name}/tests/test-cases/#{test_case.id}?tab=history")
+      assert html =~ "Manually by user:#{actor.id}"
+      refute html =~ "@renamed-team"
+    end
+
+    test "quarantine filters distinguish a detached user from an account with the same ID", %{
+      conn: conn,
+      organization: organization,
+      project: project
+    } do
+      id = organization.account.id
+
+      for {name, actor} <- [{"byPerson", [actor_user_id: id]}, {"byAccount", [actor_id: id]}, {"byAutomation", []}] do
+        test_case = create_quarantined_test_case(project, name)
+        RunsFixtures.test_case_event_fixture([test_case_id: test_case.id, project_id: project.id] ++ actor)
+      end
+
+      for op <- ["==", "!="] do
+        params = %{filter_quarantined_by_op: op, filter_quarantined_by_val: "user:#{id}"}
+        {:ok, lv, _} = live(conn, ~p"/#{organization.account.name}/#{project.name}/tests/quarantined-tests?#{params}")
+        assert has_element?(lv, "#filter-quarantined_by-value-dropdown [data-part='items']", "user:#{id}")
+        assert has_element?(lv, "#quarantined-tests-table", "byPerson") == (op == "==")
+        assert has_element?(lv, "#quarantined-tests-table", "byAccount") == (op == "!=")
+        assert has_element?(lv, "#quarantined-tests-table", "byAutomation") == (op == "!=")
+      end
+    end
+
     test "renders a Mode badge for muted vs skipped tests", %{
       conn: conn,
       organization: organization,

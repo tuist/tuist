@@ -26,6 +26,7 @@ defmodule TuistTestSupport.Fixtures.GradleFixtures do
         project_id: project_id,
         account_id: account_id,
         actor_account_id: Keyword.get(attrs, :actor_account_id, 0),
+        actor_user_id: Keyword.get(attrs, :actor_user_id),
         claimed_actor_id: Keyword.get(attrs, :claimed_actor_id, ""),
         submission_auth: Keyword.get(attrs, :submission_auth, ""),
         duration_ms: Keyword.get(attrs, :duration_ms, 10_000),

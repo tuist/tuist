@@ -1252,7 +1252,11 @@ config :tuist, Tuist.Guardian,
   previous_secret_key_access_until: Tuist.Environment.secret_key_tokens_previous_access_until(secrets),
   secret_fetcher: Tuist.Guardian.SecretFetcher
 
-# Verification only. No key means no personal grants are accepted.
+if version = Tuist.Environment.get([:personal_grant, :cli_update_version], secrets) do
+  config :tuist, :cli_update_version, Version.parse!(version)
+end
+
+# This release only verifies personal grants. Migration settings must have no effect.
 if public_key = Tuist.Environment.get([:personal_grant, :public_key], secrets) do
   <<key::binary-size(32)>> = Base.url_decode64!(public_key, padding: false)
   config :tuist, :personal_grant_public_key, JOSE.JWK.from_okp({:Ed25519, key})

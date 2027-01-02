@@ -89,9 +89,13 @@ defmodule TuistWeb.AccountTokenHelpers do
 
   def created_label(%AccountToken{inserted_at: inserted_at}), do: DateFormatter.from_now(inserted_at)
 
-  def created_by_label(%AccountToken{created_by_account: %{name: name}}) when is_binary(name), do: name
-
-  def created_by_label(_account_token), do: dgettext("dashboard_account", "Unknown")
+  def created_by_label(%AccountToken{created_by_account: account, created_by_user_id: id}) do
+    case Tuist.Accounts.author_account(account, id) do
+      %{name: name} when is_binary(name) -> name
+      _ when is_integer(id) and id > 0 -> "user:#{id}"
+      _ -> dgettext("dashboard_account", "Unknown")
+    end
+  end
 
   defp scope_options_for_entity(scopes, entity) do
     scopes

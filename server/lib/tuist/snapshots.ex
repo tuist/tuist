@@ -813,8 +813,17 @@ defmodule Tuist.Snapshots do
 
     reviewer_attrs =
       case reviewer do
-        [github_handle: handle] -> %{"#{verdict}_by_github_handle": handle}
-        account -> %{"#{verdict}_by_account_id": account.id}
+        [github_handle: handle] ->
+          %{"#{verdict}_by_github_handle": handle}
+
+        %Tuist.Accounts.User{} = user ->
+          # Older writers cannot clear a previous reviewer's user ID. Prepare
+          # reconciles linked reviews once every writer understands both IDs.
+          user_id = if is_nil(user.account) or Environment.identity_readers_ready?(), do: user.id
+          %{"#{verdict}_by_account_id": user.account && user.account.id, "#{verdict}_by_user_id": user_id}
+
+        %Account{} = account ->
+          %{"#{verdict}_by_account_id": account.id}
       end
 
     if reviewable?(build, build.project) do
@@ -1141,6 +1150,7 @@ defmodule Tuist.Snapshots do
       |> Build.review_changeset(%{
         approved_at: DateTime.truncate(DateTime.utc_now(), :second),
         approved_by_account_id: approved.approved_by_account_id,
+        approved_by_user_id: approved.approved_by_user_id,
         approved_by_github_handle: approved.approved_by_github_handle,
         approved_from_build_id: approved.approved_from_build_id || approved.id
       })
@@ -1697,9 +1707,11 @@ defmodule Tuist.Snapshots do
   @review_fields [
     :approved_at,
     :approved_by_account_id,
+    :approved_by_user_id,
     :approved_by_github_handle,
     :rejected_at,
     :rejected_by_account_id,
+    :rejected_by_user_id,
     :rejected_by_github_handle
   ]
 

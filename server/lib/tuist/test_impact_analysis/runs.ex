@@ -92,7 +92,7 @@ defmodule Tuist.TestImpactAnalysis.Runs do
     attrs =
       project
       |> run_attrs(params, commit_sha)
-      |> Map.merge(Map.take(actor, [:auth_subject, :actor_account_id, :auth_token_id]))
+      |> Map.merge(Map.take(actor, [:auth_subject, :actor_account_id, :actor_user_id, :auth_token_id]))
       |> Map.put(:id, id)
 
     {decided, policy} = decide_with_policy(project, params, commit_sha)

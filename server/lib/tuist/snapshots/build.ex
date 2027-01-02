@@ -51,6 +51,8 @@ defmodule Tuist.Snapshots.Build do
     belongs_to :project, Tuist.Projects.Project, type: :integer
     belongs_to :baseline_build, __MODULE__
     belongs_to :approved_by_account, Account, type: :integer
+    field :approved_by_user_id, :integer
+    field :rejected_by_user_id, :integer
     belongs_to :approved_from_build, __MODULE__
     belongs_to :rejected_by_account, Account, type: :integer
     has_many :images, Tuist.Snapshots.Image
@@ -102,16 +104,19 @@ defmodule Tuist.Snapshots.Build do
   @review_fields [
     :approved_at,
     :approved_by_account_id,
+    :approved_by_user_id,
     :approved_by_github_handle,
     :approved_from_build_id,
     :rejected_at,
     :rejected_by_account_id,
+    :rejected_by_user_id,
     :rejected_by_github_handle
   ]
 
   @doc "Records a review. Approving clears a rejection and rejecting clears an approval."
   def review_changeset(build, attrs) do
     cleared = Map.new(@review_fields, &{&1, nil})
-    cast(build, Map.merge(cleared, attrs), @review_fields)
+    # A concurrent backfill may have populated fields that were nil when read.
+    cast(build, Map.merge(cleared, attrs), @review_fields, force_changes: true)
   end
 end

@@ -157,8 +157,16 @@ defmodule Tuist.Cache do
       |> cache_grants(opts)
       |> scope_grants(Keyword.get(opts, :scope))
 
+    # Only the subject identifier follows the person. The grants above and
+    # billing refusals below still come from the scoped credential.
+    principal =
+      case subject do
+        %AuthenticatedAccount{personal: true, issued_by: %User{} = user} -> user
+        _ -> subject
+      end
+
     cache_token_signer().encode_and_sign(
-      subject,
+      principal,
       subject
       |> billing_refusal_claims()
       |> Map.put("cache_grants", grants)
@@ -369,18 +377,7 @@ defmodule Tuist.Cache do
     Enum.reject(accounts, &MapSet.member?(blocked, &1.id))
   end
 
-  defp resolve_accessible_accounts(%User{} = user) do
-    personal_account = Accounts.get_account_from_user(user)
-
-    organization_accounts =
-      user
-      |> Accounts.get_user_organization_accounts()
-      |> Enum.map(& &1.account)
-
-    [personal_account | organization_accounts]
-    |> Enum.reject(&(is_nil(&1) or Accounts.organization_deleted?(&1)))
-    |> Enum.uniq_by(& &1.id)
-  end
+  defp resolve_accessible_accounts(%User{} = user), do: Accounts.accessible_accounts(user)
 
   defp resolve_accessible_accounts(%AuthenticatedAccount{issued_by: %User{} = user, all_projects: true}),
     do: resolve_accessible_accounts(user)

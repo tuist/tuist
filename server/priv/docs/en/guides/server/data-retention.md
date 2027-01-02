@@ -56,6 +56,8 @@ Core Xcode build and test records currently have no fixed time-based deletion sc
 | Build machine metrics | 90 days |
 | Xcode project graph records | 30 days |
 
+Bazel test runs and their test cases can include the username or identifier that Bazel reports. This unverified identifier stays with the test results after the Bazel invocation expires.
+
 These records are separate from the downloadable build archives, result bundles, and test attachments covered by the [artifact-file retention windows](#hosted-artifact-files). On Enterprise, those files are retained for 30 days; the associated build and test records remain available after the files expire. A record having no fixed time-based deletion schedule is not a guarantee of permanent availability.
 
 ### Other dashboard and activity data {#other-dashboard-and-activity-data}

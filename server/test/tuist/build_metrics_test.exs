@@ -11,6 +11,7 @@ defmodule Tuist.BuildMetricsTest do
   alias Tuist.IngestRepo
   alias Tuist.OnceEvents
   alias Tuist.OnceEvents.Analytics
+  alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.GradleFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
   alias TuistTestSupport.Fixtures.RunsFixtures
@@ -191,6 +192,8 @@ defmodule Tuist.BuildMetricsTest do
     {:ok, run} =
       OnceEvents.upsert_run(%{
         project_id: project.id,
+        account_id: attrs[:account_id],
+        actor_user_id: attrs[:actor_user_id],
         run_id: UUIDv7.generate(),
         kind: Map.get(attrs, :kind, "build"),
         started_at: start_at,
@@ -431,6 +434,36 @@ defmodule Tuist.BuildMetricsTest do
     assert result.totals["failed_builds"] == 0
     assert result.totals["success_rate"] == 100
     assert result.totals["slow_build_threshold"] == 1000
+  end
+
+  for system <- ~w(once gradle cargo xcode) do
+    test "#{system} recent failures retain verified authors after detachment", %{start_at: start_at, opts: opts} do
+      system = unquote(system)
+      user = AccountsFixtures.user_fixture(preload: [:account])
+      project = ProjectsFixtures.project_fixture(build_system: String.to_existing_atom(system))
+      options = Keyword.merge(opts, build_system: system, view: "recent_failures")
+
+      failure = fn account_id ->
+        if system == "once" do
+          build(system, project, start_at, exit_status: 1, account_id: account_id, actor_user_id: user.id)
+        else
+          build(system, project, start_at,
+            status: "failure",
+            submission_auth: "token",
+            actor_account_id: account_id || 0,
+            actor_user_id: user.id,
+            claimed_actor_id: "wrong"
+          )
+        end
+      end
+
+      failure.(user.account.id)
+      assert [%{user: name}] = BuildMetrics.query(project.id, options).rows
+      assert name == user.account.name
+      AccountsFixtures.unlink_user(user)
+      failure.(nil)
+      assert Enum.map(BuildMetrics.query(project.id, options).rows, & &1.user) == List.duplicate("user:#{user.id}", 2)
+    end
   end
 
   test "Once infrastructure failure uses recorded action evidence", %{start_at: start_at, opts: opts} do

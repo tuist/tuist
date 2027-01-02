@@ -486,6 +486,7 @@ defmodule Tuist.Runners.RemoteBuilds do
 
     case Accounts.create_account_token(%{
            account: account,
+           creator_kind: "remote_build",
            # Reads Tuist's module and compilation caches, never writes them, as
            # with CI's cache volumes.
            scopes: [

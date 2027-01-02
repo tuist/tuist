@@ -4,6 +4,7 @@ defmodule TuistWeb.AuthMdProtocolControllerTest do
 
   import Ecto.Query
 
+  alias Tuist.Accounts
   alias Tuist.Accounts.AgentRegistration
   alias Tuist.Accounts.AgentRegistrationEvent
   alias Tuist.Accounts.AuthenticatedAccount
@@ -36,6 +37,49 @@ defmodule TuistWeb.AuthMdProtocolControllerTest do
     stub(AgentAuthRateLimit, :hit, fn _conn, _subject -> {:allow, 1} end)
     stub(AgentAuthRateLimit, :hit_registration, fn _conn, _registration_type -> {:allow, 1} end)
     :ok
+  end
+
+  test "anonymous browser claim moves the key only to an explicitly authorized organization", %{conn: conn} do
+    owner = AccountsFixtures.user_fixture(email_verified_at: DateTime.utc_now(:second))
+    user = AccountsFixtures.unlink_user(owner)
+    other = AccountsFixtures.organization_fixture()
+    registration = conn |> post("/agent/identity", %{"type" => "anonymous"}) |> json_response(200)
+
+    claim =
+      build_conn()
+      |> post("/agent/identity/claim", %{"claim_token" => registration["claim_token"], "email" => user.email})
+      |> json_response(200)
+      |> Map.fetch!("claim_attempt")
+
+    page = build_conn() |> log_in_user(user) |> get(claim["verification_uri"])
+    body = html_response(page, 200)
+    assert body =~ ~s(name="account_handle")
+    assert body =~ "Organization handle"
+
+    submit = fn handle ->
+      page
+      |> recycle()
+      |> post("/agent/identity/claim/complete", %{
+        "_csrf_token" => extract_hidden_value(body, "_csrf_token"),
+        "claim_attempt_token" => extract_hidden_value(body, "claim_attempt_token"),
+        "user_code" => claim["user_code"],
+        "account_handle" => handle
+      })
+    end
+
+    assert html_response(submit.(other.account.name), 403) =~ "Organization unavailable"
+    assert html_response(submit.(owner.account.name), 200) =~ "Agent authorized"
+    stored = Repo.get!(AgentRegistration, String.replace_prefix(registration["registration_id"], "reg_", ""))
+    key = Repo.get!(Tuist.Accounts.AccountToken, stored.account_token_id)
+    assert key.account_id == owner.account.id and key.created_by_user_id == user.id
+    assert key.created_by_account_id == nil
+
+    {:ok, organization} = Accounts.get_organization_by_id(owner.account.organization_id)
+    :ok = Accounts.add_user_to_organization(AccountsFixtures.user_fixture(), organization, role: :admin)
+    {:ok, _} = Accounts.delete_account_token(key)
+    assert {:error, :dependent_credentials} = Accounts.delete_user(user)
+    stub(Time, :utc_now, fn -> DateTime.add(stored.claim_token_expires_at, 1, :hour) end)
+    assert {:ok, _} = Accounts.delete_user(user)
   end
 
   test "completes anonymous registration, browser claim, refresh, and revocation", %{conn: conn} do
@@ -223,6 +267,30 @@ defmodule TuistWeb.AuthMdProtocolControllerTest do
     assert Authentication.authenticated_subject(issued["access_token"]) == nil
   end
 
+  test "agent polls and assertions report a paused signer as retryable" do
+    user = AccountsFixtures.user_fixture(preload: [:account], email_verified_at: DateTime.utc_now(:second))
+
+    registration =
+      build_conn()
+      |> post("/agent/identity", %{"type" => "service_auth", "login_hint" => user.email})
+      |> json_response(200)
+
+    complete_browser_claim(user, registration["claim"], registration["claim"]["user_code"])
+    Repo.update!(Ecto.Changeset.change(user.account, user_id: nil))
+    stub(Tuist.Environment, :personal_grant_signing_key, fn -> nil end)
+    poll = %{"grant_type" => @claim_grant, "claim_token" => registration["claim_token"]}
+    assert json_response(post(build_conn(), "/oauth2/token", poll), 503)["error"] == "temporarily_unavailable"
+
+    key = JOSE.JWK.generate_key({:okp, :Ed25519})
+    stub(Tuist.Environment, :personal_grant_public_key, fn -> JOSE.JWK.to_public(key) end)
+    stub(Tuist.Environment, :personal_grant_signing_key, fn -> key end)
+    stub(Time, :utc_now, fn -> DateTime.add(DateTime.utc_now(), 10, :second) end)
+    claimed = poll_claim(registration["claim_token"])
+    stub(Tuist.Environment, :personal_grant_signing_key, fn -> nil end)
+    exchange = %{"grant_type" => @jwt_bearer_grant, "assertion" => claimed["identity_assertion"]}
+    assert json_response(post(build_conn(), "/oauth2/token", exchange), 503)["error"] == "temporarily_unavailable"
+  end
+
   test "service_auth returns the ceremony immediately and completes through a signed-in session" do
     email = AccountsFixtures.unique_user_email()
     user = AccountsFixtures.user_fixture(email: email)
@@ -344,7 +412,7 @@ defmodule TuistWeb.AuthMdProtocolControllerTest do
     {provider, assertion, _jwk} = id_jag(email, "provider-insert-failure")
     stub(Tuist.Environment, :agent_auth_trusted_providers, fn -> [provider] end)
 
-    stub(Tuist.Accounts, :create_protocol_agent_registration, fn _attrs ->
+    stub(Accounts, :create_protocol_agent_registration, fn _attrs ->
       {:error, Ecto.Changeset.change(%AgentRegistration{})}
     end)
 
@@ -518,7 +586,7 @@ defmodule TuistWeb.AuthMdProtocolControllerTest do
     params = claim["claim_attempt"]["verification_uri"] |> URI.parse() |> Map.fetch!(:query) |> URI.decode_query()
 
     session =
-      user |> Tuist.Accounts.generate_user_session_token(%{auth_method: :password}) |> Tuist.Accounts.get_user_session()
+      user |> Accounts.generate_user_session_token(%{auth_method: :password}) |> Accounts.get_user_session()
 
     attrs = %{
       claim_view_token: params["claim_attempt_token"],
@@ -528,7 +596,7 @@ defmodule TuistWeb.AuthMdProtocolControllerTest do
     }
 
     UserMFA.revoke_sessions(user)
-    assert {:error, :mfa_required} = Tuist.Accounts.confirm_protocol_agent_claim(attrs)
+    assert {:error, :mfa_required} = Accounts.confirm_protocol_agent_claim(attrs)
     stored = Repo.get!(AgentRegistration, String.replace_prefix(registration["registration_id"], "reg_", ""))
     assert stored.status == :pending
   end
@@ -547,7 +615,7 @@ defmodule TuistWeb.AuthMdProtocolControllerTest do
     claim_view_token = params["claim_attempt_token"]
 
     session =
-      user |> Tuist.Accounts.generate_user_session_token(%{auth_method: :password}) |> Tuist.Accounts.get_user_session()
+      user |> Accounts.generate_user_session_token(%{auth_method: :password}) |> Accounts.get_user_session()
 
     {:ok, factor} = UserMFA.begin_enrollment(user, session)
     code = NimbleTOTP.verification_code(factor.secret, time: Time.utc_now())
@@ -557,16 +625,16 @@ defmodule TuistWeb.AuthMdProtocolControllerTest do
 
     # A stale struct with forged proof must not replace the persisted session.
     assert {:error, :mfa_required} =
-             Tuist.Accounts.confirm_protocol_agent_claim(
+             Accounts.confirm_protocol_agent_claim(
                Map.put(attrs, :user_session, %{session | mfa_verified_at: Time.utc_now()})
              )
 
     other_user = AccountsFixtures.user_fixture()
-    other_token = Tuist.Accounts.generate_user_session_token(other_user, %{auth_method: :password})
-    other_session = Tuist.Accounts.get_user_session(other_token)
+    other_token = Accounts.generate_user_session_token(other_user, %{auth_method: :password})
+    other_session = Accounts.get_user_session(other_token)
 
     assert {:error, :mfa_required} =
-             Tuist.Accounts.confirm_protocol_agent_claim(Map.put(attrs, :user_session, other_session))
+             Accounts.confirm_protocol_agent_claim(Map.put(attrs, :user_session, other_session))
 
     stored = Repo.get!(AgentRegistration, String.replace_prefix(registration["registration_id"], "reg_", ""))
     assert stored.status == :pending
@@ -621,7 +689,7 @@ defmodule TuistWeb.AuthMdProtocolControllerTest do
         oauth2_client_secret: "local-secret"
       )
 
-    {:ok, _} = Tuist.Accounts.update_organization(organization, %{sso_enforced: true})
+    {:ok, _} = Accounts.update_organization(organization, %{sso_enforced: true})
 
     AccountsFixtures.oauth2_identity_fixture(
       user: user,
@@ -641,7 +709,7 @@ defmodule TuistWeb.AuthMdProtocolControllerTest do
 
     for workspace <- ["authmd-wrong.example", "authmd-sso-claim.example"] do
       token =
-        Tuist.Accounts.generate_user_session_token(user, %{
+        Accounts.generate_user_session_token(user, %{
           auth_method: :okta,
           provider_organization_id: workspace,
           sso_organization_id: organization.id

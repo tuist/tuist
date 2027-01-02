@@ -65,6 +65,7 @@ defmodule Tuist.TestImpactAnalysis.Run do
     # user it's attributed to (0 when none) and an account token's id.
     field :auth_subject, :string, default: ""
     field :actor_account_id, :integer, default: 0
+    field :actor_user_id, :integer
     field :auth_token_id, :string, default: ""
 
     # The run policy's answer, for a client that asked for it
@@ -118,6 +119,7 @@ defmodule Tuist.TestImpactAnalysis.Run do
       :server_diff,
       :auth_subject,
       :actor_account_id,
+      :actor_user_id,
       :auth_token_id,
       :policy,
       :requested_count,

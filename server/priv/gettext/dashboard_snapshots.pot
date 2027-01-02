@@ -23,7 +23,7 @@ msgstr ""
 msgid "%{percentage}% of pixels differ, within the %{threshold}% threshold"
 msgstr ""
 
-#: lib/tuist_web/live/snapshot_build_live.ex:871
+#: lib/tuist_web/live/snapshot_build_live.ex:877
 #, elixir-autogen, elixir-format
 msgid "Added"
 msgstr ""
@@ -55,7 +55,7 @@ msgid "Approve changes"
 msgstr ""
 
 #: lib/tuist_web/live/snapshot_build_live.ex:775
-#: lib/tuist_web/live/snapshot_build_live.ex:906
+#: lib/tuist_web/live/snapshot_build_live.ex:912
 #, elixir-autogen, elixir-format
 msgid "Approved"
 msgstr ""
@@ -67,7 +67,7 @@ msgstr ""
 #: lib/tuist_web/live/snapshot_build_live.ex:670
 #: lib/tuist_web/live/snapshot_build_live.ex:690
 #: lib/tuist_web/live/snapshot_build_live.ex:693
-#: lib/tuist_web/live/snapshot_build_live.ex:905
+#: lib/tuist_web/live/snapshot_build_live.ex:911
 #, elixir-autogen, elixir-format
 msgid "Baseline"
 msgstr ""
@@ -93,7 +93,7 @@ msgstr ""
 msgid "Catch visual regressions on every pull request"
 msgstr ""
 
-#: lib/tuist_web/live/snapshot_build_live.ex:870
+#: lib/tuist_web/live/snapshot_build_live.ex:876
 #, elixir-autogen, elixir-format
 msgid "Changed"
 msgstr ""
@@ -126,13 +126,13 @@ msgstr ""
 
 #: lib/tuist_web/live/snapshot_build_live.ex:652
 #: lib/tuist_web/live/snapshot_build_live.ex:655
-#: lib/tuist_web/live/snapshot_build_live.ex:884
+#: lib/tuist_web/live/snapshot_build_live.ex:890
 #: lib/tuist_web/live/snapshot_history_live.ex:214
 #, elixir-autogen, elixir-format
 msgid "Diff"
 msgstr ""
 
-#: lib/tuist_web/live/snapshot_build_live.ex:903
+#: lib/tuist_web/live/snapshot_build_live.ex:909
 #, elixir-autogen, elixir-format
 msgid "Failed"
 msgstr ""
@@ -182,7 +182,7 @@ msgstr ""
 msgid "Last uploaded"
 msgstr ""
 
-#: lib/tuist_web/live/snapshot_build_live.ex:908
+#: lib/tuist_web/live/snapshot_build_live.ex:914
 #, elixir-autogen, elixir-format
 msgid "Needs review"
 msgstr ""
@@ -200,7 +200,7 @@ msgstr ""
 msgid "New image opacity"
 msgstr ""
 
-#: lib/tuist_web/live/snapshot_build_live.ex:904
+#: lib/tuist_web/live/snapshot_build_live.ex:910
 #, elixir-autogen, elixir-format
 msgid "No changes"
 msgstr ""
@@ -237,13 +237,13 @@ msgstr ""
 msgid "Nothing, no earlier snapshots"
 msgstr ""
 
-#: lib/tuist_web/live/snapshot_build_live.ex:886
+#: lib/tuist_web/live/snapshot_build_live.ex:892
 #: lib/tuist_web/live/snapshot_history_live.ex:216
 #, elixir-autogen, elixir-format
 msgid "Onion"
 msgstr ""
 
-#: lib/tuist_web/live/snapshot_build_live.ex:902
+#: lib/tuist_web/live/snapshot_build_live.ex:908
 #, elixir-autogen, elixir-format
 msgid "Processing"
 msgstr ""
@@ -260,17 +260,17 @@ msgid "Reject changes"
 msgstr ""
 
 #: lib/tuist_web/live/snapshot_build_live.ex:774
-#: lib/tuist_web/live/snapshot_build_live.ex:907
+#: lib/tuist_web/live/snapshot_build_live.ex:913
 #, elixir-autogen, elixir-format
 msgid "Rejected"
 msgstr ""
 
-#: lib/tuist_web/live/snapshot_build_live.ex:872
+#: lib/tuist_web/live/snapshot_build_live.ex:878
 #, elixir-autogen, elixir-format
 msgid "Removed"
 msgstr ""
 
-#: lib/tuist_web/live/snapshot_build_live.ex:873
+#: lib/tuist_web/live/snapshot_build_live.ex:879
 #, elixir-autogen, elixir-format
 msgid "Renamed"
 msgstr ""
@@ -296,13 +296,13 @@ msgstr ""
 msgid "Set:"
 msgstr ""
 
-#: lib/tuist_web/live/snapshot_build_live.ex:883
+#: lib/tuist_web/live/snapshot_build_live.ex:889
 #: lib/tuist_web/live/snapshot_history_live.ex:213
 #, elixir-autogen, elixir-format
 msgid "Side by side"
 msgstr ""
 
-#: lib/tuist_web/live/snapshot_build_live.ex:874
+#: lib/tuist_web/live/snapshot_build_live.ex:880
 #, elixir-autogen, elixir-format
 msgid "Skipped"
 msgstr ""
@@ -343,7 +343,7 @@ msgstr ""
 msgid "Tags"
 msgstr ""
 
-#: lib/tuist_web/live/snapshot_build_live.ex:875
+#: lib/tuist_web/live/snapshot_build_live.ex:881
 #, elixir-autogen, elixir-format
 msgid "Unchanged"
 msgstr ""
@@ -353,7 +353,7 @@ msgstr ""
 msgid "Unknown"
 msgstr ""
 
-#: lib/tuist_web/live/snapshot_build_live.ex:885
+#: lib/tuist_web/live/snapshot_build_live.ex:891
 #: lib/tuist_web/live/snapshot_history_live.ex:215
 #, elixir-autogen, elixir-format
 msgid "Wipe"

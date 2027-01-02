@@ -33,6 +33,7 @@ defmodule Tuist.ReportActorFiltersTest do
         project_id: project.id,
         account_id: organization.account.id,
         actor_account_id: actor.account.id,
+        actor_user_id: actor.id,
         claimed_actor_id: "workstation",
         submission_auth: "token"
       )
@@ -49,6 +50,9 @@ defmodule Tuist.ReportActorFiltersTest do
       Gradle.list_builds(project.id, %{filters: [%{field: :verified_actor, op: :==, value: actor.account.id}]})
 
     assert MapSet.new(Enum.map(builds, & &1.id)) == MapSet.new([legacy, verified])
+
+    {builds, _} = Gradle.list_builds(project.id, %{filters: [ReportActor.filter("user:#{actor.id}", :==)]})
+    assert [%{id: ^verified}] = builds
 
     {builds, _} =
       Gradle.list_builds(project.id, %{filters: [%{field: :claimed_actor_id, op: :==, value: actor.account.name}]})

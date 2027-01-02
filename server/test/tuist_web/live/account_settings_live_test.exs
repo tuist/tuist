@@ -101,7 +101,11 @@ defmodule TuistWeb.AccountSettingsLiveTest do
     user.account |> Ecto.Changeset.change(user_id: nil) |> Tuist.Repo.update!()
     {:ok, view, _} = live(conn, ~p"/users/settings")
     assert has_element?(view, "#personal-sidebar a[href='/users/settings/security']")
-    refute has_element?(view, "#delete-user-form")
+    assert has_element?(view, "#delete-user-modal", "Their projects and history will remain")
+    render_hook(view, "delete_user", %{"name" => user.account.name})
+    assert Accounts.get_user_by_id(user.id)
+    render_hook(view, "delete_user", %{"name" => user.email})
+    assert Accounts.get_user_by_id(user.id)
     refute has_element?(view, "a[href='/#{user.account.name}/settings']")
     assert has_element?(view, ".headerbar a[href='/organizations/new']")
     assert has_element?(view, ".mobile-headerbar a[href='/organizations/new']")
@@ -112,6 +116,29 @@ defmodule TuistWeb.AccountSettingsLiveTest do
              render_hook(view, "select_preferred_locale", %{"value" => ["en"]})
 
     assert Accounts.get_user_by_id(user.id).preferred_locale == "en"
+  end
+
+  test "deletion waits for other organizations to rotate keys, not the user's own keys", %{
+    conn: conn,
+    user: user,
+    account: other
+  } do
+    create = fn account ->
+      {:ok, pair} =
+        Accounts.create_account_token(%{account: account, created_by_user: user, scopes: ["ci"], name: "build"})
+
+      pair
+    end
+
+    create.(user.account)
+    {key, value} = create.(other)
+    {:ok, view, _} = live(conn, ~p"/users/settings")
+    render_hook(view, "delete_user", %{"name" => user.account.name})
+    assert has_element?(view, "#delete-user-form", "Rotate or revoke")
+    assert {:ok, _} = Accounts.account_token(value)
+    {:ok, _} = Accounts.delete_account_token(key)
+    render_hook(view, "delete_user", %{"name" => user.account.name})
+    refute Accounts.get_user_by_id(user.id)
   end
 
   test "personal deletion confirms the current username, never the selected organization", %{
@@ -126,7 +153,7 @@ defmodule TuistWeb.AccountSettingsLiveTest do
     refute has_element?(view, "#two-factor-settings")
 
     assert has_element?(view, "#delete-user-modal", "your organization #{user.account.name}")
-    assert has_element?(view, "#delete-user-modal", "previews you published in other workspaces")
+    assert has_element?(view, "#delete-user-modal", "Other organizations keep their previews")
 
     render_hook(view, "rename_account", %{"account" => %{"name" => "forged"}})
     assert Accounts.get_account_from_user(user).name == user.account.name

@@ -97,7 +97,7 @@ defmodule TuistWeb.GradleBuildRunsLive do
          } = socket,
          params
        ) do
-    filters = Filter.Operations.decode_filters_from_query(params, available_filters)
+    filters = TuistWeb.RunFilters.decode(params, available_filters)
 
     base_flop_filters = [
       %{field: :project_id, op: :==, value: project.id}
@@ -124,11 +124,11 @@ defmodule TuistWeb.GradleBuildRunsLive do
         %{value: value, operator: :==} when not is_nil(value) ->
           [
             %{field: :is_ci, op: :==, value: false},
-            %{field: :verified_actor, op: :==, value: value}
+            Tuist.ReportActor.filter(value, :==)
           ]
 
         %{value: value, operator: op} when not is_nil(value) ->
-          [%{field: :verified_actor, op: op, value: value}]
+          [Tuist.ReportActor.filter(value, op)]
 
         _ ->
           []
@@ -310,11 +310,11 @@ defmodule TuistWeb.GradleBuildRunsLive do
             display_name: dgettext("dashboard_gradle", "Ran by"),
             type: :option,
             searchable: true,
-            options: [:ci] ++ Enum.map(users, fn user -> user.account.id end),
+            options: [:ci] ++ Enum.map(users, &Tuist.ReportActor.filter_key/1),
             options_display_names:
               Map.merge(
                 %{ci: "CI"},
-                Map.new(users, fn user -> {user.account.id, user.account.name} end)
+                Map.new(users, &{Tuist.ReportActor.filter_key(&1), Accounts.member_reference(&1)})
               ),
             operator: :==,
             value: nil

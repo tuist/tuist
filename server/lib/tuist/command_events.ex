@@ -182,7 +182,7 @@ defmodule Tuist.CommandEvents do
     case runs |> Enum.map(& &1.user_id) |> Enum.reject(&is_nil/1) do
       user_ids when user_ids != [] ->
         users = Tuist.Accounts.list_users_with_accounts_by_ids(user_ids)
-        user_map = Map.new(users, &{&1.id, &1.account.name})
+        user_map = Map.new(users, &{&1.id, Tuist.Accounts.member_reference(&1)})
 
         build_run_user_map(runs, user_map)
 
@@ -1116,7 +1116,7 @@ defmodule Tuist.CommandEvents do
       else
         user_ids
         |> Tuist.Accounts.list_users_with_accounts_by_ids()
-        |> Map.new(&{&1.id, &1.account.name})
+        |> Map.new(&{&1.id, Tuist.Accounts.member_reference(&1)})
       end
 
     Enum.map(events, fn event ->

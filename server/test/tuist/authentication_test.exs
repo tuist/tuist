@@ -116,6 +116,73 @@ defmodule Tuist.AuthenticationTest do
     assert NaiveDateTime.diff(NaiveDateTime.utc_now(:second), refreshed.last_sign_in_at, :day) == 0
   end
 
+  test "an owner's key on the organization they share counts as activity, a teammate's does not" do
+    owner = AccountsFixtures.user_fixture(email: "sharing-owner@workforce.example")
+    teammate = AccountsFixtures.user_fixture()
+    {:ok, org} = Accounts.get_organization_by_id(owner.account.organization_id)
+    Accounts.add_user_to_organization(teammate, org, role: :admin)
+    now = NaiveDateTime.utc_now(:second)
+    dormant = fn -> now |> Accounts.Dormancy.list_disable_candidates({"workforce.example", []}) |> Enum.map(& &1.id) end
+
+    for ready? <- [false, true] do
+      stub(Tuist.Environment, :identity_readers_ready?, fn -> ready? end)
+
+      use_token = fn creator ->
+        attrs = %{account: owner.account, created_by_user: creator, scopes: ["ci"], name: "t#{unique_integer()}"}
+        {:ok, {_, value}} = Accounts.create_account_token(attrs)
+
+        Repo.update_all(from(u in User, where: u.id == ^owner.id),
+          set: [last_sign_in_at: NaiveDateTime.add(now, -200, :day)]
+        )
+
+        assert %AuthenticatedAccount{} = Authentication.authenticated_subject(value)
+      end
+
+      use_token.(teammate)
+      assert dormant.() == [owner.id]
+      use_token.(owner)
+      assert dormant.() == []
+    end
+  end
+
+  test "only a detached sole member's own key prevents workforce retirement" do
+    owner = AccountsFixtures.user_fixture(email: "operator@workforce.example")
+    {:ok, org} = Accounts.get_organization_by_id(owner.account.organization_id)
+    user = AccountsFixtures.unlink_user(owner)
+    now = NaiveDateTime.utc_now(:second)
+    dormant = fn -> now |> Accounts.Dormancy.list_disable_candidates({"workforce.example", []}) |> Enum.map(& &1.id) end
+
+    age = fn ->
+      Repo.update_all(from(u in User, where: u.id == ^user.id),
+        set: [last_sign_in_at: NaiveDateTime.add(now, -200, :day)]
+      )
+    end
+
+    create = fn kind ->
+      {:ok, {_, value}} =
+        Accounts.create_account_token(%{
+          account: owner.account,
+          created_by_user: user,
+          creator_kind: kind,
+          scopes: ["ci"],
+          name: kind
+        })
+
+      value
+    end
+
+    age.()
+    assert %AuthenticatedAccount{} = Authentication.authenticated_subject(create.("agent"))
+    assert dormant.() == [user.id]
+    token = create.("user")
+    assert %AuthenticatedAccount{issued_by: nil} = Authentication.authenticated_subject(token)
+    assert dormant.() == []
+    age.()
+    Accounts.add_user_to_organization(AccountsFixtures.user_fixture(), org)
+    assert %AuthenticatedAccount{} = Authentication.authenticated_subject(token)
+    assert dormant.() == [user.id]
+  end
+
   test "a shared organization's tokens neither count as its person's activity nor stop when they are deactivated" do
     owner = AccountsFixtures.user_fixture(preload: [:account])
     member = AccountsFixtures.user_fixture(preload: [:account])

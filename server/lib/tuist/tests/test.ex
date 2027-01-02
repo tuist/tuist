@@ -22,6 +22,7 @@ defmodule Tuist.Tests.Test do
       :macos_version,
       :account_id,
       :verified_actor,
+      :verified_user,
       :claimed_actor_id,
       :is_ci,
       :build_system,
@@ -31,6 +32,11 @@ defmodule Tuist.Tests.Test do
     sortable: [:ran_at, :duration, :inserted_at],
     adapter_opts: [
       custom_fields: [
+        verified_user: [
+          filter: {Tuist.ReportActor, :verified_user_filter, []},
+          ecto_type: :integer,
+          operators: [:==, :!=]
+        ],
         verified_actor: [
           filter: {Tuist.ReportActor, :verified_account_filter, []},
           ecto_type: :integer,
@@ -80,6 +86,7 @@ defmodule Tuist.Tests.Test do
     field :project_id, Ch, type: "Int64"
     field :account_id, Ch, type: "Int64"
     field :actor_account_id, Ch, type: "Int64", default: 0
+    field :actor_user_id, Ch, type: "Nullable(Int64)"
     field :claimed_actor_id, Ch, type: "String", default: ""
     field :submission_auth, Ch, type: "LowCardinality(String)", default: ""
     belongs_to :actor_account, Account, foreign_key: :actor_account_id, define_field: false
@@ -139,6 +146,7 @@ defmodule Tuist.Tests.Test do
       :project_id,
       :account_id,
       :actor_account_id,
+      :actor_user_id,
       :claimed_actor_id,
       :submission_auth,
       :status,

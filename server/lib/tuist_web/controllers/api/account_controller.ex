@@ -95,7 +95,7 @@ defmodule TuistWeb.API.AccountController do
     with {:ok, account} <- get_account(handle),
          {:ok, account} <- deletable(account, conn),
          :ok <- authorize_delete(current_user, account, conn),
-         :ok <- delete(account, conn) do
+         :ok <- delete(account, current_user, conn) do
       conn
       |> put_status(:no_content)
       |> json(%{})
@@ -110,7 +110,12 @@ defmodule TuistWeb.API.AccountController do
         |> put_status(:forbidden)
         |> json(%{message: "Remove the other members of #{handle} before deleting the account."})
 
-      {:error, :forbidden} ->
+      {:error, :dependent_credentials} ->
+        conn
+        |> put_status(:forbidden)
+        |> json(%{message: "Rotate or revoke the API keys you created in other organizations first."})
+
+      {:error, reason} when reason in [:stale_identity, :forbidden] ->
         conn
         |> put_status(:forbidden)
         |> json(%{message: "The authenticated subject is not authorized to perform this action"})
@@ -147,15 +152,17 @@ defmodule TuistWeb.API.AccountController do
 
   defp authorize_delete(user, account, conn) do
     with :ok <- Authorization.authorize(:account_delete, user, account) do
-      if cli?(conn) and Accounts.organization?(account), do: :ok, else: authorize_owner(user, account)
+      cond do
+        cli?(conn) and Accounts.organization?(account) -> :ok
+        is_nil(user.account) -> {:error, :forbidden}
+        true -> authorize_owner(user, account)
+      end
     end
   end
 
-  defp delete(account, conn) do
+  defp delete(account, user, conn) do
     if cli?(conn) and Accounts.organization?(account) do
-      {:ok, organization} = Accounts.get_organization_by_id(account.organization_id)
-      Accounts.delete_organization!(organization)
-      :ok
+      Accounts.delete_workspace(account, user, :account_delete)
     else
       case Accounts.delete_account!(account) do
         {:error, reason} -> {:error, reason}

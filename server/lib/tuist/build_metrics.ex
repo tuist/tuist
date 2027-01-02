@@ -8,6 +8,7 @@ defmodule Tuist.BuildMetrics do
 
   import Ecto.Query
 
+  alias Tuist.Accounts
   alias Tuist.Accounts.Account
   alias Tuist.ClickHouseRepo
   alias Tuist.Repo
@@ -116,6 +117,7 @@ defmodule Tuist.BuildMetrics do
     """
     SELECT #{if system == "bazel", do: "invocation_id", else: "toString(id)"} AS id, #{duration} AS duration_ms, #{started} AS started_at,
       inserted_at, #{user} AS account_id, #{tasks} AS requested_tasks,
+      #{if system == "bazel", do: "NULL", else: "if(submission_auth = 'token', actor_user_id, NULL)"} AS verified_user_id,
       #{if system == "bazel", do: "custom_values['tuist.reported_user']", else: "claimed_actor_id"} AS reported_user,
       #{workload} AS workload, #{category} AS failure_category, git_branch, is_ci,
       #{status} AS status,
@@ -292,6 +294,7 @@ defmodule Tuist.BuildMetrics do
     """
     SELECT run_id AS id, wall_ms AS duration_ms, started_at, started_at AS inserted_at,
       coalesce(account_id, 0)::bigint AS account_id, ARRAY[coalesce(command_display, kind)] AS requested_tasks,
+      actor_user_id AS verified_user_id,
       '' AS reported_user, kind AS workload, coalesce(git_branch, '') AS git_branch, is_ci,
       CASE WHEN nullif(cancellation_reason, '') IS NOT NULL THEN 'cancelled'
         WHEN exit_status = 0 THEN 'success' ELSE 'failure' END AS status,
@@ -483,32 +486,49 @@ defmodule Tuist.BuildMetrics do
         prefix <>
           """
           SELECT id, #{timestamp_sql(params, "started_at")}, duration_ms,
-            account_id, requested_tasks, workload, failure_category, git_branch, reported_user
+            account_id, requested_tasks, workload, failure_category, git_branch, reported_user, verified_user_id
           FROM cohort WHERE status = 'failure' ORDER BY inserted_at DESC, id DESC LIMIT 100
           """,
         params
       )
 
     account_ids = rows |> Enum.map(&Enum.at(&1, 3)) |> Enum.uniq()
-    accounts = Map.new(Repo.all(from a in Account, where: a.id in ^account_ids, select: {a.id, a.name}))
+
+    accounts =
+      Map.new(Repo.all(from a in Account, where: a.id in ^account_ids, select: {a.id, map(a, [:name, :user_id])}))
 
     %{
       rows:
-        Enum.map(rows, fn [id, started_at, duration, account_id, tasks, workload, category, branch, reported_user] ->
+        Enum.map(rows, fn [
+                            id,
+                            started_at,
+                            duration,
+                            account_id,
+                            tasks,
+                            workload,
+                            category,
+                            branch,
+                            reported_user,
+                            user_id
+                          ] ->
           %{
             id: id,
             build_system: params.build_system,
             started_at: started_at,
             duration_ms: duration,
             user:
-              Map.get(
-                accounts,
-                account_id,
-                if(Tuist.ReportActor.valid_identifier?(reported_user),
-                  do: "Unverified: " <> reported_user,
-                  else: "Unknown"
-                )
-              ),
+              case Accounts.author_account(accounts[account_id], user_id) do
+                %{name: name} ->
+                  name
+
+                nil when is_integer(user_id) and user_id > 0 ->
+                  "user:#{user_id}"
+
+                nil ->
+                  if Tuist.ReportActor.valid_identifier?(reported_user),
+                    do: "Unverified: " <> reported_user,
+                    else: "Unknown"
+              end,
             requested_tasks: tasks,
             workload: workload,
             failure_category: category,

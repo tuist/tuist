@@ -88,7 +88,7 @@ defmodule Tuist.MCP.Components.Tools.AddOrganizationMember do
        %{
          id: member.id,
          email: member.email,
-         name: member.account.name,
+         name: Accounts.member_reference(member),
          organization_handle: account.name,
          role: role
        }}

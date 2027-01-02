@@ -27,10 +27,10 @@ defmodule TuistWeb.API.ArtifactsController do
 
   def commit(conn, %{"key" => key}) do
     intent = conn.body_params
-    subject = Authentication.authenticated_subject(conn)
-    creator = if is_map(subject), do: get_in(subject, [Access.key(:account), Access.key(:id)])
+    account = Authentication.authenticated_subject_account(conn)
+    user = Authentication.attributed_user(conn)
 
-    case Artifacts.commit(conn.assigns.selected_project, key, intent, creator) do
+    case Artifacts.commit(conn.assigns.selected_project, key, intent, account && account.id, user && user.id) do
       {:ok, publication} -> json(conn, receipt(conn, publication))
       error -> failure(conn, error)
     end

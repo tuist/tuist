@@ -172,6 +172,64 @@ defmodule Tuist.Shards.ImmutableReportsTest do
     refute_received :parent_lookup
   end
 
+  test "verified user filters bind the project inside each parent membership query" do
+    project_id = 123_456_789
+    run = %Test{id: UUIDv7.generate(), project_id: project_id, reporting_version: 1}
+
+    for {field, parent_count} <- [test_case_id: 2, test_run_id: 1] do
+      filters = [
+        %{field: :project_id, op: :==, value: project_id},
+        %{field: field, op: :==, value: run.id},
+        %{field: :verified_user, op: :==, value: 1002}
+      ]
+
+      expect(ClickHouseRepo, :all, fn query, _opts ->
+        {_sql, params} = Ecto.Adapters.ClickHouse.to_sql(:all, query)
+        # The outer case query also binds the project, even without pushdown.
+        assert Enum.count(params, &(&1 == project_id)) == parent_count + 1
+        []
+      end)
+
+      assert {[], _} = Tests.list_test_case_runs(%{filters: filters}, test_run: run)
+    end
+  end
+
+  test "each immutable shard keeps its own verified author across lists, filters and details", %{project: project} do
+    %{plan: plan} = plan(project, 3)
+    authors = %{0 => 1001, 1 => 1002, 2 => nil}
+
+    for {index, user_id} <- authors do
+      assert {:ok, _} =
+               report(project, plan, index,
+                 actor_account_id: 0,
+                 actor_user_id: user_id,
+                 submission_auth: "token",
+                 test_modules: [
+                   %{
+                     name: "Tests#{index}",
+                     status: "success",
+                     test_cases: [%{name: "test_#{index}", status: "success", duration: 10}]
+                   }
+                 ]
+               )
+    end
+
+    {:ok, run} = Tests.get_test(plan.id, preload: [:test_case_runs])
+    assert Map.new(run.test_case_runs, &{&1.shard_index, &1.actor_user_id}) == authors
+
+    for row <- run.test_case_runs do
+      assert {:ok, detail} = Tests.get_test_case_run_by_id(row.id, project_id: project.id)
+      assert detail.actor_user_id == authors[row.shard_index]
+    end
+
+    for {field, value} <- [test_run_id: plan.id, project_id: project.id], {op, indices} <- [{:==, [1]}, {:!=, [0, 2]}] do
+      filters = [%{field: field, op: :==, value: value}, %{field: :verified_user, op: op, value: 1002}]
+      {rows, meta} = Tests.list_test_case_runs(%{filters: filters})
+      assert meta.total_count == length(indices)
+      assert Map.new(rows, &{&1.shard_index, &1.actor_user_id}) == Map.take(authors, indices)
+    end
+  end
+
   test "actor attribution and filters follow the selected immutable execution", %{project: project} do
     %{plan: plan} = plan(project, 1)
     actor_id = project.account_id
@@ -180,6 +238,7 @@ defmodule Tuist.Shards.ImmutableReportsTest do
       report(project, plan, 0,
         shard_attempt: attempt,
         actor_account_id: actor_id,
+        actor_user_id: 987_654 + attempt,
         claimed_actor_id: claim,
         submission_auth: "token",
         status: status,
@@ -189,8 +248,12 @@ defmodule Tuist.Shards.ImmutableReportsTest do
 
     assert {:ok, run} = Tests.get_test(plan.id)
     assert run.actor_account_id == actor_id
+    assert run.actor_user_id == 987_655
     assert run.claimed_actor_id == "current"
     assert run.submission_auth == "token"
+
+    filters = [%{field: :project_id, op: :==, value: project.id}, %{field: :verified_user, op: :==, value: 987_654}]
+    assert {[%{status: "failure", actor_user_id: 987_654}], _} = Tests.list_test_case_runs(%{filters: filters})
 
     for scope <- [:test_run_id, :shard_id] do
       {cases, _} =
@@ -198,6 +261,7 @@ defmodule Tuist.Shards.ImmutableReportsTest do
           filters: [
             %{field: scope, op: :==, value: plan.id},
             %{field: :verified_actor, op: :==, value: actor_id},
+            %{field: :verified_user, op: :==, value: 987_655},
             %{field: :claimed_actor_id, op: :==, value: "current"}
           ]
         })

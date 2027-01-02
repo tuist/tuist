@@ -163,6 +163,7 @@ defmodule TuistWeb.AgentAuthControllerTest do
     end
 
     test "registers an anonymous API key and claims it later", %{conn: conn} do
+      stub(Tuist.Environment, :identity_readers_ready?, fn -> false end)
       email = AccountsFixtures.unique_user_email()
 
       conn =
@@ -213,6 +214,7 @@ defmodule TuistWeb.AgentAuthControllerTest do
 
       {:ok, claimed_user} = Accounts.get_user_by_email(email)
       assert claimed_user_id == claimed_user.id
+      assert {:ok, %{created_by_user_id: nil, creator_kind: nil}} = Accounts.account_token(response["credential"])
     end
 
     test "rejects anonymous access token registration", %{conn: conn} do
@@ -392,6 +394,78 @@ defmodule TuistWeb.AgentAuthControllerTest do
   end
 
   describe "claim completion" do
+    test "a detached claimant must select an organization that permits the MCP key", %{conn: conn} do
+      owner = AccountsFixtures.user_fixture(email_verified_at: DateTime.utc_now(:second))
+      user = AccountsFixtures.unlink_user(owner)
+      other = AccountsFixtures.organization_fixture()
+      Accounts.add_user_to_organization(user, other, role: :viewer)
+
+      registration =
+        conn
+        |> post("/agent/auth", %{
+          "type" => "identity_assertion",
+          "assertion_type" => "verified_email",
+          "assertion" => user.email,
+          "requested_credential_type" => "api_key"
+        })
+        |> json_response(200)
+
+      assert_delivered_email_matches(%{html_body: html_body})
+
+      otp =
+        build_conn()
+        |> get("/agent/auth/claim/view", %{"token" => extract_claim_view_token(html_body)})
+        |> html_response(200)
+        |> extract_otp()
+
+      complete = fn params ->
+        post(
+          build_conn(),
+          "/agent/auth/claim/complete",
+          Map.merge(%{"claim_token" => registration["claim_token"], "otp" => otp}, params)
+        )
+      end
+
+      # Detachment committed after the email lookup but before issuance.
+      stub(Accounts, :get_user_by_email, fn _ -> {:ok, owner} end)
+      assert json_response(complete.(%{}), 400)["error"] == "organization_required"
+
+      for handle <- [other.account.name, "unknown-workspace", [owner.account.name]] do
+        assert json_response(complete.(%{"account_handle" => handle}), 403)["error"] == "organization_denied"
+      end
+
+      refute Repo.get_by(AccountToken, created_by_user_id: user.id)
+      response = json_response(complete.(%{"account_handle" => owner.account.name}), 200)
+      assert {:ok, key} = Accounts.account_token(response["credential"])
+      assert key.account_id == owner.account.id
+      assert key.created_by_user_id == user.id
+      assert key.created_by_account_id == nil
+      assert key.scopes == ["mcp"]
+    end
+
+    test "a detached provider identity can choose the organization that stores the key", %{conn: conn} do
+      owner = AccountsFixtures.user_fixture(email_verified_at: DateTime.utc_now(:second))
+      user = AccountsFixtures.unlink_user(owner)
+      {provider, assertion} = id_jag(user.email, "workspace-#{user.id}")
+      stub(Tuist.Environment, :agent_auth_trusted_providers, fn -> [provider] end)
+      stub(Accounts, :get_user_by_email, fn _ -> {:ok, owner} end)
+
+      response =
+        conn
+        |> post("/agent/auth", %{
+          "type" => "identity_assertion",
+          "assertion_type" => "urn:ietf:params:oauth:token-type:id-jag",
+          "assertion" => assertion,
+          "requested_credential_type" => "api_key",
+          "account_handle" => owner.account.name
+        })
+        |> json_response(200)
+
+      assert {:ok, key} = Accounts.account_token(response["credential"])
+      assert key.account_id == owner.account.id and key.created_by_user_id == user.id
+      assert is_nil(key.created_by_account_id)
+    end
+
     test "refuses an API key for a person who deleted their organization", %{conn: conn} do
       user = AccountsFixtures.user_fixture(preload: [:account])
       {:ok, organization} = Accounts.get_organization_by_id(user.account.organization_id)
@@ -503,6 +577,22 @@ defmodule TuistWeb.AgentAuthControllerTest do
       end
     end
 
+    test "a paused signer leaves the same OTP usable after recovery", %{conn: conn} do
+      user = AccountsFixtures.user_fixture(preload: [:account], email_verified_at: DateTime.utc_now(:second))
+      Repo.update!(Ecto.Changeset.change(user.account, user_id: nil))
+      %{claim_token: token, claim_view_token: view} = register_agent(user.email)
+      otp = conn |> get("/agent/auth/claim/view", %{"token" => view}) |> html_response(200) |> extract_otp()
+      params = %{"claim_token" => token, "otp" => otp}
+      stub(Tuist.Environment, :personal_grant_signing_key, fn -> nil end)
+      failed = post(build_conn(), "/agent/auth/claim/complete", params)
+      assert json_response(failed, 503)["error"] == "temporarily_unavailable"
+
+      key = JOSE.JWK.generate_key({:okp, :Ed25519})
+      stub(Tuist.Environment, :personal_grant_public_key, fn -> JOSE.JWK.to_public(key) end)
+      stub(Tuist.Environment, :personal_grant_signing_key, fn -> key end)
+      assert json_response(post(build_conn(), "/agent/auth/claim/complete", params), 200)["credential"]
+    end
+
     test "renders the OTP page and exchanges the OTP for an access token", %{conn: conn} do
       email = AccountsFixtures.unique_user_email()
       %{claim_token: claim_token, claim_view_token: claim_view_token} = register_agent(email)
@@ -593,6 +683,71 @@ defmodule TuistWeb.AgentAuthControllerTest do
   end
 
   describe "POST /agent/auth/revoke" do
+    for linked <- [true, false] do
+      test "agent bearer use does not reset operator dormancy (linked: #{linked})", %{conn: conn} do
+        user =
+          AccountsFixtures.user_fixture(email: "operator@workforce.example", email_verified_at: DateTime.utc_now(:second))
+
+        if !unquote(linked), do: AccountsFixtures.unlink_user(user)
+        key = JOSE.JWK.generate_key({:okp, :Ed25519})
+        stub(Tuist.Environment, :personal_grant_public_key, fn -> JOSE.JWK.to_public(key) end)
+        stub(Tuist.Environment, :personal_grant_signing_key, fn -> key end)
+        {provider, assertion} = id_jag(user.email, "operator-agent")
+        stub(Tuist.Environment, :agent_auth_trusted_providers, fn -> [provider] end)
+
+        response =
+          conn
+          |> post("/agent/auth", %{
+            "type" => "identity_assertion",
+            "assertion_type" => "urn:ietf:params:oauth:token-type:id-jag",
+            "assertion" => assertion,
+            "requested_credential_type" => "access_token"
+          })
+          |> json_response(200)
+
+        now = NaiveDateTime.utc_now(:second)
+        Repo.update!(Ecto.Changeset.change(user, last_sign_in_at: NaiveDateTime.add(now, -200, :day)))
+        assert %AuthenticatedAccount{} = Authentication.authenticated_subject(response["credential"])
+        assert [operator] = Accounts.Dormancy.list_disable_candidates(now, {"workforce.example", []})
+        assert operator.id == user.id
+      end
+    end
+
+    test "a delegation without an owner link is bound to its registration", %{conn: conn} do
+      user = AccountsFixtures.user_fixture(preload: [:account], email_verified_at: DateTime.utc_now(:second))
+      Repo.update!(Ecto.Changeset.change(user.account, user_id: nil))
+      key = JOSE.JWK.generate_key({:okp, :Ed25519})
+      stub(Tuist.Environment, :personal_grant_public_key, fn -> JOSE.JWK.to_public(key) end)
+      stub(Tuist.Environment, :personal_grant_signing_key, fn -> key end)
+      {provider, assertion, jwk} = id_jag_with_jwk(user.email, "unlinked-agent")
+      stub(Tuist.Environment, :agent_auth_trusted_providers, fn -> [provider] end)
+
+      response =
+        conn
+        |> post("/agent/auth", %{
+          "type" => "identity_assertion",
+          "assertion_type" => "urn:ietf:params:oauth:token-type:id-jag",
+          "assertion" => assertion,
+          "requested_credential_type" => "access_token"
+        })
+        |> json_response(200)
+
+      token = response["credential"]
+
+      assert %AuthenticatedAccount{account: nil, issued_by: person, agent_registration_id: id} =
+               Authentication.authenticated_subject(token)
+
+      assert person.id == user.id
+      assert Repo.get!(AgentRegistration, id).claimed_by_user_id == user.id
+
+      build_conn()
+      |> put_req_header("content-type", "application/logout+jwt")
+      |> post("/agent/auth/revoke", logout_token(jwk, "unlinked-logout"))
+      |> json_response(200)
+
+      refute Authentication.authenticated_subject(token)
+    end
+
     test "revokes credentials issued for an agent-verified delegation", %{conn: conn} do
       email = AccountsFixtures.unique_user_email()
       {provider, assertion, jwk} = id_jag_with_jwk(email, "jti-to-revoke")

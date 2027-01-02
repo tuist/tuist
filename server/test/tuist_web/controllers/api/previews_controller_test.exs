@@ -244,6 +244,9 @@ defmodule TuistWeb.PreviewsControllerTest do
       assert Enum.sort(app_build.supported_platforms) == [:ios, :watchos]
       assert response_data["preview_id"] == app_build.id
 
+      assert app_build.preview.created_by_user_id == user.id
+      assert app_build.preview.created_from_ci == false
+
       assert Map.take(app_build.preview, [
                :display_name,
                :version,
@@ -554,7 +557,7 @@ defmodule TuistWeb.PreviewsControllerTest do
       )
       |> json_response(:ok)
 
-      assert [%Preview{created_by_account_id: nil}] = Repo.all(Preview)
+      assert [%Preview{created_by_account_id: nil, created_by_user_id: nil, created_from_ci: true}] = Repo.all(Preview)
     end
 
     test "does not create a new preview when account and commit_sha are the same", %{
@@ -1608,6 +1611,26 @@ defmodule TuistWeb.PreviewsControllerTest do
         |> json_response(:ok)
 
       assert Enum.map(response["builds"], & &1["id"]) == [completed.id]
+    end
+
+    test "a detached uploader is neither a renamed workspace nor CI", %{
+      conn: conn,
+      user: user,
+      project: project,
+      account: account
+    } do
+      uploader = AccountsFixtures.user_fixture()
+      preview = AppBuildsFixtures.preview_fixture(project: project, created_by_account_id: uploader.account.id)
+      preview |> Ecto.Changeset.change(created_by_user_id: uploader.id, created_from_ci: nil) |> Repo.update!()
+      uploader.account |> Ecto.Changeset.change(user_id: nil, name: "renamed-#{uploader.id}") |> Repo.update!()
+
+      response =
+        conn
+        |> Authentication.put_current_user(user)
+        |> get(~p"/api/projects/#{account.name}/#{project.name}/previews/#{preview.id}")
+        |> json_response(:ok)
+
+      assert %{"created_by" => nil, "created_from_ci" => false} = response
     end
 
     test "return preview download URL", %{

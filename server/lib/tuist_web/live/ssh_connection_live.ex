@@ -1,5 +1,5 @@
 defmodule TuistWeb.SSHConnectionLive do
-  @moduledoc "Browser confirmation for one SSH connection to a protected workspace."
+  @moduledoc "Browser confirmation for one SSH connection to a protected organization."
   use TuistWeb, :live_view
   use Noora
 
@@ -40,7 +40,7 @@ defmodule TuistWeb.SSHConnectionLive do
       subtitle={
         dgettext(
           "dashboard_auth",
-          "Only continue if you started this connection. It can access this workspace’s sandboxes for up to eight hours."
+          "Only continue if you started this connection. It can access this organization’s sandboxes for up to eight hours."
         )
       }
     >

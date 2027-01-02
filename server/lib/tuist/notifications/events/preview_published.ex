@@ -130,6 +130,9 @@ defmodule Tuist.Notifications.Events.PreviewPublished do
   defp value_matches?(%{"operator" => "contains", "value" => text}, value),
     do: String.contains?(String.downcase(value), String.downcase(text))
 
+  defp published_by?(%Preview{created_from_ci: ci, created_by_user_id: id}, user_id) when is_boolean(ci),
+    do: not is_nil(id) and id == user_id
+
   defp published_by?(%Preview{created_by_account_id: nil}, _user_id), do: false
 
   defp published_by?(%Preview{created_by_account_id: account_id}, user_id) do

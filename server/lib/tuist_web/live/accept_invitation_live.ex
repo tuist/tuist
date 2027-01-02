@@ -147,7 +147,7 @@ defmodule TuistWeb.AcceptInvitationLive do
                     {dgettext(
                       "dashboard_account",
                       "%{inviter} has invited you to join the %{organization} organization",
-                      inviter: invitation.inviter.account.name,
+                      inviter: Accounts.member_reference(invitation.inviter),
                       organization: organization.account.name
                     )}
                   </span>

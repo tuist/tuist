@@ -3,12 +3,14 @@ defmodule Tuist.Accounts.AuthenticatedAccount do
   This module defines an authenticated account from an account token.
 
   Fields:
-  - `account` - The account that owns the token
+  - `account` - The account that owns the token, or the optional legacy link for a personal grant
+  - `personal` - A verified scoped user grant whose subject stays the same through detachment
   - `scopes` - List of scope strings the token has access to
   - `all_projects` - When true, token has access to all projects under the account
   - `project_ids` - When all_projects is false, list of project IDs the token can access
   - `token_id` - The ID of the token used for authentication
   - `created_by_account_id` - The ID of the account that created this token
+  - `created_by_user_id` - Durable creator attribution, never an OAuth delegation
   - `issued_by` - The user who authorized the token (set for OAuth tokens to enable cross-org access)
   - `client_id` - The OAuth client identified by the signed token
   - `agent_registration_id` - The auth.md registration that issued the token
@@ -33,11 +35,13 @@ defmodule Tuist.Accounts.AuthenticatedAccount do
   @enforce_keys [:account, :scopes]
   defstruct [
     :account,
+    :personal,
     :scopes,
     :all_projects,
     :project_ids,
     :token_id,
     :created_by_account_id,
+    :created_by_user_id,
     :issued_by,
     :client_id,
     :agent_registration_id,

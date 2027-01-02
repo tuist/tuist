@@ -4,9 +4,9 @@
 // its ServiceAccount: every decision (who the key is, which sandboxes they
 // reach, the relay ticket) is Phoenix's, asked on each call.
 //
-// The SSH user picks the target: none opens the lobby (ls, new, ssh <id>),
-// an account handle attaches to its newest running or paused sandbox, a
-// sandbox's name or an id prefix to that sandbox. Linux sandboxes run a terminal over sandboxd's
+// The SSH user names an organization+sandbox or opens the lobby. Linked users
+// can also select an account's newest sandbox by handle or a sandbox by
+// name or id prefix. Linux sandboxes run a terminal over sandboxd's
 // direct endpoint (GET /v1/pty); macOS sandboxes reach the guest's own sshd
 // through the port relay, with a key this gateway makes for the session.
 // `ssh -L` reaches the sandbox's own loopback ports through that relay too.
@@ -862,9 +862,9 @@ func (g *gateway) create(ctx context.Context, key, account, platform, name, repo
 		var refusal *controlError
 		switch {
 		case errors.As(err, &refusal) && refusal.Code == "repository_not_connected" && account == "":
-			fmt.Fprintf(out, "No Tuist project you can reach is connected to %s. For a protected workspace, use new --account <handle> --repository %s in the lobby.\n", repository, repository)
+			fmt.Fprintf(out, "No Tuist project you can reach is connected to %s. For a protected organization, use new --account <org> --repository %s in the lobby.\n", repository, repository)
 		case errors.As(err, &refusal) && refusal.Code == "repository_not_connected":
-			fmt.Fprintf(out, "No Tuist project of %s is connected to %s. Connect one under Project settings > Integrations, or leave out --account to use the account that has one.\n", account, repository)
+			fmt.Fprintf(out, "No Tuist project of %s is connected to %s. Connect one under Project settings > Integrations, or leave out --account to use the organization that has one.\n", account, repository)
 		default:
 			fmt.Fprintf(out, "Could not create it: %v\n", err)
 		}
@@ -911,7 +911,7 @@ func (g *gateway) lobby(ctx context.Context, conn *ssh.ServerConn, key string, c
 	if handle := conn.Permissions.Extensions["handle"]; handle != "" {
 		fmt.Fprintf(out, "Signed in as %s. Type help for commands.\n", handle)
 	} else {
-		fmt.Fprintln(out, "Signed in. Use new --account <handle> to create a sandbox. Type help for commands.")
+		fmt.Fprintln(out, "Signed in. Use ssh <org>+<name or id> to connect or new --account <org> to create a sandbox. Type help for commands.")
 	}
 	code := 0
 	for {
@@ -929,7 +929,7 @@ func (g *gateway) lobby(ctx context.Context, conn *ssh.ServerConn, key string, c
 		if args[0] == "ssh" {
 			// Hand the channel to the sandbox; the lobby ends with it.
 			if len(args) != 2 {
-				fmt.Fprintf(out, "usage: ssh <sandbox name, id or prefix>\n")
+				fmt.Fprintln(out, "usage: ssh <org>+<name or id>")
 				continue
 			}
 			var resolved struct {
@@ -939,7 +939,7 @@ func (g *gateway) lobby(ctx context.Context, conn *ssh.ServerConn, key string, c
 			// Take the form `new` and `ls` print for the shell too: <id>@host.
 			target, _, _ := strings.Cut(args[1], "@")
 			if err := g.interactive(ctx, "resolve", key, map[string]string{"target": targetOf(target)}, &resolved, channel, true); err != nil || resolved.Result != "sandbox" {
-				fmt.Fprintf(out, "%s\n", orMessage(err, "No sandbox matches that."))
+				fmt.Fprintf(out, "%s\n", orMessage(err, "No sandbox matches that. Try ssh <org>+<name or id>."))
 				continue
 			}
 			return g.attach(ctx, key, resolved.Sandbox.ID, target, channel, req, &lineWriter{w: channel, crlf: true})
@@ -956,12 +956,14 @@ func sshConfigCommand() string {
 	return "tuist sandbox ssh-config --host " + hostName
 }
 
-// targetOf is the sandbox an SSH user names. A `~/.ssh/config` rule
-// (`tuist sandbox ssh-config`) sends `ssh <name>.tuist.run` as the user
-// `<name>.tuist.run`, since SSH doesn't tell the server the hostname the
-// client typed.
+// The CLI marks qualified hostnames with a leading + (User +%n). A direct
+// username like team+build.tuist.run names a guest literally called build.tuist.run.
 func targetOf(user string) string {
-	// A qualified username isn't a hostname. Its suffix belongs to the guest.
+	if hostname, marked := strings.CutPrefix(user, "+"); marked {
+		if target, ok := strings.CutSuffix(hostname, "."+hostName); ok && strings.Contains(target, "+") {
+			return target
+		}
+	}
 	if strings.Contains(user, "+") {
 		return user
 	}
@@ -1007,7 +1009,7 @@ func (g *gateway) lobbyCommand(ctx context.Context, conn *ssh.ServerConn, key st
 	switch rest[0] {
 	case "login":
 		if len(rest) != 2 {
-			fmt.Fprintln(out, "usage: login <handle>")
+			fmt.Fprintln(out, "usage: login <org>")
 			return 1
 		}
 		if err := g.interactive(ctx, "login", key, map[string]string{"account": rest[1]}, nil, channel, req.pty); err != nil {
@@ -1032,14 +1034,14 @@ func (g *gateway) lobbyCommand(ctx context.Context, conn *ssh.ServerConn, key st
 			return 0
 		}
 		if len(listed.Sandboxes) == 0 {
-			fmt.Fprintf(out, "No sandboxes yet. Create one with: new\n")
+			fmt.Fprintln(out, "No sandboxes yet. Create one with: new --account <org>")
 			return 0
 		}
 		fmt.Fprintf(out, "%-10s %-24s %-20s %-7s %-9s\n", "ID", "NAME", "ACCOUNT", "OS", "STATE")
 		for _, s := range listed.Sandboxes {
 			fmt.Fprintf(out, "%-10s %-24s %-20s %-7s %-9s\n", short(s.ID), cmp.Or(s.Name, "-"), s.Account, s.Platform, s.State)
 		}
-		fmt.Fprintf(out, "\nConnect with: ssh <account>+<name or id>@%s\n", hostName)
+		fmt.Fprintf(out, "\nConnect with: ssh <org>+<name or id>@%s\n", hostName)
 		return 0
 	case "new":
 		account, platform, name, repository := "", "linux", "", ""
@@ -1067,7 +1069,7 @@ func (g *gateway) lobbyCommand(ctx context.Context, conn *ssh.ServerConn, key st
 		// Without --account, a repository picks the account that connects
 		// it, and anything else goes to the member's personal account.
 		if account == "" && conn.Permissions.Extensions["handle"] == "" {
-			fmt.Fprintln(out, "Choose a workspace with --account <handle>.")
+			fmt.Fprintln(out, "Choose an organization with --account <org>.")
 			return 1
 		}
 		if account == "" && repository == "" {
@@ -1101,30 +1103,32 @@ func (g *gateway) lobbyCommand(ctx context.Context, conn *ssh.ServerConn, key st
 	case "help":
 		fmt.Fprintf(out, "Commands:\n"+
 			"  ls [--json]                          your accessible sandboxes\n"+
-			"  login <handle>                       sign in to a protected workspace\n"+
-			"  new [--account <handle>] [--macos] [--name <name>]\n"+
+			"  login <org>                          sign in to a protected organization\n"+
+			"  new --account <org> [--macos] [--name <name>]\n"+
 			"      [--repository <owner/name>]      create a sandbox; a repository gives\n"+
 			"                                       one with it cloned and prebuilt\n"+
-			"  ssh <name or id>                     open a shell in one (interactive only)\n"+
+			"  ssh <org>+<name or id>               open a shell in one (interactive only)\n"+
 			"  whoami                               who your key signs you in as\n"+
 			"  ssh-key ls [--json]                  the SSH keys on your profile\n"+
 			"  ssh-key rm <fingerprint or name>     remove a key\n"+
 			"\nOr connect directly:\n"+
-			"  ssh <account>+<name or id>@%[1]s  select a workspace, signing in if needed\n"+
-			"  ssh <name or id prefix>@%[1]s  that sandbox, resumed if paused\n"+
-			"  ssh <account>@%[1]s            the account's newest sandbox\n"+
-			"  ssh <name or id prefix>.%[1]s  that sandbox, once ~/.ssh/config has the rule\n"+
-			"%[3]s`%[2]s` prints (OpenSSH 10+)\n", hostName, sshConfigCommand(), strings.Repeat(" ", len("  ssh <name or id prefix>.  ")+len(hostName)))
+			"  ssh <org>+<name or id>@%[1]s  select an organization, signing in if needed\n"+
+			"  ssh <org>+<name or id>.%[1]s  with `User +%%n` from `%[2]s` (OpenSSH 10+)\n", hostName, sshConfigCommand())
+		if conn.Permissions.Extensions["handle"] != "" {
+			fmt.Fprintf(out, "  ssh <name or id prefix>@%[1]s  that sandbox, resumed if paused\n"+
+				"  ssh <org>@%[1]s                the organization's newest sandbox\n"+
+				"  ssh <name or id prefix>.%[1]s  with the same SSH config\n", hostName)
+		}
 		return 0
 	}
 	// Members try shell commands here first; say where those run instead.
 	if req.command != "" {
 		fmt.Fprintf(out, "Unknown command %q. %[2]s runs sandbox commands, not a shell. To run it in a sandbox:\n"+
-			"  ssh <id>@%[2]s %[3]s\n"+
+			"  ssh <org>+<id>@%[2]s %[3]s\n"+
 			"(ssh %[2]s ls lists your sandboxes.)\n", rest[0], hostName, req.command)
 	} else {
 		fmt.Fprintf(out, "Unknown command %q. This prompt manages your sandboxes; it is not a shell.\n"+
-			"Open a shell in one with: ssh <id> (ls lists them, new creates one, help shows more)\n", rest[0])
+			"Open a shell in one with: ssh <org>+<id> (ls lists them, new creates one, help shows more)\n", rest[0])
 	}
 	return 1
 }

@@ -39,14 +39,11 @@ defmodule TuistWeb.Plugs.ReportActorPlug do
   end
 
   defp assign_actor(conn, identifier) do
-    actor_account_id =
-      case Authentication.attributed_user(conn) do
-        nil -> 0
-        user -> user.account.id
-      end
+    user = Authentication.attributed_user(conn)
 
     assign(conn, :report_actor, %{
-      actor_account_id: actor_account_id,
+      actor_account_id: (user && user.account && user.account.id) || 0,
+      actor_user_id: user && user.id,
       claimed_actor_id: identifier,
       submission_auth: if(Authentication.authenticated?(conn), do: "token", else: "network_trusted")
     })

@@ -671,6 +671,39 @@ defmodule TuistWeb.API.BundlesControllerTest do
   end
 
   describe "GET /api/projects/:account_handle/:project_handle/bundles/:bundle_id" do
+    test "returns the detached uploader in the existing account field", %{conn: conn, user: user, project: project} do
+      uploader = AccountsFixtures.user_fixture()
+
+      for account_id <- [nil, uploader.account.id] do
+        {:ok, bundle} =
+          Bundles.create_bundle(%{
+            id: UUIDv7.generate(),
+            project_id: project.id,
+            uploaded_by_account_id: account_id,
+            uploaded_by_user_id: uploader.id,
+            app_bundle_id: "com.example.app",
+            name: "App",
+            install_size: 1024,
+            supported_platforms: [:ios],
+            version: "1.0.0",
+            type: :app
+          })
+
+        if account_id do
+          uploader.account |> Ecto.Changeset.change(user_id: nil, name: "renamed-#{uploader.id}") |> Tuist.Repo.update!()
+        end
+
+        response =
+          conn
+          |> Authentication.put_current_user(user)
+          |> get(~p"/api/projects/#{project.account.name}/#{project.name}/bundles/#{bundle.id}")
+          |> json_response(:ok)
+
+        assert response["uploaded_by_account"] == "user:#{uploader.id}"
+        refute Map.has_key?(response, "uploaded_by_user_id")
+      end
+    end
+
     test "returns bundle details", %{conn: conn, user: user, project: project} do
       # Given
       bundle =

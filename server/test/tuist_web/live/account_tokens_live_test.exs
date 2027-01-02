@@ -29,6 +29,22 @@ defmodule TuistWeb.AccountTokensLiveTest do
     %{conn: conn, user: user, account: account}
   end
 
+  test "identifies a detached creator with or without a historical account", %{conn: conn, account: account} do
+    creator = AccountsFixtures.user_fixture()
+    AccountsFixtures.unlink_user(creator)
+
+    for historical_id <- [creator.account.id, nil] do
+      token = AccountsFixtures.account_token_fixture(account: account)
+
+      token
+      |> Ecto.Changeset.change(created_by_user_id: creator.id, created_by_account_id: historical_id, creator_kind: "user")
+      |> Repo.update!()
+
+      {:ok, view, _} = live(conn, ~p"/#{account.name}/settings/tokens/#{token.id}")
+      assert has_element?(view, "[data-part=metadata] [data-part=value]", "user:#{creator.id}")
+    end
+  end
+
   test "lists organization account tokens", %{conn: conn, account: account} do
     ProjectsFixtures.project_fixture(account: account, name: "ios-app")
 

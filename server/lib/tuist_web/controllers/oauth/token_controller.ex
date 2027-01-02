@@ -11,12 +11,17 @@ defmodule TuistWeb.Oauth.TokenController do
   alias Boruta.Oauth.Request
   alias Boruta.Oauth.RevokeApplication
   alias Boruta.Oauth.RevokeRequest
+  alias Boruta.Oauth.Token
   alias Boruta.Oauth.TokenApplication
   alias Boruta.Oauth.TokenResponse
   alias Tuist.Accounts
   alias Tuist.Accounts.User
+  alias Tuist.Authentication.PersonalGrant
   alias Tuist.Authentication.RefreshReplays
   alias Tuist.Environment
+  alias Tuist.OAuth.Clients
+  alias Tuist.OAuth.TokenGenerator
+  alias TuistWeb.Headers
 
   require Logger
 
@@ -76,6 +81,9 @@ defmodule TuistWeb.Oauth.TokenController do
       {:error, :slow_down} ->
         oauth_error(conn, "slow_down", "The claim endpoint is being polled too quickly.")
 
+      {:error, :signer_unavailable} ->
+        issuance_paused(conn)
+
       {:error, _reason} ->
         oauth_error(conn, "expired_token", "The claim token or user-code window has expired.")
     end
@@ -93,50 +101,118 @@ defmodule TuistWeb.Oauth.TokenController do
     case Request.token_request(conn) do
       {:ok, %RefreshTokenRequest{refresh_token: refresh_token} = request}
       when is_binary(refresh_token) and refresh_token != "" ->
-        if refresh_satisfies_sso?(refresh_token) do
-          exchange = fn -> oauth_module().token(conn, CapturedTokenResponse) end
+        case refresh(conn, request) do
+          {:ok, token_data} ->
+            oauth_json(conn, token_data)
 
-          case RefreshReplays.exchange("oauth", refresh_token, refresh_credential(request), exchange) do
-            {:ok, token_data} ->
-              oauth_json(conn, token_data)
+          {:error, %Error{} = error} ->
+            token_error(conn, error)
 
-            {:error, :invalid_refresh_token} ->
-              oauth_error(conn, "invalid_grant", "The refresh token is no longer valid.")
+          {:error, :invalid_refresh_token} ->
+            oauth_error(conn, "invalid_grant", "The refresh token is no longer valid.")
 
-            {:error, %Error{} = error} ->
-              token_error(conn, error)
-          end
-        else
-          # `invalid_grant` makes clients sign in again through the browser,
-          # where the organization's SSO applies.
-          oauth_error(
-            conn,
-            "invalid_grant",
-            "Your organization requires single sign-on. Sign in again through your identity provider."
-          )
+          :sso_required ->
+            # `invalid_grant` makes clients sign in again through the browser,
+            # where the organization's SSO applies.
+            oauth_error(
+              conn,
+              "invalid_grant",
+              "Your organization requires single sign-on. Sign in again through your identity provider."
+            )
         end
 
       _ ->
-        oauth_module().token(conn, __MODULE__)
+        exchange_token(conn, __MODULE__)
     end
+  catch
+    :client_update_required -> update_required(conn)
+    :personal_issuance_disabled -> issuance_paused(conn)
   end
 
   def token(%Plug.Conn{} = conn, _params) do
-    oauth_module().token(conn, __MODULE__)
+    exchange_token(conn, __MODULE__)
+  catch
+    :client_update_required -> update_required(conn)
+    :personal_issuance_disabled -> issuance_paused(conn)
+  end
+
+  defp exchange_token(conn, application) do
+    TokenGenerator.exchange(Headers.personal_identity?(conn), fn -> oauth_module().token(conn, application) end)
+  end
+
+  defp refresh(conn, request) do
+    exchange = fn ->
+      with {:ok, user} <- check_refresh(request.refresh_token, request.client_id) do
+        # A linked personal grant can rotate back to a legacy pair. Hold the
+        # owner lock from Boruta's account reload through the replacement insert
+        # so detachment either sees that pair or precedes the reload.
+        case Accounts.issue_user_credential(user, fn -> exchange_token(conn, CapturedTokenResponse) end) do
+          {:error, :credentials_revoked} -> {:error, :invalid_refresh_token}
+          result -> result
+        end
+      end
+    end
+
+    case RefreshReplays.exchange("oauth", request.refresh_token, refresh_credential(request), exchange) do
+      {:replay, tokens} ->
+        # The spent token may have expired. Recheck ownership, revocation and SSO
+        # on the live replacement bound to this client and scope instead.
+        with {:ok, _user} <- check_refresh(tokens["refresh_token"], request.client_id) do
+          with false <- Headers.personal_identity?(conn),
+               %{claims: %{"type" => "personal"} = claims} <- Tuist.Guardian.peek(tokens["access_token"]),
+               false <- Clients.dynamic_mcp_grant?(request.client_id, claims["scopes"]) do
+            throw(:client_update_required)
+          end
+
+          {:ok, tokens}
+        end
+
+      result ->
+        result
+    end
+  end
+
+  defp update_required(conn), do: oauth_error(conn, "invalid_request", "Update your client to continue signing in.")
+
+  defp issuance_paused(conn) do
+    conn |> put_status(:service_unavailable) |> json(%{error: "temporarily_unavailable"})
   end
 
   # The tokens act for the user in every account, so they are renewed only
   # while their SSO claims (see `Tuist.OAuth.TokenGenerator`), the user's
   # linked identities, or the grace period still satisfy the user's
   # SSO-enforcing organizations. See `Accounts.refresh_sso_claims/2`.
-  # Anything that doesn't decode to a user is left to Boruta to accept or
-  # reject as before.
-  defp refresh_satisfies_sso?(refresh_token) do
-    with {:ok, %{"user_id" => user_id} = claims} <- Tuist.Guardian.decode_and_verify(refresh_token),
-         %User{} = user <- Accounts.get_user_by_id(user_id) do
-      match?({:ok, _}, Accounts.refresh_sso_claims(user, claims))
+  # Older JWTs may omit the issuer. Boruta's resource owner is a user ID;
+  # Guardian's legacy subject is an account ID, never a fallback user ID.
+  defp check_refresh(refresh_token, client_id) do
+    case PersonalGrant.read(refresh_token, "refresh_token") do
+      :legacy -> check_legacy_refresh(refresh_token, client_id)
+      {:ok, %{subject: %{client_id: ^client_id, issued_by: user}, claims: claims}} -> check_sso(user, claims)
+      _ -> {:error, :invalid_refresh_token}
+    end
+  end
+
+  defp check_legacy_refresh(refresh_token, client_id) do
+    with {:ok, %{"type" => "account", "typ" => "refresh_token", "sub" => account_id} = claims} <-
+           Tuist.Guardian.decode_and_verify(refresh_token),
+         %Token{sub: sub, client: %{id: ^client_id}} when is_binary(sub) <-
+           AccessTokensAdapter.get_by(refresh_token: refresh_token),
+         {id, ""} <- Integer.parse(sub),
+         %User{active: true, disabled_at: nil, account: %{user_id: ^id} = account} = user <- Accounts.get_user_by_id(id),
+         true <- account_id == to_string(account.id),
+         true <-
+           Map.get(claims, "user_id", id) in [id, to_string(id)] and Map.get(claims, "client_id", client_id) == client_id,
+         false <- Accounts.credentials_revoked?(user, claims) or Accounts.credentials_revoked?(account, claims) do
+      check_sso(user, claims)
     else
-      _ -> true
+      _ -> {:error, :invalid_refresh_token}
+    end
+  end
+
+  defp check_sso(user, claims) do
+    case Accounts.refresh_sso_claims(user, claims) do
+      {:ok, _} -> {:ok, user}
+      {:error, :sso_required} -> :sso_required
     end
   end
 
@@ -157,6 +233,7 @@ defmodule TuistWeb.Oauth.TokenController do
            Map.get(params, "resource")
          ) do
       {:ok, response} -> oauth_json(conn, response)
+      {:error, :signer_unavailable} -> issuance_paused(conn)
       {:error, :invalid_target} -> oauth_error(conn, "invalid_target", "The requested resource is not supported.")
       {:error, _reason} -> oauth_error(conn, "invalid_grant", "The identity assertion is invalid or expired.")
     end
@@ -272,7 +349,7 @@ defmodule TuistWeb.Oauth.TokenController do
   # token gets the answer for an unknown token (2.2) and the token stays valid.
   defp revoke_issued_token(conn, token) do
     with {:ok, %RevokeRequest{client_id: client_id} = request} <- Request.revoke_request(conn),
-         %Boruta.Oauth.Token{client: %{id: owner_id}} when owner_id != client_id <- issued_token(token) do
+         %Token{client: %{id: owner_id}} when owner_id != client_id <- issued_token(token) do
       case Authorization.Client.authorize(id: client_id, source: request.client_authentication, grant_type: "revoke") do
         {:ok, _client} -> revoke_success(conn)
         {:error, %Error{} = error} -> revoke_error(conn, error)

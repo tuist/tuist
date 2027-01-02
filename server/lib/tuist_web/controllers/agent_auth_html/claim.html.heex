@@ -20,6 +20,16 @@
     <input type="hidden" name="_csrf_token" value={Phoenix.Controller.get_csrf_token()} />
     <input type="hidden" name="claim_attempt_token" value={@claim_attempt_token} />
     <.text_input
+      :if={@organization_required}
+      id="account_handle"
+      name="account_handle"
+      label="Organization handle"
+      hint="This organization stores the key. The agent acts as you."
+      show_prefix={false}
+      show_suffix={false}
+      required
+    />
+    <.text_input
       id="user_code"
       name="user_code"
       label="Six-digit code"

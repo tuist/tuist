@@ -81,12 +81,12 @@ defmodule TuistWeb.IntegrationInstallationController do
   organization memberships change.
   """
   def eligible_accounts(user, provider \\ nil) do
-    {:ok, account} = Accounts.get_account_by_id(user.account.id)
+    account = Accounts.get_account_from_user(user)
 
     user
     |> Accounts.get_user_organization_accounts()
     |> Enum.map(& &1.account)
-    |> Enum.concat([account])
+    |> Enum.concat(List.wrap(account))
     |> Enum.uniq_by(& &1.id)
     |> Enum.filter(
       &(Authorization.authorize(:account_integrations_update, user, &1) == :ok and installable?(&1, provider))

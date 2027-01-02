@@ -85,10 +85,10 @@ defmodule Tuist.Artifacts do
     end
   end
 
-  def commit(project, key, intent, creator_id) do
+  def commit(project, key, intent, creator_id, user_id \\ nil) do
     with :ok <- Package.validate_intent(intent),
          true <- key == Package.key(intent),
-         {:ok, publication} <- stage(project, key, intent, creator_id) do
+         {:ok, publication} <- stage(project, key, intent, creator_id, user_id) do
       if publication.committed do
         {:ok, publication}
       else
@@ -104,7 +104,7 @@ defmodule Tuist.Artifacts do
     end
   end
 
-  defp stage(project, key, intent, creator_id) do
+  defp stage(project, key, intent, creator_id, user_id) do
     fn ->
       lock(project.id, key)
 
@@ -116,6 +116,8 @@ defmodule Tuist.Artifacts do
         Repo.insert!(%Publication{
           project_id: project.id,
           created_by_account_id: creator_id,
+          created_by_user_id: user_id,
+          created_from_ci: is_nil(user_id),
           key: key,
           intent: intent,
           contents: %{}

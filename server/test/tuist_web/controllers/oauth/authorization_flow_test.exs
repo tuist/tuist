@@ -20,11 +20,14 @@ defmodule TuistWeb.Oauth.AuthorizationFlowTest do
   alias Boruta.Ecto.Codes
   alias Boruta.Ecto.Token
   alias Plug.CSRFProtection.InvalidCSRFTokenError
+  alias Tuist.Accounts
   alias Tuist.Accounts.AuthenticatedAccount
   alias Tuist.Authentication
+  alias Tuist.Authentication.PersonalGrant
   alias Tuist.Authentication.RefreshReplays
   alias Tuist.Environment
   alias Tuist.OAuth.Clients
+  alias Tuist.OAuth.Introspection
   alias Tuist.Repo
   alias TuistTestSupport.Fixtures.AccountsFixtures
 
@@ -36,6 +39,129 @@ defmodule TuistWeb.Oauth.AuthorizationFlowTest do
   setup %{conn: conn} do
     user = AccountsFixtures.user_fixture(preload: [:account])
     %{conn: log_in_user(conn, user), user: user}
+  end
+
+  test "the same client ID negotiates per exchange and rolls back to linked tokens", %{conn: conn, user: user} do
+    Repo.update!(Ecto.Changeset.change(user, email_verified_at: DateTime.utc_now(:second)))
+    client = app_client()
+    key = JOSE.JWK.generate_key({:okp, :Ed25519})
+    stub(Environment, :personal_grant_public_key, fn -> JOSE.JWK.to_public(key) end)
+    stub(Environment, :personal_grant_signing_key, fn -> key end)
+    stub(Environment, :rotate_linked_grants?, fn -> true end)
+    pair = exchange_code(client, app_code(conn, client), capable())
+    assert {:ok, %{claims: %{"scopes" => ["mcp"]}}} = PersonalGrant.read(pair["access_token"])
+
+    # A released CLI sharing the app's credentials must not see a rejection
+    # or spend the grant before the app refreshes it on the proper route.
+    assert %{"message" => "Update Tuist" <> _} =
+             build_conn()
+             |> put_req_header("content-type", "application/json")
+             |> post("/api/auth/refresh_token", %{refresh_token: pair["refresh_token"]})
+             |> json_response(426)
+
+    for request <- [build_conn(), put_req_header(build_conn(), "x-tuist-identity", "user-v1,unknown")] do
+      legacy = exchange_code(client, app_code(conn, client), request)
+      assert {:ok, %{"type" => "account"}} = Tuist.Guardian.decode_and_verify(legacy["access_token"])
+    end
+
+    stub(Environment, :rotate_linked_grants?, fn -> false end)
+    rollback = client |> refresh_conn(pair["refresh_token"], capable()) |> json_response(200)
+    assert {:ok, %{"type" => "account", "scopes" => ["mcp"]}} = Tuist.Guardian.decode_and_verify(rollback["access_token"])
+  end
+
+  test "detachment before the refresh lock prevents a personal grant rotating back to a linked pair", %{
+    conn: conn,
+    user: user
+  } do
+    Repo.update!(Ecto.Changeset.change(user, email_verified_at: DateTime.utc_now(:second)))
+    client = app_client()
+    key = JOSE.JWK.generate_key({:okp, :Ed25519})
+    stub(Environment, :personal_grant_public_key, fn -> JOSE.JWK.to_public(key) end)
+    stub(Environment, :personal_grant_signing_key, fn -> key end)
+    stub(Environment, :rotate_linked_grants?, fn -> true end)
+    %{"refresh_token" => refresh} = exchange_code(client, app_code(conn, client), capable())
+    assert {:ok, _} = PersonalGrant.read(refresh, "refresh_token")
+
+    expect(Accounts, :issue_user_credential, fn linked, issue ->
+      assert linked.account.id == user.account.id
+      Repo.update!(Ecto.Changeset.change(user.account, user_id: nil))
+      call_original(Accounts, :issue_user_credential, [linked, issue])
+    end)
+
+    assert %{"error" => "invalid_request"} = client |> refresh_conn(refresh) |> json_response(400)
+    assert is_nil(Repo.get_by!(Token, refresh_token: refresh).refresh_token_revoked_at)
+  end
+
+  test "a legacy refresh crosses the reader rollout without losing its scope or requiring a new login", %{
+    conn: conn,
+    user: user
+  } do
+    Repo.update!(Ecto.Changeset.change(user, email_verified_at: DateTime.utc_now(:second)))
+    client = app_client()
+    %{"access_token" => old, "refresh_token" => refresh} = exchange_code(client, app_code(conn, client))
+    assert {:ok, %{"type" => "account"} = original} = Tuist.Guardian.decode_and_verify(old)
+    key = JOSE.JWK.generate_key({:okp, :Ed25519})
+    stub(Environment, :personal_grant_public_key, fn -> JOSE.JWK.to_public(key) end)
+    stub(Environment, :personal_grant_signing_key, fn -> key end)
+    stub(Environment, :rotate_linked_grants?, fn -> true end)
+    legacy = client |> refresh_conn(refresh) |> json_response(200)
+    assert {:ok, %{"type" => "account"}} = Tuist.Guardian.decode_and_verify(legacy["access_token"])
+    assert ^legacy = client |> refresh_conn(refresh, capable()) |> json_response(200)
+    response = client |> refresh_conn(legacy["refresh_token"], capable()) |> json_response(200)
+    assert %{"error" => "invalid_request"} = client |> refresh_conn(legacy["refresh_token"]) |> json_response(400)
+    assert ^response = client |> refresh_conn(legacy["refresh_token"], capable()) |> json_response(200)
+    assert {:ok, %{claims: claims}} = PersonalGrant.read(response["access_token"])
+    assert claims["preferred_username"] == user.account.name
+    assert claims["auth_time"] == (original["auth_time"] || original["iat"])
+    assert claims["scopes"] == ["mcp"]
+    assert {:ok, _} = Tuist.Guardian.decode_and_verify(old)
+    Repo.update!(Ecto.Changeset.change(user.account, user_id: nil))
+    assert {:ok, %{subject: %{account: nil}}} = PersonalGrant.read(response["access_token"])
+    next = client |> refresh_conn(response["refresh_token"], capable()) |> json_response(200)
+    assert {:ok, %{claims: rotated}} = PersonalGrant.read(next["access_token"])
+    refute Map.has_key?(rotated, "preferred_username")
+  end
+
+  test "unlinked MCP clients exchange, refresh and retry without a Tuist identity header", %{conn: conn, user: user} do
+    key = JOSE.JWK.generate_key({:okp, :Ed25519})
+    stub(Environment, :personal_grant_public_key, fn -> JOSE.JWK.to_public(key) end)
+    stub(Environment, :personal_grant_signing_key, fn -> key end)
+    Repo.update!(Ecto.Changeset.change(user, email_verified_at: DateTime.truncate(DateTime.utc_now(), :second)))
+    Repo.update!(Ecto.Changeset.change(user.account, user_id: nil))
+    app = app_client()
+    code = app_code(conn, app)
+    assert %{"error" => "invalid_request"} = exchange_code(app, code, build_conn(), 400)
+    %{"refresh_token" => app_refresh} = exchange_code(app, code, capable())
+    assert %{"error" => "invalid_request"} = app |> refresh_conn(app_refresh) |> json_response(400)
+    assert %{"access_token" => _} = app |> refresh_conn(app_refresh, capable()) |> json_response(200)
+
+    client = register_client(conn)
+    %{"access_token" => access, "refresh_token" => refresh} = exchange_code(client, authorize(conn, client))
+    assert {:ok, %{subject: %{account: nil, scopes: ["mcp"]} = subject, claims: claims}} = PersonalGrant.read(access)
+    assert claims["sub"] == to_string(user.id)
+
+    assert %{active: true, principal_kind: "user", sub: id, cache_grants: grants} =
+             info = Introspection.token_response(access)
+
+    assert id == claims["sub"]
+    refute Map.has_key?(info, :username)
+    assert {:ok, cache, _} = Tuist.Cache.issue_cache_token(subject)
+    assert %{active: true, sub: ^id, cache_grants: ^grants} = Introspection.token_response(cache)
+    assert Tuist.Sandboxes.guest_actor(subject, access) == "personal grant of user #{id} through OAuth client #{client}"
+    assert {:error, _} = Tuist.Guardian.decode_and_verify(access)
+    assert {:error, _} = PersonalGrant.read(refresh)
+    assert %{"error" => "invalid_grant"} = client |> refresh_conn(access) |> json_response(400)
+    response = client |> refresh_conn(refresh) |> json_response(200)
+    assert {:ok, %{claims: next}} = PersonalGrant.read(response["access_token"])
+    assert next["auth_time"] == claims["auth_time"]
+    stub(Environment, :personal_grant_signing_key, fn -> nil end)
+    assert ^response = client |> refresh_conn(refresh) |> json_response(200)
+
+    assert %{"error" => "temporarily_unavailable"} =
+             client |> refresh_conn(response["refresh_token"]) |> json_response(503)
+
+    stub(Environment, :personal_grant_signing_key, fn -> key end)
+    assert %{"access_token" => _} = client |> refresh_conn(response["refresh_token"]) |> json_response(200)
   end
 
   test "registers a client, exchanges a code, and refreshes the token", %{conn: conn, user: user} do
@@ -105,7 +231,7 @@ defmodule TuistWeb.Oauth.AuthorizationFlowTest do
   test "requires the sign-in the user's SSO-enforcing organization requires", %{conn: conn, user: user} do
     client_id = register_client(conn)
     organization = AccountsFixtures.organization_fixture()
-    :ok = Tuist.Accounts.add_user_to_organization(user, organization, role: :user)
+    :ok = Accounts.add_user_to_organization(user, organization, role: :user)
 
     organization
     |> Ecto.Changeset.change(sso_enforced: true, sso_provider: :google, sso_organization_id: "oauthflow-example.com")
@@ -118,7 +244,7 @@ defmodule TuistWeb.Oauth.AuthorizationFlowTest do
     assert "/oauth2/authorize?" <> _ = get_session(password_conn, :user_return_to)
 
     google_token =
-      Tuist.Accounts.generate_user_session_token(user, %{
+      Accounts.generate_user_session_token(user, %{
         auth_method: :google,
         provider_organization_id: "oauthflow-example.com"
       })
@@ -364,7 +490,7 @@ defmodule TuistWeb.Oauth.AuthorizationFlowTest do
     } do
       tap(
         AccountsFixtures.organization_fixture(),
-        &(:ok = Tuist.Accounts.add_user_to_organization(user, &1, role: :user))
+        &(:ok = Accounts.add_user_to_organization(user, &1, role: :user))
       )
 
       client_id = register_client(conn)
@@ -438,6 +564,40 @@ defmodule TuistWeb.Oauth.AuthorizationFlowTest do
       )
 
       assert %{"access_token" => _} = client_id |> refresh_conn(second_refresh_token) |> json_response(200)
+    end
+
+    test "a legacy refresh without a user claim checks the stored resource owner's SSO before rotation", %{
+      conn: conn,
+      user: user
+    } do
+      client_id = register_client(conn)
+      %{"refresh_token" => original} = exchange_code(client_id, authorize(conn, client_id))
+      sso_member_of(user)
+
+      {:ok, legacy, _} =
+        Tuist.Guardian.encode_and_sign(
+          user.account,
+          %{
+            "type" => "account",
+            "sso_grace_until" => System.system_time(:second) - 60
+          },
+          token_type: :refresh_token
+        )
+
+      {1, _} = Repo.update_all(from(t in Token, where: t.refresh_token == ^original), set: [refresh_token: legacy])
+
+      assert %{"error" => "invalid_grant", "error_description" => "Your organization requires single sign-on." <> _} =
+               client_id |> refresh_conn(legacy) |> json_response(400)
+
+      assert is_nil(Repo.get_by!(Token, refresh_token: legacy).refresh_token_revoked_at)
+
+      AccountsFixtures.oauth2_identity_fixture(
+        user: user,
+        provider: :google,
+        provider_organization_id: "oauthflow-example.com"
+      )
+
+      assert %{"access_token" => _} = client_id |> refresh_conn(legacy) |> json_response(200)
     end
 
     test "a refresh smuggled in an unsigned request object does not skip the SSO check", %{conn: conn, user: user} do
@@ -556,6 +716,34 @@ defmodule TuistWeb.Oauth.AuthorizationFlowTest do
     stub(Tuist.Time, :utc_now, fn -> after_window end)
 
     assert %{"error" => "invalid_grant"} = json_response(refresh_conn(client_id, rotated_refresh_token), 400)
+  end
+
+  test "a lost response is replayable across the original JWT expiry, but an expired token cannot rotate", %{
+    conn: conn,
+    user: user
+  } do
+    client = register_client(conn)
+
+    [spent, unused] =
+      for _ <- 1..2 do
+        %{"refresh_token" => original} = exchange_code(client, authorize(conn, client))
+
+        {:ok, short, _} =
+          Tuist.Guardian.encode_and_sign(user.account, %{"type" => "account"},
+            token_type: :refresh_token,
+            ttl: {10, :second}
+          )
+
+        {1, _} = Repo.update_all(from(t in Token, where: t.refresh_token == ^original), set: [refresh_token: short])
+        short
+      end
+
+    first = client |> refresh_conn(spent) |> json_response(200)
+    later = Guardian.timestamp() + 15
+    stub(Guardian, :timestamp, fn -> later end)
+    assert {:error, _} = Tuist.Guardian.decode_and_verify(spent)
+    assert %{"error" => "invalid_grant"} = client |> refresh_conn(unused) |> json_response(400)
+    assert ^first = client |> refresh_conn(spent) |> json_response(200)
   end
 
   test "revocation ends replay before the retry window closes", %{conn: conn} do
@@ -716,7 +904,7 @@ defmodule TuistWeb.Oauth.AuthorizationFlowTest do
 
   defp sso_member_of(user) do
     organization = AccountsFixtures.organization_fixture()
-    :ok = Tuist.Accounts.add_user_to_organization(user, organization, role: :user)
+    :ok = Accounts.add_user_to_organization(user, organization, role: :user)
 
     # Enabling enforcement through `Accounts` also requires a verified login
     # email domain, which is not what these tests are about.
@@ -727,7 +915,7 @@ defmodule TuistWeb.Oauth.AuthorizationFlowTest do
 
   defp sso_session_conn(user, organization) do
     token =
-      Tuist.Accounts.generate_user_session_token(user, %{
+      Accounts.generate_user_session_token(user, %{
         auth_method: organization.sso_provider,
         provider_organization_id: organization.sso_organization_id
       })
@@ -735,20 +923,39 @@ defmodule TuistWeb.Oauth.AuthorizationFlowTest do
     build_conn() |> init_test_session(%{}) |> put_session(:user_token, token)
   end
 
-  defp exchange_code(client_id, code) do
-    build_conn()
+  defp capable, do: put_req_header(build_conn(), "x-tuist-identity", "user-v1")
+
+  defp app_client do
+    id = "00000000-0000-0000-0000-000000000001"
+    stub(Environment, :oauth_client_id, fn -> id end)
+    stub(Environment, :oauth_client_secret, fn -> "configured-client-secret" end)
+    id
+  end
+
+  defp app_code(conn, client) do
+    conn
+    |> get(~p"/oauth2/authorize", Map.put(authorize_params(client), "redirect_uri", "tuist://oauth-callback"))
+    |> redirected_to()
+    |> URI.parse()
+    |> Map.fetch!(:query)
+    |> URI.decode_query()
+    |> Map.fetch!("code")
+  end
+
+  defp exchange_code(client_id, code, conn \\ build_conn(), status \\ 200) do
+    conn
     |> post(~p"/oauth2/token", %{
       "grant_type" => "authorization_code",
       "client_id" => client_id,
-      "redirect_uri" => @redirect_uri,
+      "redirect_uri" => if(Clients.first_party?(client_id), do: "tuist://oauth-callback", else: @redirect_uri),
       "code" => code,
       "code_verifier" => @code_verifier
     })
-    |> json_response(200)
+    |> json_response(status)
   end
 
-  defp refresh_conn(client_id, refresh_token) do
-    post(build_conn(), ~p"/oauth2/token", %{
+  defp refresh_conn(client_id, refresh_token, conn \\ build_conn()) do
+    post(conn, ~p"/oauth2/token", %{
       "grant_type" => "refresh_token",
       "client_id" => client_id,
       "refresh_token" => refresh_token

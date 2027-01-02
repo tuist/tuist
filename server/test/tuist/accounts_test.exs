@@ -2246,6 +2246,30 @@ defmodule Tuist.AccountsTest do
   end
 
   describe "delete_organization/1" do
+    test "deleting a detached workspace preserves its former owner's session and other memberships" do
+      stub(Tuist.Storage, :delete_all_objects, fn _prefix, _actor -> {:ok, 0} end)
+      person = AccountsFixtures.user_fixture(email_verified_at: DateTime.utc_now(:second))
+      session = Accounts.generate_user_session_token(person)
+      other = AccountsFixtures.organization_fixture(creator: person)
+      project = ProjectsFixtures.project_fixture(account: other.account)
+      organization = Repo.get!(Organization, person.account.organization_id)
+      {1, _} = Repo.update_all(from(a in Account, where: a.id == ^person.account.id), set: [user_id: nil])
+
+      Accounts.delete_organization!(organization)
+
+      assert {:error, :not_found} = Accounts.get_account_by_id(person.account.id)
+      signed_in = Accounts.get_user_by_session_token(session, preload: [:account])
+      assert signed_in.id == person.id
+      assert is_nil(signed_in.account)
+      assert Accounts.organization_admin?(signed_in, other)
+      assert Enum.map(Projects.list_accessible_projects(signed_in), & &1.id) == [project.id]
+
+      assert {:error, :last_admin} = Accounts.delete_user(signed_in)
+      Accounts.delete_organization!(other)
+      assert {:ok, _} = Accounts.delete_user(signed_in)
+      refute Accounts.get_user_by_session_token(session)
+    end
+
     test "deletes an organization" do
       # Given
       stub(Environment, :tuist_hosted?, fn -> true end)
@@ -2585,6 +2609,25 @@ defmodule Tuist.AccountsTest do
     end
   end
 
+  test "mixed replicas keep linked keys usable without writing creator IDs" do
+    stub(Environment, :identity_readers_ready?, fn -> false end)
+    user = AccountsFixtures.user_fixture(email_verified_at: DateTime.utc_now(:second))
+    org = AccountsFixtures.organization_fixture(creator: user, preload: [:account])
+
+    {:ok, {token, secret}} =
+      Accounts.create_account_token(%{
+        account: org.account,
+        created_by_user: user,
+        name: "mixed",
+        scopes: ["project:cache:read"]
+      })
+
+    assert token.created_by_account_id == user.account.id
+    assert is_nil(token.created_by_user_id)
+    assert is_nil(token.creator_kind)
+    assert {:ok, _} = Accounts.account_token(secret)
+  end
+
   describe "convert_personal_account_to_organization/1" do
     setup do
       stub(Tuist.Storage, :delete_all_objects, fn _prefix, _actor -> {:ok, 0} end)
@@ -2729,9 +2772,12 @@ defmodule Tuist.AccountsTest do
       %{user: user, organization: organization} = context
       member = AccountsFixtures.user_fixture()
 
-      # The Kura teardown runs between the first member check and the deletion.
-      expect(Tuist.Kura, :destroy_servers_for_account, fn _account_id ->
+      # Join after the preflight but before deletion takes the organization lock.
+      stub(Repo, :transaction, &Mimic.call_original(Repo, :transaction, [&1]))
+
+      expect(Repo, :transaction, fn multi ->
         Accounts.add_user_to_organization(member, organization)
+        Mimic.call_original(Repo, :transaction, [multi])
       end)
 
       assert Accounts.delete_user(user) == {:error, :organization_has_members}
@@ -2743,15 +2789,30 @@ defmodule Tuist.AccountsTest do
       %{account: account, organization: organization} = context
       revoked_at = DateTime.utc_now(:second)
 
-      expect(Tuist.Kura, :destroy_servers_for_account, fn account_id ->
-        Repo.update_all(from(a in Account, where: a.id == ^account_id),
+      stub(Repo, :transaction, &Mimic.call_original(Repo, :transaction, [&1]))
+
+      expect(Repo, :transaction, fn multi ->
+        Repo.update_all(from(a in Account, where: a.id == ^account.id),
           set: [name: "renamed-meanwhile", credentials_revoked_at: revoked_at]
         )
+
+        Mimic.call_original(Repo, :transaction, [multi])
       end)
 
+      assert {:error, :forbidden} = Accounts.delete_workspace(account, context.user, :account_delete)
+      assert Accounts.get_organization_by_id(organization.id) != {:error, :not_found}
       Accounts.delete_organization!(organization)
 
       assert %{name: "renamed-meanwhile", credentials_revoked_at: ^revoked_at} = Repo.reload!(account)
+    end
+
+    test "a refused organization deletion leaves its Kura servers running", context do
+      member = AccountsFixtures.user_fixture()
+      Accounts.add_user_to_organization(member, context.organization, role: :user)
+      reject(Tuist.Kura, :destroy_servers_for_account, 1)
+
+      assert {:error, :forbidden} = Accounts.delete_workspace(context.account, member, :account_delete)
+      assert {:ok, _} = Accounts.get_organization_by_id(context.organization.id)
     end
 
     test "keeps the person's retired handles reserved once the organization is deleted", context do
@@ -2776,6 +2837,51 @@ defmodule Tuist.AccountsTest do
   end
 
   describe "delete_user/1" do
+    test "only live tokens in a former organization block deletion and expired records survive" do
+      user = AccountsFixtures.personal_user_fixture()
+      org = AccountsFixtures.organization_fixture()
+      :ok = Accounts.add_user_to_organization(user, org, role: :user)
+
+      {:ok, {token, _}} =
+        Accounts.create_account_token(%{
+          account: org.account,
+          created_by_user: user,
+          name: "former",
+          scopes: ["project:cache:read"]
+        })
+
+      Accounts.remove_user_from_organization(user, org)
+      refute Accounts.belongs_to_organization?(user, org)
+      reject(Tuist.Kura, :destroy_servers_for_account, 1)
+      assert {:error, :dependent_credentials} = Accounts.delete_user(user)
+      user.account |> Ecto.Changeset.change(user_id: nil) |> Repo.update!()
+      detached = Accounts.get_user_by_id(user.id)
+      assert {:error, :dependent_credentials} = Accounts.delete_user(detached)
+      token |> Ecto.Changeset.change(expires_at: DateTime.add(DateTime.utc_now(:second), -1)) |> Repo.update!()
+      assert {:ok, _} = Accounts.delete_user(detached)
+      assert Repo.reload!(token).created_by_user_id == user.id
+    end
+
+    test "a detached person must hand off administration and cannot delete the workspace through a stale request" do
+      owner = AccountsFixtures.user_fixture(email_verified_at: DateTime.utc_now(:second))
+      session = Accounts.generate_user_session_token(owner)
+      org = Repo.get!(Organization, owner.account.organization_id)
+      project = ProjectsFixtures.project_fixture(account_id: owner.account.id)
+      owner.account |> Ecto.Changeset.change(user_id: nil) |> Repo.update!()
+      detached = Accounts.get_user_by_id(owner.id)
+      assert {:error, :stale_identity} = Accounts.delete_user(owner)
+      assert {:error, :stale_identity} = Accounts.delete_account!(owner.account)
+      assert {:error, :last_admin} = Accounts.delete_user(detached)
+      assert Accounts.get_user_by_session_token(session)
+      admin = AccountsFixtures.user_fixture()
+      :ok = Accounts.add_user_to_organization(admin, org, role: :admin)
+      assert {:ok, _} = Accounts.delete_user(detached)
+      refute Accounts.get_user_by_session_token(session)
+      refute Accounts.get_user_by_id(owner.id)
+      assert Accounts.organization_admin?(admin, org)
+      assert Projects.get_project_by_id(project.id).account_id == owner.account.id
+    end
+
     test "deletes a user" do
       stub(Environment, :skip_email_confirmation?, fn -> false end)
       # Given
@@ -5263,6 +5369,29 @@ defmodule Tuist.AccountsTest do
   end
 
   describe "account_token/1" do
+    test "an inactive or missing creator cannot regain access when their workspace is detached" do
+      creator = AccountsFixtures.user_fixture()
+      workspace = AccountsFixtures.organization_fixture().account
+      params = %{account: workspace, scopes: ["project:cache:read"], name: "personal"}
+      {:ok, {token, secret}} = Accounts.create_account_token(Map.put(params, :created_by_account, creator.account))
+      {:ok, {_, shared}} = Accounts.create_account_token(%{params | name: "shared"})
+
+      row = from(t in AccountToken, where: t.id == ^token.id)
+      Repo.update_all(row, set: [creator_kind: "user", created_by_user_id: AccountsFixtures.user_fixture().id])
+      assert {:error, :inactive_user} = Accounts.account_token(secret)
+      Repo.update_all(row, set: [created_by_user_id: creator.id])
+      assert {:ok, _} = Accounts.account_token(secret)
+      Repo.update_all(from(u in User, where: u.id == ^creator.id), set: [active: false])
+      assert {:error, :inactive_user} = Accounts.account_token(secret)
+      Repo.update_all(from(a in Account, where: a.id == ^creator.account.id), set: [user_id: nil])
+      assert {:error, :inactive_user} = Accounts.account_token(secret)
+      Repo.update_all(from(u in User, where: u.id == ^creator.id), set: [active: true])
+      assert {:ok, _} = Accounts.account_token(secret)
+      Repo.delete!(creator)
+      assert {:error, :inactive_user} = Accounts.account_token(secret)
+      assert {:ok, _} = Accounts.account_token(shared)
+    end
+
     test "returns account token" do
       # Given
       account = AccountsFixtures.user_fixture(preload: [:account]).account
@@ -7844,6 +7973,12 @@ defmodule Tuist.AccountsTest do
                result.registration.id
                |> agent_registration_events()
                |> Enum.map(& &1.event_type)
+
+      {:ok, key} = Accounts.account_token(result.credential)
+      {:ok, _} = Accounts.delete_account_token(key)
+      assert Accounts.AgentAuth.dependent_registration?(claimed_user.id)
+      stub(Tuist.Time, :utc_now, fn -> DateTime.add(claimed.registration.claimed_at, 2, :hour) end)
+      refute Accounts.AgentAuth.dependent_registration?(claimed_user.id)
     end
 
     test "creates an agent-provider access token and revokes it from a logout token" do

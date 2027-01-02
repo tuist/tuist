@@ -49,6 +49,8 @@ defmodule Tuist.Snapshots.Commit do
 
     belongs_to :project, Tuist.Projects.Project, type: :integer
     belongs_to :approved_by_account, Account, type: :integer
+    field :approved_by_user_id, :integer
+    field :rejected_by_user_id, :integer
     belongs_to :rejected_by_account, Account, type: :integer
 
     timestamps(type: :utc_datetime)

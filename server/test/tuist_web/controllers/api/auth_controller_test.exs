@@ -33,6 +33,119 @@ defmodule TuistWeb.API.AuthControllerTest do
     :ok
   end
 
+  test "an existing session gets the configured update reminder once without changing the login contract" do
+    password = UUIDv7.generate()
+    user = AccountsFixtures.user_fixture(password: password, email_verified_at: DateTime.utc_now(:second))
+    conn = put_req_header(build_conn(), "content-type", "application/json")
+    login = fn client -> post(client, "/api/auth", %{email: user.email, password: password}) end
+    first = login.(conn)
+    assert get_resp_header(first, "x-tuist-warnings") == []
+    refresh = fn pair -> post(conn, "/api/auth/refresh_token", %{refresh_token: pair["refresh_token"]}) end
+    stub(Tuist.Environment, :cli_update_version, fn -> Version.parse!("5.1.2") end)
+    rotated = refresh.(json_response(first, 200))
+    assert [warning] = get_resp_header(rotated, "x-tuist-warnings")
+    assert ["Update to Tuist 5.1.2" <> _] = warning |> Base.decode64!() |> JSON.decode!()
+    assert [^warning] = get_resp_header(login.(conn), "x-tuist-warnings")
+    assert [] = get_resp_header(login.(put_req_header(conn, "x-tuist-identity", "user-v1")), "x-tuist-warnings")
+    next = refresh.(json_response(rotated, 200))
+    assert [] = get_resp_header(next, "x-tuist-warnings")
+    assert %{"refresh_token" => _} = json_response(next, 200)
+  end
+
+  test "detachment after password verification refuses a legacy login before issuing a refresh" do
+    password = UUIDv7.generate()
+    user = AccountsFixtures.user_fixture(password: password, email_verified_at: DateTime.utc_now(:second))
+
+    expect(Accounts, :issue_user_credential, fn linked, issue ->
+      assert linked.account.id == user.account.id
+      Repo.update!(Ecto.Changeset.change(user.account, user_id: nil))
+      call_original(Accounts, :issue_user_credential, [linked, issue])
+    end)
+
+    conn = put_req_header(build_conn(), "content-type", "application/json")
+    response = post(conn, "/api/auth", %{email: user.email, password: password})
+    assert %{"message" => "Update Tuist" <> _} = json_response(response, 400)
+    refute Repo.exists?(from(t in "guardian_tokens", where: t.sub == ^to_string(user.id)))
+  end
+
+  test "Apple login signs both tokens without a stale handle when detachment wins" do
+    user = AccountsFixtures.user_fixture(email_verified_at: DateTime.utc_now(:second))
+
+    expect(Apple, :verify_apple_identity_token_and_create_user, fn _, _ ->
+      Repo.update!(Ecto.Changeset.change(user.account, user_id: nil))
+      {:ok, user}
+    end)
+
+    pair =
+      build_conn()
+      |> put_req_header("content-type", "application/json")
+      |> put_req_header("x-tuist-identity", "user-v1")
+      |> post("/api/auth/apple", %{identity_token: "identity-token", authorization_code: "authorization-code"})
+      |> json_response(200)
+
+    for type <- ["access_token", "refresh_token"] do
+      assert {:ok, %{"user_v1" => true} = claims} = Tuist.Authentication.decode_and_verify(pair[type])
+      refute Map.has_key?(claims, "preferred_username")
+    end
+  end
+
+  test "detachment between token lookup and the credential lock cannot spend a legacy client's refresh" do
+    user = AccountsFixtures.user_fixture(email_verified_at: DateTime.utc_now(:second))
+    {:ok, token, _} = Tuist.Authentication.encode_and_sign(user, %{"user_v1" => true}, token_type: :refresh)
+
+    stub(Accounts, :issue_user_credential, fn subject, issue ->
+      call_original(Accounts, :issue_user_credential, [subject, issue])
+    end)
+
+    expect(Accounts, :issue_user_credential, fn linked, issue ->
+      assert linked.account.id == user.account.id
+      Repo.update!(Ecto.Changeset.change(user.account, user_id: nil))
+      call_original(Accounts, :issue_user_credential, [linked, issue])
+    end)
+
+    conn = put_req_header(build_conn(), "content-type", "application/json")
+    refresh = fn client -> post(client, "/api/auth/refresh_token", %{refresh_token: token}) end
+    assert %{"message" => _} = json_response(refresh.(conn), 426)
+    assert {:ok, _, _} = Tuist.Authentication.refresh_resource(token)
+    capable = put_req_header(conn, "x-tuist-identity", "user-v1")
+    assert %{"refresh_token" => _} = json_response(refresh.(capable), 200)
+  end
+
+  test "a linked session rotates without a stale handle after detachment, including lost responses" do
+    password = UUIDv7.generate()
+    user = AccountsFixtures.user_fixture(password: password, email_verified_at: DateTime.utc_now(:second))
+    conn = put_req_header(build_conn(), "content-type", "application/json")
+    capable = put_req_header(conn, "x-tuist-identity", "user-v1")
+    login = fn client -> post(client, "/api/auth", %{email: user.email, password: password}) end
+    legacy = json_response(login.(conn), 200)
+    {:ok, original} = Tuist.Authentication.decode_and_verify(legacy["refresh_token"])
+    assert original["preferred_username"] == user.account.name
+    {1, _} = Repo.update_all(from(a in Accounts.Account, where: a.id == ^user.account.id), set: [user_id: nil])
+    assert %Accounts.User{id: id, account: nil} = Tuist.Authentication.authenticated_subject(legacy["access_token"])
+    assert id == user.id
+
+    refresh = fn client -> post(client, "/api/auth/refresh_token", %{refresh_token: legacy["refresh_token"]}) end
+    assert %{"message" => "Update Tuist" <> _} = json_response(login.(conn), 400)
+    assert %{"message" => _} = json_response(refresh.(conn), 426)
+    rotated = json_response(refresh.(capable), 200)
+    assert %{"message" => _} = json_response(refresh.(conn), 426)
+    assert json_response(refresh.(capable), 200) == rotated
+    {:ok, claims} = Tuist.Authentication.decode_and_verify(rotated["refresh_token"])
+    assert claims["auth_time"] == (original["auth_time"] || original["iat"])
+
+    device = Accounts.create_device_code("UNLINK-#{id}")
+    Accounts.authenticate_device_code(device.code, Accounts.get_user_by_id(id), nil, TuistWeb.RemoteIp.get(build_conn()))
+    assert %{"message" => _} = conn |> get(~p"/api/auth/device_code/#{device.code}") |> json_response(400)
+    device_tokens = capable |> get(~p"/api/auth/device_code/#{device.code}") |> json_response(:ok)
+
+    for pair <- [rotated, json_response(login.(capable), 200), device_tokens], key <- ["access_token", "refresh_token"] do
+      assert {:ok, claims} = Tuist.Authentication.decode_and_verify(pair[key])
+      assert claims["user_v1"]
+      assert claims["sub"] == to_string(id)
+      refute Map.has_key?(claims, "preferred_username")
+    end
+  end
+
   describe "POST /api/auth/device_codes" do
     test "starts a device sign-in with a secret device code and a short user code", %{conn: conn} do
       response = conn |> post(~p"/api/auth/device_codes") |> json_response(:ok)
@@ -670,6 +783,27 @@ defmodule TuistWeb.API.AuthControllerTest do
 
       %{"refresh_token" => second} = refresh(build_conn(), first)
       assert {:ok, %{"sso_grace_until" => ^grace_until}} = Tuist.Authentication.decode_and_verify(second)
+    end
+
+    test "a scoped API refresh checks its issuer's SSO without spending the token", %{conn: conn} do
+      user = AccountsFixtures.user_fixture()
+      enforce_sso_for(user)
+
+      claims = %{
+        "type" => "account",
+        "user_id" => user.id,
+        "scopes" => ["mcp"],
+        "sso_grace_until" => System.system_time(:second) - 1
+      }
+
+      {:ok, token, _} = Tuist.Authentication.encode_and_sign(user.account, claims, token_type: :refresh)
+
+      conn
+      |> put_req_header("content-type", "application/json")
+      |> post("/api/auth/refresh_token", %{refresh_token: token})
+      |> json_response(:unauthorized)
+
+      assert {:ok, %Accounts.AuthenticatedAccount{}, _} = Tuist.Authentication.refresh_resource(token)
     end
 
     test "tokens whose grace period ended stop refreshing, and are not spent", %{conn: conn} do

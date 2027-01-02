@@ -54,6 +54,14 @@ defmodule Tuist.Guardian do
         user = load_user_from_claims(claims)
 
         cond do
+          Map.has_key?(claims, "user_id") and is_nil(user) ->
+            {:error, :resource_not_found}
+
+          # A legacy personal issuer is bound to its own linked account.
+          # Organization credentials can name a member without an owner link.
+          not is_nil(user) and not is_nil(account.user_id) and account.user_id != user.id ->
+            {:error, :resource_not_found}
+
           credentials_revoked?(account, user, claims) ->
             {:error, :credentials_revoked}
 
@@ -84,6 +92,8 @@ defmodule Tuist.Guardian do
         {:error, :resource_not_found}
     end
   end
+
+  def resource_from_claims(%{"type" => type}) when type != "user", do: {:error, :invalid_token_type}
 
   def resource_from_claims(%{"sub" => id} = claims) do
     case Accounts.get_user_by_id(id) do
@@ -126,8 +136,16 @@ defmodule Tuist.Guardian do
 
   defp connection_stands?(_claims, _account), do: true
 
-  defp load_user_from_claims(%{"user_id" => user_id}) when not is_nil(user_id) do
+  defp load_user_from_claims(%{"user_id" => user_id})
+       when is_integer(user_id) and user_id > 0 and user_id <= 9_223_372_036_854_775_807 do
     Accounts.get_user_by_id(user_id)
+  end
+
+  defp load_user_from_claims(%{"user_id" => user_id}) when is_binary(user_id) do
+    case Integer.parse(user_id) do
+      {id, ""} when id > 0 and id <= 9_223_372_036_854_775_807 -> Accounts.get_user_by_id(id)
+      _ -> nil
+    end
   end
 
   defp load_user_from_claims(_), do: nil
@@ -135,6 +153,14 @@ defmodule Tuist.Guardian do
   defp extract_project_ids(%{"project_ids" => project_ids}) when is_list(project_ids), do: project_ids
   defp extract_project_ids(%{"project_id" => project_id}) when not is_nil(project_id), do: [project_id]
   defp extract_project_ids(_), do: nil
+
+  # Older servers copy unknown claims on refresh but always replace the token ID.
+  # Bind the client's opt-in to the ID Guardian just generated for this rotation.
+  def build_claims(%{"typ" => "refresh", "user_v1" => true, "jti" => id} = claims, %User{}, _opts) do
+    {:ok, Map.put(claims, "user_v1_jti", id)}
+  end
+
+  def build_claims(claims, _resource, _opts), do: {:ok, claims}
 
   # Check the sign-in still stands under the user lock before storing a token.
   def after_encode_and_sign(%User{} = user, claims, token, options) do

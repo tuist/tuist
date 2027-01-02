@@ -229,6 +229,7 @@ defmodule Tuist.Gradle.TaskAnalytics do
             :account_id,
             :is_ci,
             :actor_account_id,
+            :actor_user_id,
             :claimed_actor_id,
             :submission_auth
           ]),
@@ -276,6 +277,7 @@ defmodule Tuist.Gradle.TaskAnalytics do
           :git_branch,
           :git_commit_sha,
           :actor_account_id,
+          :actor_user_id,
           :claimed_actor_id,
           :submission_auth
         ])

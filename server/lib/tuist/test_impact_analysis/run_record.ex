@@ -24,6 +24,7 @@ defmodule Tuist.TestImpactAnalysis.RunRecord do
     field :server_diff, :boolean, default: false
     field :auth_subject, :string, default: ""
     field :actor_account_id, :integer, default: 0
+    field :actor_user_id, :integer
     field :auth_token_id, :string, default: ""
     field :git_branch, :string, default: ""
     field :dirty, :boolean, default: false

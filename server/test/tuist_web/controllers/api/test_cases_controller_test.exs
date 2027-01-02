@@ -437,6 +437,28 @@ defmodule TuistWeb.API.TestCasesControllerTest do
       %{conn: conn, user: user, project: project}
     end
 
+    test "a detached user's event keeps the verified ID without crediting their former account", %{
+      conn: conn,
+      user: user,
+      project: project
+    } do
+      actor = AccountsFixtures.user_fixture(preload: [:account])
+      test_case = RunsFixtures.test_case_fixture(project_id: project.id, name: "testDetached")
+      IngestRepo.insert_all(TestCase, [Map.take(Map.from_struct(test_case), TestCase.__schema__(:fields))])
+
+      RunsFixtures.test_case_event_fixture(
+        project_id: project.id,
+        test_case_id: test_case.id,
+        actor_id: actor.account.id,
+        actor_user_id: actor.id
+      )
+
+      AccountsFixtures.unlink_user(actor)
+      conn = get(conn, "/api/projects/#{user.account.name}/#{project.name}/tests/test-cases/#{test_case.id}/events")
+      assert [%{"actor" => nil, "actor_user_id" => id}] = json_response(conn, :ok)["events"]
+      assert id == actor.id
+    end
+
     test "returns paginated events for a test case", %{conn: conn, user: user, project: project} do
       test_case =
         RunsFixtures.test_case_fixture(
@@ -452,11 +474,13 @@ defmodule TuistWeb.API.TestCasesControllerTest do
            %{
              event_type: "marked_flaky",
              inserted_at: ~N[2024-06-15 10:30:00],
+             actor_user_id: 7,
              actor: %{id: 1, name: "alice"}
            },
            %{
              event_type: "first_run",
              inserted_at: ~N[2024-06-01 08:00:00],
+             actor_user_id: nil,
              actor: nil
            }
          ],
@@ -482,10 +506,11 @@ defmodule TuistWeb.API.TestCasesControllerTest do
       assert is_integer(first_event["inserted_at"])
       assert first_event["actor"]["id"] == 1
       assert first_event["actor"]["name"] == "alice"
+      assert first_event["actor_user_id"] == 7
 
       second_event = Enum.at(response["events"], 1)
       assert second_event["event_type"] == "first_run"
-      assert second_event["actor"] == nil
+      assert %{"actor" => nil, "actor_user_id" => nil} = second_event
 
       assert response["pagination_metadata"]["total_count"] == 2
     end

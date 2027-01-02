@@ -32,6 +32,8 @@ defmodule Tuist.AppBuilds.Preview do
     has_many :app_builds, Tuist.AppBuilds.AppBuild, where: [upload_completed: true]
     belongs_to :project, Project
     belongs_to :created_by_account, Tuist.Accounts.Account
+    field :created_by_user_id, :integer
+    field :created_from_ci, :boolean
     field :display_name, :string
     field :bundle_identifier, :string
     field :version, :string
@@ -65,6 +67,15 @@ defmodule Tuist.AppBuilds.Preview do
     timestamps(type: :utc_datetime)
   end
 
+  def author_account(preview), do: Tuist.Accounts.author_account(preview.created_by_account, preview.created_by_user_id)
+
+  def created_from_ci?(%__MODULE__{created_from_ci: nil, created_by_user_id: id}) when is_integer(id), do: false
+
+  def created_from_ci?(%__MODULE__{created_from_ci: nil, created_by_account: account}),
+    do: is_nil(account) or is_nil(account.user_id)
+
+  def created_from_ci?(%__MODULE__{created_from_ci: ci}), do: ci
+
   def create_changeset(token, attrs) do
     token
     |> cast(attrs, [
@@ -77,6 +88,8 @@ defmodule Tuist.AppBuilds.Preview do
       :git_commit_sha,
       :git_ref,
       :created_by_account_id,
+      :created_by_user_id,
+      :created_from_ci,
       :supported_platforms,
       :visibility,
       :track,

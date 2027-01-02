@@ -1,6 +1,6 @@
 defmodule Tuist.Accounts.SSHConnection do
   @moduledoc """
-  A protected workspace requires a browser sign-in for this SSH transport.
+  A protected organization requires a browser sign-in for this SSH transport.
   Pending links last ten minutes. Approval alone grants nothing: the terminal
   must return the browser's code. Confirmation lasts at most eight hours and
   never outlives the key, membership or approving browser session.

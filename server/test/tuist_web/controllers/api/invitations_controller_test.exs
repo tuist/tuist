@@ -11,6 +11,44 @@ defmodule TuistWeb.API.InvitationsControllerTest do
     %{user: user}
   end
 
+  test "admin and existing token can still invite after detachment", %{conn: conn, user: user} do
+    stub(Tuist.Environment, :mail_configured?, fn -> true end)
+    stub(Tuist.Environment, :mailing_from_address, fn -> "noreply@tuist.dev" end)
+    org = AccountsFixtures.organization_fixture(preload: [:account])
+    Accounts.add_user_to_organization(user, org, role: :admin)
+
+    {:ok, {_, token}} =
+      Accounts.create_account_token(%{
+        account: org.account,
+        created_by_user: user,
+        scopes: ["account:members:write"],
+        name: "invite"
+      })
+
+    user = AccountsFixtures.unlink_user(user)
+    path = "/api/organizations/#{org.account.name}/invitations"
+    conn = put_req_header(conn, "content-type", "application/json")
+
+    for {request, email} <- [
+          {Authentication.put_current_user(conn, user), "direct@example.com"},
+          {put_req_header(conn, "authorization", "Bearer #{token}"), "token@example.com"}
+        ] do
+      response = request |> post(path, invitee_email: email) |> json_response(200)
+      assert response["inviter"]["name"] == "user:#{user.id}"
+      assert response["inviter"]["id"] == user.id
+      assert_receive {:delivered_email, _}
+    end
+
+    {:ok, _} = Accounts.update_user_role_in_organization(user, org, :viewer, may_change_admins: true)
+
+    assert conn
+           |> put_req_header("authorization", "Bearer #{token}")
+           |> post(path, invitee_email: "denied@example.com")
+           |> json_response(403)
+
+    refute Accounts.get_invitation_by_invitee_email_and_organization("denied@example.com", org)
+  end
+
   test "cancellation cannot reset the invitation email cooldown", %{conn: conn, user: user} do
     stub(Tuist.Environment, :mail_configured?, fn -> true end)
     stub(Tuist.Environment, :mailing_from_address, fn -> "noreply@tuist.dev" end)

@@ -23,6 +23,7 @@ defmodule TuistWeb.ModuleCacheLiveTest do
         project_id: project.id,
         cacheable_targets: ["Core"],
         created_at: ~N[2024-01-01 03:00:00],
+        user_id: nil,
         claimed_actor_id: "developer-123",
         submission_auth: "token"
       )

@@ -13,8 +13,10 @@ defmodule Tuist.OnceEvents.TestReportIngestorTest do
   alias Tuist.OnceEvents
   alias Tuist.OnceEvents.Projector
   alias Tuist.OnceEvents.TestReportIngestor
+  alias Tuist.ReportActor
   alias Tuist.Tests.Test.Buffer
   alias Tuist.Tests.TestCaseRun
+  alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
 
   setup do
@@ -72,6 +74,34 @@ defmodule Tuist.OnceEvents.TestReportIngestorTest do
     TestCaseRun
     |> where([c], c.test_run_id == ^test_run_id)
     |> Tuist.IngestRepo.aggregate(:count)
+  end
+
+  test "shared reports keep the verified submitter independently of project ownership", %{project: project, at: at} do
+    linked = AccountsFixtures.user_fixture()
+    detached = AccountsFixtures.unlink_user(AccountsFixtures.user_fixture())
+
+    for {user_id, account_id} <- [{linked.id, linked.account.id}, {detached.id, nil}, {nil, project.account_id}] do
+      {:ok, run} =
+        OnceEvents.upsert_run(%{
+          project_id: project.id,
+          run_id: UUIDv7.generate(),
+          kind: "test",
+          started_at: at,
+          account_id: account_id,
+          actor_user_id: user_id
+        })
+
+      stage_case(run, %{})
+      assert {:ok, test} = TestReportIngestor.publish(finalize(run))
+      Buffer.flush()
+      assert {:ok, stored} = Tuist.Tests.get_test(test.id)
+      assert stored.account_id == project.account_id
+      assert stored.actor_user_id == user_id
+      assert stored.actor_account_id == if(user_id && account_id, do: account_id, else: 0)
+      assert stored.submission_auth == "token"
+      actor = stored |> ReportActor.preload() |> ReportActor.actor()
+      assert actor.source == if(user_id, do: :verified, else: :unknown)
+    end
   end
 
   test "a case that failed then passed on retry is recorded as flaky", %{run: run, project: project} do

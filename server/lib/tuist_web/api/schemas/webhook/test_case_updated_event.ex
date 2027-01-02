@@ -51,8 +51,12 @@ defmodule TuistWeb.API.Schemas.Webhook.TestCaseUpdatedEvent do
       actor_id: %Schema{
         type: :integer,
         nullable: true,
-        description:
-          "Identifier of the account that performed the change, when initiated by a user. `null` for system / automation writes."
+        description: "Legacy account identifier, when available. Use actor_user_id for the person."
+      },
+      actor_user_id: %Schema{
+        type: :integer,
+        nullable: true,
+        description: "Identifier of the verified user who made the change. Null for system or automation writes."
       },
       alert_id: %Schema{
         type: :string,

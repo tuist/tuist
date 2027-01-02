@@ -197,7 +197,9 @@ defmodule Tuist.Artifacts.ProjectApplicationsWorker do
             %Preview{id: app.id}
             |> Preview.create_changeset(%{
               project_id: publication.project_id,
-              created_by_account_id: publication.created_by_account_id,
+              created_by_account_id: current.created_by_account_id,
+              created_by_user_id: current.created_by_user_id,
+              created_from_ci: current.created_from_ci,
               bundle_identifier: app.identifier,
               display_name: app.name,
               version: app.version,

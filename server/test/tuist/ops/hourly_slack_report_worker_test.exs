@@ -20,6 +20,26 @@ defmodule Tuist.Ops.HourlySlackReportWorkerTest do
   @end_at ~U[2026-09-10 20:00:00Z]
 
   describe "billing verification review" do
+    test "token cohorts and signup priority survive detachment without duplicate accounts" do
+      users =
+        for i <- 1..3 do
+          user = AccountsFixtures.user_fixture(email: "signup#{i}@audit.example", created_at: DateTime.add(@start, -20))
+
+          user
+          |> token(["account:runners:write"], @start)
+          |> Ecto.Changeset.change(created_by_user_id: user.id, creator_kind: "user")
+          |> Repo.update!()
+
+          AccountsFixtures.unlink_user(user)
+          user
+        end
+
+      first = hd(users)
+      Repo.insert!(%SignupEvaluation{user_id: first.id, risk_level: "highest", score: 95.0})
+      id = first.account.id
+      assert [[^id, ["token"], true, 3], _, _] = BillingReview.alerts(@start, @end_at, 20)
+    end
+
     test "a third matching fast token crosses the hour boundary without exposing the pattern" do
       scopes = ["account:sandboxes:write", "account:runners:write"]
 
@@ -83,6 +103,7 @@ defmodule Tuist.Ops.HourlySlackReportWorkerTest do
 
       Repo.insert!(%SignupEvaluation{user_id: two.id, risk_level: "elevated", score: 75.0})
       notify(two, two, 100, @end_at)
+      AccountsFixtures.unlink_user(two)
       next = DateTime.add(@end_at, 1, :hour)
       orb(one, next)
       orb(three, next)
@@ -130,6 +151,17 @@ defmodule Tuist.Ops.HourlySlackReportWorkerTest do
   end
 
   describe "perform/1" do
+    test "reports a signup without a legacy handle" do
+      user = [created_at: @start] |> AccountsFixtures.user_fixture() |> AccountsFixtures.unlink_user()
+
+      expect(Slack, :send_message, fn [%{text: %{text: text}}], _ ->
+        assert text =~ "User: user:#{user.id} - #{user.email}"
+        :ok
+      end)
+
+      assert :ok = perform_job(HourlySlackReportWorker, %{}, inserted_at: @end_at)
+    end
+
     test "reports the completed UTC hour even when cron insertion is slightly late" do
       user = AccountsFixtures.user_fixture(created_at: ~U[2026-09-10 19:15:00Z])
       organization = AccountsFixtures.organization_fixture(creator: user, created_at: ~U[2026-09-10 19:30:00Z])

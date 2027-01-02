@@ -28,7 +28,7 @@ defmodule Tuist.Authentication.RefreshReplays do
   @doc """
   Runs `exchange` for `refresh_token` unless a response for the same token and
   credential was recorded within the window, in which case that response is
-  returned as `{:ok, response}` with string keys, or `{:error, :invalid_refresh_token}`
+  returned as `{:replay, response}` with string keys, or `{:error, :invalid_refresh_token}`
   if the replacement is no longer usable. `exchange` returns
   `{:ok, response}` for a response map that is recorded, or anything else,
   which is returned without being recorded.
@@ -45,7 +45,7 @@ defmodule Tuist.Authentication.RefreshReplays do
 
         case replay_state(kind, token_hash, credential_hash) do
           :unrecorded -> exchange_and_record(kind, token_hash, credential_hash, exchange)
-          {:replayable, response} -> {:ok, response}
+          {:replayable, response} -> {:replay, response}
           :spent -> {:error, :invalid_refresh_token}
         end
       end)

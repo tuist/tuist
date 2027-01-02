@@ -11,6 +11,35 @@ defmodule TuistWeb.PreviewsLiveTest do
   alias TuistTestSupport.Fixtures.AppBuildsFixtures
   alias TuistWeb.Previews.AppPreview
 
+  test "renaming a detached workspace preserves the historical preview uploader", %{
+    conn: conn,
+    organization: organization,
+    project: project
+  } do
+    user = AccountsFixtures.user_fixture()
+
+    [project: project, created_by_account_id: user.account.id]
+    |> AppBuildsFixtures.preview_fixture()
+    |> Ecto.Changeset.change(created_by_user_id: user.id, created_from_ci: nil)
+    |> Tuist.Repo.update!()
+
+    user.account |> Ecto.Changeset.change(user_id: nil, name: "renamed-#{user.id}") |> Tuist.Repo.update!()
+    {:ok, lv, _} = live(conn, ~p"/#{organization.account.name}/#{project.name}/previews")
+    assert has_element?(lv, "#previews-table", "user:#{user.id}")
+  end
+
+  test "a detached uploader is not labeled CI", %{conn: conn, organization: organization, project: project} do
+    user = AccountsFixtures.user_fixture()
+
+    [project: project, created_by_account_id: nil]
+    |> AppBuildsFixtures.preview_fixture()
+    |> Ecto.Changeset.change(created_by_user_id: user.id, created_from_ci: false)
+    |> Tuist.Repo.update!()
+
+    {:ok, lv, _} = live(conn, ~p"/#{organization.account.name}/#{project.name}/previews")
+    assert has_element?(lv, "#previews-table", "user:#{user.id}")
+  end
+
   for build_system <- [:once, :bazel, :mix, :cargo] do
     @build_system build_system
     test "shows previews in the #{@build_system} sidebar after the first upload", %{

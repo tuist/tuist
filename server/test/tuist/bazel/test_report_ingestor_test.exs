@@ -196,6 +196,21 @@ defmodule Tuist.Bazel.TestReportIngestorTest do
     assert {:ok, _} = TestReportIngestor.ingest(project, invocation(), results, [])
   end
 
+  test "Bazel reports carry only a valid unverified claim, never the project owner" do
+    project = %Project{id: 1, account_id: 42, build_system: :bazel}
+    stub(Tuist.Tests, :create_test, fn attrs -> {:ok, attrs} end)
+
+    for {reported, expected} <- [{"developer-7", "developer-7"}, {"not valid", ""}, {"", ""}] do
+      invocation = Map.put(invocation(), :custom_values, %{"tuist.reported_user" => reported})
+      assert {:ok, attrs} = TestReportIngestor.ingest(project, invocation, [], [])
+      assert attrs.account_id == project.account_id
+      actor = Tuist.ReportActor.actor(attrs, "project-owner")
+      assert actor.submission_auth == "token"
+      assert actor.claimed_actor_id == expected
+      assert actor.source == if(expected == "", do: :unknown, else: :reported)
+    end
+  end
+
   test "quarantine attribution uses the invocation start rather than processing time" do
     project = %Project{id: 1, account_id: 1, build_system: :bazel}
     invocation = invocation()

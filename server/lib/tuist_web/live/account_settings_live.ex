@@ -83,11 +83,7 @@ defmodule TuistWeb.AccountSettingsLive do
     authorize!(socket, :account_delete)
 
     socket =
-      if name == account.name do
-        {:ok, organization} = Accounts.get_organization_by_id(account.organization_id)
-
-        Accounts.delete_organization!(organization)
-
+      if name == account.name and Accounts.delete_workspace(account, socket.assigns.current_user, :account_delete) == :ok do
         push_navigate(socket, to: ~p"/")
       else
         assign(socket, delete_organization_form: confirmation_form("delete-organization"))

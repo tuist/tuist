@@ -241,6 +241,8 @@ defmodule TuistWeb.AgentAuthController do
         |> render_agent_auth(
           :claim,
           claim_attempt_token: claim_attempt_token,
+          organization_required:
+            result.registration.registration_type == :anonymous and is_nil(conn.assigns.current_user.account),
           email: conn.assigns.current_user.email,
           provider_name: result.provider_name,
           head_title: "Authorize agent · Tuist"
@@ -274,8 +276,9 @@ defmodule TuistWeb.AgentAuthController do
     render_claim_status(conn, :bad_request, "Missing token", "This claim link is incomplete.")
   end
 
-  def confirm_protocol_claim(conn, %{"claim_attempt_token" => claim_attempt_token, "user_code" => user_code}) do
+  def confirm_protocol_claim(conn, %{"claim_attempt_token" => claim_attempt_token, "user_code" => user_code} = params) do
     case Accounts.confirm_protocol_agent_claim(%{
+           account_handle: params["account_handle"],
            claim_view_token: claim_attempt_token,
            user_code: user_code,
            user: conn.assigns.current_user,
@@ -308,6 +311,14 @@ defmodule TuistWeb.AgentAuthController do
 
       {:error, :organization_deleted} ->
         render_claim_status(conn, :forbidden, "Organization deleted", @organization_deleted_message)
+
+      {:error, reason} when reason in [:workspace_required, :workspace_denied] ->
+        render_claim_status(
+          conn,
+          :forbidden,
+          "Organization unavailable",
+          "Go back and enter the handle of an organization where you can create agent keys."
+        )
 
       {:error, :mfa_required} ->
         render_claim_status(
@@ -359,17 +370,21 @@ defmodule TuistWeb.AgentAuthController do
     end
   end
 
-  def register(conn, %{
-        "type" => "identity_assertion",
-        "assertion_type" => @id_jag_assertion_type,
-        "assertion" => assertion,
-        "requested_credential_type" => requested_credential_type
-      })
+  def register(
+        conn,
+        %{
+          "type" => "identity_assertion",
+          "assertion_type" => @id_jag_assertion_type,
+          "assertion" => assertion,
+          "requested_credential_type" => requested_credential_type
+        } = params
+      )
       when requested_credential_type in @supported_credential_types do
     with {:allow, _count} <- AgentAuth.hit(conn, assertion),
          {:ok, result} <-
            Accounts.create_agent_registration(%{
              registration_type: :agent_provider,
+             account_handle: params["account_handle"],
              assertion: assertion,
              requested_credential_type: String.to_existing_atom(requested_credential_type),
              audience: canonical_origin(),
@@ -395,6 +410,10 @@ defmodule TuistWeb.AgentAuthController do
 
       {:error, :organization_deleted} ->
         render_error(conn, :forbidden, "organization_deleted", @organization_deleted_message)
+
+      {:error, reason}
+      when reason in [:signer_unavailable, :issuance_disabled, :workspace_required, :workspace_denied, :mfa_required] ->
+        render_complete_claim_error(conn, reason)
 
       {:error, reason}
       when reason in [
@@ -553,8 +572,9 @@ defmodule TuistWeb.AgentAuthController do
     render_error(conn, :bad_request, "invalid_request", "The claim request is invalid.")
   end
 
-  def complete_claim(conn, %{"claim_token" => claim_token, "otp" => otp}) do
+  def complete_claim(conn, %{"claim_token" => claim_token, "otp" => otp} = params) do
     case Accounts.complete_agent_registration_claim(%{
+           account_handle: params["account_handle"],
            claim_token: claim_token,
            otp: otp,
            claim_completed_ip: RemoteIp.get(conn)
@@ -743,7 +763,26 @@ defmodule TuistWeb.AgentAuthController do
   end
 
   defp render_complete_claim_error(conn, :unsupported_email), do: render_unsupported_email(conn)
+
+  defp render_complete_claim_error(conn, :signer_unavailable),
+    do: render_error(conn, :service_unavailable, "temporarily_unavailable", "Token signing is temporarily unavailable.")
+
+  defp render_complete_claim_error(conn, :issuance_disabled),
+    do: render_error(conn, :forbidden, "access_denied", "The user cannot receive an agent credential.")
+
   defp render_complete_claim_error(conn, :sso_required), do: render_sso_required_error(conn)
+
+  defp render_complete_claim_error(conn, :workspace_required),
+    do:
+      render_error(
+        conn,
+        :bad_request,
+        "organization_required",
+        "Set account_handle to the handle of the organization that will store the API key."
+      )
+
+  defp render_complete_claim_error(conn, :workspace_denied),
+    do: render_error(conn, :forbidden, "organization_denied", "You cannot create an agent key in this organization.")
 
   defp render_complete_claim_error(conn, :organization_deleted),
     do: render_error(conn, :forbidden, "organization_deleted", @organization_deleted_message)

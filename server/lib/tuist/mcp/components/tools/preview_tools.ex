@@ -153,7 +153,7 @@ defmodule Tuist.MCP.Components.Tools.PreviewSerializer do
       supported_platforms: Enum.map(supported_platforms, &to_string/1),
       inserted_at: Formatter.iso8601(preview.inserted_at),
       created_by: created_by(preview.created_by_account),
-      created_from_ci: created_from_ci?(preview.created_by_account),
+      created_from_ci: Preview.created_from_ci?(preview),
       builds: builds(preview, account_handle, project_handle, account)
     }
   end
@@ -184,9 +184,6 @@ defmodule Tuist.MCP.Components.Tools.PreviewSerializer do
 
   defp created_by(nil), do: nil
   defp created_by(account), do: %{id: account.id, handle: account.name}
-
-  defp created_from_ci?(nil), do: true
-  defp created_from_ci?(account), do: is_nil(account.user_id)
 
   defp device_url(preview, account_handle, project_handle, [:android]) do
     preview_url(account_handle, project_handle, preview.id, "/app.apk") <> install_token_query(preview)

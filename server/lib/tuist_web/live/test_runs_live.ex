@@ -88,11 +88,11 @@ defmodule TuistWeb.TestRunsLive do
             display_name: dgettext("dashboard_tests", "Ran by"),
             type: :option,
             searchable: true,
-            options: [:ci] ++ Enum.map(users, fn user -> user.account.id end),
+            options: [:ci] ++ Enum.map(users, &Tuist.ReportActor.filter_key/1),
             options_display_names:
               Map.merge(
                 %{ci: "CI"},
-                Map.new(users, fn user -> {user.account.id, user.account.name} end)
+                Map.new(users, &{Tuist.ReportActor.filter_key(&1), Accounts.member_reference(&1)})
               ),
             operator: :==,
             value: nil
@@ -380,8 +380,7 @@ defmodule TuistWeb.TestRunsLive do
   defp analytics_environment_label(_), do: dgettext("dashboard_tests", "Any")
 
   defp assign_test_runs(%{assigns: %{selected_project: project}} = socket, params) do
-    filters =
-      Filter.Operations.decode_filters_from_query(params, socket.assigns.available_filters)
+    filters = TuistWeb.RunFilters.decode(params, socket.assigns.available_filters)
 
     search = params["search"] || ""
 
@@ -440,11 +439,11 @@ defmodule TuistWeb.TestRunsLive do
         %{value: value, operator: :==} when not is_nil(value) ->
           [
             %{field: :is_ci, op: :==, value: false},
-            %{field: :verified_actor, op: :==, value: value}
+            Tuist.ReportActor.filter(value, :==)
           ]
 
         %{value: value, operator: op} when not is_nil(value) ->
-          [%{field: :verified_actor, op: op, value: value}]
+          [Tuist.ReportActor.filter(value, op)]
 
         _ ->
           []

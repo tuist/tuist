@@ -101,6 +101,8 @@ defmodule Tuist.Accounts.AccountToken do
     field :expires_at, :utc_datetime
     field :last_used_at, :utc_datetime
     field :all_projects, :boolean, default: false
+    field :creator_kind, :string
+    field :created_by_user_id, :integer
 
     belongs_to :account, Account
     belongs_to :created_by_account, Account
@@ -138,6 +140,8 @@ defmodule Tuist.Accounts.AccountToken do
     |> cast(attrs, [
       :account_id,
       :created_by_account_id,
+      :created_by_user_id,
+      :creator_kind,
       :encrypted_token_hash,
       :token_digest,
       :scopes,

@@ -7,11 +7,13 @@ defmodule TuistWeb.API.AuthController do
   alias Tuist.Accounts.User
   alias Tuist.Accounts.UserToken
   alias Tuist.Authentication
+  alias Tuist.Authentication.PersonalGrant
   alias Tuist.Authentication.RefreshReplays
   alias Tuist.Environment
   alias Tuist.OAuth.Apple
   alias TuistWeb.API.Schemas.AuthenticationTokens
   alias TuistWeb.DeviceCodeHTML
+  alias TuistWeb.Headers
   alias TuistWeb.RemoteIp
   alias TuistWeb.WarningsHeaderPlug
 
@@ -24,6 +26,7 @@ defmodule TuistWeb.API.AuthController do
 
   @refresh_token_ttl {4, :weeks}
   @access_token_ttl {10, :minutes}
+  @update_required "Update Tuist to sign in independently of your organizations."
 
   tags(["Authentication"])
 
@@ -200,10 +203,20 @@ defmodule TuistWeb.API.AuthController do
   defp issue_device_code_tokens(conn, device_code) do
     user = Accounts.get_user!(device_code.user_id, preload: [:account])
 
+    if is_nil(user.account) and not Headers.personal_identity?(conn) do
+      conn |> put_status(:bad_request) |> json(%{message: @update_required})
+    else
+      issue_device_code_tokens(conn, device_code, user)
+    end
+  end
+
+  defp issue_device_code_tokens(conn, device_code, user) do
     # Refreshing carries the claims over, so the tokens keep the SSO
     # sign-in that approved the code for `ensure_refresh_satisfies_sso/1`.
     claims =
-      %{"email" => user.email, "preferred_username" => user.account.name}
+      %{"email" => user.email}
+      |> Map.merge(Authentication.handle_claims(user))
+      |> Map.merge(Authentication.identity_claims(user, Headers.personal_identity?(conn)))
       |> Map.merge(UserToken.sso_claims(device_code))
       |> Map.merge(Authentication.origin_claims(RemoteIp.origin(conn)))
 
@@ -215,9 +228,7 @@ defmodule TuistWeb.API.AuthController do
             "requester_ip=#{device_code.requester_ip} poller_ip=#{RemoteIp.get(conn)}"
         )
 
-        conn
-        |> put_status(:ok)
-        |> json(tokens)
+        conn |> maybe_suggest_update() |> put_status(:ok) |> json(tokens)
 
       {:error, :expired} ->
         device_code_expired(conn)
@@ -229,13 +240,36 @@ defmodule TuistWeb.API.AuthController do
 
   defp consume_and_sign(device_code, user, claims) do
     with {:ok, _device_code} <- Accounts.consume_device_code(device_code) do
-      {:ok, access_token, _opts} =
-        Authentication.encode_and_sign(user, claims, token_type: :access, ttl: @access_token_ttl)
+      sign_tokens(user, claims)
+    end
+  end
 
-      {:ok, refresh_token, _opts} =
-        Authentication.encode_and_sign(user, claims, token_type: :refresh, ttl: @refresh_token_ttl)
+  defp sign_tokens(user, claims) do
+    {:ok, access_token, _opts} = Authentication.encode_and_sign(user, claims, token_type: :access, ttl: @access_token_ttl)
 
-      {:ok, %{access_token: access_token, refresh_token: refresh_token}}
+    {:ok, refresh_token, _opts} =
+      Authentication.encode_and_sign(user, claims, token_type: :refresh, ttl: @refresh_token_ttl)
+
+    {:ok, %{access_token: access_token, refresh_token: refresh_token}}
+  end
+
+  # Released clients read warnings but omit CLI metadata during authentication.
+  # The signed reminder travels with the session, even across replicas.
+  defp maybe_suggest_update(conn, previous \\ %{}) do
+    with %Version{} = version <- Environment.cli_update_version(),
+         false <- Headers.personal_identity?(conn),
+         true <- previous["type"] in [nil, "user"],
+         false <- previous["cli_update_suggested"] == to_string(version) do
+      warning =
+        "Update to Tuist #{version} or later to sign in independently of your organizations. Your current session still works."
+
+      if Headers.get_cli_version(conn) do
+        WarningsHeaderPlug.put_warning(conn, warning)
+      else
+        put_resp_header(conn, "x-tuist-warnings", Base.encode64(JSON.encode!([warning])))
+      end
+    else
+      _ -> conn
     end
   end
 
@@ -280,10 +314,24 @@ defmodule TuistWeb.API.AuthController do
 
   def refresh_token(%{body_params: %{refresh_token: refresh_token}} = conn, _params) do
     case RefreshReplays.exchange("api", refresh_token, fn -> refresh_tokens(conn, refresh_token) end) do
+      {:replay, %{"access_token" => access} = tokens} ->
+        # A lost-response retry may come from an older client sharing the file.
+        if not Headers.personal_identity?(conn) and
+             match?(
+               %{claims: %{"user_v1" => true} = claims} when not is_map_key(claims, "preferred_username"),
+               Tuist.Guardian.peek(access)
+             ) do
+          conn |> put_status(:upgrade_required) |> json(%{message: @update_required})
+        else
+          conn |> put_status(:ok) |> json(tokens)
+        end
+
       {:ok, tokens} ->
-        conn
-        |> put_status(:ok)
-        |> json(tokens)
+        %{claims: previous} = Tuist.Guardian.peek(refresh_token)
+        conn |> maybe_suggest_update(previous) |> put_status(:ok) |> json(tokens)
+
+      {:error, :client_update_required} ->
+        conn |> put_status(:upgrade_required) |> json(%{message: @update_required})
 
       {:error, :invalid_refresh_token} ->
         conn
@@ -319,31 +367,52 @@ defmodule TuistWeb.API.AuthController do
   defp refresh_tokens(conn, refresh_token) do
     case Authentication.refresh_resource(refresh_token) do
       {:ok, %User{} = user, claims} ->
-        case Accounts.issue_user_credential(user, fn -> refresh_user_tokens(conn, refresh_token, user, claims) end) do
-          {:error, :credentials_revoked} -> {:error, :invalid_refresh_token}
-          result -> result
-        end
+        refresh_user_tokens(conn, refresh_token, user, claims)
 
-      {:ok, _, _} ->
+      {:ok, %Accounts.AuthenticatedAccount{issued_by: %User{} = user}, claims} ->
+        refresh_user_tokens(conn, refresh_token, user, claims)
+
+      {:ok, %Accounts.AuthenticatedAccount{issued_by: nil}, _} ->
         rotate_refresh_token(conn, refresh_token, nil)
 
       {:error, :invalid_token_type} ->
         exchange_failed(conn, :invalid_token_type)
 
       {:error, _} ->
-        {:error, :invalid_refresh_token}
+        # Released CLIs send a shared personal OAuth refresh here. A 401
+        # poisons the credential file for every client. Never spend it on
+        # this route: only the OAuth endpoint checks the client's binding.
+        case PersonalGrant.read(refresh_token, "refresh_token") do
+          {:ok, _} -> {:error, :client_update_required}
+          _ -> {:error, :invalid_refresh_token}
+        end
     end
   end
 
   defp refresh_user_tokens(conn, refresh_token, user, claims) do
-    with {:ok, sso_claims} <- Accounts.refresh_sso_claims(user, claims) do
-      rotate_refresh_token(conn, refresh_token, sso_claims)
+    result =
+      Accounts.issue_user_credential(user, fn ->
+        # Detachment can commit between the initial token lookup and this lock.
+        if claims["type"] != "account" and not Headers.personal_identity?(conn) and
+             is_nil(Accounts.get_account_from_user(user)) do
+          {:error, :client_update_required}
+        else
+          with {:ok, sso_claims} <- Accounts.refresh_sso_claims(user, claims) do
+            rotate_refresh_token(conn, refresh_token, sso_claims)
+          end
+        end
+      end)
+
+    case result do
+      {:error, :credentials_revoked} -> {:error, :invalid_refresh_token}
+      result -> result
     end
   end
 
   defp rotate_refresh_token(conn, refresh_token, sso_claims) do
     case Authentication.refresh(refresh_token,
            ttl: @refresh_token_ttl,
+           personal_identity: Headers.personal_identity?(conn),
            sso_claims: sso_claims,
            origin: RemoteIp.origin(conn)
          ) do
@@ -364,7 +433,7 @@ defmodule TuistWeb.API.AuthController do
   defp exchange_failed(conn, reason) do
     Tuist.Analytics.authentication_token_refresh_error(%{
       reason: to_string(reason),
-      cli_version: TuistWeb.Headers.get_cli_version_string(conn)
+      cli_version: Headers.get_cli_version_string(conn)
     })
 
     {:error, :access_token_exchange_failed}
@@ -513,34 +582,30 @@ defmodule TuistWeb.API.AuthController do
         |> json(%{message: "Your organization requires two-factor authentication. Use browser sign-in."})
 
       true ->
-        claims =
-          Map.merge(
-            %{"email" => user.email, "preferred_username" => user.account.name},
-            Authentication.origin_claims(RemoteIp.origin(conn))
-          )
+        case Accounts.issue_user_credential(user, fn -> sign_login_tokens(conn, user) end) do
+          {:ok, tokens} -> conn |> maybe_suggest_update() |> put_status(:ok) |> json(tokens)
+          {:error, :client_update_required} -> conn |> put_status(:bad_request) |> json(%{message: @update_required})
+          {:error, :credentials_revoked} -> conn |> put_status(:unauthorized) |> json(%{message: "Please sign in again."})
+        end
+    end
+  end
 
-        {:ok, access_token, _opts} =
-          Authentication.encode_and_sign(
-            user,
-            claims,
-            token_type: :access,
-            ttl: @access_token_ttl
-          )
+  # Password and Apple verification can predate detachment. Reload the link
+  # under the credential lock and keep it until both tokens are signed.
+  defp sign_login_tokens(conn, user) do
+    user = %{user | account: Accounts.get_account_from_user(user)}
+    personal? = Headers.personal_identity?(conn)
 
-        {:ok, refresh_token, _opts} =
-          Authentication.encode_and_sign(
-            user,
-            claims,
-            token_type: :refresh,
-            ttl: @refresh_token_ttl
-          )
+    if is_nil(user.account) and not personal? do
+      {:error, :client_update_required}
+    else
+      claims =
+        %{"email" => user.email}
+        |> Map.merge(Authentication.handle_claims(user))
+        |> Map.merge(Authentication.identity_claims(user, personal?))
+        |> Map.merge(Authentication.origin_claims(RemoteIp.origin(conn)))
 
-        conn
-        |> put_status(:ok)
-        |> json(%{
-          access_token: access_token,
-          refresh_token: refresh_token
-        })
+      sign_tokens(user, claims)
     end
   end
 

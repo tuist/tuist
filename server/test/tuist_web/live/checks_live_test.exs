@@ -71,6 +71,18 @@ defmodule TuistWeb.ChecksLiveTest do
     assert html =~ "bbbbbbb"
   end
 
+  test "a check keeps its starter after their account is detached", %{conn: conn, url: url, account: account} do
+    creator = AccountsFixtures.user_fixture()
+
+    {:ok, run} =
+      Checks.start_requested_run(account, %{repository: "acme/app", revision: @sha, created_by_user_id: creator.id})
+
+    AccountsFixtures.unlink_user(creator)
+
+    {:ok, view, _html} = live(conn, "#{url}/run/#{run.id}")
+    assert has_element?(view, "[data-part=metadata-row] [data-part=label]", "user:#{creator.id}")
+  end
+
   test "an open run follows its machines before they report, and cancels", %{conn: conn, url: url, account: account} do
     {:ok, run} = Checks.start_requested_run(account, %{repository: "acme/app", revision: @sha})
     {:ok, view, html} = live(conn, "#{url}/run/#{run.id}")

@@ -15,6 +15,16 @@ defmodule Tuist.Automations.Actions.SendEmailAction do
     end
   end
 
+  def address(account_id, _monitor, "@user:" <> value) do
+    with {:ok, %{organization_id: org}} when is_integer(org) <- Accounts.get_account_by_id(account_id),
+         %User{confirmed_at: confirmed} = user when not is_nil(confirmed) <-
+           Accounts.resolve_member(%Tuist.Accounts.Organization{id: org}, "user:" <> value) do
+      user.email
+    else
+      _ -> nil
+    end
+  end
+
   def address(account_id, _monitor, "@" <> handle) do
     with %{user_id: id} when is_integer(id) <- Accounts.get_account_by_handle(handle),
          %User{confirmed_at: confirmed} = user when not is_nil(confirmed) <- Accounts.get_user_by_id(id),

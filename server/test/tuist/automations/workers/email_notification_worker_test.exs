@@ -7,6 +7,7 @@ defmodule Tuist.Automations.Workers.EmailNotificationWorkerTest do
   alias Tuist.Automations
   alias Tuist.Automations.AccountRules
   alias Tuist.Automations.ActionExecutor
+  alias Tuist.Automations.Actions.SendEmailAction
   alias Tuist.Automations.Alerts.Alert
   alias Tuist.Automations.Workers.EmailNotificationWorker
   alias Tuist.Tests
@@ -21,6 +22,13 @@ defmodule Tuist.Automations.Workers.EmailNotificationWorkerTest do
     project = ProjectsFixtures.project_fixture(account: organization.account)
     action = %{"type" => "send_email", "recipient" => "@#{user.account.name}"}
     %{action: action, user: user, organization: organization, project: project}
+  end
+
+  test "typed recipients only receive mail while they belong to the workspace", %{user: user, organization: org} do
+    recipient = "@user:#{user.id}"
+    assert SendEmailAction.address(org.account.id, "spend", recipient) == user.email
+    :ok = Accounts.remove_user_from_organization(user, org)
+    refute SendEmailAction.address(org.account.id, "spend", recipient)
   end
 
   test "a departed recipient does not prevent disabling a project alert", %{

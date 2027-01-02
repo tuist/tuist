@@ -68,7 +68,7 @@ defmodule TuistWeb.Internal.SandboxSSHControllerTest do
     |> Repo.update!()
 
     legacy = json_response(call(conn, Map.delete(resolve, :connection_token)), 403)
-    refute legacy["message"] =~ "login <handle>"
+    refute legacy["message"] =~ "login <org>"
     refute Map.has_key?(json_response(call(conn, resolve), 403), "url")
 
     {%{"id" => id, "url" => url}, started} =
@@ -166,7 +166,7 @@ defmodule TuistWeb.Internal.SandboxSSHControllerTest do
     assert %{"code" => "account_required"} = conn |> call(missing) |> json_response(422)
     assert %{"code" => "account_required"} = conn |> call(Map.put(missing, :repository, "acme/app")) |> json_response(422)
 
-    assert %{"result" => "none"} =
+    assert %{"result" => "lobby"} =
              conn |> call(%{operation: "resolve", public_key: @line, target: handle}) |> json_response(200)
 
     Accounts.remove_user_from_organization(user, org)

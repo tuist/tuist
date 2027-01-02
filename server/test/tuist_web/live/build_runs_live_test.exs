@@ -6,6 +6,7 @@ defmodule TuistWeb.BuildRunsLiveTest do
 
   import Phoenix.LiveViewTest
 
+  alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.RunsFixtures
 
   test "lists latest build runs", %{
@@ -153,6 +154,92 @@ defmodule TuistWeb.BuildRunsLiveTest do
 
     assert has_element?(lv, "[data-part='build-runs-table'] span", "local-user-build")
     refute has_element?(lv, "[data-part='build-runs-table'] span", "ci-user-build")
+  end
+
+  test "a bookmarked account no longer in Ran by options still filters historical builds", %{
+    conn: conn,
+    organization: organization,
+    project: project,
+    user: user
+  } do
+    former_id = user.account.id
+    AccountsFixtures.unlink_user(user)
+
+    RunsFixtures.build_fixture(
+      project_id: project.id,
+      scheme: "Historical",
+      actor_account_id: former_id,
+      actor_user_id: user.id,
+      submission_auth: "token"
+    )
+
+    RunsFixtures.build_fixture(
+      project_id: project.id,
+      scheme: "ClaimOnly",
+      actor_account_id: 0,
+      claimed_actor_id: to_string(former_id),
+      submission_auth: "token"
+    )
+
+    RunsFixtures.build_fixture(
+      project_id: project.id,
+      scheme: "AfterDetachment",
+      actor_account_id: 0,
+      actor_user_id: user.id,
+      submission_auth: "token"
+    )
+
+    {:ok, view, _} =
+      live(
+        conn,
+        ~p"/#{organization.account.name}/#{project.name}/builds/build-runs?filter_ran_by_op===&filter_ran_by_val=#{former_id}"
+      )
+
+    assert has_element?(view, "[data-part=build-runs-table]", "Historical")
+    refute has_element?(view, "[data-part=build-runs-table]", "ClaimOnly")
+    refute has_element?(view, "[data-part=build-runs-table]", "AfterDetachment")
+
+    {:ok, current, _} =
+      live(
+        conn,
+        ~p"/#{organization.account.name}/#{project.name}/builds/build-runs?filter_ran_by_op===&filter_ran_by_val=#{"user:#{user.id}"}"
+      )
+
+    assert has_element?(current, "[data-part=build-runs-table]", "Historical")
+    assert has_element?(current, "[data-part=build-runs-table]", "AfterDetachment")
+    refute has_element?(current, "[data-part=build-runs-table]", "ClaimOnly")
+  end
+
+  test "a verified user bookmark survives the member leaving the organization", %{
+    conn: conn,
+    organization: org,
+    project: project
+  } do
+    actor = AccountsFixtures.unlink_user(AccountsFixtures.user_fixture())
+    :ok = Tuist.Accounts.add_user_to_organization(actor, org, role: :user)
+
+    RunsFixtures.build_fixture(
+      project_id: project.id,
+      scheme: "Verified",
+      actor_user_id: actor.id,
+      submission_auth: "token"
+    )
+
+    RunsFixtures.build_fixture(
+      project_id: project.id,
+      scheme: "ClaimOnly",
+      claimed_actor_id: "user:#{actor.id}",
+      submission_auth: "token"
+    )
+
+    :ok = Tuist.Accounts.remove_user_from_organization(actor, org, may_change_admins: true)
+
+    for op <- ["==", "!="] do
+      params = %{filter_ran_by_op: op, filter_ran_by_val: "user:#{actor.id}"}
+      {:ok, view, _} = live(conn, ~p"/#{org.account.name}/#{project.name}/builds/build-runs?#{params}")
+      assert has_element?(view, "[data-part=build-runs-table]", "Verified") == (op == "==")
+      assert has_element?(view, "[data-part=build-runs-table]", "ClaimOnly") == (op == "!=")
+    end
   end
 
   test "filters build runs whose branch does not contain a substring", %{

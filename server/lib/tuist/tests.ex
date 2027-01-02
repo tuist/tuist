@@ -21,6 +21,7 @@ defmodule Tuist.Tests do
 
   import Ecto.Query
 
+  alias Tuist.Accounts
   alias Tuist.Accounts.Account
   alias Tuist.Accounts.AuthenticatedAccount
   alias Tuist.Authentication
@@ -356,7 +357,17 @@ defmodule Tuist.Tests do
 
   defp preload_test_case_actors(test) do
     if Ecto.assoc_loaded?(test.test_case_runs) do
-      Map.update!(test, :test_case_runs, &Repo.preload(&1, [:ran_by_account, :actor_account]))
+      Map.update!(test, :test_case_runs, fn runs ->
+        runs = Repo.preload(runs, [:ran_by_account, :actor_account])
+
+        if test.reporting_version == 1 do
+          load_case_authors(runs)
+        else
+          Enum.map(runs, fn run ->
+            if run.project_id == test.project_id, do: %{run | actor_user_id: test.actor_user_id}, else: run
+          end)
+        end
+      end)
     else
       test
     end
@@ -1827,15 +1838,13 @@ defmodule Tuist.Tests do
   ## Parameters
   - `test_case_id` - the test case UUID to update
   - `update_attrs` - map with `:is_flaky` boolean and/or `:state` (`"enabled"` | `"muted"` | `"skipped"`)
-  - `opts` - optional keyword list with `:actor_id` (account_id for user actions, nil for system / automation)
+  - `opts` - optional keyword list with `:actor_id` (legacy account ID), `:actor_user_id` (verified person),
     `:alert_id` (set by `ActionExecutor` so the event timeline can attribute the change to its automation)
     and `:credential` (`Tuist.Authentication.credential_label/1`, the shared credential the actor used)
   """
   def update_test_case(test_case_id, update_attrs, opts \\ []) when is_map(update_attrs) do
     valid_keys = [:is_flaky, :state]
     filtered_attrs = Map.take(update_attrs, valid_keys)
-    actor_id = Keyword.get(opts, :actor_id)
-    alert_id = Keyword.get(opts, :alert_id)
 
     with {:ok, test_case} <- get_test_case_by_id(test_case_id) do
       ensure_projectable!(test_case)
@@ -1843,7 +1852,7 @@ defmodule Tuist.Tests do
       updated_test_case = Map.merge(test_case, filtered_attrs)
 
       event_types = determine_test_case_events(test_case, filtered_attrs)
-      recorded_events = record_test_case_events(test_case, event_types, actor_id, alert_id, opts[:credential])
+      recorded_events = record_test_case_events(test_case, event_types, opts)
       # Broadcast THIS call's update before fanning out to event-driven
       # automations. An automation action (e.g. change_state) re-enters
       # `update_test_case/3`, which will broadcast its own update; we want
@@ -1851,7 +1860,7 @@ defmodule Tuist.Tests do
       # automation-applied state, not our pre-automation snapshot.
       broadcast_test_case_update(updated_test_case, event_types)
       dispatch_event_driven_automations(test_case, event_types)
-      dispatch_webhooks(updated_test_case, event_types, actor_id, alert_id)
+      dispatch_webhooks(updated_test_case, event_types, opts)
       dispatch_mcp_events(recorded_events)
 
       {:ok, updated_test_case}
@@ -1863,13 +1872,10 @@ defmodule Tuist.Tests do
   # (e.g. a Jira ingest) see the full audit trail. Failures are swallowed
   # inside the dispatcher; we don't want a webhook problem to abort the
   # write that produced the event.
-  defp dispatch_webhooks(_test_case, [], _actor_id, _alert_id), do: :ok
+  defp dispatch_webhooks(_test_case, [], _opts), do: :ok
 
-  defp dispatch_webhooks(test_case, event_types, actor_id, alert_id) do
-    Dispatcher.dispatch_test_case_event(test_case, event_types,
-      actor_id: actor_id,
-      alert_id: alert_id
-    )
+  defp dispatch_webhooks(test_case, event_types, opts) do
+    Dispatcher.dispatch_test_case_event(test_case, event_types, opts)
   end
 
   @doc """
@@ -1910,12 +1916,12 @@ defmodule Tuist.Tests do
     :ok
   end
 
-  defp record_test_case_events(_test_case, [], _actor_id, _alert_id, _credential), do: []
+  defp record_test_case_events(_test_case, [], _opts), do: []
 
   # `project_id` is denormalized onto the event so `test_case_states_mv` can
   # project it into `test_case_states`, whose reads are all project-scoped. A
   # materialized view only sees the inserted rows and can't join back for it.
-  defp record_test_case_events(test_case, event_types, actor_id, alert_id, credential) do
+  defp record_test_case_events(test_case, event_types, opts) do
     now = NaiveDateTime.utc_now()
 
     events =
@@ -1925,9 +1931,10 @@ defmodule Tuist.Tests do
           test_case_id: test_case.id,
           project_id: test_case.project_id,
           event_type: to_string(event_type),
-          actor_id: actor_id,
-          alert_id: alert_id,
-          credential: credential,
+          actor_id: opts[:actor_id],
+          actor_user_id: opts[:actor_user_id],
+          alert_id: opts[:alert_id],
+          credential: opts[:credential],
           inserted_at: now
         }
       end)
@@ -2003,7 +2010,11 @@ defmodule Tuist.Tests do
         for: TestCaseEvent
       )
 
-    events = Repo.preload(events, [:actor, :alert])
+    events =
+      events
+      |> Repo.preload([:actor, :alert])
+      |> Enum.map(fn event -> %{event | actor: Accounts.author_account(event.actor, event.actor_user_id)} end)
+
     {events, meta}
   end
 
@@ -2018,36 +2029,98 @@ defmodule Tuist.Tests do
 
     actor_filter? =
       Enum.any?(Map.get(attrs, :filters, []), fn filter ->
-        Map.get(filter, :field) in [:verified_actor, :claimed_actor_id]
+        Map.get(filter, :field) in [:verified_actor, :verified_user, :claimed_actor_id]
       end)
 
     scope = extract_mv_scope_filter(attrs)
 
-    case scope do
-      {:shard_id, _shard_id} ->
-        cond do
-          immutable_report_run?(scope, opts) -> list_test_case_runs_from(TestCaseRun.query(), attrs, preloads)
-          actor_filter? -> list_test_case_runs_from(from(tcr in TestCaseRun), attrs, preloads)
-          true -> list_test_case_runs_via_shard_mv(attrs, preloads)
-        end
+    # Actor filters bypass the materialized views. Collapse flaky corrections
+    # before filtering and paginating, just as the project view does.
+    history = TestCaseRun.history_query()
+    history = if actor_filter?, do: from(r in history, hints: ["FINAL"]), else: history
 
-      {:test_run_id, _test_run_id} ->
-        cond do
-          immutable_report_run?(scope, opts) -> list_test_case_runs_from(TestCaseRun.query(), attrs, preloads)
-          actor_filter? -> list_test_case_runs_from(from(tcr in TestCaseRun), attrs, preloads)
-          true -> list_test_case_runs_via_test_run_mv(attrs, preloads)
-        end
+    {runs, meta} =
+      case scope do
+        {:shard_id, _shard_id} ->
+          cond do
+            immutable_report_run?(scope, opts) -> list_test_case_runs_from(TestCaseRun.query(), attrs, preloads)
+            actor_filter? -> list_test_case_runs_from(history, attrs, preloads)
+            true -> list_test_case_runs_via_shard_mv(attrs, preloads)
+          end
 
-      {:test_case_id, _test_case_id} ->
-        list_test_case_runs_from(from(tcr in TestCaseRun), attrs, preloads)
+        {:test_run_id, _test_run_id} ->
+          cond do
+            immutable_report_run?(scope, opts) -> list_test_case_runs_from(TestCaseRun.query(), attrs, preloads)
+            actor_filter? -> list_test_case_runs_from(history, attrs, preloads)
+            true -> list_test_case_runs_via_test_run_mv(attrs, preloads)
+          end
 
-      {:project_id, _project_id} ->
-        list_test_case_runs_via_project_mv(attrs, preloads)
+        {:test_case_id, _test_case_id} ->
+          list_test_case_runs_from(history, attrs, preloads)
 
-      nil ->
-        list_test_case_runs_from(from(tcr in TestCaseRun), attrs, preloads)
-    end
+        {:project_id, _project_id} when actor_filter? ->
+          list_test_case_runs_from(history, attrs, preloads)
+
+        {:project_id, _project_id} ->
+          list_test_case_runs_via_project_mv(attrs, preloads)
+
+        nil ->
+          list_test_case_runs_from(history, attrs, preloads)
+      end
+
+    {load_case_authors(runs), meta}
   end
+
+  # Keep each Array(UUID) below ClickHouse's 128 KiB HTTP field limit.
+  @uuid_lookup_batch_size 2_000
+
+  # A historical account ID can still resolve to an organization after
+  # detachment. Only a linked account can stand in for the parent author.
+  defp load_case_authors(runs) do
+    authors =
+      runs
+      |> Enum.filter(fn run ->
+        run.submission_auth == "token" and not match?(%{user_id: id} when is_integer(id), run.actor_account)
+      end)
+      |> Enum.group_by(&case_author_source/1, &{&1.project_id, &1.test_run_id})
+      |> Enum.flat_map(fn {source, pairs} ->
+        pairs
+        |> Enum.uniq()
+        |> Enum.chunk_every(@uuid_lookup_batch_size)
+        |> Enum.flat_map(fn batch ->
+          {projects, ids} = Enum.unzip(batch)
+          source |> case_author_query() |> where([t], t.project_id in ^projects and t.id in ^ids) |> ClickHouseRepo.all()
+        end)
+      end)
+      |> Map.new()
+
+    Enum.map(runs, fn run ->
+      key =
+        case case_author_source(run) do
+          :selected -> run.shard_index
+          :history -> run.shard_report_id
+          :legacy -> nil
+        end
+
+      %{run | actor_user_id: Map.get(authors, {run.project_id, run.test_run_id, key})}
+    end)
+  end
+
+  # The merged run has just one actor. Current cases belong to the selected
+  # shard; historical cases belong to their original attempt, even after retry.
+  defp case_author_source(%{__meta__: %{source: "reported_test_case_runs"}}), do: :selected
+  defp case_author_source(%{shard_report_id: nil}), do: :legacy
+  defp case_author_source(_), do: :history
+
+  defp case_author_query(:selected),
+    do:
+      from(t in {"latest_shard_test_reports", TestReport}, select: {{t.project_id, t.id, t.shard_index}, t.actor_user_id})
+
+  defp case_author_query(:history),
+    do: from(t in TestReport, select: {{t.project_id, t.id, t.fact_set_id}, t.actor_user_id})
+
+  defp case_author_query(:legacy),
+    do: from(t in Test, hints: ["FINAL"], select: {{t.project_id, t.id, nil}, t.actor_user_id})
 
   defp immutable_report_run?(scope, opts) do
     case {scope, Keyword.get(opts, :test_run)} do
@@ -2058,7 +2131,19 @@ defmodule Tuist.Tests do
   end
 
   defp list_test_case_runs_from(base_query, attrs, preloads) do
-    {results, meta} = Tuist.ClickHouseFlop.validate_and_run!(base_query, attrs, for: TestCaseRun)
+    # ClickHouse builds each actor membership set independently of the outer
+    # case query. Push the project and any narrower run scope into each set.
+    report_scope =
+      for %{field: field, op: :==, value: value} <- Map.get(attrs, :filters, []),
+          field in [:project_id, :test_run_id, :shard_id] do
+        {Map.fetch!(%{project_id: :project_id, test_run_id: :id, shard_id: :shard_plan_id}, field), value}
+      end
+
+    {results, meta} =
+      Tuist.ClickHouseFlop.validate_and_run!(base_query, attrs,
+        for: TestCaseRun,
+        extra_opts: [report_scope: report_scope]
+      )
 
     results =
       results
@@ -2135,9 +2220,6 @@ defmodule Tuist.Tests do
 
     {results, meta}
   end
-
-  # Keep each Array(UUID) below ClickHouse's 128 KiB HTTP field limit.
-  @uuid_lookup_batch_size 2_000
 
   defp list_project_mv_page(%Flop{} = flop) do
     final_query = from(mv in TestCaseRunByProject, hints: ["FINAL"])
@@ -2309,7 +2391,7 @@ defmodule Tuist.Tests do
     # 26.1 crashes on while evaluating skip indexes. Runs without a test case id
     # can only be matched by id, because NULL never matches a key comparison.
     base_query =
-      from(tcr in TestCaseRun,
+      from(tcr in TestCaseRun.history_query(),
         where: fragment("? IN (?)", tcr.id, type(^ids, {:array, Ecto.UUID})),
         order_by: [desc: tcr.inserted_at]
       )
@@ -2422,7 +2504,7 @@ defmodule Tuist.Tests do
   """
   def get_test_case_run_by_id(id, opts \\ []) do
     query =
-      from(tcr in TestCaseRun,
+      from(tcr in TestCaseRun.history_query(),
         where: tcr.id == ^id,
         limit: 1
       )
@@ -2450,6 +2532,7 @@ defmodule Tuist.Tests do
       run ->
         preload = Keyword.get(opts, :preload, [])
         run = ClickHouseRepo.preload(run, preload)
+        [run] = load_case_authors([run])
         {:ok, run}
     end
   end
@@ -3360,6 +3443,7 @@ defmodule Tuist.Tests do
           project_id: run.project_id,
           event_type: "first_run",
           actor_id: nil,
+          actor_user_id: nil,
           alert_id: nil,
           credential: nil,
           inserted_at: now
@@ -4280,9 +4364,9 @@ defmodule Tuist.Tests do
       |> from(limit: ^page_size, offset: ^offset)
       |> ClickHouseRepo.all()
 
-    account_names = get_actor_account_names(results)
+    accounts = actor_accounts(Enum.map(results, & &1.quarantined_by_account_id))
 
-    quarantined_tests = Enum.map(results, &row_to_quarantined_test_case(&1, account_names))
+    quarantined_tests = Enum.map(results, &row_to_quarantined_test_case(&1, accounts))
 
     total_count =
       project_id
@@ -4309,8 +4393,15 @@ defmodule Tuist.Tests do
 
   defp extract_quarantined_by_filter(filters) do
     Enum.find_value(filters, fn
-      %{field: :quarantined_by, op: op, value: value} -> {op, value}
-      _ -> nil
+      %{field: :quarantined_by, op: op, value: id} when is_integer(id) ->
+        owner = Repo.one(from(a in Account, where: a.id == ^id, select: a.user_id))
+        {op, id, owner || 0}
+
+      %{field: :quarantined_by, op: op, value: value} ->
+        {op, value}
+
+      _ ->
+        nil
     end)
   end
 
@@ -4362,6 +4453,7 @@ defmodule Tuist.Tests do
         last_status: test_case.last_status,
         state: quarantined.state,
         quarantined_by_account_id: quarantine.actor_id,
+        quarantined_by_user_id: quarantine.actor_user_id,
         # ClickHouse's LEFT JOIN zero-fills non-nullable columns, so a test
         # case without quarantine events would surface as `1970-01-01`.
         quarantined_at: fragment("nullIf(?, toDateTime64(0, 6))", quarantine.quarantined_at)
@@ -4416,7 +4508,7 @@ defmodule Tuist.Tests do
   end
 
   @doc """
-  Returns the list of accounts that have quarantined test cases for a project.
+  Returns account and detached user options for currently quarantined test cases.
   Used to populate the "Quarantined by" filter dropdown.
   """
   def get_quarantine_actors(project_id) do
@@ -4425,22 +4517,26 @@ defmodule Tuist.Tests do
         select: s.test_case_id
       )
 
-    actor_ids =
-      from(e in TestCaseEvent,
-        where: e.test_case_id in subquery(quarantined_ids_subquery),
-        where: e.event_type in ^@active_quarantine_event_types,
-        group_by: e.test_case_id,
-        having: fragment("tupleElement(argMax(tuple(?), ?), 1) IS NOT NULL", e.actor_id, e.inserted_at),
-        select: fragment("tupleElement(argMax(tuple(?), ?), 1)", e.actor_id, e.inserted_at)
+    actors =
+      ClickHouseRepo.all(
+        from(e in subquery(quarantine_info_subquery(project_id)),
+          where: e.test_case_id in subquery(quarantined_ids_subquery),
+          distinct: true,
+          select: {e.actor_id, e.actor_user_id}
+        )
       )
-      |> ClickHouseRepo.all()
-      |> Enum.uniq()
 
-    if Enum.any?(actor_ids) do
-      Repo.all(from(a in Account, where: a.id in ^actor_ids))
-    else
-      []
-    end
+    accounts = actor_accounts(Enum.map(actors, &elem(&1, 0)))
+
+    actors
+    |> Enum.flat_map(fn {id, user_id} ->
+      case Accounts.author_account(accounts[id], user_id) do
+        nil when is_integer(user_id) -> [%{id: "user:#{user_id}", name: "user:#{user_id}"}]
+        nil -> []
+        account -> [Map.take(account, [:id, :name])]
+      end
+    end)
+    |> Enum.uniq_by(& &1.id)
   end
 
   # The latest active quarantine event per test case: who quarantined it and
@@ -4462,25 +4558,18 @@ defmodule Tuist.Tests do
       select: %{
         test_case_id: e.test_case_id,
         actor_id: fragment("tupleElement(argMax(tuple(?), ?), 1)", e.actor_id, e.inserted_at),
+        actor_user_id: fragment("tupleElement(argMax(tuple(?), ?), 1)", e.actor_user_id, e.inserted_at),
         quarantined_at: max(e.inserted_at)
       }
     )
   end
 
-  defp get_actor_account_names(results) do
-    actor_ids =
-      results
-      |> Enum.map(& &1.quarantined_by_account_id)
-      |> Enum.reject(&is_nil/1)
-      |> Enum.uniq()
+  defp actor_accounts(ids) do
+    ids = ids |> Enum.reject(&is_nil/1) |> Enum.uniq()
 
-    if Enum.any?(actor_ids) do
-      from(a in Account, where: a.id in ^actor_ids)
-      |> Repo.all()
-      |> Map.new(&{&1.id, &1.name})
-    else
-      %{}
-    end
+    from(a in Account, where: a.id in ^ids, select: map(a, [:id, :name, :user_id]))
+    |> Repo.all()
+    |> Map.new(&{&1.id, &1})
   end
 
   # Secondary `id` keeps the sort deterministic when the primary column has
@@ -4550,16 +4639,40 @@ defmodule Tuist.Tests do
   defp apply_quarantined_by_filter(query, nil), do: query
 
   defp apply_quarantined_by_filter(query, {:==, :tuist}),
-    do: from([quarantine: quarantine] in query, where: is_nil(quarantine.actor_id))
+    do: from([quarantine: quarantine] in query, where: is_nil(quarantine.actor_id) and is_nil(quarantine.actor_user_id))
 
   defp apply_quarantined_by_filter(query, {:!=, :tuist}),
-    do: from([quarantine: quarantine] in query, where: not is_nil(quarantine.actor_id))
+    do:
+      from([quarantine: quarantine] in query,
+        where: not is_nil(quarantine.actor_id) or not is_nil(quarantine.actor_user_id)
+      )
 
-  defp apply_quarantined_by_filter(query, {:==, user_id}) when is_integer(user_id),
-    do: from([quarantine: quarantine] in query, where: quarantine.actor_id == ^user_id)
+  defp apply_quarantined_by_filter(query, {op, "user:" <> value}) when op in [:==, :!=] do
+    case Integer.parse(value) do
+      {id, ""} when id > 0 and id <= 9_223_372_036_854_775_807 ->
+        matches = dynamic([quarantine: q], coalesce(q.actor_user_id, 0) == ^id)
+        if op == :==, do: where(query, ^matches), else: where(query, ^dynamic(not (^matches)))
 
-  defp apply_quarantined_by_filter(query, {:!=, user_id}) when is_integer(user_id),
-    do: from([quarantine: quarantine] in query, where: quarantine.actor_id != ^user_id or is_nil(quarantine.actor_id))
+      _ ->
+        query
+    end
+  end
+
+  defp apply_quarantined_by_filter(query, {op, {:historical_account, id}}) when op in [:==, :!=] do
+    matches = dynamic([quarantine: q], coalesce(q.actor_id, 0) == ^id)
+    if op == :==, do: where(query, ^matches), else: where(query, ^dynamic(not (^matches)))
+  end
+
+  defp apply_quarantined_by_filter(query, {op, account_id, owner}) when op in [:==, :!=] do
+    matches =
+      dynamic(
+        [quarantine: q],
+        coalesce(q.actor_id, 0) == ^account_id and
+          (is_nil(q.actor_user_id) or coalesce(q.actor_user_id, 0) == ^owner)
+      )
+
+    if op == :==, do: where(query, ^matches), else: where(query, ^dynamic(not (^matches)))
+  end
 
   defp apply_quarantined_by_filter(query, _), do: query
 
@@ -4572,14 +4685,18 @@ defmodule Tuist.Tests do
 
   defp apply_suite_name_filter(query, term), do: from([test_case: tc] in query, where: ilike(tc.suite_name, ^"%#{term}%"))
 
-  defp row_to_quarantined_test_case(row, account_names) do
+  defp row_to_quarantined_test_case(row, accounts) do
+    account = Accounts.author_account(accounts[row.quarantined_by_account_id], row.quarantined_by_user_id)
+
     %QuarantinedTestCase{
       id: row.id,
       name: row.name,
       module_name: row.module_name,
       suite_name: row.suite_name,
-      quarantined_by_account_id: row.quarantined_by_account_id,
-      quarantined_by_account_name: Map.get(account_names, row.quarantined_by_account_id),
+      quarantined_by_account_id:
+        if(row.quarantined_by_user_id, do: account && account.id, else: row.quarantined_by_account_id),
+      quarantined_by_user_id: row.quarantined_by_user_id,
+      quarantined_by_account_name: account && account.name,
       quarantined_at: row.quarantined_at,
       last_ran_at: row.last_ran_at,
       last_run_id: row.last_run_id,

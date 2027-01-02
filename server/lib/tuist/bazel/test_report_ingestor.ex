@@ -2,6 +2,7 @@ defmodule Tuist.Bazel.TestReportIngestor do
   @moduledoc false
 
   alias Tuist.Projects.Project
+  alias Tuist.ReportActor
   alias Tuist.ReportDate
   alias Tuist.Tests
   alias Tuist.Tests.JunitReport
@@ -160,6 +161,9 @@ defmodule Tuist.Bazel.TestReportIngestor do
       id: invocation.test_run_id,
       project_id: project.id,
       account_id: project.account_id,
+      claimed_actor_id: ReportActor.claimed_actor_id(invocation),
+      submission_auth:
+        if(Map.get(invocation, :submission_auth) == "network_trusted", do: "network_trusted", else: "token"),
       duration: bounded_duration(invocation.duration_ms),
       status: test_status(invocation.exit_code, test_modules),
       scheme: target_patterns |> Enum.join(" ") |> String.slice(0, 1_024),

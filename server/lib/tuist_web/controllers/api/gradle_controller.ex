@@ -338,6 +338,7 @@ defmodule TuistWeb.API.GradleController do
       project_id: project.id,
       account_id: account_id,
       actor_account_id: conn.assigns.report_actor.actor_account_id,
+      actor_user_id: conn.assigns.report_actor.actor_user_id,
       claimed_actor_id: conn.assigns.report_actor.claimed_actor_id,
       submission_auth: conn.assigns.report_actor.submission_auth,
       duration_ms: body.duration_ms,

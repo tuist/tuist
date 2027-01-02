@@ -21,6 +21,18 @@ defmodule TuistWeb.API.ProjectsControllerTest do
   end
 
   describe "POST /api/projects" do
+    test "requires a workspace even with a single membership when detached", %{conn: conn, user: user} do
+      Tuist.Repo.update!(Ecto.Changeset.change(user.account, user_id: nil))
+
+      conn =
+        conn
+        |> Authentication.put_current_user(Accounts.get_user_by_id(user.id))
+        |> put_req_header("content-type", "application/json")
+
+      assert json_response(post(conn, ~p"/api/projects", name: "my-project"), 400)
+      assert json_response(post(conn, ~p"/api/projects", name: "my-project", organization: user.account.name), 200)
+    end
+
     test "returns newly created personal project", %{
       conn: conn,
       user: user

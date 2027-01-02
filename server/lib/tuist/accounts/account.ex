@@ -47,6 +47,7 @@ defmodule Tuist.Accounts.Account do
 
   schema "accounts" do
     field :name, :string
+    field :signup_organization, :boolean, default: false
     field :kura_tenant_id, :string, read_after_writes: true
     field :billing_email, :string
     field :customer_id, :string

@@ -16,6 +16,7 @@ defmodule Tuist.OAuth.Clients do
   alias Boruta.Oauth.Client.Crypto
   alias Boruta.Oauth.Clients
   alias Boruta.Oauth.Scope
+  alias Tuist.Accounts.AccountToken
   alias Tuist.Environment
 
   @authorization_code_ttl 300
@@ -75,6 +76,12 @@ defmodule Tuist.OAuth.Clients do
   def first_party?(client_id) when is_binary(client_id), do: client_id in [Environment.oauth_client_id(), @luft_client_id]
 
   def first_party?(_client_id), do: false
+
+  # Dynamic MCP clients treat tokens as opaque. Static clients may share
+  # credentials with older apps, even when requesting only the MCP scope.
+  def dynamic_mcp_grant?(client_id, scopes) do
+    scopes == [AccountToken.mcp_scope()] and is_nil(static_client(client_id))
+  end
 
   @doc """
   Whether a dynamically registered client may use `redirect_uri` (RFC 9700
@@ -217,11 +224,19 @@ defmodule Tuist.OAuth.Clients do
   # URI would let anyone holding a client ID make the server request it.
   def refresh_jwk_from_jwks_uri(_client_id), do: {:error, "JWK refresh from JWKS URI not supported"}
 
+  # Only grant metadata may enter the detachment query, never client secrets.
+  def static_grant_clients do
+    for %Client{id: id, refresh_token_ttl: ttl} = client <- static_clients(),
+        is_integer(ttl),
+        {:ok, uuid} <- [Ecto.UUID.cast(id)] do
+      %{id: uuid, authorize_scope: client.authorize_scope, refresh_token_ttl: ttl}
+    end
+  end
+
+  defp static_clients, do: [kura_introspection_client(), tuist_oauth_client(), luft_client(), luft_server_client()]
+
   defp static_client(client_id) when is_binary(client_id) do
-    Enum.find(
-      [kura_introspection_client(), tuist_oauth_client(), luft_client(), luft_server_client()],
-      &match?(%Client{id: ^client_id}, &1)
-    )
+    Enum.find(static_clients(), &match?(%Client{id: ^client_id}, &1))
   end
 
   defp static_client(_client_id), do: nil

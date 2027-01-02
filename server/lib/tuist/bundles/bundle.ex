@@ -67,6 +67,7 @@ defmodule Tuist.Bundles.Bundle do
     field :type, Ch, type: "LowCardinality(String)"
     field :project_id, Ch, type: "Int64"
     field :uploaded_by_account_id, Ch, type: "Nullable(Int64)"
+    field :uploaded_by_user_id, Ch, type: "Nullable(Int64)"
     field :custom_tags, {:array, :string}, default: []
 
     field :inserted_at, Ch, type: "DateTime64(6)"
@@ -100,6 +101,14 @@ defmodule Tuist.Bundles.Bundle do
   """
   def supported_platforms, do: @platforms
 
+  def uploader_name(%{uploaded_by_account: account, uploaded_by_user_id: id}) do
+    case Tuist.Accounts.author_account(account, id) do
+      %{user_id: owner, name: name} when not is_nil(owner) -> name
+      _ when is_integer(id) -> "user:#{id}"
+      _ -> nil
+    end
+  end
+
   @doc """
   Validates input attrs and returns a changeset suitable for inserting
   the bundle row into ClickHouse.
@@ -132,6 +141,7 @@ defmodule Tuist.Bundles.Bundle do
         :type,
         :project_id,
         :uploaded_by_account_id,
+        :uploaded_by_user_id,
         :git_commit_sha,
         :git_branch,
         :git_ref,

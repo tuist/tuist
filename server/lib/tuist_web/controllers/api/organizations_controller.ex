@@ -214,14 +214,13 @@ defmodule TuistWeb.API.OrganizationsController do
         |> put_status(:not_found)
         |> json(%{message: "Organization #{organization_name} not found."})
 
-      Authorization.authorize(:organization_delete, user, organization.account) != :ok ->
+      Authorization.authorize(:organization_delete, user, organization.account) != :ok or
+          Accounts.delete_workspace(organization.account, user, :organization_delete) != :ok ->
         conn
         |> put_status(:forbidden)
         |> json(%{message: "The authenticated subject is not authorized to perform this action"})
 
       true ->
-        Accounts.delete_organization!(organization)
-
         conn
         |> put_status(:no_content)
         |> json(%{})
@@ -273,7 +272,7 @@ defmodule TuistWeb.API.OrganizationsController do
             &%{
               id: &1.id,
               email: &1.email,
-              name: &1.account.name,
+              name: Accounts.member_reference(&1),
               role: "admin"
             }
           )
@@ -290,7 +289,7 @@ defmodule TuistWeb.API.OrganizationsController do
             &%{
               id: &1.id,
               email: &1.email,
-              name: &1.account.name,
+              name: Accounts.member_reference(&1),
               role: "user"
             }
           )
@@ -307,7 +306,7 @@ defmodule TuistWeb.API.OrganizationsController do
             &%{
               id: &1.id,
               email: &1.email,
-              name: &1.account.name,
+              name: Accounts.member_reference(&1),
               role: "viewer"
             }
           )
@@ -347,7 +346,7 @@ defmodule TuistWeb.API.OrganizationsController do
       inviter: %{
         id: invitation.inviter.id,
         email: invitation.inviter.email,
-        name: invitation.inviter.account.name
+        name: Accounts.member_reference(invitation.inviter)
       },
       token: if(invitation.role != "admin" or may_assign_admin?, do: invitation.token, else: ""),
       organization_id: invitation.organization_id,
@@ -664,7 +663,8 @@ defmodule TuistWeb.API.OrganizationsController do
   def remove_member(%{path_params: %{"organization_name" => organization_name, "user_name" => user_name}} = conn, _params) do
     organization = Accounts.get_organization_by_handle(organization_name)
     subject = Authentication.authenticated_subject(conn)
-    member_account = Accounts.get_account_by_handle(user_name)
+    allowed = organization && Authorization.authorize(:member_delete, subject, organization.account) == :ok
+    member = allowed && Accounts.resolve_member(organization, user_name)
 
     cond do
       is_nil(organization) ->
@@ -672,19 +672,17 @@ defmodule TuistWeb.API.OrganizationsController do
         |> put_status(:not_found)
         |> json(%{message: "Organization #{organization_name} not found."})
 
-      is_nil(member_account) or is_nil(member_account.user_id) ->
+      allowed and is_nil(member) ->
         conn
         |> put_status(:not_found)
         |> json(%{message: "User #{user_name} not found."})
 
-      Authorization.authorize(:member_delete, subject, organization.account) != :ok ->
+      not allowed ->
         conn
         |> put_status(:forbidden)
         |> json(%{message: "The authenticated subject is not authorized to perform this action"})
 
       true ->
-        member = Accounts.get_user_by_id(member_account.user_id)
-
         if Accounts.belongs_to_organization?(member, organization) do
           case Accounts.remove_user_from_organization(member, organization,
                  actor: actor(subject),
@@ -756,7 +754,8 @@ defmodule TuistWeb.API.OrganizationsController do
       ) do
     organization = Accounts.get_organization_by_handle(organization_name)
     subject = Authentication.authenticated_subject(conn)
-    member_account = Accounts.get_account_by_handle(user_name)
+    allowed = organization && may_give_role?(subject, organization.account, role)
+    member = allowed && Accounts.resolve_member(organization, user_name)
 
     cond do
       is_nil(organization) ->
@@ -764,20 +763,17 @@ defmodule TuistWeb.API.OrganizationsController do
         |> put_status(:not_found)
         |> json(%{message: "Organization #{organization_name} not found."})
 
-      is_nil(member_account) or is_nil(member_account.user_id) ->
+      allowed and is_nil(member) ->
         conn
         |> put_status(:not_found)
         |> json(%{message: "User #{user_name} not found."})
 
-      not may_give_role?(subject, organization.account, role) ->
+      not allowed ->
         conn
         |> put_status(:forbidden)
         |> json(%{message: "The authenticated subject is not authorized to perform this action"})
 
       true ->
-        member = Accounts.get_user_by_id(member_account.user_id)
-        member_account = Accounts.get_account_from_user(member)
-
         current_user_role = Accounts.get_user_role_in_organization(member, organization)
 
         if is_nil(current_user_role) and
@@ -790,7 +786,7 @@ defmodule TuistWeb.API.OrganizationsController do
         end
 
         if Accounts.belongs_to_organization?(member, organization) do
-          update_member_role(conn, subject, member, member_account, organization, role)
+          update_member_role(conn, subject, member, organization, role)
         else
           conn
           |> put_status(:bad_request)
@@ -808,14 +804,14 @@ defmodule TuistWeb.API.OrganizationsController do
 
   defp may_change_admins?(subject, account), do: Authorization.authorize(:admin_role_assign, subject, account) == :ok
 
-  defp update_member_role(conn, subject, member, member_account, organization, role) do
+  defp update_member_role(conn, subject, member, organization, role) do
     case Accounts.update_user_role_in_organization(member, organization, String.to_atom(role),
            actor: actor(subject),
            source: :api,
            may_change_admins: may_change_admins?(subject, organization.account)
          ) do
       {:ok, _} ->
-        json(conn, %{id: member.id, email: member.email, name: member_account.name, role: role})
+        json(conn, %{id: member.id, email: member.email, name: Accounts.member_reference(member), role: role})
 
       {:error, reason} ->
         role_error(conn, reason)

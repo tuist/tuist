@@ -239,14 +239,7 @@ defmodule Tuist.Projects do
   def list_accessible_projects(resource, opts \\ [])
 
   def list_accessible_projects(%User{} = user, opts) do
-    user_account = Accounts.get_account_from_user(user)
-
-    organization_account_ids =
-      user
-      |> Accounts.get_user_organization_accounts()
-      |> Enum.map(& &1.account.id)
-
-    account_ids = Enum.uniq([user_account.id | organization_account_ids])
+    account_ids = Enum.map(Accounts.accessible_accounts(user), & &1.id)
     accessible_projects(from(p in Project, where: p.account_id in ^account_ids), opts)
   end
 

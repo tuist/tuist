@@ -1048,6 +1048,27 @@ defmodule TuistWeb.TestCaseLiveTest do
       }
     end
 
+    test "an unlinked writer is distinct from an automation", %{
+      conn: conn,
+      organization: organization,
+      account: account,
+      project: project,
+      test_case_id: id
+    } do
+      member = AccountsFixtures.user_fixture(preload: [:account])
+      Tuist.Repo.update!(Ecto.Changeset.change(member.account, user_id: nil))
+      :ok = Accounts.add_user_to_organization(member, organization, role: :user)
+      conn = ConnCase.log_in_user(conn, Accounts.get_user_by_id(member.id))
+      {:ok, lv, _} = live(conn, ~p"/#{account.name}/#{project.name}/tests/test-cases/#{id}")
+      lv |> element(~s|button[phx-click="mark-as-flaky"]|) |> render_click()
+      {events, _} = Tests.list_test_case_events(id)
+
+      assert Enum.any?(
+               events,
+               &(&1.event_type == "marked_flaky" and &1.actor_user_id == member.id and is_nil(&1.actor_id))
+             )
+    end
+
     test "a member that can write sees the state dropdown and the flaky button", %{
       conn: conn,
       organization: organization,

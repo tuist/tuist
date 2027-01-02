@@ -3,17 +3,23 @@
 An SSH server that lets members reach their sandboxes with plain `ssh` and
 the public keys on their Tuist profile, without the Tuist CLI.
 
+OpenSSH sends the local username by default. Without a personal account,
+bare usernames always open the lobby, even if they match an organization or a
+sandbox. Use `ssh acme+brisk-otter@tuist.run` for shells, commands and port
+forwarding, and `ssh tuist.run new --account acme` to create a sandbox.
+The bare shortcuts below work only with a linked personal account.
+
 ```
-ssh tuist.run                 # lobby: ls, new, ssh <id>, whoami, ssh-key (ls, rm)
-ssh tuist.run ls --json       # one lobby command, then exit
-ssh <account>@tuist.run       # the account's newest running, else paused, sandbox
+ssh tuist@tuist.run           # lobby: ls, new, ssh <org>+<id>, whoami, ssh-key (ls, rm)
+ssh tuist@tuist.run ls --json # one lobby command, then exit
+ssh <org>@tuist.run       # the organization's newest running, else paused, sandbox
 ssh <name>@tuist.run          # the sandbox with that name, such as brisk-otter
 ssh <id prefix>@tuist.run     # that sandbox (at least 4 hex characters)
-ssh abcd@tuist.run make test  # a command instead of a shell; its exit code is ssh's
-ssh tuist.run new --repository tuist/app   # a Mac with the repository cloned and prebuilt
-ssh -L 3000:localhost:3000 abcd@tuist.run  # forward a port of the sandbox
-ssh -A abcd@tuist.run         # macOS: forward the member's SSH agent into the session
-ssh tuist.run ssh-key rm <fingerprint or name>
+ssh acme+abcd@tuist.run make test  # a command instead of a shell; its exit code is ssh's
+ssh tuist@tuist.run new --account acme --macos --repository acme/app
+ssh -L 3000:localhost:3000 acme+abcd@tuist.run  # forward a port of the sandbox
+ssh -A acme+abcd@tuist.run    # macOS: forward the member's SSH agent into the session
+ssh tuist@tuist.run ssh-key rm <fingerprint or name>
 ```
 
 The first `ssh tuist.run` with a key no profile holds prints a one-time link
@@ -27,13 +33,12 @@ leaves the terminal at least five minutes to type the code. The same SSH
 session then continues into the lobby. Keys can also
 be added and removed under Personal settings > SSH keys.
 
-`ssh <name>.tuist.run` works too with the rule `tuist sandbox ssh-config`
-prints (`Host *.tuist.run`, `HostName tuist.run`, `User %n`, OpenSSH 10.0 or
-later): SSH doesn't send the hostname the client typed, so the rule sends it
-as the user, and the gateway drops the `.tuist.run` suffix (`SSH_HOST`).
-
-OpenSSH always sends a username, the local one by default, so a user that is
-neither an account the member reaches nor an id prefix opens the lobby.
+For `ssh acme+brisk-otter.tuist.run`, replace the old `tuist sandbox ssh-config`
+block with both new rules (OpenSSH 10+). `Host *+*.tuist.run` sets `User +%n`
+before the legacy wildcard sets `User %n`. The gateway strips the leading `+`
+and one host suffix (`SSH_HOST`) from marked shortcuts. It preserves the
+literal sandbox name in `ssh acme+build.tuist.run@tuist.run`. Upgrade the
+gateway before distributing the new rules. Use the `@` form during rollout.
 
 ## Trust
 
@@ -43,10 +48,10 @@ projected ServiceAccount token with audience `tuist-sandbox-ssh`), and every
 later call names that key again, so `Tuist.Sandboxes.SSH` rechecks it each
 time: removing a key, deactivating the user, leaving the organization or the
 organization tightening SSO or two-factor takes effect on the next call.
-For a protected workspace, use `ssh <workspace>+<sandbox>@tuist.run` or
-`login <workspace>` in the lobby. The gateway sends the SSH handshake's
+For a protected organization, use `ssh <org>+<sandbox>@tuist.run` or
+`login <org>` in the lobby. The gateway sends the SSH handshake's
 session ID with every operation on the connection. The browser shows a
-one-time code only to the key owner after workspace sign-in. Entering it
+one-time code only to the key owner after organization sign-in. Entering it
 in the requesting terminal confirms that transport, key and membership for
 up to eight hours, subject to the browser session remaining valid.
 Access follows the API's rules:
@@ -165,7 +170,7 @@ without transport IDs. Next deploy the gateway and drain all older gateways,
 including open transports. Only then deploy personal registration and remove
 the legacy reader. Roll back to the compatible server with the new gateway;
 older servers cannot redeem confirmations or authorize newly registered keys
-for protected workspaces. Keep the additive table until no readers use it.
+for protected organizations. Keep the additive table until no readers use it.
 
 Deploy the server before a gateway that calls a new operation: `forward`
 needs a server that knows it, and an older one refuses each `ssh -L`

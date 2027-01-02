@@ -27,7 +27,10 @@ defmodule Tuist.Accounts.AgentAuth do
   alias Tuist.Accounts.UserNotifier
   alias Tuist.Accounts.UserToken
   alias Tuist.Accounts.Workers.ExpireAgentRegistrationWorker
+  alias Tuist.Authentication.PersonalGrant
   alias Tuist.Authentication.SignupDomains
+  alias Tuist.Authorization
+  alias Tuist.Authorization.TokenGrants
   alias Tuist.Environment
   alias Tuist.KeyValueStore
   alias Tuist.Repo
@@ -55,6 +58,32 @@ defmodule Tuist.Accounts.AgentAuth do
   def id_jag_max_auth_age_seconds, do: @id_jag_max_auth_age_seconds
 
   def service_jwks, do: AgentAuthSigningKey.jwks()
+
+  # Only providers can renew independently of the claim window. A claimed
+  # registration survives key deletion and is not itself a live credential.
+  def dependent_registration?(user_id) do
+    now = Time.utc_now()
+    direct_cutoff = DateTime.add(now, -@access_token_ttl_seconds)
+    assertion_cutoff = DateTime.add(now, -AgentAuthSigningKey.assertion_ttl_seconds())
+
+    Repo.exists?(
+      from(r in AgentRegistration,
+        left_join: key in ^Accounts.live_account_tokens(),
+        on: key.id == r.account_token_id,
+        where: r.claimed_by_user_id == ^user_id and r.status == :claimed,
+        where:
+          r.registration_type == :agent_provider or not is_nil(key.id) or
+            (not is_nil(r.credential_jti) and (is_nil(r.claimed_at) or r.claimed_at > ^direct_cutoff)) or
+            r.claim_token_expires_at > ^assertion_cutoff or
+            r.id in subquery(
+              from(c in AgentAuthCredential,
+                where: c.expires_at > ^now and is_nil(c.revoked_at),
+                select: c.agent_registration_id
+              )
+            )
+      )
+    )
+  end
 
   def create_protocol_registration(%{registration_type: :anonymous, audience: audience} = attrs) do
     now = Time.utc_now()
@@ -276,15 +305,14 @@ defmodule Tuist.Accounts.AgentAuth do
            :ok <- ensure_not_claimed(registration),
            :ok <- ensure_claim_token_valid(registration),
            :ok <- ensure_otp_valid(registration),
+           {:ok, user} <- lock_claim_user(user),
            :ok <- ensure_claim_user_matches(registration, user),
            :ok <- ensure_claim_mfa_policy_satisfied(user, Map.get(attrs, :user_session)),
            :ok <- ensure_session_stands(user, Map.get(attrs, :user_session)),
            :ok <- ensure_browser_sso_policy_satisfied(user, Map.get(attrs, :user_session)),
            true <- secure_compare_hash(hash_secret(user_code), registration.otp_hash),
-           user = Repo.preload(user, :account),
-           :ok <- ensure_holds_token(user, if(registration.registration_type == :anonymous, do: :api_key)) do
+           :ok <- bind_protocol_registration(registration, user, attrs) do
         now = Time.utc_now()
-        :ok = bind_protocol_registration(registration, user)
 
         {:ok, registration} =
           registration
@@ -638,8 +666,9 @@ defmodule Tuist.Accounts.AgentAuth do
          :ok <- ensure_sso_policy_satisfied(email) do
       fn ->
         with {:ok, user} <- get_or_provision_user_from_assertion(claims, email, audience),
-             :ok <- ensure_holds_token(user, requested_credential_type),
-             {:ok, credential} <- issue_credential(user, requested_credential_type),
+             {:ok, workspace} <- credential_workspace(user, requested_credential_type, attrs),
+             registration_id = UUIDv7.generate(),
+             {:ok, credential} <- issue_credential(user, requested_credential_type, registration_id, workspace),
              {:ok, registration} <-
                %{
                  registration_type: :agent_provider,
@@ -659,7 +688,10 @@ defmodule Tuist.Accounts.AgentAuth do
                  credential_jti: credential[:credential_jti]
                }
                |> AgentRegistration.create_agent_provider_changeset()
+               |> Changeset.put_change(:id, registration_id)
                |> Repo.insert() do
+          record_personal_credential(user, registration, credential)
+
           insert_event!(registration, :created, %{
             actor_ip: registration_ip,
             claimed_by_user_id: user.id,
@@ -723,38 +755,31 @@ defmodule Tuist.Accounts.AgentAuth do
     end
   end
 
-  def credential_revoked?(%{"jti" => jti} = claims) when is_binary(jti) do
-    if Map.has_key?(claims, "agent_registration_id") do
-      protocol_credential_revoked?(jti)
-    else
-      legacy_credential_revoked?(jti)
-    end
-  end
-
-  def credential_revoked?(_claims), do: false
-
-  defp protocol_credential_revoked?(jti) do
+  def credential_status(%{"jti" => jti, "agent_registration_id" => _}) when is_binary(jti) do
     case Repo.get_by(AgentAuthCredential, jti: jti) do
       %AgentAuthCredential{revoked_at: revoked_at, agent_registration_id: registration_id} ->
-        not is_nil(revoked_at) or
-          Repo.exists?(
-            from(r in AgentRegistration,
-              where: r.id == ^registration_id and r.status in [:expired, :revoked]
-            )
-          )
+        if not is_nil(revoked_at) or
+             Repo.exists?(
+               from(r in AgentRegistration, where: r.id == ^registration_id and r.status in [:expired, :revoked])
+             ),
+           do: :revoked,
+           else: :agent
 
       nil ->
-        legacy_credential_revoked?(jti)
+        if credential_status(%{"jti" => jti}) == :revoked, do: :revoked, else: :agent
     end
   end
 
-  defp legacy_credential_revoked?(jti) do
-    Repo.exists?(
-      from(r in AgentRegistration,
-        where: r.status == :revoked and r.credential_jti == ^jti
-      )
-    )
+  # Direct Guardian grants predate the registration claim. Their JTI is
+  # already checked for revocation, so use that lookup for activity too.
+  def credential_status(%{"jti" => jti}) when is_binary(jti) do
+    case Repo.all(from(r in AgentRegistration, where: r.credential_jti == ^jti, select: r.status)) do
+      [] -> :unregistered
+      statuses -> if :revoked in statuses, do: :revoked, else: :agent
+    end
   end
+
+  def credential_status(_claims), do: :unregistered
 
   def resend_claim(%{claim_token: claim_token, claim_view_url: claim_view_url} = attrs)
       when is_function(claim_view_url, 1) do
@@ -820,9 +845,10 @@ defmodule Tuist.Accounts.AgentAuth do
            true <- secure_compare_hash(hash_secret(otp), registration.otp_hash),
            {:ok, user} <- get_or_provision_user(registration.email),
            :ok <- ensure_claim_mfa_policy_satisfied(user),
-           :ok <- ensure_holds_token(user, claimed_credential_type(registration)) do
+           {:ok, workspace} <- credential_workspace(user, claimed_credential_type(registration), attrs),
+           {:ok, credential} <- claim_credential(registration, user, workspace) do
         now = Time.utc_now()
-        {:ok, credential} = claim_credential(registration, user)
+        record_personal_credential(user, registration, credential)
 
         {:ok, registration} =
           registration
@@ -1297,7 +1323,7 @@ defmodule Tuist.Accounts.AgentAuth do
 
   defp get_or_provision_user_from_assertion(claims, email, audience) do
     case get_user_by_delegation(claims, audience) do
-      %User{} = user -> {:ok, Repo.preload(user, :account)}
+      %User{} = user -> lock_claim_user(user)
       nil -> get_or_provision_user(email)
     end
   end
@@ -1592,11 +1618,16 @@ defmodule Tuist.Accounts.AgentAuth do
   defp ensure_protocol_claim_startable(%AgentRegistration{registration_type: :anonymous}), do: :ok
   defp ensure_protocol_claim_startable(_registration), do: {:error, :claim_not_available}
 
-  defp ensure_claim_mfa_policy_satisfied(user, session \\ nil) do
-    # Serialize both credential issuance and anonymous-key rebinding with MFA
-    # enrollment. A registration created before enrollment is not an exemption.
-    Repo.one!(from user in User, where: user.id == ^user.id, lock: "FOR UPDATE")
+  # The email or delegation lookup can predate detachment. Read the account
+  # in a separate statement after acquiring the lock shared with detachment and MFA.
+  defp lock_claim_user(%User{id: id, email: email}) do
+    case Repo.one(from u in User, where: u.id == ^id, lock: "FOR UPDATE") do
+      %User{active: true, email: ^email} = user -> {:ok, Repo.preload(user, :account)}
+      _ -> {:error, :issuance_disabled}
+    end
+  end
 
+  defp ensure_claim_mfa_policy_satisfied(user, session \\ nil) do
     # Reload after the lock: caller-supplied proof and revoked/expired sessions
     # must not authorize a claim. get_user_session also enforces current MFA.
     session =
@@ -1617,7 +1648,7 @@ defmodule Tuist.Accounts.AgentAuth do
     end
   end
 
-  # Under the user lock `ensure_claim_mfa_policy_satisfied/2` took: a session
+  # Under the user lock `lock_claim_user/1` took: a session
   # revoked while the claim was under way can't leave a claimed registration.
   defp ensure_session_stands(%User{id: user_id}, %UserToken{token: token}) do
     case Accounts.get_user_session(token) do
@@ -1653,12 +1684,13 @@ defmodule Tuist.Accounts.AgentAuth do
     end
   end
 
-  defp bind_protocol_registration(%AgentRegistration{registration_type: :anonymous} = registration, user) do
-    {:ok, _credential} = claim_credential(registration, user)
-    :ok
+  defp bind_protocol_registration(%AgentRegistration{registration_type: :anonymous} = registration, user, attrs) do
+    with {:ok, workspace} <- credential_workspace(user, :api_key, attrs),
+         {:ok, _credential} <- claim_credential(registration, user, workspace),
+         do: :ok
   end
 
-  defp bind_protocol_registration(_registration, _user), do: :ok
+  defp bind_protocol_registration(_registration, _user, _attrs), do: :ok
 
   defp record_failed_user_code_attempt(claim_view_token, attrs) do
     case get_registration_by_claim_view_token(claim_view_token, lock: "FOR UPDATE") do
@@ -1736,23 +1768,9 @@ defmodule Tuist.Accounts.AgentAuth do
         |> DateTime.truncate(:second)
         |> DateTime.add(@protocol_access_token_ttl_seconds, :second)
 
-      {:ok, access_token, claims} =
-        Tuist.Guardian.encode_and_sign(
-          user.account,
-          %{
-            "type" => "account",
-            "scopes" => @scopes,
-            "all_projects" => true,
-            "user_id" => user.id,
-            "preferred_username" => user.account.name,
-            "email" => user.email,
-            "agent_registration_id" => registration.id
-          },
-          token_type: "access_token",
-          ttl: {@protocol_access_token_ttl_seconds, :second}
-        )
-
-      with {:ok, _credential} <-
+      with {:ok, access_token, claims} <-
+             sign_access(user, registration.id, expires_at, @protocol_access_token_ttl_seconds),
+           {:ok, _credential} <-
              %{
                agent_registration_id: registration.id,
                jti: claims["jti"],
@@ -1959,20 +1977,46 @@ defmodule Tuist.Accounts.AgentAuth do
   defp claimed_credential_type(%AgentRegistration{registration_type: :anonymous}), do: :api_key
   defp claimed_credential_type(%AgentRegistration{requested_credential_type: type}), do: type
 
-  # An API key belongs to the user's account and acts only there, so it would do
-  # nothing on one whose organization was deleted.
-  defp ensure_holds_token(user, :api_key) do
-    if Accounts.organization_deleted?(user.account), do: {:error, :organization_deleted}, else: :ok
+  defp credential_workspace(_, :access_token, _), do: {:ok, nil}
+
+  # A legacy default is never a license to select another member's organization.
+  # For detached users the organization holds the key, not the user's identity.
+  defp credential_workspace(%User{account: nil} = user, :api_key, %{account_handle: handle} = attrs)
+       when is_binary(handle) and handle != "" do
+    with :ok <- if(attrs[:registration_type] == :agent_provider, do: ensure_claim_mfa_policy_satisfied(user), else: :ok),
+         %{} = account <- Accounts.get_account_by_handle(handle),
+         true <- user.active and not Accounts.organization_deleted?(account),
+         :ok <- Authorization.authorize(:account_token_create, user, account),
+         @scopes <- TokenGrants.grantable_scopes(user, account, @scopes),
+         :ok <- ensure_browser_sso_policy_satisfied(user, attrs[:user_session]) do
+      {:ok, account}
+    else
+      {:error, reason} when reason in [:mfa_required, :sso_required] -> {:error, reason}
+      _ -> {:error, :workspace_denied}
+    end
   end
 
-  defp ensure_holds_token(_user, _credential_type), do: :ok
+  defp credential_workspace(%User{account: nil}, :api_key, %{account_handle: handle}) when handle not in [nil, ""],
+    do: {:error, :workspace_denied}
 
-  defp claim_credential(%AgentRegistration{registration_type: :anonymous} = registration, user) do
+  defp credential_workspace(%User{account: nil}, :api_key, _), do: {:error, :workspace_required}
+
+  defp credential_workspace(user, :api_key, _attrs) do
+    if Accounts.organization_deleted?(user.account), do: {:error, :organization_deleted}, else: {:ok, user.account}
+  end
+
+  defp claim_credential(%AgentRegistration{registration_type: :anonymous} = registration, user, workspace) do
     account_token = Repo.get!(AccountToken, registration.account_token_id)
+    {creator_id, kind} = Accounts.token_creator(user, "agent")
 
     {:ok, account_token} =
       account_token
-      |> Changeset.change(account_id: user.account.id, created_by_account_id: user.account.id)
+      |> Changeset.change(
+        account_id: workspace.id,
+        created_by_account_id: user.account && user.account.id,
+        created_by_user_id: creator_id,
+        creator_kind: kind
+      )
       |> Repo.update()
 
     {:ok,
@@ -1984,42 +2028,57 @@ defmodule Tuist.Accounts.AgentAuth do
      }}
   end
 
-  defp claim_credential(%AgentRegistration{} = registration, user) do
-    issue_credential(user, registration.requested_credential_type)
+  defp claim_credential(%AgentRegistration{} = registration, user, workspace) do
+    issue_credential(user, registration.requested_credential_type, registration.id, workspace)
   end
 
-  defp issue_credential(user, :access_token) do
-    access_token_expires_at = DateTime.add(Time.utc_now(), @access_token_ttl_seconds, :second)
-
-    {:ok, access_token, claims} =
-      Tuist.Guardian.encode_and_sign(
-        user.account,
-        %{
-          "type" => "account",
-          "scopes" => @scopes,
-          "all_projects" => true,
-          "user_id" => user.id,
-          "preferred_username" => user.account.name,
-          "email" => user.email
-        },
-        token_type: "access_token",
-        ttl: {@access_token_ttl_seconds, :second}
-      )
-
-    {:ok,
-     %{
-       credential: access_token,
-       expires_at: access_token_expires_at,
-       account_token_id: nil,
-       credential_jti: claims["jti"]
-     }}
+  defp record_personal_credential(%User{account: nil}, registration, %{credential_jti: jti} = credential)
+       when is_binary(jti) do
+    %{agent_registration_id: registration.id, jti: credential.credential_jti, expires_at: credential.expires_at}
+    |> AgentAuthCredential.create_changeset()
+    |> Repo.insert!()
   end
 
-  defp issue_credential(user, :api_key) do
+  defp record_personal_credential(_, _, _), do: :ok
+
+  defp sign_access(%User{account: nil} = user, id, expiry, _) do
+    PersonalGrant.issue(
+      user,
+      :access_token,
+      %{"scopes" => @scopes, "agent_registration_id" => id},
+      DateTime.to_unix(expiry)
+    )
+  end
+
+  defp sign_access(user, id, _, ttl) do
+    claims = %{
+      "type" => "account",
+      "scopes" => @scopes,
+      "all_projects" => true,
+      "user_id" => user.id,
+      "preferred_username" => user.account.name,
+      "email" => user.email
+    }
+
+    claims = if id, do: Map.put(claims, "agent_registration_id", id), else: claims
+    Tuist.Guardian.encode_and_sign(user.account, claims, token_type: "access_token", ttl: {ttl, :second})
+  end
+
+  defp issue_credential(user, :access_token, registration_id, _workspace) do
+    expiry = Time.utc_now() |> DateTime.truncate(:second) |> DateTime.add(@access_token_ttl_seconds, :second)
+    id = if is_nil(user.account), do: registration_id
+
+    with {:ok, token, claims} <- sign_access(user, id, expiry, @access_token_ttl_seconds) do
+      {:ok, %{credential: token, expires_at: expiry, account_token_id: nil, credential_jti: claims["jti"]}}
+    end
+  end
+
+  defp issue_credential(user, :api_key, _registration_id, workspace) do
     {:ok, {account_token, api_key}} =
       Accounts.create_account_token(%{
-        account: user.account,
-        created_by_account: user.account,
+        account: workspace,
+        created_by_user: user,
+        creator_kind: "agent",
         scopes: @scopes,
         name: token_name(),
         all_projects: true
@@ -2055,7 +2114,7 @@ defmodule Tuist.Accounts.AgentAuth do
   defp get_or_provision_user(email) do
     case Accounts.get_user_by_email(email) do
       {:ok, %User{} = user} ->
-        {:ok, maybe_confirm_user!(user)}
+        confirm_claim_user(user)
 
       {:error, :not_found} ->
         with :ok <- SignupDomains.verify_signup(email) do
@@ -2065,7 +2124,7 @@ defmodule Tuist.Accounts.AgentAuth do
                ) do
             {:error, :email_taken} ->
               {:ok, user} = Accounts.get_user_by_email(email)
-              {:ok, maybe_confirm_user!(user)}
+              confirm_claim_user(user)
 
             result ->
               result
@@ -2074,9 +2133,10 @@ defmodule Tuist.Accounts.AgentAuth do
     end
   end
 
-  defp maybe_confirm_user!(%User{} = user) do
-    {:ok, user} = Accounts.record_mailbox_proof(user)
-    Repo.preload(user, :account)
+  defp confirm_claim_user(user) do
+    with {:ok, user} <- lock_claim_user(user) do
+      Accounts.record_mailbox_proof(user)
+    end
   end
 
   defp insert_event!(%AgentRegistration{} = registration, event_type, attrs) do

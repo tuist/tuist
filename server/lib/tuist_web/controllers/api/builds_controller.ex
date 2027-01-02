@@ -1085,6 +1085,7 @@ defmodule TuistWeb.API.BuildsController do
           project_id: params.project.id,
           account_id: if(params.ran_by_account, do: params.ran_by_account.id, else: 0),
           actor_account_id: params.actor_account_id,
+          actor_user_id: params.actor_user_id,
           claimed_actor_id: params.claimed_actor_id,
           submission_auth: params.submission_auth,
           status: Map.get(params, :status, "success"),
@@ -1124,7 +1125,7 @@ defmodule TuistWeb.API.BuildsController do
     %{
       build_id: build.id,
       storage_key: storage_key,
-      account_id: params.ran_by_account.id,
+      account_id: build.account_id,
       project_id: params.project.id,
       xcode_cache_upload_enabled: Map.get(params, :xcode_cache_upload_enabled, false)
     }
@@ -1133,6 +1134,7 @@ defmodule TuistWeb.API.BuildsController do
         build_metadata: %{
           inserted_at: build.inserted_at,
           actor_account_id: params.actor_account_id,
+          actor_user_id: params.actor_user_id,
           claimed_actor_id: params.claimed_actor_id,
           submission_auth: params.submission_auth,
           macos_version: Map.get(params, :macos_version),

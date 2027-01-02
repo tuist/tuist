@@ -230,8 +230,7 @@ defmodule TuistWeb.Webhooks.BazelInvocationsController do
          %{"submission_auth" => "network_trusted", "test_summaries" => [_ | _] = summaries},
          invocation
        ) do
-    claimed_id = Map.get(invocation.custom_values, "tuist.reported_user", "")
-    claimed_id = if ReportActor.valid_identifier?(claimed_id), do: claimed_id, else: ""
+    claimed_id = ReportActor.claimed_actor_id(invocation)
 
     modules =
       Enum.map(summaries, fn summary ->

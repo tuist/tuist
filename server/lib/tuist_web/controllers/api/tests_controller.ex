@@ -904,7 +904,7 @@ defmodule TuistWeb.API.TestsController do
       struct(
         Tuist.Tests.Test,
         attrs
-        |> Map.take([:id, :duration, :account_id, :actor_account_id, :claimed_actor_id, :submission_auth])
+        |> Map.take([:id, :duration, :account_id, :actor_account_id, :actor_user_id, :claimed_actor_id, :submission_auth])
         |> Map.reject(fn {_key, value} -> is_nil(value) end)
         |> Map.merge(%{project_id: selected_project.id, test_case_runs: []})
       )
@@ -984,6 +984,7 @@ defmodule TuistWeb.API.TestsController do
               reporting_version: test_run.reporting_version,
               account_id: test_run.account_id,
               actor_account_id: test_run.actor_account_id,
+              actor_user_id: test_run.actor_user_id,
               claimed_actor_id: test_run.claimed_actor_id,
               submission_auth: test_run.submission_auth,
               project_id: selected_project.id,
@@ -1323,6 +1324,7 @@ defmodule TuistWeb.API.TestsController do
       project_id: params.project.id,
       account_id: if(params.ran_by_account, do: params.ran_by_account.id, else: 0),
       actor_account_id: params.actor_account_id,
+      actor_user_id: params.actor_user_id,
       claimed_actor_id: params.claimed_actor_id,
       submission_auth: params.submission_auth,
       status: Map.get(params, :status),

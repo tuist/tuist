@@ -455,11 +455,11 @@ defmodule Tuist.BuildEntities do
   to the project's account or the viewer, and no recovery of credential
   details older reports never stored.
 
-    * New Gradle, Mix and Xcode parents use the verified `actor_account_id`,
-      never their publisher. Opaque claims are not account names.
+    * New parents prefer the verified user, falling back to the recorded
+      actor account, never their publisher. Opaque claims are not account names.
     * Historical Gradle and Mix builds with empty provenance use `account_id`;
       historical Xcode commands use the attributed `user_id`.
-    * Once actions read the run's recorded credential `account_id`.
+    * Once actions use the run's original user or legacy credential account.
     * An unsupported system/kind pair returns `%{}` without querying.
 
   Each parent's latest version decides, including a later version that
@@ -543,20 +543,20 @@ defmodule Tuist.BuildEntities do
   defp parent_uuid(_id), do: :error
 
   # Each source returns `{key, %{label: ..., actor: ...}}` for the parents that
-  # exist, where `actor` is `{:account, id}`, `{:user, id}`, `{:name, name}`
+  # exist, where `actor` is `{:account, id}`, `{:user, id}`
   # or `nil`. `argMax` ignores NULL values, so the latest version is selected as
   # one tuple: a later version that cleared a nullable field must win.
   defp parent_records(project_id, :gradle_build, uuids) do
     project_id
     |> latest_parent_rows(
       "gradle_builds",
-      "account_id, root_project_name, custom_tags, actor_account_id, claimed_actor_id, submission_auth",
+      "account_id, root_project_name, custom_tags, actor_account_id, actor_user_id, claimed_actor_id, submission_auth",
       "inserted_at",
       uuids
     )
-    |> Enum.map(fn [id, account_id, root_project_name, tags, actor_id, claim, submission] ->
+    |> Enum.map(fn [id, account_id, root_project_name, tags, actor_id, uid, claim, submission] ->
       record = %{label: blank_to_nil(root_project_name), tags: tags || []}
-      {id, parent_actor(record, account_actor(account_id), actor_id, claim, submission)}
+      {id, parent_actor(record, account_actor(account_id), actor_id, uid, claim, submission)}
     end)
   end
 
@@ -564,13 +564,13 @@ defmodule Tuist.BuildEntities do
     project_id
     |> latest_parent_rows(
       "cargo_builds",
-      "account_id, command, actor_account_id, claimed_actor_id, submission_auth",
+      "account_id, command, actor_account_id, actor_user_id, claimed_actor_id, submission_auth",
       "inserted_at",
       uuids
     )
-    |> Enum.map(fn [id, account_id, command, actor_id, claim, submission] ->
+    |> Enum.map(fn [id, account_id, command, actor_id, uid, claim, submission] ->
       record = %{label: if(command not in [nil, ""], do: "cargo #{command}")}
-      {id, parent_actor(record, account_actor(account_id), actor_id, claim, submission)}
+      {id, parent_actor(record, account_actor(account_id), actor_id, uid, claim, submission)}
     end)
   end
 
@@ -578,12 +578,12 @@ defmodule Tuist.BuildEntities do
     project_id
     |> latest_parent_rows(
       "mix_builds",
-      "account_id, actor_account_id, claimed_actor_id, submission_auth",
+      "account_id, actor_account_id, actor_user_id, claimed_actor_id, submission_auth",
       "inserted_at",
       uuids
     )
-    |> Enum.map(fn [id, account_id, actor_id, claim, submission] ->
-      {id, parent_actor(%{label: "mix compile"}, account_actor(account_id), actor_id, claim, submission)}
+    |> Enum.map(fn [id, account_id, actor_id, uid, claim, submission] ->
+      {id, parent_actor(%{label: "mix compile"}, account_actor(account_id), actor_id, uid, claim, submission)}
     end)
   end
 
@@ -592,13 +592,13 @@ defmodule Tuist.BuildEntities do
       project_id
       |> latest_parent_rows(
         "build_runs",
-        "account_id, scheme, actor_account_id, claimed_actor_id, submission_auth",
+        "account_id, scheme, actor_account_id, actor_user_id, claimed_actor_id, submission_auth",
         "updated_at",
         uuids
       )
-      |> Enum.map(fn [id, account_id, scheme, actor_id, claim, submission] ->
+      |> Enum.map(fn [id, account_id, scheme, actor_id, uid, claim, submission] ->
         record = %{label: blank_to_nil(scheme), source: :xcode_build}
-        {id, parent_actor(record, account_actor(account_id), actor_id, claim, submission)}
+        {id, parent_actor(record, account_actor(account_id), actor_id, uid, claim, submission)}
       end)
 
     parent_records(project_id, :command_event, uuids) ++ builds
@@ -620,7 +620,7 @@ defmodule Tuist.BuildEntities do
         command_arguments: command_arguments |> CommandLine.redact() |> blank_to_nil()
       }
 
-      {id, parent_actor(record, legacy_actor, actor_id, claim, submission)}
+      {id, parent_actor(record, legacy_actor, actor_id, user_id, claim, submission)}
     end)
   end
 
@@ -648,23 +648,26 @@ defmodule Tuist.BuildEntities do
   defp parent_records(project_id, :once_run, run_ids) do
     query =
       from(r in Run,
-        left_join: a in Account,
-        on: a.id == r.account_id and not is_nil(a.user_id),
         where: r.project_id == ^project_id and r.run_id in ^run_ids,
-        select: {r.run_id, r.command_display, a.name}
+        select: {r.run_id, r.command_display, r.account_id, r.actor_user_id}
       )
 
     query
     |> Repo.all()
-    |> Enum.map(fn {run_id, command_display, name} ->
-      {run_id, %{label: blank_to_nil(command_display), actor: name && {:name, name}}}
+    |> Enum.map(fn {run_id, command_display, account_id, uid} ->
+      record = %{label: blank_to_nil(command_display)}
+      {run_id, parent_actor(record, account_actor(account_id), nil, uid, "", uid && "token")}
     end)
   end
 
-  defp parent_actor(record, legacy_actor, _actor_id, _claim, submission) when submission in [nil, ""],
+  defp parent_actor(record, legacy_actor, _actor_id, _uid, _claim, submission) when submission in [nil, ""],
     do: Map.put(record, :actor, legacy_actor)
 
-  defp parent_actor(record, _legacy_actor, actor_id, claim, submission) do
+  defp parent_actor(record, _, _, uid, claim, "token") when is_integer(uid) and uid > 0 do
+    Map.merge(record, %{actor: {:user, uid}, actor_user_id: uid, claimed_actor_id: claim, submission_auth: "token"})
+  end
+
+  defp parent_actor(record, _legacy_actor, actor_id, _uid, claim, submission) do
     Map.merge(record, %{actor: account_actor(actor_id), claimed_actor_id: claim, submission_auth: submission})
   end
 
@@ -704,19 +707,28 @@ defmodule Tuist.BuildEntities do
     Enum.map(records, fn {key, record} ->
       ran_by_name =
         case record.actor do
-          {:account, id} -> Map.get(account_names, id)
-          {:user, id} -> Map.get(user_names, id)
-          {:name, name} -> name
-          nil -> nil
+          {:account, id} ->
+            Map.get(account_names, id)
+
+          {:user, id} when not is_map_key(record, :actor_user_id) and is_map_key(user_names, id) ->
+            user_names[id] || "user:#{id}"
+
+          {:user, id} ->
+            Map.get(user_names, id)
+
+          nil ->
+            nil
         end
 
+      uid = Map.get(record, :actor_user_id)
       record = Map.delete(record, :actor)
 
       record =
         if Map.get(record, :submission_auth, "") != "" and is_binary(ran_by_name),
-          do: Map.put(record, :actor_account, %Account{name: ran_by_name}),
+          do: Map.put(record, :actor_account, %Account{name: ran_by_name, user_id: uid}),
           else: record
 
+      ran_by_name = ran_by_name || (uid && "user:#{uid}")
       {key, Map.put(record, :ran_by_name, ran_by_name)}
     end)
   end
@@ -734,7 +746,7 @@ defmodule Tuist.BuildEntities do
     Map.new(
       Repo.all(
         from(u in User,
-          join: a in Account,
+          left_join: a in Account,
           on: a.user_id == u.id,
           where: u.id in ^user_ids,
           select: {u.id, a.name}

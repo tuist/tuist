@@ -23,9 +23,23 @@ defmodule Tuist.OAuth.TokenGenerator do
   alias Tuist.Accounts.AccountToken
   alias Tuist.Accounts.AuthenticatedAccount
   alias Tuist.Accounts.User
+  alias Tuist.Authentication.PersonalGrant
   alias Tuist.Cache
+  alias Tuist.Environment
   alias Tuist.OAuth.Clients
   alias Tuist.Repo
+
+  # Boruta invokes the generator synchronously, without passing the connection.
+  # Scope negotiation to this exchange, never to the shared OAuth client.
+  def exchange(personal?, fun) do
+    previous = Process.put(__MODULE__, personal?)
+
+    try do
+      fun.()
+    after
+      if is_nil(previous), do: Process.delete(__MODULE__), else: Process.put(__MODULE__, previous)
+    end
+  end
 
   @impl TokenGenerator
   def generate(token_type, %Token{sub: sub, client_id: client_id, scope: scope} = token) do
@@ -133,39 +147,70 @@ defmodule Tuist.OAuth.TokenGenerator do
          user when not is_nil(user) <- User |> Repo.get(user_id) |> Repo.preload(:account),
          client when not is_nil(client) <- Clients.get_client(client_id) do
       scopes = grant_scopes(scope, client, client_id)
+      proof = grant_claims(token, user)
+      ttl = ttl_for(token_type, client)
 
-      claims = %{
-        "type" => "account",
-        "scopes" => scopes,
-        "all_projects" => true,
-        "user_id" => user.id,
-        "client_id" => client_id,
-        "preferred_username" => user.account.name,
-        "email" => user.email
-      }
+      # Authorization codes are generated outside the token exchange.
+      personal? =
+        case Process.get(__MODULE__) do
+          false -> Clients.dynamic_mcp_grant?(client_id, scopes)
+          other -> other
+        end
 
-      cache_subject = %AuthenticatedAccount{
-        account: user.account,
-        scopes: scopes,
-        all_projects: true,
-        issued_by: user
-      }
+      if is_nil(user.account) and personal? == false, do: throw(:client_update_required)
 
-      claims =
-        claims
-        |> Map.merge(grant_claims(token, user))
-        |> Map.merge(Cache.embedded_cache_claims(cache_subject, recent: 5))
-
-      {:ok, jwt_token, _claims} =
-        Tuist.Guardian.encode_and_sign(user.account, claims,
-          token_type: Atom.to_string(token_type),
-          ttl: {ttl_for(token_type, client), :second}
-        )
-
-      jwt_token
+      if is_nil(user.account) or
+           (personal? == true and Environment.rotate_linked_grants?() and not is_nil(user.email_verified_at) and
+              is_nil(user.provisioned_by_organization_id) and not user.scim_address_unproven and
+              is_nil(user.account.organization_deleted_at)) do
+        issue_personal(user, token_type, client_id, scopes, proof, ttl)
+      else
+        issue_legacy(user, token_type, client_id, scopes, proof, ttl)
+      end
     else
       _ -> nil
     end
+  end
+
+  defp issue_personal(user, purpose, client_id, scopes, proof, ttl) do
+    attrs = Map.merge(proof, %{"client_id" => client_id, "scopes" => scopes})
+
+    case PersonalGrant.issue(user, purpose, attrs, System.system_time(:second) + ttl) do
+      {:ok, jwt, _} -> jwt
+      {:error, reason} when reason in [:issuance_disabled, :signer_unavailable] -> throw(:personal_issuance_disabled)
+    end
+  end
+
+  defp issue_legacy(user, token_type, client_id, scopes, proof, ttl) do
+    claims = %{
+      "type" => "account",
+      "scopes" => scopes,
+      "all_projects" => true,
+      "user_id" => user.id,
+      "client_id" => client_id,
+      "preferred_username" => user.account.name,
+      "email" => user.email
+    }
+
+    cache_subject = %AuthenticatedAccount{
+      account: user.account,
+      scopes: scopes,
+      all_projects: true,
+      issued_by: user
+    }
+
+    claims =
+      claims
+      |> Map.merge(proof)
+      |> Map.merge(Cache.embedded_cache_claims(cache_subject, recent: 5))
+
+    {:ok, jwt_token, _claims} =
+      Tuist.Guardian.encode_and_sign(user.account, claims,
+        token_type: Atom.to_string(token_type),
+        ttl: {ttl, :second}
+      )
+
+    jwt_token
   end
 
   @impl TokenGenerator

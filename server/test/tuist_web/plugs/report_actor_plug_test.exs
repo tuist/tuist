@@ -20,6 +20,7 @@ defmodule TuistWeb.Plugs.ReportActorPlugTest do
 
     assert ReportActor.attributes(conn) == %{
              actor_account_id: 0,
+             actor_user_id: nil,
              claimed_actor_id: "admin",
              submission_auth: "network_trusted"
            }
@@ -29,7 +30,7 @@ defmodule TuistWeb.Plugs.ReportActorPlugTest do
   end
 
   test "personal and OAuth identity come only from the authenticated individual" do
-    user = %User{id: 7, account: %Account{id: 17, name: "verified"}}
+    user = %User{id: 7, account: %Account{id: 17, user_id: 7, name: "verified"}}
 
     for {key, subject} <- [
           {:current_user, user},
@@ -43,6 +44,7 @@ defmodule TuistWeb.Plugs.ReportActorPlugTest do
 
       assert ReportActor.attributes(conn) == %{
                actor_account_id: 17,
+               actor_user_id: 7,
                claimed_actor_id: "forged-person",
                submission_auth: "token"
              }
@@ -73,7 +75,7 @@ defmodule TuistWeb.Plugs.ReportActorPlugTest do
   end
 
   test "absent, invalid, oversized, and duplicate claims do not replace verified identity" do
-    user = %User{id: 7, account: %Account{id: 17, name: "verified"}}
+    user = %User{id: 7, account: %Account{id: 17, user_id: 7, name: "verified"}}
 
     for headers <- [
           [],

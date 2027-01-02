@@ -57,6 +57,24 @@ defmodule Tuist.Accounts.AuditTest do
     refute inspect(event) =~ value
   end
 
+  test "ordinary and privileged keys retain an unlinked issuer without exposing email", %{user: user} do
+    org = AccountsFixtures.organization_fixture(creator: user, preload: [:account])
+    creator = AccountsFixtures.unlink_user(user)
+    stub(Environment, :identity_readers_ready?, fn -> false end)
+
+    for {name, scope} <- [{"cache", "project:cache:read"}, {"secrets", "account:secrets:write"}] do
+      {:ok, {token, secret}} =
+        Accounts.create_account_token(%{account: org.account, created_by_user: creator, name: name, scopes: [scope]})
+
+      assert token.created_by_user_id == user.id
+      event = Enum.find(Audit.list(org.account), &(&1.resource_id == token.id))
+      assert event.actor == Audit.describe(user)
+      assert Audit.actor_name(event.actor, Audit.actor_names([event])) == "User ##{user.id}"
+      refute inspect(event) =~ user.email
+      refute inspect(event) =~ secret
+    end
+  end
+
   test "trust policy changes record the user who made them", %{user: user, account: account} do
     {:ok, policy} =
       Accounts.create_oidc_trust_policy(

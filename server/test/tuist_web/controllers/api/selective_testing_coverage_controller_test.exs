@@ -351,6 +351,7 @@ defmodule TuistWeb.API.SelectiveTestingCoverageControllerTest do
 
       assert {:ok, run} = Storage.get_run(project.id, response["id"])
       assert {run.auth_subject, run.actor_account_id, run.auth_token_id} == {"user", user.account.id, ""}
+      assert run.actor_user_id == user.id
       assert %{complete: false, files: files} = Storage.checkouts(project.id, [run.id])[run.id]
       assert length(files) == 100
     end

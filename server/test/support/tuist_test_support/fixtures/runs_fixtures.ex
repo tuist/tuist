@@ -61,6 +61,7 @@ defmodule TuistTestSupport.Fixtures.RunsFixtures do
         project_id: project_id,
         account_id: account_id,
         actor_account_id: Keyword.get(attrs, :actor_account_id, 0),
+        actor_user_id: Keyword.get(attrs, :actor_user_id),
         claimed_actor_id: Keyword.get(attrs, :claimed_actor_id, ""),
         submission_auth: Keyword.get(attrs, :submission_auth, ""),
         inserted_at: Keyword.get(attrs, :inserted_at),
@@ -414,6 +415,7 @@ defmodule TuistTestSupport.Fixtures.RunsFixtures do
       project_id: Keyword.get(attrs, :project_id, 0),
       event_type: Keyword.get(attrs, :event_type, "muted"),
       actor_id: Keyword.get(attrs, :actor_id, nil),
+      actor_user_id: Keyword.get(attrs, :actor_user_id),
       inserted_at: Keyword.get(attrs, :inserted_at, NaiveDateTime.utc_now())
     }
 

@@ -56,7 +56,7 @@ Every delivery is a single JSON object. The envelope wraps an event-specific res
 
 The exact payload schema for each event type is documented in the [Tuist API reference](https://tuist.dev/api/docs#section/Webhook-events) under **Webhook events** — every event has a matching `WebhookXxxEvent` schema under `components.schemas` you can `$ref` from a code generator.
 
-A `test_case.updated` payload, for example, also carries an `events` array listing the canonical transitions that caused the write (`marked_flaky`, `muted`, `unskipped`, …), plus `actor_id` and `alert_id` so receivers can distinguish manual edits from automation-driven changes.
+A `test_case.updated` payload also carries an `events` array listing the transitions that caused the write (`marked_flaky`, `muted`, `unskipped`, …). `actor_user_id` identifies the person who made a manual edit, even when their legacy account ID (`actor_id`) is null. Older servers may omit `actor_user_id`. `alert_id` identifies the automation alert that triggered a change.
 
 Test case snapshots include `account_handle`, `project_handle`, and a `url` to the test case in the dashboard.
 

@@ -170,9 +170,9 @@ defmodule Tuist.Accounts do
     to: AgentAuth,
     as: :revoke_registrations
 
-  defdelegate agent_registration_credential_revoked?(claims),
+  defdelegate agent_registration_credential_status(claims),
     to: AgentAuth,
-    as: :credential_revoked?
+    as: :credential_status
 
   defdelegate resend_agent_registration_claim(attrs), to: AgentAuth, as: :resend_claim
   defdelegate complete_agent_registration_claim(attrs), to: AgentAuth, as: :complete_claim
@@ -230,7 +230,11 @@ defmodule Tuist.Accounts do
   their account. Growth reports count these; people are counted as users.
   """
   def team_organizations do
-    from(o in Organization, join: a in Account, on: a.organization_id == o.id, where: is_nil(a.user_id))
+    from(o in Organization,
+      join: a in Account,
+      on: a.organization_id == o.id,
+      where: is_nil(a.user_id) and not a.signup_organization
+    )
   end
 
   @doc """
@@ -322,9 +326,9 @@ defmodule Tuist.Accounts do
         on: ur.user_id == u.id,
         join: r in Role,
         on: ur.role_id == r.id,
-        join: a in assoc(u, :account),
+        left_join: a in assoc(u, :account),
         where: r.resource_type == "Organization" and r.resource_id == ^organization_id,
-        order_by: a.name
+        order_by: [a.name, u.id]
       )
     )
   end
@@ -339,7 +343,7 @@ defmodule Tuist.Accounts do
         on: ur.user_id == u.id,
         join: r in Role,
         on: ur.role_id == r.id,
-        join: a in assoc(u, :account),
+        left_join: a in assoc(u, :account),
         where: r.resource_type == "Organization" and r.resource_id == ^organization_id
       )
 
@@ -607,6 +611,10 @@ defmodule Tuist.Accounts do
 
   def normalize_user_code(_user_code), do: nil
 
+  def redeemable_device_codes(user_id) do
+    from(d in DeviceCode, where: d.authenticated and d.user_id == ^user_id and d.created_at >= ^device_code_cutoff())
+  end
+
   @doc """
   Marks an approved device code as used, so the tokens it grants are issued
   to exactly one poll. The row is kept, with its user cleared, rather than
@@ -614,10 +622,7 @@ defmodule Tuist.Accounts do
   approved a second time.
   """
   def consume_device_code(%DeviceCode{authenticated: true, user_id: user_id} = code) when not is_nil(user_id) do
-    query =
-      from(d in DeviceCode,
-        where: d.id == ^code.id and d.authenticated and d.user_id == ^user_id and d.created_at >= ^device_code_cutoff()
-      )
+    query = from(d in redeemable_device_codes(user_id), where: d.id == ^code.id)
 
     case Repo.update_all(query,
            set: [
@@ -668,6 +673,35 @@ defmodule Tuist.Accounts do
 
   def get_user_by_id(id) do
     Repo.one(from(u in User, where: u.id == ^id, preload: [:account]))
+  end
+
+  # A typed reference cannot be mistaken for an account handle, including
+  # when a numeric handle matches another member's ID.
+  def member_reference(%User{account: %Account{name: name}}), do: name
+  def member_reference(%User{id: id, account: nil}), do: "user:#{id}"
+
+  # A surviving organization cannot represent a verified person after detachment.
+  # Keep the legacy association when the record has no verified user ID.
+  def author_account(%{user_id: id} = account, id), do: account
+  def author_account(_, id) when is_integer(id) and id > 0, do: nil
+  def author_account(account, _), do: account
+
+  def resolve_member(%Organization{} = organization, "user:" <> value) do
+    with {id, ""} when id > 0 and id <= 9_223_372_036_854_775_807 <- Integer.parse(value),
+         true <- to_string(id) == value,
+         %User{} = member <- get_user_by_id(id),
+         true <- belongs_to_organization?(member, organization) do
+      member
+    else
+      _ -> nil
+    end
+  end
+
+  def resolve_member(%Organization{}, handle) do
+    case get_account_by_handle(handle) do
+      %Account{user_id: id} when is_integer(id) -> get_user_by_id(id)
+      _ -> nil
+    end
   end
 
   def list_users_with_accounts_by_ids(ids) when is_list(ids) do
@@ -1075,14 +1109,83 @@ defmodule Tuist.Accounts do
   it, so this refuses with `{:error, :organization_has_members}` while other
   people belong to it.
   """
-  def delete_user(%User{} = user) do
-    account = get_account_from_user(user)
-    organization = account.organization_id && Repo.get!(Organization, account.organization_id)
+  def delete_user(%User{account: nil} = user), do: delete_identity(user, :internal)
 
-    if organization_shared?(organization, user) do
-      {:error, :organization_has_members}
-    else
-      delete_user(user, account, organization)
+  def delete_user(%User{} = user) do
+    case get_account_from_user(user) do
+      nil ->
+        {:error, :stale_identity}
+
+      account
+      when is_struct(user.account, Account) and (user.account.id != account.id or user.account.name != account.name) ->
+        {:error, :stale_identity}
+
+      account ->
+        organization = account.organization_id && Repo.get!(Organization, account.organization_id)
+
+        # Tearing down Kura cannot be rolled back, so refuse before it runs.
+        with :ok <- user_deletable(user, account, organization) do
+          destroy_account_kura_servers(account)
+          delete_user(user, account, organization)
+        end
+    end
+  end
+
+  # Never infer permission to delete an organization from a request to delete a
+  # detached person. Lock memberships in the same order as role changes and
+  # recheck the set after locking the person against new grants.
+  def delete_identity(%User{account: nil} = user, session, redirecting_transport \\ nil) do
+    result =
+      Repo.transaction(fn ->
+        memberships =
+          from(u in UserRole,
+            join: r in Role,
+            on: u.role_id == r.id,
+            join: o in Organization,
+            on: o.id == r.resource_id,
+            where: u.user_id == ^user.id and r.resource_type == "Organization",
+            order_by: o.id,
+            select: o.id
+          )
+
+        ids = Repo.all(from([_, _, o] in memberships, lock: fragment("FOR NO KEY UPDATE OF ?", o)))
+        current = Repo.one(from(u in User, where: u.id == ^user.id, lock: "FOR UPDATE"))
+
+        if !(current && current.email == user.email && current.credentials_revoked_at == user.credentials_revoked_at &&
+               is_nil(get_account_from_user(current)) && ids == Repo.all(memberships)) do
+          Repo.rollback(:stale_identity)
+        end
+
+        if !(session == :internal or UserMFA.fresh_session?(session, current)), do: Repo.rollback(:sign_in_required)
+
+        # Removing a shared token can also remove subscriptions and runner
+        # bindings. Require explicit rotation or revocation before deletion.
+        if Repo.exists?(from(t in live_account_tokens(), where: t.created_by_user_id == ^user.id)) or
+             AgentAuth.dependent_registration?(user.id) do
+          Repo.rollback(:dependent_credentials)
+        end
+
+        for id <- ids do
+          case remove_user_from_organization(current, %Organization{id: id},
+                 may_change_admins: true,
+                 unlink_sso_identity: false
+               ) do
+            :ok -> :ok
+            {:error, reason} -> Repo.rollback(reason)
+          end
+        end
+
+        sockets = revoke_stored_credentials(current)
+        {Repo.delete!(current), sockets}
+      end)
+
+    case result do
+      {:ok, {deleted, sockets}} ->
+        disconnect_sessions(sockets, redirecting_transport)
+        {:ok, %{delete_user: deleted}}
+
+      error ->
+        error
     end
   end
 
@@ -1096,14 +1199,18 @@ defmodule Tuist.Accounts do
   end
 
   defp delete_user(user, account, organization) do
-    destroy_account_kura_servers(account)
-
     Multi.new()
     # Someone may have joined since the first check. Joining writes a role event
     # that references the organization, so it waits for this lock and then fails.
     |> Multi.run(:sole_member, fn _repo, _changes ->
       if organization, do: lock_organization(organization)
-      if organization_shared?(organization, user), do: {:error, :organization_has_members}, else: {:ok, true}
+      locked = lock_account(account)
+
+      if locked.user_id != user.id or locked.organization_id != account.organization_id or locked.name != account.name do
+        {:error, :stale_identity}
+      else
+        with :ok <- user_deletable(user, account, organization), do: {:ok, true}
+      end
     end)
     |> Oban.insert(:delete_account_artifacts, DeleteAccountArtifactsWorker.new_cleanup(account))
     |> Oban.insert(:delete_once_details, fn _ -> DeleteDetailsWorker.for_account(account.id) end)
@@ -1123,13 +1230,26 @@ defmodule Tuist.Accounts do
     |> delete_owned_organization(organization)
     |> Repo.transaction()
     |> case do
-      {:error, :sole_member, :organization_has_members, _changes} ->
-        {:error, :organization_has_members}
+      {:error, :sole_member, reason, _changes} ->
+        {:error, reason}
 
       result ->
         {:ok, _} = result
         purge_account_storage(account)
         result
+    end
+  end
+
+  defp user_deletable(user, account, organization) do
+    # Keys in this organization cascade with it. Other organizations
+    # must rotate theirs before the creator disappears, even after leaving.
+    dependent =
+      from(t in live_account_tokens(), where: t.created_by_user_id == ^user.id and t.account_id != ^account.id)
+
+    cond do
+      organization_shared?(organization, user) -> {:error, :organization_has_members}
+      Repo.exists?(dependent) -> {:error, :dependent_credentials}
+      true -> :ok
     end
   end
 
@@ -1141,6 +1261,26 @@ defmodule Tuist.Accounts do
     |> Multi.delete(:delete_organization, organization)
   end
 
+  @doc "Deletes the exact organization the caller authorized, rechecking its identity and permissions under lock."
+  def delete_workspace(%Account{organization_id: org} = expected, %User{} = actor, action)
+      when is_integer(org) and action in [:account_delete, :organization_delete] do
+    authorize = fn account ->
+      case Repo.one(from(u in User, where: u.id == ^actor.id, lock: "FOR SHARE NOWAIT")) do
+        %User{active: true, disabled_at: nil} = current
+        when current.credentials_revoked_at == actor.credentials_revoked_at ->
+          Authorization.authorize(action, %{current | operator_grant: actor.operator_grant}, account)
+
+        _ ->
+          {:error, :forbidden}
+      end
+    end
+
+    case delete_organization_rows(%Organization{id: org}, expected, authorize) do
+      {:ok, _} -> :ok
+      {:error, :locked_account, _, _} -> {:error, :forbidden}
+    end
+  end
+
   @doc """
   Deletes the organization with its account and everything the account owns.
   A person whose account it is keeps their sign-in, username and authorship
@@ -1148,11 +1288,36 @@ defmodule Tuist.Accounts do
   """
   def delete_organization!(%Organization{} = organization) do
     account = get_account_from_organization(organization)
+    {:ok, %{delete_organization: deleted}} = delete_organization_rows(organization, account, fn _ -> :ok end)
+    deleted
+  end
 
-    destroy_account_kura_servers(account)
+  defp delete_organization_rows(organization, account, authorize) do
+    lock = Multi.run(Multi.new(), :locked_account, fn _, _ -> lock_workspace(organization, account, authorize) end)
 
-    {:ok, %{delete_organization: deleted}} =
-      Multi.new()
+    # Tearing down Kura cannot be rolled back, so refuse before it runs.
+    with {:ok, _} <- Repo.transaction(lock) do
+      destroy_account_kura_servers(account)
+      delete_locked_organization(lock, organization, account)
+    end
+  end
+
+  defp lock_workspace(organization, account, authorize) do
+    with %Organization{} <- lock_organization(organization),
+         locked = lock_account(account),
+         true <-
+           locked.user_id == account.user_id and locked.organization_id == organization.id and
+             locked.name == account.name,
+         :ok <- authorize.(locked) do
+      {:ok, locked}
+    else
+      _ -> {:error, :stale_workspace}
+    end
+  end
+
+  defp delete_locked_organization(lock, organization, account) do
+    result =
+      lock
       |> Oban.insert(:delete_account_artifacts, DeleteAccountArtifactsWorker.new_cleanup(account))
       |> Oban.insert(:delete_once_details, fn _ -> DeleteDetailsWorker.for_account(account.id) end)
       |> Oban.insert_all(:cancel_subscriptions, fn _ -> Billing.cancellation_jobs(account) end)
@@ -1160,21 +1325,20 @@ defmodule Tuist.Accounts do
         RegistryCleanupWorker.enqueue_for_account(repo, account)
       end)
       |> Multi.run(:mark_provisioned_users, fn _repo, _changes -> {:ok, mark_provisioned_users(organization)} end)
-      |> Multi.run(:locked_account, fn _repo, _changes -> {:ok, lock_account(account)} end)
       |> Multi.run(:authorship, fn _repo, _changes ->
         {:ok, if(user?(account), do: detach_authorship(account), else: [])}
       end)
       |> Multi.run(:reserved_handles, fn _repo, _changes -> {:ok, reserved_handles(account)} end)
       |> Oban.insert_all(:delete_run_artifacts, &DeleteAccountRunArtifactsWorker.new_cleanups(&1.locked_account))
-      |> Multi.delete(:delete_organization, organization)
+      |> Multi.delete(:delete_organization, fn _ -> Repo.get!(Organization, organization.id) end)
       |> Multi.run(:identity, fn _repo, changes ->
         {:ok,
          if(user?(account), do: restore_identity(changes.locked_account, changes.authorship, changes.reserved_handles))}
       end)
       |> Repo.transaction()
 
-    purge_account_storage(account)
-    deleted
+    if match?({:ok, _}, result), do: purge_account_storage(account)
+    result
   end
 
   # Read again under the lock, so a rename or a credential revocation that
@@ -1717,11 +1881,11 @@ defmodule Tuist.Accounts do
       end
 
     case user_account do
-      {:ok, %{user: user}} ->
+      {:ok, %{user: user, organization: workspace}} ->
         user = Repo.preload(user, :account)
         Tuist.Analytics.user_create(user)
         Attribution.record_signup(Keyword.get(opts, :attribution))
-        flag_threat_indicators(user.account, user.email)
+        flag_threat_indicators(workspace, user.email)
 
         {:ok, user}
 
@@ -2384,6 +2548,15 @@ defmodule Tuist.Accounts do
       )
 
     query |> Repo.all() |> Enum.sort_by(&(&1.account.user_id == user_id))
+  end
+
+  def accessible_accounts(%User{} = user) do
+    personal = get_account_from_user(user)
+    memberships = Enum.map(get_user_organization_accounts(user), & &1.account)
+
+    [personal | memberships]
+    |> Enum.reject(&(is_nil(&1) or organization_deleted?(&1)))
+    |> Enum.uniq_by(& &1.id)
   end
 
   def list_organization_invitations(%Organization{id: organization_id}, opts \\ []) do
@@ -3238,6 +3411,41 @@ defmodule Tuist.Accounts do
 
   def touch_last_sign_in(other), do: other
 
+  # A key counts as its person's activity when they made it on their own account,
+  # even one they share. On any other organization it counts only for a sole
+  # member who created it. Never credit a former member, a teammate or an agent.
+  def touch_token_creator(%AccountToken{account: account, created_by_user_id: id, creator_kind: "user"})
+      when is_integer(id), do: touch_creator(account, id)
+
+  def touch_token_creator(%AccountToken{account: account, creator_kind: nil, created_by_account_id: creator})
+      when not is_nil(account.user_id) and creator in [nil, account.id], do: touch_creator(account, account.user_id)
+
+  def touch_token_creator(_token), do: :ok
+
+  defp touch_creator(%Account{user_id: id} = account, id) do
+    account |> Repo.preload(:user) |> Map.fetch!(:user) |> touch_last_sign_in()
+  end
+
+  defp touch_creator(%Account{organization_id: organization_id}, id) when not is_nil(organization_id) do
+    members =
+      from(ur in UserRole,
+        join: r in Role,
+        on: ur.role_id == r.id,
+        join: u in User,
+        on: u.id == ur.user_id,
+        where: r.resource_type == "Organization" and r.resource_id == ^organization_id,
+        select: struct(u, [:id, :last_sign_in_at]),
+        limit: 2
+      )
+
+    case Repo.all(members) do
+      [%User{id: ^id} = user] -> touch_last_sign_in(user)
+      _ -> :ok
+    end
+  end
+
+  defp touch_creator(_, _), do: :ok
+
   defp last_sign_in_stale?(nil, _now), do: true
 
   defp last_sign_in_stale?(last_sign_in_at, now) do
@@ -3890,11 +4098,17 @@ defmodule Tuist.Accounts do
   # is committed; a reconnect before that would still find the session. Inside
   # a caller's transaction, the caller calls `disconnect_revoked_sessions/0`
   # after it.
-  defp disconnect_sessions(live_socket_ids) do
+  defp disconnect_sessions(live_socket_ids, redirecting_transport \\ nil) do
     if Repo.in_transaction?() do
       Process.put(@revoked_sessions_key, Process.get(@revoked_sessions_key, []) ++ live_socket_ids)
     else
-      Enum.each(live_socket_ids, &Tuist.Web.endpoint().broadcast(&1, "disconnect", %{}))
+      # Let the initiating LiveView deliver its redirect before the browser
+      # closes that transport. Every other tab must disconnect immediately.
+      Enum.each(live_socket_ids, fn id ->
+        if redirecting_transport,
+          do: Tuist.Web.endpoint().broadcast_from(redirecting_transport, id, "disconnect", %{}),
+          else: Tuist.Web.endpoint().broadcast(id, "disconnect", %{})
+      end)
     end
   end
 
@@ -4148,6 +4362,14 @@ defmodule Tuist.Accounts do
     |> binary_part(0, length)
   end
 
+  # Older deletion paths only understand the account link. Unlinked users
+  # have no such fallback, even if issuance is subsequently paused.
+  def token_creator(%User{account: account} = user, kind) do
+    if is_nil(account) or Environment.identity_readers_ready?(), do: {user.id, kind}, else: {nil, nil}
+  end
+
+  def token_creator(nil, kind), do: {nil, kind}
+
   @doc """
   Creates a new account token with fine-grained permissions.
 
@@ -4155,6 +4377,8 @@ defmodule Tuist.Accounts do
   - `account` - The account that owns the token
   - `scopes` - List of scope strings (e.g., ["project:cache:read", "account:members:read"])
   - `created_by_account` - Optional account that created this token (for tracking)
+  - `created_by_user` - Authenticated creator, independent of the owning organization
+  - `creator_kind` - Issuance path, never taken from the request body
   - `name` - Optional friendly name for the token
   - `expires_at` - Optional expiration datetime
   - `all_projects` - When true, token has access to all projects (default: false)
@@ -4169,7 +4393,9 @@ defmodule Tuist.Accounts do
     encrypted_token_hash =
       Bcrypt.hash_pwd_salt(token_hash <> Environment.secret_key_password())
 
-    created_by_account = Map.get(params, :created_by_account)
+    creator = Map.get(params, :created_by_user)
+    created_by_account = if creator, do: creator.account, else: Map.get(params, :created_by_account)
+    {creator_id, kind} = token_creator(creator, Map.get(params, :creator_kind, if(creator, do: "user")))
     name = Map.get(params, :name)
     expires_at = Map.get(params, :expires_at)
     all_projects = Map.get(params, :all_projects, false)
@@ -4179,6 +4405,8 @@ defmodule Tuist.Accounts do
       AccountToken.create_changeset(%{
         account_id: account.id,
         created_by_account_id: created_by_account && created_by_account.id,
+        created_by_user_id: creator_id,
+        creator_kind: kind,
         encrypted_token_hash: encrypted_token_hash,
         token_digest: account_token_digest(token_hash),
         scopes: scopes,
@@ -4201,10 +4429,10 @@ defmodule Tuist.Accounts do
       end)
       |> Multi.run(:audit, fn _repo, %{token: token} ->
         # Remote builds also mint short-lived project credentials without an issuer.
-        if created_by_account ||
+        if creator || created_by_account ||
              Enum.any?(scopes, &(&1 in ~w(account:secrets:read account:secrets:write account:audit_log:read))) do
           actor =
-            case created_by_account do
+            case creator || created_by_account do
               %Account{user_id: id} when not is_nil(id) -> %User{id: id}
               other -> other
             end
@@ -4261,7 +4489,7 @@ defmodule Tuist.Accounts do
     else
       token = Repo.preload(token, account: :user, created_by_account: :user)
 
-      if account_owner_inactive?(token.account) or account_user_inactive?(token.created_by_account),
+      if account_owner_inactive?(token.account) or creator_inactive?(token),
         do: :inactive_user,
         else: :active
     end
@@ -4278,8 +4506,19 @@ defmodule Tuist.Accounts do
 
   def account_owner_inactive?(_account), do: false
 
-  defp account_user_inactive?(%Account{user: %User{active: false}}), do: true
-  defp account_user_inactive?(_account), do: false
+  defp creator_inactive?(%AccountToken{created_by_account: %Account{user: %User{active: false}}}), do: true
+
+  # Unclassified tokens retain the legacy check above. Never infer system issuance from a missing user.
+  defp creator_inactive?(%AccountToken{created_by_user_id: nil, creator_kind: kind}),
+    do: kind not in [nil, "remote_build", "scim"]
+
+  # Reuse the loaded user while linked, denying conflicting provenance.
+  defp creator_inactive?(%AccountToken{created_by_account: %Account{user: %User{id: linked}}, created_by_user_id: id}),
+    do: linked != id
+
+  defp creator_inactive?(%AccountToken{created_by_user_id: id}) do
+    not Repo.exists?(from(u in User, where: u.id == ^id and u.active))
+  end
 
   @doc """
   Lists account tokens for a given account with pagination support via Flop.
@@ -4341,6 +4580,10 @@ defmodule Tuist.Accounts do
     Repo.delete(token, allow_stale: true)
   end
 
+  def live_account_tokens do
+    from(t in AccountToken, where: is_nil(t.expires_at) or t.expires_at > ^DateTime.utc_now())
+  end
+
   @doc """
   Checks if the token has expired.
   """
@@ -4378,6 +4621,8 @@ defmodule Tuist.Accounts do
     key = :crypto.mac(:hmac, :sha256, Environment.secret_key_password(), "tuist account token")
     :crypto.mac(:hmac, :sha256, key, token_hash)
   end
+
+  def avatar_color(nil), do: "gray"
 
   def avatar_color(%Account{name: name}) do
     index = :erlang.phash2(name, Enum.count(available_avatar_colors()))
@@ -4647,8 +4892,13 @@ defmodule Tuist.Accounts do
   def delete_account!(%Account{} = account) do
     cond do
       user?(account) ->
-        account_user = get_user_by_id(account.user_id)
-        delete_user(account_user)
+        case get_user_by_id(account.user_id) do
+          %User{account: %Account{} = current} = user when current.id == account.id and current.name == account.name ->
+            delete_user(user)
+
+          _ ->
+            {:error, :stale_identity}
+        end
 
       organization?(account) ->
         {:ok, account_organization} = get_organization_by_id(account.organization_id)

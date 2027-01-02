@@ -77,6 +77,7 @@ defmodule Tuist.SCIM do
            all_projects: false
          }
          |> AccountToken.scim_changeset()
+         |> Ecto.Changeset.put_change(:creator_kind, "scim")
          |> Repo.insert() do
       {:ok, token} -> {:ok, {token, "tuist_scim_#{token.id}_#{raw}"}}
       {:error, changeset} -> {:error, changeset}

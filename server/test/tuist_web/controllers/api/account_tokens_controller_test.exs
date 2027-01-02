@@ -52,6 +52,9 @@ defmodule TuistWeb.API.AccountTokensControllerTest do
       response = json_response(conn, :ok)
       {:ok, token} = Accounts.account_token(response["token"], preload: [:account])
       assert token.account == organization.account
+      assert token.created_by_account_id == user.account.id
+      assert token.created_by_user_id == user.id
+      assert token.creator_kind == "user"
       assert token.scopes == ["project:cache:read"]
     end
 

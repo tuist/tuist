@@ -244,6 +244,17 @@ defmodule Tuist.Gradle.TaskAnalyticsTest do
     assert rows[":app:mixed"].hit_rate == 0.0
   end
 
+  test "task executions retain the verified user without an actor account", %{project: project, account: account} do
+    build(project, account, [task(":app:compile", "executed", 100, false)],
+      actor_user_id: account.user_id,
+      submission_auth: "token"
+    )
+
+    assert %{rows: [%{build: build}]} = TaskAnalytics.task_executions(project.id, ":app:compile")
+    assert build.actor_user_id == account.user_id
+    assert Tuist.ReportActor.actor(build).name == "user:#{account.user_id}"
+  end
+
   test "task executions paginate individual attempts and scope search and sorting", %{project: project, account: account} do
     for duration <- 1..27 do
       build(project, account, [task(":app:compile", "executed", duration, false)],

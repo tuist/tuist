@@ -724,6 +724,7 @@ defmodule Tuist.OnceEventsTest do
       assert OnceEvents.get_run(project.id, run_id).account_id == member.account.id
       Projector.project(event, project.id, run_id, nil)
       assert OnceEvents.get_run(project.id, run_id).account_id == member.account.id
+      assert OnceEvents.get_run(project.id, run_id).actor_user_id == member.id
     end
 
     test "publishing without naming a project is rejected", %{member: member, run: run} do

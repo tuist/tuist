@@ -177,6 +177,7 @@ defmodule TuistWeb.API.PreviewsController do
         _params
       ) do
     created_by_account_id = Authentication.credited_account_id(conn)
+    uploader = Authentication.attributed_user(conn)
     supported_platforms = Map.get(body_params, :supported_platforms, [])
     type = body_params |> Map.get(:type) |> String.to_atom()
 
@@ -186,6 +187,8 @@ defmodule TuistWeb.API.PreviewsController do
       version: Map.get(body_params, :version),
       git_commit_sha: Map.get(body_params, :git_commit_sha),
       created_by_account_id: created_by_account_id,
+      created_by_user_id: uploader && uploader.id,
+      created_from_ci: is_nil(uploader),
       display_name: Map.get(body_params, :display_name),
       git_branch: Map.get(body_params, :git_branch),
       git_ref: Map.get(body_params, :git_ref),
@@ -1111,12 +1114,11 @@ defmodule TuistWeb.API.PreviewsController do
       supported_platforms: preview.supported_platforms,
       inserted_at: preview.inserted_at,
       created_by:
-        preview.created_by_account &&
-          %{
-            id: preview.created_by_account.id,
-            handle: preview.created_by_account.name
-          },
-      created_from_ci: is_nil(preview.created_by_account) || is_nil(preview.created_by_account.user_id)
+        case AppBuilds.Preview.author_account(preview) do
+          nil -> nil
+          author -> %{id: author.id, handle: author.name}
+        end,
+      created_from_ci: AppBuilds.Preview.created_from_ci?(preview)
     }
   end
 end

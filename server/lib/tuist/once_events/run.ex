@@ -16,6 +16,7 @@ defmodule Tuist.OnceEvents.Run do
     field :dependency_inventory_lost, :boolean, default: false
     field :project_id, :integer
     field :account_id, :integer
+    field :actor_user_id, :integer
 
     field :kind, :string, default: "build"
 

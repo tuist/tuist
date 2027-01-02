@@ -21,6 +21,7 @@ defmodule Tuist.Shards.TestReport do
     field :git_ref, Ch, type: "String"
     field :account_id, Ch, type: "Int64"
     field :actor_account_id, Ch, type: "Int64"
+    field :actor_user_id, Ch, type: "Nullable(Int64)"
     field :claimed_actor_id, Ch, type: "String"
     field :submission_auth, Ch, type: "LowCardinality(String)"
     field :ran_at, Ch, type: "DateTime64(6)"
@@ -112,8 +113,10 @@ defmodule Tuist.Shards.TestReport do
   defp without_local_metadata(value), do: value
 
   def digest(row) do
+    # Server attribution is not part of a producer's retry identity. A
+    # retry can land on either side of the writer rollout.
     row
-    |> Map.drop([:inserted_at, :report_digest])
+    |> Map.drop([:inserted_at, :report_digest, :actor_user_id])
     |> :erlang.term_to_binary([:deterministic])
     |> then(&:crypto.hash(:sha256, &1))
     |> Base.encode16(case: :lower)

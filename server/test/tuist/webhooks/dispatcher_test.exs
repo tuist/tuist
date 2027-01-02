@@ -101,6 +101,16 @@ defmodule Tuist.Webhooks.DispatcherTest do
       assert Tuist.Repo.aggregate(Oban.Job, :count) == 0
     end
 
+    test "manual edits without an account retain the verified person in the webhook" do
+      project = ProjectsFixtures.project_fixture()
+      automation_endpoint(project.account_id, ["test_case.updated"])
+      test_case = insert_test_case(project, is_flaky: false)
+      assert {:ok, _} = Tuist.Tests.update_test_case(test_case.id, %{is_flaky: true}, actor_user_id: 42)
+      [job] = all_enqueued(worker: DeliveryWorker)
+      assert %{"actor_id" => nil, "actor_user_id" => 42, "alert_id" => nil} = job.meta["payload"]
+      assert_payload_matches_schema!(job.meta["payload"], "WebhookTestCaseUpdatedEvent")
+    end
+
     test "forwards actor_id and alert_id when supplied" do
       project = ProjectsFixtures.project_fixture()
 

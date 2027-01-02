@@ -440,14 +440,19 @@ defmodule TuistWeb.API.TestCasesController do
       {:ok, test_case} ->
         if test_case.project_id == selected_project.id do
           subject = Authentication.authenticated_subject(conn)
-          actor_id = Authentication.authenticated_subject_account(conn).id
+          account = Authentication.authenticated_subject_account(conn)
+          user = Authentication.attributed_user(conn)
           credential = Tuist.Authentication.credential_label(subject)
 
           Tests.log_quarantine_refusal(subject, selected_project, attrs, fn ->
             AuthorizationPlug.authorize(subject, :quarantine, selected_project, :test)
           end)
 
-          case Tests.update_test_case(test_case_id, attrs, actor_id: actor_id, credential: credential) do
+          case Tests.update_test_case(test_case_id, attrs,
+                 actor_id: account && account.id,
+                 actor_user_id: user && user.id,
+                 credential: credential
+               ) do
             {:ok, updated_test_case} ->
               json(conn, %{
                 id: updated_test_case.id,
@@ -553,10 +558,15 @@ defmodule TuistWeb.API.TestCasesController do
                      description: "The type of event."
                    },
                    inserted_at: %Schema{type: :integer, description: "Unix timestamp of when the event occurred."},
+                   actor_user_id: %Schema{
+                     type: :integer,
+                     nullable: true,
+                     description: "The verified user's ID, independent of their account. Null when no user was recorded."
+                   },
                    actor: %Schema{
                      type: :object,
                      nullable: true,
-                     description: "The user who triggered the event, or null for system events.",
+                     description: "The actor's account, or null when unavailable. A user can act without an account.",
                      properties: %{
                        id: %Schema{type: :integer, description: "The actor's account ID."},
                        name: %Schema{type: :string, description: "The actor's account handle."}
@@ -599,6 +609,7 @@ defmodule TuistWeb.API.TestCasesController do
                     |> NaiveDateTime.truncate(:second)
                     |> DateTime.from_naive!("Etc/UTC")
                     |> DateTime.to_unix(),
+                  actor_user_id: event.actor_user_id,
                   actor: build_actor(event.actor)
                 }
               end),

@@ -209,16 +209,19 @@ defmodule Tuist.OAuth.Introspection do
   end
 
   defp subject_id(%User{id: id}), do: to_string(id)
+  defp subject_id(%AuthenticatedAccount{personal: true, issued_by: %User{id: id}}), do: to_string(id)
   defp subject_id(%AuthenticatedAccount{account: %Account{id: id}}), do: to_string(id)
   defp subject_id(%Account{id: id}), do: to_string(id)
   defp subject_id(%Project{id: id}), do: to_string(id)
 
   defp principal_kind(%User{}), do: "user"
+  defp principal_kind(%AuthenticatedAccount{personal: true}), do: "user"
   defp principal_kind(%AuthenticatedAccount{}), do: "account"
   defp principal_kind(%Account{}), do: "account"
   defp principal_kind(%Project{}), do: "project"
 
   defp username(%User{email: email}), do: email
+  defp username(%AuthenticatedAccount{personal: true}), do: nil
   defp username(%AuthenticatedAccount{account: %Account{name: name}}), do: name
   defp username(%Account{name: name}), do: name
 

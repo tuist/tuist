@@ -1500,9 +1500,16 @@ defmodule TuistWeb.BuildEntityLiveTest do
       BuildEntitiesFixtures.entity_fixture(project, :gradle_tasks, is_ci: false)
 
     %{observation: verified} = BuildEntitiesFixtures.entity_fixture(project, :gradle_tasks, is_ci: false)
+    %{observation: detached} = BuildEntitiesFixtures.entity_fixture(project, :gradle_tasks, is_ci: false)
 
     stub(BuildEntities, :parent_contexts, fn _, _, _, _ ->
       %{
+        detached.parent_id => %{
+          ran_by_name: "user:12345",
+          actor_user_id: 12_345,
+          submission_auth: "token",
+          claimed_actor_id: "incorrect-claim"
+        },
         reported.parent_id => %{
           ran_by_name: "publisher-not-actor",
           submission_auth: "network_trusted",
@@ -1522,6 +1529,8 @@ defmodule TuistWeb.BuildEntityLiveTest do
     assert has_element?(view, "#build-entity-history [data-actor-source=reported] .icon-tabler-device-laptop")
     refute has_element?(view, "#build-entity-history [data-actor-source=reported]", "Unverified")
     assert has_element?(view, "#build-entity-history .noora-badge[data-color=primary]", "verified-builder")
+    assert has_element?(view, "#build-entity-history .noora-badge[data-color=primary]", "user:12345")
+    refute has_element?(view, "#build-entity-history [data-actor-source=reported]", "incorrect-claim")
     refute has_element?(view, "#build-entity-history .noora-badge[data-color=primary]", "reported-builder")
     refute has_element?(view, "#build-entity-history", "publisher-not-actor")
   end

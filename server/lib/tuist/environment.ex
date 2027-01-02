@@ -2366,6 +2366,10 @@ defmodule Tuist.Environment do
   end
 
   def personal_grant_public_key, do: Application.get_env(:tuist, :personal_grant_public_key)
+  def personal_grant_signing_key, do: Application.get_env(:tuist, :personal_grant_signing_key)
+  def identity_readers_ready?, do: Application.get_env(:tuist, :identity_readers_ready, false)
+  def cli_update_version, do: Application.get_env(:tuist, :cli_update_version)
+  def rotate_linked_grants?, do: Application.get_env(:tuist, :rotate_linked_grants, false)
 
   @doc """
   Refuses to start hosted production and canary unless

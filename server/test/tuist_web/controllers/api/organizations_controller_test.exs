@@ -1415,6 +1415,21 @@ defmodule TuistWeb.API.OrganizationsControllerTest do
       assert Accounts.organization_admin?(member, organization)
     end
 
+    test "a detached member remains visible and manageable only within their organization", %{conn: conn, user: user} do
+      org = AccountsFixtures.organization_fixture(name: "tuist-org", creator: user)
+      member = AccountsFixtures.user_fixture(preload: [:account])
+      Tuist.Repo.update!(Ecto.Changeset.change(member.account, user_id: nil))
+      reference = "user:#{member.id}"
+      conn = conn |> Authentication.put_current_user(user) |> put_req_header("content-type", "application/json")
+      path = ~p"/api/organizations/tuist-org/members/#{reference}"
+      assert json_response(put(conn, path, role: "viewer"), 404)
+      Accounts.add_user_to_organization(member, org)
+      assert Accounts.organization_shared?(org, user)
+      assert {_, 2} = Accounts.list_organization_members_with_role(org)
+      assert %{"name" => ^reference} = json_response(put(conn, path, role: "viewer"), 200)
+      assert Accounts.organization_viewer?(member, org)
+    end
+
     test "updates a member to a viewer role", %{conn: conn, user: user} do
       # Given
       conn = Authentication.put_current_user(conn, user)
