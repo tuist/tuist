@@ -1190,14 +1190,14 @@ func dataKubeletMount(sudo string) string {
 // configuration-qemu.toml). 4.x is needed for the guest kernel: 3.x's 6.18.15
 // oopses when a virtiofs submount is unmounted with FUSE releases in flight
 // (CVE-2026-53381, fixed in 6.18.37), which wedged runner teardown on staging.
-const kataVersion = "4.4.0"
+const kataVersion = "4.5.0"
 
 // kataStaticSHA256 is the SHA-256 of kataVersion's kata-go-static amd64
 // archive, checked before it is unpacked into / as root, so a replaced release
 // asset cannot write files outside /opt/kata. It must equal KATA_SHA256 in
 // infra/kata-kvm-kernel/release.env, which the kernel workflow checks against
 // the real download (TestKataStaticSHA256MatchesKataKVMKernelRelease).
-const kataStaticSHA256 = "240723fd052e538acf2c95a0126abda77d41078702a65783ebc2967f4829a0d6"
+const kataStaticSHA256 = "f4159b24c3057f8426f4054cec3cd3721aa6b050b0ca836a3f2e3bf64f213dcf"
 
 // kataVersionStampPath records which kata release the box has unpacked, so the
 // install block above is a no-op on a box that already carries it.
