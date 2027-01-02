@@ -840,19 +840,57 @@ defmodule Tuist.Runners.ImageRollouts do
 
   # Every Linux shape runs the same image, and each is judged on its own
   # jobs, so a quiet shape may never collect enough to show a regression a
-  # busy one showed. The image is withdrawn from every shape still watching it.
+  # busy one showed, and its day of watching may already have cleared it.
+  # The image is withdrawn from every shape still running it.
   defp withdraw_siblings(%ImageRollout{platform: :linux} = rollout, line, outcomes) do
-    ImageRolloutLine
-    |> where(
-      [l],
-      l.runner_image_rollout_id == ^rollout.id and l.watch_status == :watching and
-        l.target_image == ^line.target_image and l.id != ^line.id
-    )
-    |> Repo.all()
+    rollout
+    |> linux_siblings(line, [:watching, :cleared])
     |> Enum.each(&withdraw(rollout, &1, @system_actor, "regressed on #{line.line}", outcomes, false))
   end
 
   defp withdraw_siblings(_rollout, _line, _outcomes), do: :ok
+
+  # The rollout's other promoted Linux lines on `line`'s image, among those
+  # whose watch is in `statuses`. A line whose watch ended may since have
+  # moved: an operator's hold ends it (`exclude_line/2`), and a newer rollout
+  # or a rollback re-pins it. None is taken back under an operator's hold,
+  # and one whose watch ended only while its pin still names the image. One
+  # whose pin cannot be read stays and is marked regressed, so the attention
+  # alert asks an operator.
+  defp linux_siblings(rollout, line, statuses) do
+    ImageRolloutLine
+    |> where(
+      [l],
+      l.runner_image_rollout_id == ^rollout.id and l.target_image == ^line.target_image and l.id != ^line.id and
+        not is_nil(l.promoted_at) and l.watch_status in ^statuses
+    )
+    |> Repo.all()
+    |> Enum.reject(&LineHolds.held?(&1.line))
+    |> Enum.filter(fn
+      %ImageRolloutLine{watch_status: :watching} -> true
+      sibling -> still_on_target?(rollout, sibling, line)
+    end)
+  end
+
+  defp still_on_target?(rollout, sibling, line) do
+    case LineImages.image(sibling.line) do
+      {:ok, image} ->
+        image == sibling.target_image
+
+      {:error, error} ->
+        Logger.warning("[Runners.ImageRollouts] could not read #{sibling.line}'s pin: #{inspect(error)}")
+
+        if sibling.watch_status != :regressed do
+          mark_regressed(rollout, sibling, @system_actor, "pin unreadable; regressed with #{line.line}", %{
+            line: sibling.line,
+            image: sibling.target_image,
+            baseline: sibling.baseline_image
+          })
+        end
+
+        false
+    end
+  end
 
   # A newer rollout of the platform judges its own lines against these
   # images, and reverting under it would move its baselines.
@@ -892,25 +930,47 @@ defmodule Tuist.Runners.ImageRollouts do
       Notifier.notify(:reverted, rollout, metadata)
       {:ok, :reverted}
     else
-      line
-      |> ImageRolloutLine.update_changeset(%{watch_status: :regressed, watch_checked_at: now(), watch_ended_at: now()})
-      |> Repo.update!()
-
-      record_event(rollout, "line_regressed", actor, reason, metadata)
-      Notifier.notify(:regressed, rollout, metadata)
+      mark_regressed(rollout, line, actor, reason, metadata)
       {:ok, :regressed}
     end
+  end
+
+  defp mark_regressed(rollout, line, actor, reason, metadata) do
+    line
+    |> ImageRolloutLine.update_changeset(%{watch_status: :regressed, watch_checked_at: now(), watch_ended_at: now()})
+    |> Repo.update!()
+
+    record_event(rollout, "line_regressed", actor, reason, metadata)
+    Notifier.notify(:regressed, rollout, metadata)
   end
 
   @doc """
   Puts a promoted line back on its baseline image by hand, as the watch does
   for a regression. Without `force: true` the line stays when its hosts no
   longer hold the baseline, since every job would then wait on a pull.
+  A Linux line takes the rollout's other shapes still on its image back with
+  it, as the watch does (with `force: true`, also those it could not revert),
+  and returns the named line's result. A newer rollout's baselines are these
+  images, so the siblings of a superseded rollout stay. To move one shape
+  alone, roll it back and hold it (`LineHolds.rollback_line/5`).
   """
   def revert_line(%ImageRollout{} = rollout, line_key, actor, reason, opts \\ []) when is_binary(actor) do
     case Repo.get_by(ImageRolloutLine, runner_image_rollout_id: rollout.id, line: line_key) do
       %ImageRolloutLine{promoted_at: %DateTime{}} = line ->
-        withdraw(rollout, line, actor, reason, nil, Keyword.get(opts, :force, false))
+        force = Keyword.get(opts, :force, false)
+        result = withdraw(rollout, line, actor, reason, nil, force)
+
+        # Without `force` a regressed sibling's hosts still lack its
+        # baseline, and withdrawing it again would only alert again.
+        statuses = if force, do: [:watching, :cleared, :regressed], else: [:watching, :cleared]
+
+        if rollout.platform == :linux and not superseded?(rollout) do
+          rollout
+          |> linux_siblings(line, statuses)
+          |> Enum.each(&withdraw(rollout, &1, actor, "#{reason} (with #{line.line})", nil, force))
+        end
+
+        result
 
       %ImageRolloutLine{} ->
         {:error, :not_promoted}

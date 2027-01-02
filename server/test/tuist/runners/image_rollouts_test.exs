@@ -5,6 +5,7 @@ defmodule Tuist.Runners.ImageRolloutsTest do
   import TuistTestSupport.Fixtures.AccountsFixtures
 
   alias Tuist.Repo
+  alias Tuist.Runners.ImageLineHold
   alias Tuist.Runners.ImageRollout
   alias Tuist.Runners.ImageRolloutLine
   alias Tuist.Runners.ImageRollouts
@@ -714,6 +715,100 @@ defmodule Tuist.Runners.ImageRolloutsTest do
       ImageRollouts.sync()
 
       assert rollout |> actions() |> Enum.count(&(&1 == "line_reverted")) == 2
+    end
+
+    # Another shape of the rollout on the same image, promoted an hour ago.
+    defp linux_sibling(rollout, line, watch_status) do
+      %{
+        line: line,
+        candidate_pool: "tuist-tuist-runner-pool-#{String.replace(line, ".", "-")}-candidate",
+        baseline_image: @linux_baseline,
+        target_image: @linux_target,
+        runner_image_rollout_id: rollout.id
+      }
+      |> ImageRolloutLine.create_changeset()
+      |> Repo.insert!()
+      |> ImageRolloutLine.update_changeset(%{
+        staged_at: ago(7200),
+        probe_status: :passed,
+        promoted_at: ago(3600),
+        watch_status: watch_status
+      })
+      |> Repo.update!()
+    end
+
+    defp watch_statuses(rollout), do: Map.new(ImageRollouts.lines(rollout), &{&1.line, &1.watch_status})
+
+    test "a Linux regression withdraws the image from shapes whose watch already cleared", %{tuist: tuist} do
+      rollout = promoted_linux()
+      linux_sibling(rollout, "linux.16vcpu-64gb", :cleared)
+      linux_sibling(rollout, "linux.4vcpu-16gb", :cleared)
+      linux_sibling(rollout, "linux.8vcpu-32gb", :cleared)
+
+      Repo.insert!(
+        ImageLineHold.create_changeset(%{
+          line: "linux.4vcpu-16gb",
+          image: @linux_target,
+          previous_image: @linux_baseline,
+          reason: "held by hand",
+          held_by: "ops@tuist.dev"
+        })
+      )
+
+      ran_many(tuist, @linux_baseline, 2, 100, 3 * 86_400)
+      ran_many(tuist, @linux_target, 20, 60, 600)
+      stub(ImageStaging, :baseline_cached?, fn :linux, _line -> true end)
+
+      # A later rollback moved linux.8vcpu-32gb off the image.
+      stub(LineImages, :image, fn
+        "linux.8vcpu-32gb" -> {:ok, @linux_baseline}
+        _line -> {:ok, @linux_target}
+      end)
+
+      expect(LineImages, :promote, 2, fn line, @linux_baseline when line in ["linux.2vcpu-8gb", "linux.16vcpu-64gb"] ->
+        :ok
+      end)
+
+      ImageRollouts.sync()
+
+      assert watch_statuses(rollout) == %{
+               "linux.2vcpu-8gb" => :reverted,
+               "linux.16vcpu-64gb" => :reverted,
+               "linux.4vcpu-16gb" => :cleared,
+               "linux.8vcpu-32gb" => :cleared
+             }
+    end
+
+    test "an operator's revert of a Linux line takes the shapes still on its image back too" do
+      rollout = promoted_linux()
+      linux_sibling(rollout, "linux.16vcpu-64gb", :cleared)
+      linux_sibling(rollout, "linux.4vcpu-16gb", :regressed)
+      linux_sibling(rollout, "linux.8vcpu-32gb", :reverted)
+      # Forced: the hosts no longer hold the baseline.
+      stub(ImageStaging, :baseline_cached?, fn :linux, _line -> false end)
+      stub(LineImages, :image, fn _line -> {:ok, @linux_target} end)
+
+      assert {:ok, :reverted} =
+               ImageRollouts.revert_line(rollout, "linux.2vcpu-8gb", "ops@tuist.dev", "hotfix", force: true)
+
+      assert rollout |> watch_statuses() |> Map.values() |> Enum.uniq() == [:reverted]
+      # The line already reverted is not re-pinned.
+      assert rollout |> actions() |> Enum.count(&(&1 == "line_reverted")) == 3
+    end
+
+    test "a Linux sibling whose pin cannot be read stays and asks an operator", %{tuist: tuist} do
+      rollout = promoted_linux()
+      linux_sibling(rollout, "linux.16vcpu-64gb", :cleared)
+      ran_many(tuist, @linux_baseline, 2, 100, 3 * 86_400)
+      ran_many(tuist, @linux_target, 20, 60, 600)
+      stub(ImageStaging, :baseline_cached?, fn :linux, _line -> true end)
+      stub(LineImages, :image, fn _line -> {:error, :timeout} end)
+      expect(LineImages, :promote, fn "linux.2vcpu-8gb", @linux_baseline -> :ok end)
+
+      ImageRollouts.sync()
+
+      assert watch_statuses(rollout) == %{"linux.2vcpu-8gb" => :reverted, "linux.16vcpu-64gb" => :regressed}
+      assert ImageRollouts.attention(:linux) == 1
     end
 
     test "a Linux line failing on accounts new to it still goes back to its baseline", %{tuist: tuist} do

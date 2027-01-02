@@ -115,10 +115,14 @@ The design and the alternatives considered are in [`sites.md`](sites.md).
   (`ImageStaging.baseline_cached?/2`), and dispatch then 410s idle Pods still
   on the withdrawn image at their next poll instead of at the controller's
   5% roll pace (`withdrawn_image?/1`); otherwise it stays and
-  `tuist_runners_image_rollout_attention` alerts. `revert_line/5` does the
-  same by hand (`force: true` re-pins without the baseline cached, so jobs
-  wait on a pull). Fast draining is only for a withdrawn image: draining
-  every promotion at once would boot the warm pools cold. A newer rollout
+  `tuist_runners_image_rollout_attention` alerts. A regressed Linux line
+  takes back every other shape of its rollout still on the image, including
+  ones whose watch already cleared, unless a hold covers them or their pin
+  moved. `revert_line/5` does the same by hand, Linux siblings included
+  (`force: true` re-pins without the baseline cached, so jobs wait on a
+  pull); one shape alone moves through `LineHolds.rollback_line/5`. Fast
+  draining is only for a withdrawn image: draining every promotion at once
+  would boot the warm pools cold. A newer rollout
   of the platform ends the watch. Dispatch routes a candidate pool
   by the newest rollout that owns it (`candidate_routing/2`: started waves
   only, nobody once it ended) and by the flag only before any rollout owns

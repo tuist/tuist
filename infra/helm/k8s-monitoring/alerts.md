@@ -3163,6 +3163,11 @@ wait on a pull of the previous image:
 bin/tuist rpc 'r = Tuist.Runners.ImageRollouts.get_rollout("<id>"); Tuist.Runners.ImageRollouts.revert_line(r, "<line>", "<you>", "<why>", force: true)'
 ```
 
+On a Linux line this re-pins every shape of the rollout still on the image,
+since they all run it, unless a newer rollout has started. To move one shape
+alone, use
+`Tuist.Runners.LineHolds.rollback_line/5`, which also holds it there.
+
 ### Check runs stop moving
 
 ```promql
