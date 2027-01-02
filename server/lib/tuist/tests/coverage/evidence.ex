@@ -37,6 +37,7 @@ defmodule Tuist.Tests.Coverage.Evidence do
   they expire `retention_days/0` after they were inserted, long before the
   run's own rows.
   """
+  alias Ch.RowBinary
   alias Tuist.IngestRepo
   alias Tuist.Projects
   alias Tuist.Tests.Coverage
@@ -51,8 +52,13 @@ defmodule Tuist.Tests.Coverage.Evidence do
   # Joins a scope id's parts. A unit separator, because a slash would not
   # survive a Bazel label (`//app/core:tests`) or a test name that holds one.
   @separator "\x1F"
-  @insert_chunk_size 5_000
+  @chunk_bytes 1_048_576
+  @max_buffer_bytes 64 * 1_048_576
+  @report_fields [:test_run_id, :project_id, :build_system, :shard_index, :git_commit_sha, :inserted_at]
+  @fields @report_fields ++ [:id, :scope_kind, :scope_id, :path, :covered_lines, :line_numbers]
   @scopes ~w(test suite)
+  # What the server reads of an uploaded scope.
+  @scope_fields ~w(kind module suite name files lines evidence)
   # The lines a report's ranges may expand to, over all its scopes and files.
   # Ranges cost the client a few bytes whatever they span, so past this a
   # file's evidence keeps only that the scope ran it.
@@ -69,6 +75,10 @@ defmodule Tuist.Tests.Coverage.Evidence do
   @upload_max_line_bytes 50_000_000
   @upload_max_paths 200_000
   @upload_max_scopes 500_000
+  # In words, 16 MB. Batches of rows hold binaries past the default threshold
+  # (370 KB), which makes nearly every row collect garbage and a large report
+  # take several times longer. Higher values cost memory and gain nothing.
+  @upload_min_bin_vheap_size 2_000_000
   @retention_days 2
 
   @doc """
@@ -95,55 +105,44 @@ defmodule Tuist.Tests.Coverage.Evidence do
     in_scope = in_scope(paths, Scope.new(Keyword.get(opts, :paths)))
 
     if Coverage.enabled_for_project?(project_id) and tuple_size(paths) > 0 and scopes != [] do
-      base = %{
-        test_run_id: test_run_id,
-        project_id: project_id,
-        build_system: to_string(Map.get(test, :build_system) || "xcode"),
-        shard_index: shard_index || 0,
-        partial: false,
-        evidence_kind: "observed",
-        in_repository: true,
-        git_blob_id: "",
-        targets: [],
-        is_test: false,
-        git_commit_sha: Map.get(test, :git_commit_sha) || "",
-        covered_lines: 0,
-        executable_lines: 0,
-        inserted_at: NaiveDateTime.utc_now()
-      }
+      # Encode the report columns once. The remaining run-only columns take
+      # their table defaults, including empty execution and function arrays.
+      inserted_at = NaiveDateTime.utc_now()
 
-      # One insert, encoded a chunk at a time as the request streams it: the
-      # rows share one `inserted_at`, so they land as one part and a reader
-      # sees all of the report's evidence or none of it. Columns a row leaves
-      # out take their type's default.
-      %{fields: fields, encoding_types: types, header: header, insert_sql: sql, insert_opts: insert_opts} =
-        Bufferable.compile_time_prepare(CoverageFile)
+      report = [
+        test_run_id,
+        project_id,
+        to_string(Map.get(test, :build_system) || "xcode"),
+        shard_index || 0,
+        Map.get(test, :git_commit_sha) || "",
+        inserted_at
+      ]
 
-      encoded = :counters.new(1, [])
+      %{fields: fields, types: types, insert_opts: insert_opts} = Bufferable.compile_time_prepare(CoverageFile)
+      by_field = Map.new(Enum.zip(fields, types))
+      types = Enum.map(@fields, &Map.fetch!(by_field, &1))
+      %{header: header, insert_sql: sql} = Bufferable.insert_statement(CoverageFile.__schema__(:source), @fields, types)
+      prefix = report |> RowBinary.encode_row(Enum.take(types, length(@report_fields))) |> IO.iodata_to_binary()
 
-      body =
+      chunks =
         scopes
-        |> Stream.transform(Keyword.get(opts, :line_budget, @line_budget), &rows(&1, {paths, in_scope}, base, &2))
-        |> Stream.chunk_every(@insert_chunk_size)
-        |> Stream.map(fn chunk ->
-          :counters.add(encoded, 1, length(chunk))
-          chunk |> Enum.map(fn row -> Enum.map(fields, &Map.get(row, &1)) end) |> Ch.RowBinary._encode_rows(types)
+        |> Stream.transform(Keyword.get(opts, :line_budget, @line_budget), &rows(&1, {paths, in_scope}, prefix, &2))
+        |> Stream.chunk_while({[], 0}, &chunk_row/2, fn
+          {[], 0} -> {:cont, nil}
+          {rows, _} -> {:cont, Enum.reverse(rows), nil}
         end)
 
-      # The rows are expanded and encoded while the request streams, so a large
-      # report (hundreds of thousands of rows) holds the connection far past the
-      # pool's 15 s default; past it the pool drops the connection mid-body.
-      IngestRepo.with_retry(fn ->
-        IngestRepo.query!(
-          sql,
-          Stream.concat([header], body),
-          Keyword.put(insert_opts, :timeout, Coverage.insert_timeout())
-        )
-      end)
+      if body = prepare_body(chunks) do
+        IngestRepo.with_retry(fn ->
+          IngestRepo.query!(
+            sql,
+            Stream.concat([header], body),
+            Keyword.put(insert_opts, :timeout, Coverage.insert_timeout())
+          )
+        end)
 
-      # The run's coverage totals wait for these rows (`Workers.TotalsWorker`).
-      if :counters.get(encoded, 1) > 0,
-        do: Receipts.put_report(project_id, test_run_id, shard_index, "coverage_files", base.inserted_at)
+        Receipts.put_report(project_id, test_run_id, shard_index, "coverage_files", inserted_at)
+      end
     end
 
     :ok
@@ -171,16 +170,16 @@ defmodule Tuist.Tests.Coverage.Evidence do
   storage first when the client uploaded it (`storage_key`, see
   `Tuist.Tests.Coverage.evidence_storage_key/2`) rather than sending `paths`
   and `scopes` inline. The upload is DEFLATE-compressed NDJSON, one scope per
-  line naming its files by path. It is downloaded to a temporary file and
-  inflated as it is read, once for the paths and again as the scopes stream
-  from it, file indices in place of paths, so `record/4` and `test_states/2`
-  see the inline shape without the scopes ever sitting in memory, or on disk,
+  line naming its files by path. It is downloaded to a temporary file,
+  inflated and decoded once as it is read, and replaced by a compressed file
+  of the decoded scopes, file indices in place of paths. `record/4` and
+  `test_states/2` stream that file in the inline shape, so neither parses the
+  upload again and the scopes never sit in memory, or uncompressed on disk,
   whole. The file is removed once `fun` returns.
 
   An upload over #{div(@upload_max_compressed_bytes, 1_000_000)} MB is not
   downloaded, and the download stops there should the object have been
-  replaced since its size was read, so a run costs the request no more disk
-  than that. The file is held to the inline form's limits: an upload that
+  replaced since its size was read. The file is held to the inline form's limits: an upload that
   inflates past #{div(@upload_max_inflated_bytes, 1_000_000)} MB, has a scope larger than
   #{div(@upload_max_line_bytes, 1_000_000)} MB, or names more paths or scopes
   than the inline form accepts isn't read.
@@ -207,14 +206,17 @@ defmodule Tuist.Tests.Coverage.Evidence do
     # `Tuist.Processor.XCResultTempDirs` sweeps this file by name when a killed
     # job leaves it, so the name is never reused, even after a restart.
     compressed = Path.join(System.tmp_dir!(), "coverage_evidence_#{UUIDv7.generate()}.deflate")
+    staged = compressed <> ".scopes"
     evidence = Map.delete(evidence, :storage_key)
+    min_bin_vheap_size = Process.flag(:min_bin_vheap_size, @upload_min_bin_vheap_size)
 
     try do
       evidence =
         with %{account: account} <- Projects.get_project_by_id(Map.get(attrs, :project_id)),
              :ok <- PublishCoverageWorker.download(key, compressed, account, @upload_max_compressed_bytes),
-             {:ok, paths} <- uploaded_paths(compressed) do
-          Map.merge(evidence, %{paths: paths, scopes: uploaded_scopes(compressed, paths)})
+             {:ok, paths} <- stage_scopes(compressed, staged) do
+          File.rm!(compressed)
+          Map.merge(evidence, %{paths: paths, scopes: staged_scopes(staged)})
         else
           problem ->
             Logger.warning(
@@ -226,66 +228,115 @@ defmodule Tuist.Tests.Coverage.Evidence do
 
       fun.(Map.put(attrs, :coverage_evidence, evidence))
     after
+      Process.flag(:min_bin_vheap_size, min_bin_vheap_size)
       File.rm(compressed)
+      File.rm(staged)
     end
   end
 
-  # Every path the scopes name, once, in the order they first appear; an
-  # error when a line isn't a JSON object or the file is past the limits.
-  defp uploaded_paths(path) do
-    path
-    |> uploaded_lines()
-    |> Enum.reduce_while({%{}, [], 0}, fn
-      {:error, reason}, _acc ->
-        {:halt, {:error, reason}}
+  # Decodes the upload once, writing its scopes to `staged` with file indices
+  # in place of paths. Returns every path the scopes name, once, in the order
+  # they first appear; an error when a line isn't a JSON object or the file is
+  # past the limits.
+  defp stage_scopes(compressed, staged) do
+    File.open!(staged, [:raw, :binary, :write, :exclusive], fn file ->
+      compressed
+      |> uploaded_lines()
+      |> Enum.reduce_while({%{}, [], 0, <<>>}, fn
+        {:error, reason}, _acc ->
+          {:halt, {:error, reason}}
 
-      _line, {_seen, _paths, @upload_max_scopes} ->
-        {:halt, {:error, :too_many_scopes}}
+        _line, {_index, _paths, @upload_max_scopes, _batch} ->
+          {:halt, {:error, :too_many_scopes}}
 
-      line, {seen, paths, count} ->
-        with {:ok, %{} = scope} <- JSON.decode(line),
-             {seen, paths} <- scope_paths(scope, seen, paths) do
-          {:cont, {seen, paths, count + 1}}
-        else
-          {:error, :too_many_paths} -> {:halt, {:error, :too_many_paths}}
-          _ -> {:halt, {:error, :invalid_coverage_evidence}}
-        end
-    end)
-    |> case do
-      {:error, reason} -> {:error, reason}
-      {_seen, paths, _count} -> {:ok, Enum.reverse(paths)}
-    end
-  end
+        line, {index, paths, count, batch} ->
+          with {:ok, %{} = scope} <- JSON.decode(line),
+               {:ok, files, index, paths} <- index_files(List.wrap(scope["files"]), index, paths, []) do
+            scope = scope |> Map.take(@scope_fields) |> Map.put("files", files)
+            {:cont, {index, paths, count + 1, stage_scope(file, scope, batch)}}
+          else
+            {:error, :too_many_paths} -> {:halt, {:error, :too_many_paths}}
+            _ -> {:halt, {:error, :invalid_coverage_evidence}}
+          end
+      end)
+      |> case do
+        {:error, reason} ->
+          {:error, reason}
 
-  defp scope_paths(scope, seen, paths) do
-    scope
-    |> Map.get("files")
-    |> List.wrap()
-    |> Enum.filter(&is_binary/1)
-    |> Enum.reduce_while({seen, paths}, fn file, {seen, paths} ->
-      cond do
-        Map.has_key?(seen, file) -> {:cont, {seen, paths}}
-        map_size(seen) == @upload_max_paths -> {:halt, {:error, :too_many_paths}}
-        true -> {:cont, {Map.put(seen, file, true), [file | paths]}}
+        {_index, paths, _count, batch} ->
+          write_scopes(file, batch)
+          {:ok, Enum.reverse(paths)}
       end
     end)
   end
 
-  # The scopes as the inline form holds them, read again on each pass.
-  defp uploaded_scopes(path, paths) do
-    index = paths |> Enum.with_index() |> Map.new()
+  # A file that isn't a path keeps its place as -1, which no path has, so the
+  # lines after it still line up.
+  defp index_files([], index, paths, files), do: {:ok, Enum.reverse(files), index, paths}
 
-    path
-    |> uploaded_lines()
-    |> Stream.map(fn line ->
-      scope = JSON.decode!(line)
-      Map.put(scope, "files", scope |> Map.get("files") |> List.wrap() |> Enum.map(&Map.get(index, &1, -1)))
+  defp index_files([file | rest], index, paths, files) do
+    case index do
+      %{^file => i} ->
+        index_files(rest, index, paths, [i | files])
+
+      _ when not is_binary(file) ->
+        index_files(rest, index, paths, [-1 | files])
+
+      _ when map_size(index) == @upload_max_paths ->
+        {:error, :too_many_paths}
+
+      _ ->
+        # A decoded string is a slice that keeps its whole line in memory.
+        file = :binary.copy(file)
+        i = map_size(index)
+        index_files(rest, Map.put(index, file, i), [file | paths], [i | files])
+    end
+  end
+
+  # Serialized at once, so that the decoded lists don't outlive their scope,
+  # and batched so that small scopes compress together.
+  defp stage_scope(file, scope, batch) do
+    term = :erlang.term_to_binary(scope)
+    batch = <<batch::binary, byte_size(term)::32, term::binary>>
+
+    if byte_size(batch) >= @chunk_bytes do
+      write_scopes(file, batch)
+      <<>>
+    else
+      batch
+    end
+  end
+
+  defp write_scopes(_file, <<>>), do: :ok
+
+  defp write_scopes(file, batch) do
+    frame = :zstd.compress(batch, %{compressionLevel: 1})
+    :ok = :file.write(file, [<<IO.iodata_length(frame)::32>>, frame])
+  end
+
+  # The scopes as the inline form holds them, read again on each pass.
+  defp staged_scopes(path) do
+    Stream.resource(fn -> {File.open!(path, [:raw, :binary, :read]), <<>>} end, &next_scope/1, fn {file, _batch} ->
+      File.close(file)
     end)
   end
 
-  # The upload's non-empty lines, inflated a chunk at a time on each pass
-  # rather than to disk. `{:error, reason}` ends the stream when the upload
-  # isn't whole DEFLATE, inflates past `@upload_max_inflated_bytes`, or has a
+  defp next_scope({file, <<size::32, term::binary-size(size), batch::binary>>}),
+    do: {[:erlang.binary_to_term(term)], {file, batch}}
+
+  defp next_scope({file, <<>>}) do
+    case :file.read(file, 4) do
+      {:ok, <<size::32>>} ->
+        {:ok, frame} = :file.read(file, size)
+        {[], {file, frame |> :zstd.decompress() |> IO.iodata_to_binary()}}
+
+      :eof ->
+        {:halt, {file, <<>>}}
+    end
+  end
+
+  # The upload's non-empty lines, inflated a chunk at a time rather than to
+  # disk. `{:error, reason}` ends the stream when the upload isn't whole DEFLATE, inflates past `@upload_max_inflated_bytes`, or has a
   # line past `@upload_max_line_bytes`, which is never held as one binary.
   defp uploaded_lines(path) do
     path
@@ -368,69 +419,47 @@ defmodule Tuist.Tests.Coverage.Evidence do
   defp last_line({parts, _size}), do: {[IO.iodata_to_binary(Enum.reverse(parts))], {[], 0}}
 
   @doc """
-  The tests a report holds evidence of their own for, as `{name,
-  module_name, suite_name}`: what marks their test case runs
-  (`coverage_evidence` `own` on `test_case_runs`), so a test's latest evidence
-  is found through its runs rather than by scanning `coverage_files`. Empty
-  when coverage is off for the project, as `record/3` then stores nothing.
+  Evidence by `{name, module_name, suite_name}`. A test with a reported
+  file wins over an explicit `external` observation, which in turn wins
+  over `overlapped`, regardless of scope order. Only a client that measured
+  every reachable repository target can mark an empty scope `external`.
+  An unmarked empty scope says nothing.
   """
-  def tests_with_evidence(_project_id, nil), do: MapSet.new()
+  def test_states(_project_id, nil), do: %{}
 
-  def tests_with_evidence(project_id, evidence) do
+  def test_states(project_id, evidence) do
+    overlapped = project_id |> overlapped_tests(evidence) |> Map.new(&{&1, "overlapped"})
     scopes = value(evidence, :scopes, [])
 
     if scopes != [] and Coverage.enabled_for_project?(project_id) do
       paths_count = evidence |> value(:paths, []) |> length()
-      scopes |> Enum.map(&evidence_identity(&1, paths_count)) |> Enum.reject(&is_nil/1) |> MapSet.new()
+
+      # Each traversal reads the whole upload again.
+      Enum.reduce(scopes, overlapped, &record_state(&1, &2, paths_count))
     else
-      MapSet.new()
+      overlapped
     end
   end
 
-  @doc """
-  What a report's evidence holds for each test it names, by `{name,
-  module_name, suite_name}`, as their test case runs record it
-  (`coverage_evidence`): `own` for the tests it holds evidence of their own
-  for (`tests_with_evidence/2`), `external` for those it observed executing
-  no repository file (`external_tests/2`), `overlapped` for those it recorded
-  only as overlapping another test of their process (`overlapped_tests/2`).
-  Tests it doesn't name are `none`.
-  """
-  def test_states(project_id, evidence) do
-    overlapped = project_id |> overlapped_tests(evidence) |> Map.new(&{&1, "overlapped"})
-    external = project_id |> external_tests(evidence) |> Map.new(&{&1, "external"})
-    own = project_id |> tests_with_evidence(evidence) |> Map.new(&{&1, "own"})
-    overlapped |> Map.merge(external) |> Map.merge(own)
-  end
-
-  @doc """
-  The tests the report observed executing no file in the repository, as
-  `{name, module_name, suite_name}`: a `test` scope marked `evidence:
-  "external"` with no file. The client marks one only when every repository
-  target the test can reach was instrumented, so an empty file set means
-  the test ran only dependencies' code, or nothing, rather than code nothing
-  measured. An empty scope without the mark says nothing, as before. Empty
-  when coverage is off for the project.
-  """
-  def external_tests(_project_id, nil), do: MapSet.new()
-
-  def external_tests(project_id, evidence) do
-    scopes = value(evidence, :scopes, [])
-
-    if scopes != [] and Coverage.enabled_for_project?(project_id) do
-      scopes |> Enum.map(&external_identity/1) |> Enum.reject(&is_nil/1) |> MapSet.new()
-    else
-      MapSet.new()
-    end
-  end
-
-  defp external_identity(scope) do
+  defp record_state(scope, states, paths_count) do
     name = value(scope, :name, "")
     module_name = value(scope, :module, "")
+    key = {name, module_name, value(scope, :suite, "") || ""}
+    files = value(scope, :files, [])
 
-    if value(scope, :kind, "") == "test" and value(scope, :evidence, "") == "external" and name != "" and
-         module_name != "" and value(scope, :files, []) == [],
-       do: {name, module_name, value(scope, :suite, "") || ""}
+    cond do
+      value(scope, :kind, "") != "test" or "" in [name, module_name] ->
+        states
+
+      Enum.any?(files, &valid_file_index?(&1, paths_count)) ->
+        Map.put(states, key, "own")
+
+      files == [] and value(scope, :evidence, "") == "external" and states[key] != "own" ->
+        Map.put(states, key, "external")
+
+      true ->
+        states
+    end
   end
 
   @doc """
@@ -453,18 +482,6 @@ defmodule Tuist.Tests.Coverage.Evidence do
     else
       MapSet.new()
     end
-  end
-
-  # A test scope's `{name, module_name, suite_name}`, as a test case run is
-  # keyed, when `record/3` stores rows for it: at least one of its files
-  # points at a reported path.
-  defp evidence_identity(scope, paths_count) do
-    name = value(scope, :name, "")
-    module_name = value(scope, :module, "")
-
-    if value(scope, :kind, "") == "test" and name != "" and module_name != "" and
-         scope |> value(:files, []) |> Enum.any?(&valid_file_index?(&1, paths_count)),
-       do: {name, module_name, value(scope, :suite, "") || ""}
   end
 
   defp valid_file_index?(index, paths_count), do: is_integer(index) and index >= 0 and index < paths_count
@@ -501,7 +518,37 @@ defmodule Tuist.Tests.Coverage.Evidence do
     |> MapSet.new()
   end
 
-  defp rows(scope, {paths, in_scope}, base, budget) do
+  # Expand and encode before checking out a write connection. Keep compressed
+  # chunks so a retry replays the same bytes without retaining the raw report.
+  # Bound the raw work too: repeating a long scope name for every file can
+  # expand a small upload many times over before the query timeout starts.
+  # For exceptionally large inputs fall back to the original streaming path:
+  # scopes are either a list or a replayable stream from the downloaded file.
+  defp prepare_body(chunks) do
+    chunks
+    |> Enum.reduce_while({[], 0, 0}, fn chunk, {acc, bytes, raw} ->
+      binary = IO.iodata_to_binary(chunk)
+      frame = :zstd.compress(binary, %{compressionLevel: 1})
+      bytes = bytes + IO.iodata_length(frame)
+      raw = raw + byte_size(binary)
+
+      if bytes > @max_buffer_bytes or raw > @upload_max_inflated_bytes,
+        do: {:halt, :stream},
+        else: {:cont, {[frame | acc], bytes, raw}}
+    end)
+    |> case do
+      {[], 0, 0} -> nil
+      :stream -> chunks
+      {frames, _, _} -> frames |> Enum.reverse() |> Stream.map(&:zstd.decompress/1)
+    end
+  end
+
+  defp chunk_row(row, {rows, bytes}) do
+    bytes = bytes + IO.iodata_length(row)
+    if bytes >= @chunk_bytes, do: {:cont, Enum.reverse([row | rows]), {[], 0}}, else: {:cont, {[row | rows], bytes}}
+  end
+
+  defp rows(scope, {paths, in_scope}, prefix, budget) do
     kind = value(scope, :kind, "")
     module_name = value(scope, :module, "")
     suite_name = value(scope, :suite, "")
@@ -511,25 +558,27 @@ defmodule Tuist.Tests.Coverage.Evidence do
          scope_id when is_binary(scope_id) <- scope_id(kind, module_name, suite_name, name) do
       files = value(scope, :files, [])
       lines = value(scope, :lines, nil) || []
+      scope = [RowBinary.encode(:string, kind), RowBinary.encode(:string, scope_id)]
 
       files
-      |> Enum.zip(Stream.concat(lines, Stream.repeatedly(fn -> [] end)))
+      |> with_lines(lines)
       |> Enum.filter(fn {index, _ranges} ->
         valid_file_index?(index, tuple_size(paths)) and (is_nil(in_scope) or MapSet.member?(in_scope, index))
       end)
       |> Enum.uniq_by(&elem(&1, 0))
       |> Enum.map_reduce(budget, fn {index, ranges}, budget ->
-        {line_numbers, budget} = line_numbers(ranges, budget)
+        {count, merged, budget} = normalized_lines(ranges, budget)
+        path = elem(paths, index)
 
-        row =
-          Map.merge(base, %{
-            id: UUIDv7.generate(),
-            scope_kind: kind,
-            scope_id: scope_id,
-            path: elem(paths, index),
-            line_numbers: line_numbers,
-            covered_lines: length(line_numbers)
-          })
+        row = [
+          prefix,
+          RowBinary.encode(:uuid, UUIDv7.bingenerate()),
+          scope,
+          RowBinary.encode(:string, path),
+          RowBinary.encode(:u32, count),
+          RowBinary.encode(:varint, count),
+          encode_lines(merged)
+        ]
 
         {row, budget}
       end)
@@ -538,10 +587,39 @@ defmodule Tuist.Tests.Coverage.Evidence do
     end
   end
 
+  # Each file with its ranges, `[]` past the last one reported.
+  defp with_lines([], _lines), do: []
+  defp with_lines([file | files], [ranges | lines]), do: [{file, ranges} | with_lines(files, lines)]
+  defp with_lines(files, []), do: Enum.map(files, &{&1, []})
+
+  defp encode_lines(merged) do
+    for {first, last} <- merged, line <- first..last, into: <<>>, do: <<line::little-32>>
+  end
+
   # Inclusive ranges flattened: `[3, 5, 9, 9]` is lines 3 to 5 and line 9.
   # Overlapping ranges are merged before anything is expanded, so repeating a
   # range adds nothing.
-  defp line_numbers(ranges, budget) when is_list(ranges) do
+  defp normalized_lines([], budget), do: {0, [], budget}
+  defp normalized_lines(_, 0), do: {0, [], 0}
+
+  defp normalized_lines(ranges, budget) when is_list(ranges) do
+    {count, merged} = ordered_ranges(ranges, 0, 0, []) || merge_ranges(ranges)
+    if count <= budget, do: {count, merged, budget - count}, else: {0, [], budget}
+  end
+
+  defp normalized_lines(_ranges, budget), do: {0, [], budget}
+
+  # Clients report ranges ascending and apart, which needs no sorting. Nil
+  # when a range is invalid, out of order, or touches the one before it.
+  defp ordered_ranges([first, last | rest], next, count, acc)
+       when is_integer(first) and is_integer(last) and first > next and last >= first and last - first < 100_000 do
+    ordered_ranges(rest, last + 1, count + last - first + 1, [{first, last} | acc])
+  end
+
+  defp ordered_ranges([_, _ | _], _next, _count, _acc), do: nil
+  defp ordered_ranges(_, _next, count, acc), do: {count, Enum.reverse(acc)}
+
+  defp merge_ranges(ranges) do
     merged =
       ranges
       |> Enum.chunk_every(2, 2, :discard)
@@ -550,24 +628,16 @@ defmodule Tuist.Tests.Coverage.Evidence do
       end)
       |> Enum.sort()
       |> Enum.reduce([], fn
-        [first, last], [[merged_first, merged_last] | rest] when first <= merged_last + 1 ->
-          [[merged_first, max(last, merged_last)] | rest]
+        [first, last], [{merged_first, merged_last} | rest] when first <= merged_last + 1 ->
+          [{merged_first, max(last, merged_last)} | rest]
 
-        range, merged ->
-          [range | merged]
+        [first, last], merged ->
+          [{first, last} | merged]
       end)
       |> Enum.reverse()
 
-    count = Enum.sum_by(merged, fn [first, last] -> last - first + 1 end)
-
-    if count <= budget do
-      {Enum.flat_map(merged, fn [first, last] -> Enum.to_list(first..last) end), budget - count}
-    else
-      {[], budget}
-    end
+    {Enum.sum_by(merged, fn {first, last} -> last - first + 1 end), merged}
   end
-
-  defp line_numbers(_ranges, budget), do: {[], budget}
 
   defp scope_id("test", _module_name, _suite_name, ""), do: nil
   defp scope_id("test", module_name, suite_name, name), do: test_scope_id(module_name, suite_name, name)

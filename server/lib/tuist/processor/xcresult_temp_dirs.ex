@@ -22,9 +22,9 @@ defmodule Tuist.Processor.XCResultTempDirs do
 
   # What a job keeps outside its directories while it stores a run: the parsed
   # coverage (`Tuist.Processor.XCResultProcessor`), its encoded rows
-  # (`Tuist.Tests.Coverage`) and downloaded evidence
+  # (`Tuist.Tests.Coverage`) and uploaded evidence
   # (`Tuist.Tests.Coverage.Evidence`).
-  @coverage_files ["tuist-coverage-*.{ndjson,rowbinary}", "coverage_evidence_*.deflate"]
+  @coverage_files ["tuist-coverage-*.{ndjson,rowbinary}", "coverage_evidence_*"]
 
   # Well past `ProcessXcresultWorker`'s 25-minute job timeout, so no running
   # job's directory is old enough to sweep, even after a wall-clock step.

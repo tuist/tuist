@@ -165,13 +165,30 @@ defmodule Tuist.Tests.Coverage.EvidenceTest do
            ]
   end
 
-  test "names the tests a report holds evidence of their own for, as record/3 stores them", %{project: project} do
-    # `outOfRange()` points only at a path the report does not have, so
-    # nothing is stored for it; suites, targets and unknown kinds are no test's.
-    assert Evidence.tests_with_evidence(project.id, @evidence) ==
-             MapSet.new([{"testAdd()", "AppTests", "MathTests"}, {"resolves(a/b:)", "AppTests", "MathTests"}])
+  test "own evidence beats external and overlap in either scope order", %{project: project} do
+    external = %{
+      kind: "test",
+      module: "AppTests",
+      suite: "MathTests",
+      name: "external()",
+      evidence: "external",
+      files: []
+    }
 
-    assert Evidence.tests_with_evidence(project.id, nil) == MapSet.new()
+    duplicate = %{external | name: "testAdd()"}
+    scopes = [external, duplicate | @evidence.scopes]
+
+    for ordered <- [scopes, Enum.reverse(scopes)] do
+      evidence = Map.put(%{@evidence | scopes: ordered}, :overlapped_tests, [external, duplicate])
+
+      assert Evidence.test_states(project.id, evidence) == %{
+               {"testAdd()", "AppTests", "MathTests"} => "own",
+               {"resolves(a/b:)", "AppTests", "MathTests"} => "own",
+               {"external()", "AppTests", "MathTests"} => "external"
+             }
+    end
+
+    assert Evidence.test_states(project.id, nil) == %{}
   end
 
   test "names the tests a report recorded only as overlapping another", %{project: project} do
@@ -299,6 +316,15 @@ defmodule Tuist.Tests.Coverage.EvidenceTest do
           name: "",
           files: ["Sources/Boot.swift", "Sources/Math.swift"],
           lines: [[1, 1], [3, 6]]
+        },
+        # An entry that isn't a path must not shift the lines of those after it.
+        %{
+          kind: "suite",
+          module: "AppTests",
+          suite: "MathTests",
+          name: "",
+          files: [7, "Sources/Boot.swift", "Sources/Math.swift"],
+          lines: [[1, 1], [9, 9, 2, 3, 3, 4]]
         }
       ]
 
@@ -320,6 +346,8 @@ defmodule Tuist.Tests.Coverage.EvidenceTest do
       rows = run |> CoverageFixtures.evidence_rows() |> Enum.map(&{&1.scope_kind, &1.path, &1.line_numbers})
 
       assert Enum.sort(rows) == [
+               {"suite", "Sources/Boot.swift", [2, 3, 4, 9]},
+               {"suite", "Sources/Math.swift", []},
                {"test", "Sources/Math.swift", [3, 4, 5]}
              ]
 
@@ -482,18 +510,34 @@ defmodule Tuist.Tests.Coverage.EvidenceTest do
     assert [%{scope_kind: "test", path: "Sources/Math.swift"}] = second
   end
 
-  test "stores a report of several chunks as one part", %{test_run: test_run} do
+  test "a retry stores all chunks as one part without consuming the evidence twice", %{test_run: test_run} do
     paths = for i <- 1..12_000, do: "Sources/File#{i}.swift"
 
-    Evidence.record(test_run, %{
-      paths: paths,
-      scopes: [%{kind: "suite", module: "AppTests", suite: "MathTests", files: Enum.to_list(0..11_999)}]
-    })
+    scopes =
+      Stream.map([:suite], fn _ ->
+        send(self(), :read_scope)
+        %{kind: "suite", module: "AppTests", suite: "MathTests", files: Enum.to_list(0..11_999), lines: [[257, 385]]}
+      end)
+
+    expect(IngestRepo, :query!, fn _sql, body, _opts ->
+      Enum.take(body, 2)
+      raise DBConnection.ConnectionError, "socket closed"
+    end)
+
+    expect(IngestRepo, :query!, fn sql, body, opts -> call_original(IngestRepo, :query!, [sql, body, opts]) end)
+
+    Evidence.record(test_run, %{paths: paths, scopes: scopes}, 3)
+    assert_received :read_scope
+    refute_received :read_scope
 
     assert IngestRepo.query!(
-             "SELECT uniqExact(_part), count() FROM coverage_files WHERE project_id = {p:Int64} AND test_run_id = {id:UUID}",
+             """
+             SELECT uniqExact(_part), count(), uniqExact(id), sum(covered_lines), max(line_numbers),
+                    countIf(shard_index = 3 AND evidence_kind = 'observed' AND in_repository AND NOT is_test)
+             FROM coverage_files WHERE project_id = {p:Int64} AND test_run_id = {id:UUID}
+             """,
              %{"p" => test_run.project_id, "id" => test_run.id}
-           ).rows == [[1, 12_000]]
+           ).rows == [[1, 12_000, 12_000, 129, Enum.to_list(257..385), 12_000]]
   end
 
   test "stores nothing for a project whose build system has no coverage" do

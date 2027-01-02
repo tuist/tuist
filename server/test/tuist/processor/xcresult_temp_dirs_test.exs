@@ -70,7 +70,13 @@ defmodule Tuist.Processor.XCResultTempDirsTest do
       path
     end
 
-    names = ["tuist-coverage-1.ndjson", "tuist-coverage-1.rowbinary", "coverage_evidence_1.deflate"]
+    names = [
+      "tuist-coverage-1.ndjson",
+      "tuist-coverage-1.rowbinary",
+      "coverage_evidence_1.deflate",
+      "coverage_evidence_1.deflate.scopes"
+    ]
+
     old = Enum.map(names, &file.(&1, now - max_age - 2000))
     in_use = Enum.map(names, &file.("#{Path.rootname(&1)}2#{Path.extname(&1)}", now - max_age + 60_000))
     unrelated = file.("coverage_report.ndjson", now - 10 * max_age)
