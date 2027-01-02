@@ -93,13 +93,17 @@ func (f *fakeRuntime) Claim(_ context.Context, r *Record) error {
 	f.memory[r.SandboxID] = "in-memory-session"
 	return nil
 }
-func (f *fakeRuntime) Resume(_ context.Context, r *Record) error {
+func (f *fakeRuntime) Resume(ctx context.Context, r *Record) error {
 	r.DisksSynced = false
 	if f.states[r.SandboxID] != "paused" && f.states[r.SandboxID] != "evicted" {
 		return errors.New("not paused")
 	}
 	f.states[r.SandboxID] = "running"
-	// The VM came back, but its guest does not answer the readiness ping.
+	// The VM came back, but its guest does not answer the readiness ping,
+	// which TartRuntime retries until the command's deadline.
+	if f.guestErr != nil {
+		<-ctx.Done()
+	}
 	return f.guestErr
 }
 func (f *fakeRuntime) Pause(_ context.Context, r *Record, force bool) error {
@@ -138,7 +142,11 @@ func (f *fakeRuntime) Save(ctx context.Context, r *Record) error {
 }
 
 // A stopped VM keeps its disk, and no process or checkpoint.
-func (f *fakeRuntime) Stop(_ context.Context, r *Record) error {
+func (f *fakeRuntime) Stop(ctx context.Context, r *Record) error {
+	// TartRuntime runs tart under ctx, so an expired one stops nothing.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	f.stops++
 	f.states[r.SandboxID] = "stopped"
 	delete(f.memory, r.SandboxID)
@@ -739,7 +747,12 @@ func TestLostGuestIsCheckpointedWithoutItAndReleasesItsSlot(t *testing.T) {
 	// A wake restores the dead guest. Rather than run it, and hold the slot,
 	// until the next guest-less checkpoint, the host stops it, keeping its
 	// disk, and later wakes are refused without taking the slot.
-	if err := m.Resume(ctx, a.SandboxID); err == nil {
+	// The wake's command deadline ends the readiness wait, so the stop
+	// cannot use it (staging, 2027-01-02: the VM kept running and held its
+	// slot for another guest-less checkpoint).
+	wake, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
+	defer cancel()
+	if err := m.Resume(wake, a.SandboxID); err == nil {
 		t.Fatal("resumed a guest that does not answer")
 	}
 	info = m.Snapshot()[0]
