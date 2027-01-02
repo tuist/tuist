@@ -359,6 +359,7 @@ subjects:
     name: {{ $name }}
     namespace: {{ .Release.Namespace }}
 ---
+{{- $macosPodsHere := has .Release.Namespace (list (.Values.runnersFleet.namespace | default "tuist-runners") (.Values.sandboxes.namespace | default "tuist-sandboxes")) }}
 # What RBAC cannot say by name. The operator may write a ClusterRoleBinding
 # only as a node identity: named tart-kubelet-<machine>, binding the chart's
 # tart-kubelet role (or system:node, until macosFleet.linuxNodeCertificates
@@ -369,7 +370,11 @@ subjects:
 # Secret, to any subject, its own ServiceAccount included. RoleBindings (the
 # node access controller's) likewise bind only Roles to tart-kubelet-<node>,
 # never a ClusterRole such as system:node into a namespace. In kube-system it
-# may write only bootstrap-token Secrets.
+# may write only bootstrap-token Secrets. In this namespace, unless macOS Pods
+# run here, it mints ServiceAccount tokens, by TokenRequest or a legacy token
+# Secret, only for accounts named tart-kubelet-*. This is a name check, not a
+# boundary: the operator still reads every Secret here and can create a
+# tart-kubelet-* account and bind it a Role that mints any account's token.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -393,6 +398,12 @@ spec:
         apiVersions: ["v1"]
         operations: ["CREATE", "UPDATE", "DELETE"]
         resources: ["secrets"]
+      {{- if not $macosPodsHere }}
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["serviceaccounts/token"]
+      {{- end }}
   matchConditions:
     - name: operator
       expression: >-
@@ -428,6 +439,19 @@ spec:
         request.resource.resource != 'rolebindings' ||
         (object.roleRef.kind == 'Role' && variables.nodeIdentitySubject)
       message: The CAPI operator binds only Roles, and only to one tart-kubelet-<node> ServiceAccount in its namespace.
+    {{- if not $macosPodsHere }}
+    - expression: >-
+        request.resource.resource != 'serviceaccounts' || request.subResource != 'token' ||
+        request.namespace != {{ .Release.Namespace | quote }} ||
+        request.name.startsWith('tart-kubelet-')
+      message: In its namespace the CAPI operator mints tokens only for tart-kubelet-<machine> ServiceAccounts.
+    - expression: >-
+        request.resource.resource != 'secrets' || request.operation == 'DELETE' ||
+        request.namespace != {{ .Release.Namespace | quote }} ||
+        object.type != 'kubernetes.io/service-account-token' ||
+        object.metadata.?annotations[?'kubernetes.io/service-account.name'].orValue('').startsWith('tart-kubelet-')
+      message: In its namespace the CAPI operator writes token Secrets only for tart-kubelet-<machine> ServiceAccounts.
+    {{- end }}
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

@@ -121,7 +121,12 @@ ClusterRoleBindings of the tart-kubelet role or `system:node` to the one
 ServiceAccount of that name in the release namespace, and only RoleBindings of
 a Role to one `tart-kubelet-<node>` ServiceAccount there; with `bind` on
 `system:node`, a RoleBinding of it would otherwise read any namespace's
-Secrets. Before this, a
+Secrets. Unless macOS Pods run in the release namespace, it also admits tokens there
+(TokenRequests and legacy token Secrets) only for `tart-kubelet-*`
+ServiceAccounts. That is defense in depth, not a boundary: the operator still
+reads every Secret in the release namespace, and can create a
+`tart-kubelet-*` ServiceAccount, bind it a Role that mints tokens, and mint
+another account's token through it. Before this, a
 cluster-wide Secret rule let the operator read every Secret, the 1Password
 service account token included. `controllers/shared/operator_rbac_envtest_test.go`
 checks the boundary and `controllers/macos/node_scope_envtest_test.go` the node

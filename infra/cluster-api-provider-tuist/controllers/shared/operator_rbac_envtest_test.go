@@ -118,6 +118,18 @@ func TestOperatorCannotReachCredentialsOutsideItsNamespace(t *testing.T) {
 	}
 	check("token for a runner ServiceAccount", true, tokenFor("tuist-runners", "runner"))
 	check("token for a ServiceAccount elsewhere", false, tokenFor("onepassword", "external-secrets"))
+	// In its own namespace only node identities: the runners-controller's
+	// token would mint any account's image pull credentials.
+	_ = admin.Create(ctx, &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Namespace: "tuist-staging", Name: "tuist-tuist-runners-controller"}})
+	check("token for a node identity", true, tokenFor("tuist-staging", "tart-kubelet-m1"))
+	check("token for the runners-controller", false, tokenFor("tuist-staging", "tuist-tuist-runners-controller"))
+	tokenSecret := func(name, sa string) *corev1.Secret {
+		return &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "tuist-staging", Name: name,
+			Annotations: map[string]string{corev1.ServiceAccountNameKey: sa}}, Type: corev1.SecretTypeServiceAccountToken}
+	}
+	check("token Secret for a node identity", true, oc.Create(ctx, tokenSecret("tart-kubelet-m1-token", "tart-kubelet-m1")))
+	check("token Secret for the runners-controller", false, oc.Create(ctx, tokenSecret("controller-token", "tuist-tuist-runners-controller")))
+	check("opaque Secret in its namespace", true, oc.Create(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "tuist-staging", Name: "fleet-ssh"}}))
 	check("get secret in the runner namespace", true, client.IgnoreNotFound(oc.Get(ctx, client.ObjectKey{Namespace: "tuist-runners", Name: "x"}, &corev1.Secret{})))
 	rb := func(ns, kind, role, sa string) *rbacv1.RoleBinding {
 		return &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "tart-kubelet-m1-pod-refs"},
