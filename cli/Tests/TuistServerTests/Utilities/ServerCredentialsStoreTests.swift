@@ -50,6 +50,40 @@ final class ServerCredentialsStoreTests: TuistUnitTestCase {
 
 @Suite(.coverageAttribution)
 struct ServerCredentialSerializationTests {
+    @Test(.inTemporaryDirectory) func login_and_logout_share_the_refresh_lock() async throws {
+        let directory = try #require(FileSystem.temporaryTestDirectory)
+        let store = ServerCredentialsStore(backend: .fileSystem, fileSystem: FileSystem(), configDirectory: directory)
+        let url = try #require(URL(string: "https://TUIST.EXAMPLE.:443"))
+        let path = directory.appending(components: "credentials", "tuist.example.json")
+        let key = "credential-refresh-\(ServerAuthenticationController.stableHash(path.pathString))"
+        let environment = Environment(variables: ["XDG_STATE_HOME": directory.pathString], arguments: [])
+        try await Environment.$current.withValue(environment) {
+            let cache = CachedValueStore(backend: .fileSystem)
+            let original = ServerCredentials(accessToken: "rotated")
+            let _: Bool? = try await cache.getValue(key: key) {
+                try await store.store(credentials: original, serverURL: url)
+                return (true, Date.distantPast)
+            }
+
+            let lock = try await CachedValueStore.acquireFileLock(for: key)
+            defer { lock.unlock() }
+            let lockPath = directory.appending(components: "tuist", "cached_value_store", "\(key).lock")
+            #expect(FileManager.default.fileExists(atPath: lockPath.pathString))
+            for logout in [false, true] {
+                let writer = Task {
+                    if logout {
+                        try await store.delete(serverURL: url)
+                    } else {
+                        try await store.store(credentials: ServerCredentials(accessToken: "other"), serverURL: url)
+                    }
+                }
+                writer.cancel()
+                await #expect(throws: CancellationError.self) { try await writer.value }
+                #expect(try await store.read(serverURL: url) == original)
+            }
+        }
+    }
+
     @Test(.inTemporaryDirectory, arguments: ["tuist.example.json", "Tuist.Example..json"])
     func hostname_aliases_preserve_rejected_and_corrupt_files(filename: String) async throws {
         let directory = try #require(FileSystem.temporaryTestDirectory)

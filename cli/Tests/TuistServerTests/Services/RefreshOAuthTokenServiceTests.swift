@@ -37,6 +37,7 @@ struct RefreshOAuthTokenServiceTests {
         #expect(request.url?.absoluteString == "https://tuist.dev/oauth2/token")
         #expect(request.httpMethod == "POST")
         #expect(request.value(forHTTPHeaderField: "Content-Type") == "application/x-www-form-urlencoded")
+        #expect(request.value(forHTTPHeaderField: "X-Tuist-Identity") == "user-v1")
         let body = try #require(request.httpBody.flatMap { String(data: $0, encoding: .utf8) })
         #expect(
             Set(body.components(separatedBy: "&")) ==

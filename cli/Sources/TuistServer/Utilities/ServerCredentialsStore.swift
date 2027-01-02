@@ -170,17 +170,42 @@ private enum CredentialFileLocator {
         return aliases.isEmpty ? [defaultPath] : aliases
     }
 
-    /// Credentials are bearer tokens, so other local users must not be able to read the file or list its directory.
-    /// Restricting is best-effort: a directory owned by another user, or a filesystem without POSIX modes, must not
-    /// fail a login or lose the token pair a refresh already rotated.
-    static func write(_ data: Data, to path: AbsolutePath, fileSystem: FileSysteming) async throws {
-        if try await !fileSystem.exists(path.parentDirectory) {
-            try await fileSystem.makeDirectory(at: path.parentDirectory)
+    #if !os(iOS)
+        private static func withMutationLock(at path: AbsolutePath, action: () async throws -> Void) async throws {
+            let key = "credential-refresh-\(ServerAuthenticationController.stableHash(path.pathString))"
+            // Refresh already holds this lock across the token exchange. Login and logout come here directly.
+            if CachedValueStore.heldFileLock == key { return try await action() }
+            let lock = try await CachedValueStore.acquireFileLock(for: key)
+            defer { lock.unlock() }
+            try await action()
         }
-        try? setPermissions(0o700, at: path.parentDirectory)
-        try data.write(to: URL(fileURLWithPath: path.pathString), options: .atomic)
-        try? setPermissions(0o600, at: path)
-    }
+
+        static func delete(defaultPath: AbsolutePath, serverURL: URL, fileSystem: FileSysteming) async throws {
+            try await withMutationLock(at: defaultPath) {
+                for path in try await paths(defaultPath: defaultPath, fileSystem: fileSystem)
+                    where try await fileSystem.exists(path)
+                {
+                    if let data = try? await fileSystem.readFile(at: path),
+                       try recordsAnotherOrigin(data, serverURL: serverURL) { continue }
+                    try await fileSystem.remove(path)
+                }
+            }
+        }
+
+        /// Credentials are bearer tokens, so other local users must not be able to read the file or list its directory.
+        /// Restricting is best-effort: a directory owned by another user, or a filesystem without POSIX modes, must not
+        /// fail a login or lose the token pair a refresh already rotated.
+        static func write(_ data: Data, to path: AbsolutePath, fileSystem: FileSysteming) async throws {
+            try await withMutationLock(at: path) {
+                if try await !fileSystem.exists(path.parentDirectory) {
+                    try await fileSystem.makeDirectory(at: path.parentDirectory)
+                }
+                try? setPermissions(0o700, at: path.parentDirectory)
+                try data.write(to: URL(fileURLWithPath: path.pathString), options: .atomic)
+                try? setPermissions(0o600, at: path)
+            }
+        }
+    #endif
 
     /// Tightens files written by versions that used the default mode.
     static func restrictExistingPermissions(of path: AbsolutePath) {
@@ -365,15 +390,11 @@ public enum ServerCredentialsStoreBackend: Sendable {
                 }
             #if os(macOS)
                 case .fileSystem:
-                    for path in try await CredentialFileLocator.paths(
+                    try await CredentialFileLocator.delete(
                         defaultPath: credentialsFilePath(serverURL: serverURL),
+                        serverURL: serverURL,
                         fileSystem: fileSystem
-                    ) where try await fileSystem.exists(path) {
-                        // Signing out of another scheme or port of the host leaves this origin's session alone.
-                        if let data = try? await fileSystem.readFile(at: path),
-                           try CredentialFileLocator.recordsAnotherOrigin(data, serverURL: serverURL) { continue }
-                        try await fileSystem.remove(path)
-                    }
+                    )
             #endif
             }
 
@@ -493,14 +514,11 @@ public enum ServerCredentialsStoreBackend: Sendable {
         public func delete(serverURL: URL) async throws {
             switch backend {
             case .fileSystem:
-                for path in try await CredentialFileLocator.paths(
+                try await CredentialFileLocator.delete(
                     defaultPath: credentialsFilePath(serverURL: serverURL),
+                    serverURL: serverURL,
                     fileSystem: fileSystem
-                ) where try await fileSystem.exists(path) {
-                    if let data = try? await fileSystem.readFile(at: path),
-                       try CredentialFileLocator.recordsAnotherOrigin(data, serverURL: serverURL) { continue }
-                    try await fileSystem.remove(path)
-                }
+                )
             }
 
             credentialsChangedContinuation.continuation.yield(nil)

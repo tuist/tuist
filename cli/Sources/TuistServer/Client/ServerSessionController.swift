@@ -25,12 +25,15 @@ public enum DeviceCodeType {
 
 public enum ServerSessionControllerError: Equatable, LocalizedError {
     case unauthenticated
+    case noDefaultAccount
     case deviceCodeExpired
 
     public var errorDescription: String? {
         switch self {
         case .unauthenticated:
             "You are not logged in. Run 'tuist auth login'."
+        case .noDefaultAccount:
+            "You are signed in without a default account. Specify an account handle explicitly."
         case .deviceCodeExpired:
             "The sign-in code expired before it was approved. Run 'tuist auth login' again."
         }
@@ -54,11 +57,11 @@ public protocol ServerSessionControlling {
         onAuthWaitBegin: @escaping () async -> Void
     ) async throws
 
-    /// - Returns: Account handle for the signed-in user for the server with the given URL. Returns nil if no user is logged in.
+    /// Returns the user's personal account handle, if any. A missing handle does not imply a missing session.
     func whoami(serverURL: URL) async throws -> String?
 
     /// - Returns: Account handle for the signed-in user, or for an account token's account, for the server with the given
-    /// URL. Throws if neither is signed in.
+    /// URL. Throws if signed out or if there is no default account.
     func authenticatedHandle(serverURL: URL) async throws -> String
 
     /// Removes the session for the server with the given URL.
@@ -186,8 +189,8 @@ public struct ServerSessionController: ServerSessionControlling {
         }
         switch token {
         case let .user(accessToken: accessToken, refreshToken: _):
-            guard let username = accessToken.preferredUsername else {
-                throw ServerSessionControllerError.unauthenticated
+            guard let username = accessToken.preferredUsername, !username.isEmpty else {
+                throw ServerSessionControllerError.noDefaultAccount
             }
             return username
         case let .account(accessToken):

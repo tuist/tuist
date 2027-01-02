@@ -13,18 +13,41 @@ enum JWTError: Equatable, LocalizedError {
 }
 
 public struct JWT: Equatable {
+    /// Older issuers also sent numeric strings. An unfamiliar optional claim
+    /// must not make a previously readable session fail to decode.
+    private struct IssuerID: Codable {
+        let value: Int?
+
+        init(_ value: Int) { self.value = value }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.singleValueContainer()
+            value = (try? container.decode(Int.self)) ?? (try? container.decode(String.self)).flatMap(Int.init)
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var container = encoder.singleValueContainer()
+            try container.encode(value)
+        }
+    }
+
     private struct JWTPayload: Codable {
         let exp: Int
         let email: String?
         // swiftlint:disable:next identifier_name
         let preferred_username: String?
+        // swiftlint:disable:next identifier_name
+        let user_id: IssuerID?
         let type: String?
+        var typ: String?
+        var sub: IssuerID?
     }
 
     public let token: String
     public let expiryDate: Date
     public let email: String?
     public let preferredUsername: String?
+    public let userID: Int?
     public let type: String?
 
     public static func make(
@@ -32,6 +55,7 @@ public struct JWT: Equatable {
         typ: String = "JWT",
         email: String? = nil,
         preferredUsername: String? = nil,
+        userID: Int? = nil,
         type: String? = nil
     ) throws -> JWT {
         let header = [
@@ -44,6 +68,7 @@ public struct JWT: Equatable {
             exp: Int(expiryDate.timeIntervalSince1970),
             email: email,
             preferred_username: preferredUsername,
+            user_id: userID.map(IssuerID.init),
             type: type
         )
 
@@ -62,6 +87,7 @@ public struct JWT: Equatable {
             expiryDate: expiryDate,
             email: email,
             preferredUsername: preferredUsername,
+            userID: userID,
             type: type
         )
     }
@@ -107,12 +133,15 @@ public struct JWT: Equatable {
 
         let jsonDecoder = JSONDecoder()
         let payload = try jsonDecoder.decode(JWTPayload.self, from: data)
+        // Guardian API sessions use the person as subject. Legacy OAuth subjects are account IDs.
+        let userSession = payload.typ == "access" && (payload.type == nil || payload.type == "user")
 
         return JWT(
             token: jwt,
             expiryDate: Date(timeIntervalSince1970: TimeInterval(payload.exp)),
             email: payload.email,
             preferredUsername: payload.preferred_username,
+            userID: payload.user_id?.value ?? (userSession ? payload.sub?.value : nil),
             type: payload.type
         )
     }
@@ -130,6 +159,7 @@ public struct JWT: Equatable {
                 expiryDate: expiryDate,
                 email: email,
                 preferredUsername: preferredUsername,
+                userID: nil,
                 type: type
             )
         }

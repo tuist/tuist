@@ -28,7 +28,7 @@ public struct WhoamiCommand: AsyncParsableCommand {
     var url: String?
 
     @Flag(
-        help: "The output in JSON format."
+        help: "Print JSON. The account field is null if you're signed in without a default account."
     )
     var json: Bool = false
 

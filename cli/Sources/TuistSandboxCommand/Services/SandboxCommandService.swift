@@ -60,7 +60,7 @@ enum SandboxCommandError: LocalizedError, Equatable {
             return "\(url) is not a Preview link. Pass a Preview's ID or a link like https://tuist.dev/<account>/<project>/previews/<id>."
         case let .openSSHTooOld(major, host):
             return "The rule needs OpenSSH 10.0 or later, the first to expand tokens in User, and this machine's ssh is "
-                + "OpenSSH \(major). Upgrade it, or reach a sandbox with ssh <name>@\(host)."
+                + "OpenSSH \(major). Upgrade it, or reach a sandbox with ssh <org>+<name>@\(host)."
         case .simulatorWindowUnsupported:
             return "The simulator window needs macOS. Pass --json for the view's WebSocket and tokens to show it another way."
         case .screenWindowUnsupported:

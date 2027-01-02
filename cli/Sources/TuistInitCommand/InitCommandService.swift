@@ -28,7 +28,7 @@ public struct InitCommandService { // swiftlint:disable:this type_body_length
     private let createProjectService: CreateProjectServicing
     private let createOrganizationService: CreateOrganizationServicing
     private let listOrganizationsService: ListOrganizationsServicing
-    private let serverSessionController: ServerSessionControlling
+    private let serverAuthenticationController: ServerAuthenticationControlling
     private let keystrokeListener: KeyStrokeListening
     private let getProjectService: GetProjectServicing
     private let commandRunner: CommandRunning
@@ -68,7 +68,7 @@ public struct InitCommandService { // swiftlint:disable:this type_body_length
             prompter: InitPrompting = InitPrompter(),
             loginService: LoginCommandServicing = LoginCommandService(),
             createProjectService: CreateProjectServicing = CreateProjectService(),
-            serverSessionController: ServerSessionControlling = ServerSessionController(),
+            serverAuthenticationController: ServerAuthenticationControlling = ServerAuthenticationController(),
             initGeneratedProjectService: InitGeneratedProjectServicing =
                 InitGeneratedProjectService(),
             keystrokeListener: KeyStrokeListening = KeyStrokeListener(),
@@ -82,7 +82,7 @@ public struct InitCommandService { // swiftlint:disable:this type_body_length
             self.prompter = prompter
             self.loginService = loginService
             self.createProjectService = createProjectService
-            self.serverSessionController = serverSessionController
+            self.serverAuthenticationController = serverAuthenticationController
             self.initGeneratedProjectService = initGeneratedProjectService
             self.keystrokeListener = keystrokeListener
             self.createOrganizationService = createOrganizationService
@@ -97,7 +97,7 @@ public struct InitCommandService { // swiftlint:disable:this type_body_length
             prompter: InitPrompting = InitPrompter(),
             loginService: LoginCommandServicing = LoginCommandService(),
             createProjectService: CreateProjectServicing = CreateProjectService(),
-            serverSessionController: ServerSessionControlling = ServerSessionController(),
+            serverAuthenticationController: ServerAuthenticationControlling = ServerAuthenticationController(),
             keystrokeListener: KeyStrokeListening = KeyStrokeListener(),
             createOrganizationService: CreateOrganizationServicing = CreateOrganizationService(),
             listOrganizationsService: ListOrganizationsServicing = ListOrganizationsService(),
@@ -109,7 +109,7 @@ public struct InitCommandService { // swiftlint:disable:this type_body_length
             self.prompter = prompter
             self.loginService = loginService
             self.createProjectService = createProjectService
-            self.serverSessionController = serverSessionController
+            self.serverAuthenticationController = serverAuthenticationController
             self.keystrokeListener = keystrokeListener
             self.createOrganizationService = createOrganizationService
             self.listOrganizationsService = listOrganizationsService
@@ -318,10 +318,12 @@ public struct InitCommandService { // swiftlint:disable:this type_body_length
         // as `answers?.integrateWithServer == false`.
         let integrateWithServer = answers?.integrateWithServer ?? true
         guard integrateWithServer else { return nil }
+        guard !projectHandle.isEmpty else { throw InitCommandServiceError.emptyProjectHandle }
 
         let serverURL = try serverEnvironmentService.url(
             configServerURL: Constants.URLs.production)
-        if try await serverSessionController.whoami(serverURL: serverURL) == nil {
+        var token = try await serverAuthenticationController.authenticationToken(serverURL: serverURL)
+        if token == nil {
             try await Noora.current.collapsibleStep(
                 title: "Authentication",
                 successMessage: "Authenticated",
@@ -352,13 +354,16 @@ public struct InitCommandService { // swiftlint:disable:this type_body_length
                     }
                 }
             )
+            token = try await serverAuthenticationController.authenticationToken(serverURL: serverURL)
         }
-        let fullHandle =
-            "\(try await accountHandle(answers: answers, serverURL: serverURL))/\(projectHandle)"
-
-        if fullHandle == "" {
-            throw InitCommandServiceError.emptyProjectHandle
+        guard case let .user(accessToken, _) = token else {
+            throw ServerSessionControllerError.unauthenticated
         }
+        let account = try await accountHandle(
+            answers: answers, serverURL: serverURL, personalHandle: accessToken.preferredUsername
+        )
+        guard !account.isEmpty else { throw ServerSessionControllerError.noDefaultAccount }
+        let fullHandle = "\(account)/\(projectHandle)"
 
         try await Noora.current.progressStep(
             message: "Creating Tuist project",
@@ -411,17 +416,22 @@ public struct InitCommandService { // swiftlint:disable:this type_body_length
 
     private func accountHandle(
         answers: InitPromptAnswers?,
-        serverURL: URL
+        serverURL: URL,
+        personalHandle: String?
     ) async throws -> String {
-        let accountHandle = try await serverSessionController.whoami(serverURL: serverURL)!
-        let organizations =
-            (try? await listOrganizationsService.listOrganizations(serverURL: serverURL)) ?? []
-        switch answers?.accountType
-            ?? prompter.promptAccountType(
-                authenticatedUserHandle: accountHandle,
-                organizations: organizations
-            )
-        {
+        let accountType: InitPromptingAccountType
+        if let answers {
+            accountType = answers.accountType
+        } else {
+            let organizations: [String]
+            do {
+                organizations = try await listOrganizationsService.listOrganizations(serverURL: serverURL)
+            } catch where personalHandle?.isEmpty == false {
+                organizations = []
+            }
+            accountType = prompter.promptAccountType(authenticatedUserHandle: personalHandle, organizations: organizations)
+        }
+        switch accountType {
         case .createOrganizationAccount:
             let organizationHandle =
                 answers?.newOrganizationAccountHandle

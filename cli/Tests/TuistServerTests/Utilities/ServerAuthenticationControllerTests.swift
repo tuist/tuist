@@ -918,8 +918,9 @@ struct ServerAuthenticationControllerTests {
 
     @Test(
         .withMockedEnvironment(),
-        .withMockedDependencies()
-    ) mutating func authenticationToken_refreshes_an_expired_oauth_account_token_once() async throws {
+        .withMockedDependencies(),
+        arguments: ["account", "personal"]
+    ) mutating func authenticationToken_refreshes_an_expired_oauth_token_once(type: String) async throws {
         let date = Date(timeIntervalSince1970: TimeInterval(Int(Date().timeIntervalSince1970)))
         subject = ServerAuthenticationController(
             refreshAuthTokenService: refreshAuthTokenService,
@@ -928,13 +929,13 @@ struct ServerAuthenticationControllerTests {
         )
         let serverURL: URL = .test()
         let serverCredentialsStore = MockServerCredentialsStoring()
-        let accessToken = try JWT.make(expiryDate: date.addingTimeInterval(-100), typ: "access_token", type: "account")
-        let refreshToken = try JWT.make(expiryDate: date.addingTimeInterval(+3600), typ: "refresh_token", type: "account")
-        let newAccessToken = try JWT.make(expiryDate: date.addingTimeInterval(+86400), typ: "access_token", type: "account")
+        let accessToken = try JWT.make(expiryDate: date.addingTimeInterval(-100), typ: "access_token", type: type)
+        let refreshToken = try JWT.make(expiryDate: date.addingTimeInterval(+3600), typ: "refresh_token", type: type)
+        let newAccessToken = try JWT.make(expiryDate: date.addingTimeInterval(+86400), typ: "access_token", type: type)
         let newRefreshToken = try JWT.make(
             expiryDate: date.addingTimeInterval(+2_592_000),
             typ: "refresh_token",
-            type: "account"
+            type: type
         )
         let credentialsBox = TestStore<ServerCredentials?>(
             .test(accessToken: accessToken.token, refreshToken: refreshToken.token, oauthClientID: "self-hosted-client")

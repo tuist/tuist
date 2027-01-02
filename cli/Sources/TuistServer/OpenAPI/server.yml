@@ -28946,7 +28946,13 @@ components:
       description: Fires when a test case's attributes change — flakiness flag flipped, state transitioned to `muted` or `skipped`, etc. The `events` array tells you exactly which transitions caused the write.
       properties:
         actor_id:
-          description: Identifier of the account that performed the change, when initiated by a user. `null` for system / automation writes.
+          description: Legacy account identifier, when available. Use actor_user_id for the person.
+          nullable: true
+          type: integer
+          x-struct:
+          x-validate:
+        actor_user_id:
+          description: Identifier of the verified user who made the change. Null for system or automation writes.
           nullable: true
           type: integer
           x-struct:

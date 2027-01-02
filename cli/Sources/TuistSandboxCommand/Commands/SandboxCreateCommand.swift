@@ -69,7 +69,7 @@ public struct SandboxCreateCommand: AsyncParsableCommand, NooraReadyCommand {
     @Option(
         name: .long,
         help: """
-        A name to find the sandbox by, such as with `tuist sandbox list --name` or `ssh <name>@tuist.run`: letters, \
+        A name to find the sandbox by, such as with `tuist sandbox list --name` or `ssh <org>+<name>@tuist.run`: letters, \
         digits, ., _ and -, starting with a letter or digit, at most 128 characters. No other sandbox of the account \
         may hold it until that one is deleted. Defaults to a generated name such as brisk-otter.
         """

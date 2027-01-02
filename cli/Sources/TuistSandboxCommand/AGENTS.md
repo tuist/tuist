@@ -252,8 +252,4 @@
   process-wide signal sources. Never create and cancel `DispatchSource` signal sources per step: on Linux,
   libdispatch installs its handler only for a signal's first source, so a second `signal(_, SIG_IGN)` leaves the
   signal ignored and the interrupt is lost.
-- `ssh-config` only prints a `~/.ssh/config` rule (`Host *.<host>`, `HostName
-  <host>`, `User %n`) and needs no server: `%n` in `User` needs OpenSSH 10.0,
-  so it refuses an older local `ssh` instead of printing a rule that sends a
-  literal `%n`. The gateway (`infra/sandbox-ssh`, `targetOf`) strips
-  `.<host>` from the user.
+- `ssh-config` prints rules offline and requires OpenSSH 10.0 to expand `%n` in `User`. Keep `Host *+*.<host>` (`User +%n`) before `Host *.<host>` (`User %n`): OpenSSH uses the first matching user. The leading `+` tells `infra/sandbox-ssh` to strip one host suffix from a qualified shortcut, never from a literal `account+sandbox` username.

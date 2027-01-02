@@ -46,6 +46,7 @@ public struct RefreshOAuthTokenService: RefreshOAuthTokenServicing {
         request.httpMethod = "POST"
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("user-v1", forHTTPHeaderField: "X-Tuist-Identity")
         request.addRequestIDHeader()
         ClientFeatureFlags.addHeader(to: &request)
 

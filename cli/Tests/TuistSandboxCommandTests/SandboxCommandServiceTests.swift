@@ -1314,7 +1314,8 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
         #expect(SandboxSSHConfigCommand.openSSHMajorVersion("ssh: command not found") == nil)
         #expect(
             SandboxSSHConfigCommand.rule(host: "staging.tuist.run").contains(
-                "Host *.staging.tuist.run\n  HostName staging.tuist.run\n  User %n\n"
+                "Host *+*.staging.tuist.run\n  HostName staging.tuist.run\n  User +%n\n\n"
+                    + "Host *.staging.tuist.run\n  HostName staging.tuist.run\n  User %n\n"
             )
         )
     }

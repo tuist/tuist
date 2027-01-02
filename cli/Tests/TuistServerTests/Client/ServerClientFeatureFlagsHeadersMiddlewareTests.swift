@@ -9,6 +9,20 @@ import TestCoverageAttribution
 
 @Suite(.coverageAttribution)
 struct ServerClientFeatureFlagsHeadersMiddlewareTests {
+    @Test(arguments: ["authenticate", "authenticateApple", "refreshToken", "getDeviceCode", "listProjects"])
+    func negotiates_identity_only_for_token_requests(operation: String) async throws {
+        let name = try #require(HTTPField.Name("x-tuist-identity"))
+        _ = try await ServerClientFeatureFlagsHeadersMiddleware().intercept(
+            HTTPRequest(method: .post, scheme: nil, authority: nil, path: "/"),
+            body: nil,
+            baseURL: URL(string: "https://tuist.dev")!,
+            operationID: operation
+        ) { request, _, _ in
+            #expect(request.headerFields[name] == (operation == "listProjects" ? nil : "user-v1"))
+            return (HTTPResponse(status: 200), nil)
+        }
+    }
+
     @Test func adds_feature_flag_header() async throws {
         let environment = Environment(
             variables: [

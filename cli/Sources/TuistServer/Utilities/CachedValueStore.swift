@@ -2,7 +2,6 @@ import Foundation
 import Mockable
 
 #if !os(iOS)
-    import FileSystem
     import Path
     import TSCBasic
     import TuistEnvironment
@@ -66,10 +65,10 @@ public actor CachedValueStore: CachedValueStoring {
     private var cache: [String: Any] = [:]
 
     #if !os(iOS)
-        private let fileSystem = FileSystem()
+        @TaskLocal static var heldFileLock: String?
 
         /// Returns the path to the lock file for a given key
-        private func lockFilePath(for key: String) -> Path.AbsolutePath {
+        private static func lockFilePath(for key: String) -> Path.AbsolutePath {
             // Use a sanitized version of the key for the filename
             let sanitizedKey = key.replacingOccurrences(of: "/", with: "_")
                 .replacingOccurrences(of: ":", with: "_")
@@ -78,6 +77,17 @@ public actor CachedValueStore: CachedValueStoring {
             return Environment.current.stateDirectory
                 .appending(component: "cached_value_store")
                 .appending(component: "\(sanitizedKey).lock")
+        }
+
+        static func acquireFileLock(for key: String) async throws -> FileLock {
+            let lockPath = lockFilePath(for: key)
+            try FileManager.default.createDirectory(
+                atPath: lockPath.parentDirectory.pathString,
+                withIntermediateDirectories: true
+            )
+            let lock = FileLock(at: try TSCBasic.AbsolutePath(validating: lockPath.pathString))
+            try await acquireFileLockWithTimeout(lock)
+            return lock
         }
 
         /// Wall-clock ceiling for acquiring the cross-process file lock.
@@ -153,20 +163,7 @@ public actor CachedValueStore: CachedValueStoring {
                 switch backend {
                 #if !os(iOS)
                     case .fileSystem:
-                        // Use file-based lock for cross-process synchronization
-                        let lockPath = lockFilePath(for: key)
-
-                        // Ensure the directory exists
-                        let lockDirectory = lockPath.parentDirectory
-                        if !(try await fileSystem.exists(lockPath.parentDirectory)) {
-                            try await fileSystem.makeDirectory(at: lockDirectory)
-                        }
-
-                        let fileLock = FileLock(
-                            at: try TSCBasic.AbsolutePath(validating: lockPath.pathString)
-                        )
-
-                        try await Self.acquireFileLockWithTimeout(fileLock)
+                        let fileLock = try await Self.acquireFileLock(for: key)
                         defer { fileLock.unlock() }
 
                         // Double-check cache after acquiring lock
@@ -180,7 +177,10 @@ public actor CachedValueStore: CachedValueStoring {
                         }
 
                         Logger.current.debug("Computing the value for \(key) if needed")
-                        if let result = try await computeIfNeeded() {
+                        let computed = try await Self.$heldFileLock.withValue(key) {
+                            try await computeIfNeeded()
+                        }
+                        if let result = computed {
                             let value = result.value
                             let expirationDate = result.expiresAt
 

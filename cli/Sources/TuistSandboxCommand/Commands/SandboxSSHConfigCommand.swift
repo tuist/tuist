@@ -7,15 +7,14 @@ public struct SandboxSSHConfigCommand: ParsableCommand {
 
     public static let configuration = CommandConfiguration(
         commandName: "ssh-config",
-        abstract: "Print an SSH config rule so `ssh <sandbox name>.tuist.run` reaches that sandbox.",
+        abstract: "Print SSH config for `ssh <org>+<sandbox>.tuist.run`.",
         discussion: """
-        SSH doesn't tell the server which hostname the client typed, so `ssh <name>@tuist.run` names the sandbox \
-        in the user. This rule turns `ssh <name>.tuist.run` into that for any sandbox, including ones created \
-        later. It opens a shell, runs a command or forwards a sandbox port (`ssh -L`); tuist.run doesn't carry \
-        scp or sftp yet, so tools that need them don't work through it. Add it once, above any \
-        `Host *` block that sets a User:
+        Use `ssh my-org+my-app.tuist.run` to open a shell, run a command or forward a port (`ssh -L`). \
+        Without the rule, use `ssh my-org+my-app@tuist.run`. Only users with a personal account can omit \
+        the organization handle. The gateway doesn't support scp or sftp. Replace any earlier Tuist rule and put \
+        the output above any `Host *` block that sets a User:
 
-            tuist sandbox ssh-config >> ~/.ssh/config
+            tuist sandbox ssh-config
 
         The rule needs OpenSSH 10.0 or later, the first to expand tokens in `User`.
         """
@@ -31,10 +30,14 @@ public struct SandboxSSHConfigCommand: ParsableCommand {
         Noora.current.passthrough("\(Self.rule(host: host))")
     }
 
-    /// `%n` is the hostname as typed, `<name>.<host>`; the server strips `.<host>` from the user.
+    /// Mark qualified hostnames so the gateway can distinguish them from literal names ending in `.<host>`.
     static func rule(host: String) -> String {
         """
-        # Added by `tuist sandbox ssh-config`: ssh <sandbox name>.\(host)
+        # Added by `tuist sandbox ssh-config`: ssh <org>+<sandbox>.\(host)
+        Host *+*.\(host)
+          HostName \(host)
+          User +%n
+
         Host *.\(host)
           HostName \(host)
           User %n

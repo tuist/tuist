@@ -1,4 +1,5 @@
 import FileSystem
+import FileSystemTesting
 import Foundation
 import Mockable
 import Noora
@@ -28,7 +29,7 @@ struct InitCommandServiceTests {
     private let prompter = MockInitPrompting()
     private let loginService = MockLoginCommandServicing()
     private let createProjectService = MockCreateProjectServicing()
-    private let serverSessionController = MockServerSessionControlling()
+    private let serverAuthenticationController = MockServerAuthenticationControlling()
     #if os(macOS)
         private let initGeneratedProjectService = MockInitGeneratedProjectServicing()
     #endif
@@ -49,7 +50,7 @@ struct InitCommandServiceTests {
                 prompter: prompter,
                 loginService: loginService,
                 createProjectService: createProjectService,
-                serverSessionController: serverSessionController,
+                serverAuthenticationController: serverAuthenticationController,
                 initGeneratedProjectService: initGeneratedProjectService,
                 keystrokeListener: keystrokeListener,
                 createOrganizationService: createOrganizationService,
@@ -64,7 +65,7 @@ struct InitCommandServiceTests {
                 prompter: prompter,
                 loginService: loginService,
                 createProjectService: createProjectService,
-                serverSessionController: serverSessionController,
+                serverAuthenticationController: serverAuthenticationController,
                 keystrokeListener: keystrokeListener,
                 createOrganizationService: createOrganizationService,
                 listOrganizationsService: listOrganizationsService,
@@ -85,6 +86,43 @@ struct InitCommandServiceTests {
     }
 
     #if os(macOS)
+        @Test(.inTemporaryDirectory, arguments: [true, false])
+        func selectsOrganizationWithoutAPersonalHandle(unattended: Bool) async throws {
+            try await withMockedDependencies {
+                let directory = try #require(FileSystem.temporaryTestDirectory)
+                given(serverAuthenticationController).authenticationToken(serverURL: .any)
+                    .willReturn(.user(accessToken: .test(email: "private@example.com"), refreshToken: .test()))
+                let answers: InitPromptAnswers?
+                if unattended {
+                    answers = InitPromptAnswers(
+                        workflowType: .connectGradleProject, integrateWithServer: true,
+                        generatedProjectPlatform: "", generatedProjectName: "app",
+                        accountType: .organization("second"), newOrganizationAccountHandle: ""
+                    )
+                } else {
+                    answers = nil
+                    given(prompter).promptWorkflowType(xcodeProjectOrWorkspace: .any, bazelWorkspaceDetected: .any)
+                        .willReturn(.connectGradleProject)
+                    given(prompter).promptProjectName(defaultName: .any).willReturn("app")
+                    given(listOrganizationsService).listOrganizations(serverURL: .any).willReturn(["first", "second"])
+                    given(prompter).promptAccountType(
+                        authenticatedUserHandle: .value(nil),
+                        organizations: .value(["first", "second"])
+                    )
+                    .willReturn(.organization("second"))
+                }
+                given(getProjectService).getProject(fullHandle: .value("second/app"), serverURL: .any)
+                    .willReturn(.test(fullName: "second/app"))
+                given(commandRunner).run(arguments: .any, environment: .any, workingDirectory: .any)
+                    .willReturn(.init(unfolding: { nil }))
+
+                try await subject.run(from: directory, answers: answers)
+
+                let config = try await fileSystem.readTextFile(at: directory.appending(component: "tuist.toml"))
+                #expect(config == "project = \"second/app\"\n")
+            }
+        }
+
         @Test func generatesTheRightConfiguration_when_generatedAndConnectedToServer() async throws {
             try await withMockedDependencies {
                 given(prompter).promptWorkflowType(xcodeProjectOrWorkspace: .any, bazelWorkspaceDetected: .any).willReturn(
@@ -104,8 +142,8 @@ struct InitCommandServiceTests {
                 given(loginService).run(
                     email: .value(nil), password: .value(nil), serverURL: .any, onEvent: .any
                 ).willReturn()
-                given(serverSessionController).whoami(serverURL: .value(Constants.URLs.production))
-                    .willReturn("account")
+                given(serverAuthenticationController).authenticationToken(serverURL: .value(Constants.URLs.production))
+                    .willReturn(.user(accessToken: .test(preferredUsername: "account"), refreshToken: .test()))
                 given(getProjectService).getProject(
                     fullHandle: .value("organization/Test"),
                     serverURL: .value(Constants.URLs.production)
@@ -211,8 +249,8 @@ struct InitCommandServiceTests {
                 given(loginService).run(
                     email: .value(nil), password: .value(nil), serverURL: .any, onEvent: .any
                 ).willReturn()
-                given(serverSessionController).whoami(serverURL: .value(Constants.URLs.production))
-                    .willReturn("account")
+                given(serverAuthenticationController).authenticationToken(serverURL: .value(Constants.URLs.production))
+                    .willReturn(.user(accessToken: .test(preferredUsername: "account"), refreshToken: .test()))
                 given(getProjectService).getProject(
                     fullHandle: .value("account/\(projectName)"),
                     serverURL: .value(Constants.URLs.production)
@@ -323,8 +361,8 @@ struct InitCommandServiceTests {
                 given(loginService).run(
                     email: .value(nil), password: .value(nil), serverURL: .any, onEvent: .any
                 ).willReturn()
-                given(serverSessionController).whoami(serverURL: .value(Constants.URLs.production))
-                    .willReturn("account")
+                given(serverAuthenticationController).authenticationToken(serverURL: .value(Constants.URLs.production))
+                    .willReturn(.user(accessToken: .test(preferredUsername: "account"), refreshToken: .test()))
                 given(getProjectService).getProject(
                     fullHandle: .value("\(organizationName)/Test"),
                     serverURL: .value(Constants.URLs.production)
@@ -384,8 +422,8 @@ struct InitCommandServiceTests {
                 given(loginService).run(
                     email: .value(nil), password: .value(nil), serverURL: .any, onEvent: .any
                 ).willReturn()
-                given(serverSessionController).whoami(serverURL: .value(Constants.URLs.production))
-                    .willReturn("account")
+                given(serverAuthenticationController).authenticationToken(serverURL: .value(Constants.URLs.production))
+                    .willReturn(.user(accessToken: .test(preferredUsername: "account"), refreshToken: .test()))
                 given(listOrganizationsService).listOrganizations(
                     serverURL: .value(Constants.URLs.production)
                 ).willReturn(["org"])

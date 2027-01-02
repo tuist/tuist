@@ -63,6 +63,30 @@ struct WhoamiServiceTests {
     }
 
     @Test(.withMockedEnvironment())
+    func whoamiWithoutDefaultAccount() async throws {
+        var output: [String] = []
+        let subject = WhoamiService(
+            serverSessionController: serverSessionController,
+            serverEnvironmentService: serverEnvironmentService,
+            configLoader: configLoader,
+            write: { output.append($0) }
+        )
+        given(serverSessionController).authenticatedHandle(serverURL: .value(serverURL))
+            .willThrow(ServerSessionControllerError.noDefaultAccount)
+
+        await #expect(throws: ServerSessionControllerError.noDefaultAccount) {
+            try await subject.run(directory: nil, serverURL: nil)
+        }
+        #expect(output.isEmpty)
+        try await subject.run(directory: nil, serverURL: nil, json: true)
+
+        let data = try #require(output.first?.data(using: .utf8))
+        let decoded = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(decoded["account"] is NSNull)
+        #expect(decoded["server_url"] as? String == serverURL.absoluteString)
+    }
+
+    @Test(.withMockedEnvironment())
     func whoami_when_logged_out() async throws {
         let subject = WhoamiService(
             serverSessionController: serverSessionController,

@@ -690,7 +690,7 @@ public struct ServerAuthenticationController: ServerAuthenticationControlling {
         // serialize rotation and credential cleanup against the same credential store.
         // Serialize before entering the cache so a forced refresh cannot inherit an
         // ordinary caller's in-flight result. The cache supplies cross-process locking.
-        let key = "credential-refresh-\(stableHash(credentialKey))"
+        let key = "credential-refresh-\(Self.stableHash(credentialKey))"
         return try await Self.credentialRefreshLock.withLock(key: key) {
             try await cachedValueStore.getValue(key: key) {
                 let result = try await refreshCredentials(serverURL: serverURL, forceRefresh: forceRefresh)
@@ -890,7 +890,7 @@ public struct ServerAuthenticationController: ServerAuthenticationControlling {
             return "\(lockKey(serverURL: serverURL))_force_refresh_absent"
         }
 
-        return "\(lockKey(serverURL: serverURL))_force_refresh_\(stableHash(token.value))"
+        return "\(lockKey(serverURL: serverURL))_force_refresh_\(Self.stableHash(token.value))"
     }
 
     private func fetchTokenFromStore(serverURL: URL) async throws -> AuthenticationToken? {
@@ -921,7 +921,7 @@ public struct ServerAuthenticationController: ServerAuthenticationControlling {
         }
     }
 
-    private func stableHash(_ value: String) -> String {
+    static func stableHash(_ value: String) -> String {
         let hash = value.utf8.reduce(UInt64(14_695_981_039_346_656_037)) { hash, byte in
             (hash ^ UInt64(byte)) &* 1_099_511_628_211
         }
@@ -986,7 +986,7 @@ public struct ServerAuthenticationController: ServerAuthenticationControlling {
         try authenticationSession.validate(sessionID)
         do {
             let credentials = try await ServerCredentialsStore.current.read(serverURL: serverURL)
-            let newTokens = if refreshToken.type == "account" {
+            let newTokens = if refreshToken.type == "account" || refreshToken.type == "personal" {
                 try await refreshOAuthTokenService.refreshTokens(
                     serverURL: serverURL,
                     refreshToken: refreshToken.token

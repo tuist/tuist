@@ -53597,10 +53597,14 @@ public enum Components {
         ///
         /// - Remark: Generated from `#/components/schemas/WebhookTestCaseUpdatedEvent`.
         public struct WebhookTestCaseUpdatedEvent: Codable, Hashable, Sendable {
-            /// Identifier of the account that performed the change, when initiated by a user. `null` for system / automation writes.
+            /// Legacy account identifier, when available. Use actor_user_id for the person.
             ///
             /// - Remark: Generated from `#/components/schemas/WebhookTestCaseUpdatedEvent/actor_id`.
             public var actor_id: Swift.Int?
+            /// Identifier of the verified user who made the change. Null for system or automation writes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WebhookTestCaseUpdatedEvent/actor_user_id`.
+            public var actor_user_id: Swift.Int?
             /// Identifier of the automation alert whose action produced the change, when triggered by an automation. `null` otherwise.
             ///
             /// - Remark: Generated from `#/components/schemas/WebhookTestCaseUpdatedEvent/alert_id`.
@@ -53645,7 +53649,8 @@ public enum Components {
             /// Creates a new `WebhookTestCaseUpdatedEvent`.
             ///
             /// - Parameters:
-            ///   - actor_id: Identifier of the account that performed the change, when initiated by a user. `null` for system / automation writes.
+            ///   - actor_id: Legacy account identifier, when available. Use actor_user_id for the person.
+            ///   - actor_user_id: Identifier of the verified user who made the change. Null for system or automation writes.
             ///   - alert_id: Identifier of the automation alert whose action produced the change, when triggered by an automation. `null` otherwise.
             ///   - created: Unix timestamp (seconds) at which Tuist enqueued the delivery.
             ///   - events: Canonical transitions that caused the write. Receivers can branch on this without diffing the snapshot.
@@ -53654,6 +53659,7 @@ public enum Components {
             ///   - _type: Discriminator for the event type.
             public init(
                 actor_id: Swift.Int? = nil,
+                actor_user_id: Swift.Int? = nil,
                 alert_id: Swift.String? = nil,
                 created: Swift.Int64,
                 events: Components.Schemas.WebhookTestCaseUpdatedEvent.eventsPayload,
@@ -53662,6 +53668,7 @@ public enum Components {
                 _type: Components.Schemas.WebhookTestCaseUpdatedEvent._typePayload
             ) {
                 self.actor_id = actor_id
+                self.actor_user_id = actor_user_id
                 self.alert_id = alert_id
                 self.created = created
                 self.events = events
@@ -53671,6 +53678,7 @@ public enum Components {
             }
             public enum CodingKeys: String, CodingKey {
                 case actor_id
+                case actor_user_id
                 case alert_id
                 case created
                 case events
