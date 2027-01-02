@@ -13,7 +13,7 @@
   "types": "./dist/index.d.ts",
   "files": ["dist"],
   "engines": { "node": "^22.22.3 || >=24.8.0" },
-  "peerDependencies": { "@e2e-dev/mobile": "^0.13.1" },
+  "peerDependencies": { "@e2e-dev/mobile": ">=0.13.1 <1 || >=0.14.0-0 <1" },
   "devDependencies": {
     "@e2e-dev/mobile": "0.13.1",
     "@types/node": "22",
