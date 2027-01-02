@@ -159,9 +159,11 @@ defmodule TuistWeb.GitHubAppManifestController do
       setup_on_update: true,
       public: false,
       # Only what Tuist uses on GitHub Enterprise Server: PR comments and
-      # head SHAs (pull_requests), bundle-size check runs (checks), and the
-      # check_run event for their actions. GitHub adds metadata itself.
+      # head SHAs (pull_requests), check runs (checks), the commits and diffs
+      # behind coverage checks and patch coverage (contents), and the
+      # check_run event for checks' actions. GitHub adds metadata itself.
       default_permissions: %{
+        contents: "read",
         pull_requests: "write",
         checks: "write",
         metadata: "read"

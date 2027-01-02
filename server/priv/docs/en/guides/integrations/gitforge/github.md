@@ -43,23 +43,26 @@ No additional Tuist server configuration is needed; the manifest flow generates 
 
 #### App permissions and webhook events {#github-app-permissions}
 
-Tuist requires the following **repository permissions** for PR comments and bundle-size checks:
+Tuist requires the following **repository permissions** for PR comments, bundle-size checks, and coverage checks:
 
 | Permission | Access | Used for |
 |---|---|---|
 | Metadata (`metadata`) | Read-only | Basic repository metadata; required by GitHub for every App |
 | Pull requests (`pull_requests`) | Read and write | Reading pull requests, including their head commit SHA, and listing, posting, and updating PR comments |
-| Checks (`checks`) | Read and write | Creating and updating check runs, including bundle-size pass/fail checks |
+| Checks (`checks`) | Read and write | Creating and updating check runs, including bundle-size and coverage checks |
+| Contents (`contents`) | Read-only | Reading commits and comparing them, for coverage checks and patch coverage in private repositories |
 
-Tuist uses the `check_run` webhook event to handle bundle-size check actions. The manifest flow configures this subscription automatically.
+Tuist uses the `check_run` webhook event to handle the actions of bundle-size and coverage checks. The manifest flow configures this subscription automatically.
 
-Apps registered before November 2026 also requested **Contents** (read), **Issues** (read and write), and the `Pull request` and `Issue comment` events. Tuist does not use them. You can remove them in the App's settings on your GitHub Enterprise Server instance; removing permissions takes effect without reinstalling the App.
+If your App was registered without **Contents**, private repositories get no coverage check or patch coverage, and **Project settings → Code coverage** says so while the coverage gate is on. Add the permission in the App's settings on your GitHub Enterprise Server instance, then accept it where the App is installed.
+
+Apps registered before November 2026 also requested **Issues** (read and write), and the `Pull request` and `Issue comment` events. Tuist does not use them for reports and checks. You can remove them in the App's settings; removing permissions takes effect without reinstalling the App.
 
 #### App permissions for Workflows {#github-app-workflows}
 
 <.localized_link href="/guides/features/workflows">Workflows</.localized_link> need more than the manifest flow requests. Add these in the App's settings on your instance, then accept the new permissions where the App is installed:
 
-- **Contents** (`contents`), read-only, to receive pushes and clone private repositories.
+- **Contents** (`contents`), read-only, if your App doesn't have it yet, to receive pushes and clone private repositories.
 - The `Push` and `Pull request` events, which start runs.
 
 #### Rotating credentials {#rotating-credentials}

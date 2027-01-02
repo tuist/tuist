@@ -36,8 +36,9 @@ defmodule TuistWeb.GitHubAppManifestControllerTest do
       [manifest_json] = body |> Floki.parse_document!() |> Floki.attribute("input[name=manifest]", "value")
       manifest = JSON.decode!(manifest_json)
 
-      # Only what Tuist uses on GHES; issues and contents were never needed.
+      # Only what Tuist uses on GHES; issues was never needed.
       assert manifest["default_permissions"] == %{
+               "contents" => "read",
                "pull_requests" => "write",
                "checks" => "write",
                "metadata" => "read"
