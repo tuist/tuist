@@ -2324,12 +2324,15 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       stub(Nodes, :call, fn _node, _op, _args, _opts -> {:error, :not_connected} end)
       Logger.put_module_level(Sandboxes, :info)
       command = Ecto.UUID.generate()
+      # Other async tests log too, and their warnings name paths such as
+      # /var/run/secrets, so the stdin must be text only it could log.
+      stdin = "stdin-#{Ecto.UUID.generate()}"
 
       for {kind, method, path, body} <- [
             {"list commands", :get, "commands", %{}},
             {"show command", :get, "commands/#{command}", %{}},
             {"stream command logs", :get, "commands/#{command}/logs", %{}},
-            {"write command stdin", :post, "commands/#{command}/stdin", %{data: Base.encode64("secret")}},
+            {"write command stdin", :post, "commands/#{command}/stdin", %{data: Base.encode64(stdin)}},
             {"cancel command", :post, "commands/#{command}/cancel", %{}},
             {"create upload", :post, "uploads", %{}}
           ] do
@@ -2341,7 +2344,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
           end)
 
         assert log =~ "sandboxes: #{kind} in #{sandbox.id} of account #{account.id} by user #{member.id}"
-        refute log =~ "secret"
+        refute log =~ stdin
       end
     end
 
