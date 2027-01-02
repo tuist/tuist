@@ -1,4 +1,6 @@
-import type { PluginAPI, ThreadID, WebhookEvent, WebhookHandlerContext } from '@ampcode/plugin'
+// @amp-agent-mode {"key":"atlas-sales-alert","label":"Atlas sales alert"}
+
+import type { Agent, PluginAPI, ThreadID, WebhookEvent, WebhookHandlerContext } from '@ampcode/plugin'
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -61,7 +63,14 @@ async function privateReminder(ctx: WebhookHandlerContext, account_id: string) {
 	}
 }
 
-async function deliver(amp: PluginAPI, event: WebhookEvent, ctx: WebhookHandlerContext) {
+// createThread hangs when its parent is a Space the thread owner does not own, so move the empty thread in
+// before it holds anything. Starting workspace-visible lets it join without a confirmation dialog.
+async function enterSpace(ctx: WebhookHandlerContext, thread: ThreadID, space: ThreadID) {
+	const moved = await ctx.tools.call('amp.update_thread', { thread, space }) as { spaceThreadID?: string } | undefined
+	if (moved?.spaceThreadID !== space) throw new Error('Could not move the alert conversation into its Space')
+}
+
+async function deliver(amp: PluginAPI, agent: Agent, event: WebhookEvent, ctx: WebhookHandlerContext) {
 	const signal = verify(event)
 	if (!signal) return
 	const { account_id, alert_id } = signal
@@ -88,12 +97,7 @@ async function deliver(amp: PluginAPI, event: WebhookEvent, ctx: WebhookHandlerC
 		if (id) {
 			target = amp.threads.get(id as ThreadID)
 		} else {
-			const agent = amp.createAgent({
-				model: 'openai/gpt-6.1-terra',
-				// Amp adds both MCP gateways even to an empty allowlist unless explicitly excluded.
-				tools: { include: [], exclude: ['tool_search', 'code_exec'] },
-			})
-			target = await agent.createThread({ parentThreadID: route.space, executor: 'orb', multiplayerTTLSeconds: null })
+			target = await agent.createThread({ executor: 'orb', visibility: 'workspace', multiplayerTTLSeconds: null })
 			await writeFile(receipt, target.id, { mode: 0o600 })
 		}
 	}
@@ -102,9 +106,10 @@ async function deliver(amp: PluginAPI, event: WebhookEvent, ctx: WebhookHandlerC
 	const marker = `Atlas sales alert ${alert_id}.`
 	const recent = await target.messages({ full: true, limit: 20, from: route ? 'start' : 'end' })
 	if (!recent.some(m => m.role === 'user' && m.content.some(b => b.type === 'text' && b.text.startsWith(marker)))) {
+		if (route) await enterSpace(ctx, target.id, route.space)
 		ctx.signal.throwIfAborted()
 		const reminder = route
-			? `Mention ${route.members.map(id => '@' + id).join(' and ')} in your reply and ask them to review [this sales alert in Atlas](https://atlas.tuist.dev/commercial/sales/accounts/${account_id}). Leave customer information in Atlas.`
+			? `Mention ${route.members.map(id => '@' + id).join(' and ')} in your reply and ask them to review [this sales alert in Atlas](https://atlas.tuist.dev/commercial/sales/accounts/${account_id}). Leave customer information in Atlas, and leave out anything about this orb or its repository.`
 			: await privateReminder(ctx, account_id)
 		ctx.signal.throwIfAborted()
 		await target.appendUserMessage({ type: 'user-message', content: `${marker}\n${reminder}` })
@@ -118,6 +123,19 @@ export default function (amp: PluginAPI) {
 	let registered: Promise<string> | undefined
 	let pending = Promise.resolve()
 
+	const agent = amp.createAgent({
+		model: 'anthropic/claude-haiku-5-5',
+		// Amp adds both MCP gateways even to an empty allowlist unless explicitly excluded.
+		tools: { include: [], exclude: ['tool_search', 'code_exec'] },
+	})
+	// Amp starts Orb threads only for agents registered as a mode.
+	amp.registerAgentMode({
+		key: 'atlas-sales-alert',
+		label: 'Atlas sales alert',
+		description: 'Announces one Atlas sales alert. Started by the alert webhook, not for other work.',
+		agent: agent.definition,
+	})
+
 	function register(threadID: string) {
 		registered ??= amp.createWebhook({
 			key: `atlas-sales-${threadID}`,
@@ -125,8 +143,10 @@ export default function (amp: PluginAPI) {
 			handler(event, ctx) {
 				if (ctx.thread.id !== threadID) return
 				// Serialize check/append/record, but let the failed delivery retry independently.
-				const delivery = pending.then(() => deliver(amp, event, ctx))
-				pending = delivery.catch(() => {})
+				const delivery = pending.then(() => deliver(amp, agent, event, ctx))
+				// Amp stops waiting at its deadline, but a hung call would hold every later alert.
+				const expired = new Promise<void>(resolve => ctx.signal.addEventListener('abort', () => resolve(), { once: true }))
+				pending = Promise.race([delivery.catch(() => {}), expired])
 				return delivery
 			},
 		}).then(({ url }) => url).catch(() => {

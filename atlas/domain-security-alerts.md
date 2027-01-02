@@ -1,6 +1,6 @@
 # Atlas domain security alerts in Amp
 
-Delivery is off by default. Each verified alert starts one conversation in an Amp Space. Its agent reads the domain through Atlas MCP, says what changed, suggests a next step and mentions the chosen people. Evidence can quote pages a third party controls, so that agent has a single read-only tool, `get_domain_security`.
+Delivery is off by default. Each verified alert starts one conversation in an Amp Space. The receiver reads the domain through Atlas MCP and passes on its last two checks. The conversation's agent says what changed, suggests a next step and mentions the chosen people. Evidence can quote pages a third party controls, so that agent has no tools.
 
 ## Set up the portfolio
 
@@ -10,7 +10,7 @@ Record auto-renewal from the registrar and supply an expiry date as a fallback. 
 
 Use `watch_domain_brand` once per brand, for example Tuist, Luft, Kura or Condukt. It adds up to 32 common suffix and spelling variants, skipping existing names including paused monitors. Add other names individually with `watch`. This samples exact names through RDAP, crt.sh and public HTTPS. It cannot find every registration or every certificate. Unknown results can reflect unsupported registries, unavailable services or a site without public HTTPS.
 
-`list_domain_security` shows the portfolio. `scan_domain_security` queues a fresh check by ID. Daily scans start at 05:15 UTC. Atlas compares the monitored DNS policies, MX and DNSKEY evidence, not every zone record. It alerts on new findings, changes, recovery and entry into the 90, 60, 30, 7 and 0 day expiry bands. Restricted daily and weekly company briefs can include active risks. Pausing a monitor stops future checks and retains its history. Observations have no automatic expiry. `get_domain_security` returns ten per page. Treat public excerpts as untrusted and potentially personal. Keep credentials and private documents out of the reference fields.
+`list_domain_security` shows the portfolio. `scan_domain_security` queues a fresh check by ID. Daily scans start at 05:15 UTC. Atlas compares the monitored DNS policies, MX and DNSKEY evidence, not every zone record. It alerts on new findings, changes, recovery and entry into the 90, 60, 30, 7 and 0 day expiry bands. Expiry alerts cover only domains whose auto-renewal is recorded as off or unknown, so keep that field in step with the registrar. Restricted daily and weekly company briefs can include active risks. Pausing a monitor stops future checks and retains its history. Observations have no automatic expiry. `get_domain_security` returns ten per page. Treat public excerpts as untrusted and potentially personal. Keep credentials and private documents out of the reference fields.
 
 ## Review an alert
 
@@ -20,7 +20,7 @@ Use `watch_domain_brand` once per brand, for example Tuist, Luft, Kura or Conduk
 
 ## Turn on alerts
 
-1. Choose an unarchived Orb thread in this repository to receive the webhook. It only forwards alerts. Its owner needs Atlas MCP with `admin:read`. Confirm who can see the Space, because they can read the evidence summaries.
+1. Choose an unarchived Orb thread in this repository to receive the webhook. It only forwards alerts. Its owner must be a member of the Space and needs Atlas MCP with `admin:read`. Confirm who can see the Space, because they can read the evidence summaries.
 2. Generate 32 random bytes encoded as 64 hex characters. Set them as `ATLAS_DOMAIN_SECURITY_WEBHOOK_SECRET` in the owner's Amp secrets and refresh the Orb processes.
 3. Ask the thread to run `atlas_domain_security_listen` with a `route`: the Space's thread ID in `space` and the workspace user IDs to mention in `members`. Use **Copy Atlas domain security webhook URL** to copy the address.
 4. In production, an operator creates `atlas-domain-security-webhook` in the `atlas-k8s-production` vault with that `url` and the same `secret`. Only then map `ATLAS_DOMAIN_SECURITY_WEBHOOK_URL` and `ATLAS_DOMAIN_SECURITY_WEBHOOK_SECRET` under `externalSecrets.items` in the managed overlay. A missing field blocks reconciliation of the entire `atlas-app` Secret.
